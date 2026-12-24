@@ -6,7 +6,8 @@
 Le banc donne le temps CPU du fil (meilleur de 3 passes), les allocations et une empreinte de la sortie.
 
 **Tout est mesuré sur le VPS** (ARM Neoverse, 4 cœurs, charge d'environ 11), **pas sur iPhone**.
-Base : `origin/main` à `4bc460e`. Seuls les rapports comptent. La préparation d'image en Swift n'est pas mesurée.
+Base : `origin/main` à `4bc460e` ; après fusion de `df5c31a`, herbe, plantes et ombres restent égales à la nouvelle base
+(temps du même ordre, une seule passe). Seuls les rapports comptent. La préparation d'image en Swift n'est pas mesurée.
 
 | Image (cœur) | avant | après | allocations par image | triangles annoncés |
 |---|---|---|---|---|
