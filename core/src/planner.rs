@@ -65,6 +65,10 @@ pub const NODE_NEAR: u32 = 2;
 pub const TREE_END: f32 = 820.0;
 pub const SMALL_END: f32 = 92.0;
 
+/// Grass triangles kept whatever the rest costs: the meadow must not thin out
+/// because trees and houses are no longer cut by distance.
+const GRASS_FLOOR: [u32; 3] = [60_000, 160_000, 300_000];
+
 /// Prop cells built per frame and per layer once the surroundings are loaded.
 const CELLS_PER_FRAME: usize = 2;
 
@@ -163,7 +167,8 @@ impl Planner {
         for (i, &limit) in limits.iter().enumerate() {
             let at = limit * k;
             let last = i + 1 == limits.len();
-            let (from, to) = if last { (at * 0.75, at) } else { (at * 0.9, at * 1.1) };
+            // Narrow bands: standing inside one leaves a dither on screen.
+            let (from, to) = if last { (at * 0.85, at) } else { (at * 0.95, at * 1.05) };
             if d < from {
                 return [Some((i as u32, 1.0)), None];
             }
@@ -272,8 +277,13 @@ impl Planner {
                     let slot = |lod: u32| (s * flora::LODS + lod) as usize;
                     let centre = [pos[0], pos[1] + info.height * size * 0.5, pos[2]];
                     let radius = (info.height * 0.5).hypot(info.radius) * size * 1.1;
+                    // A stone under a pixel and a half across cannot be seen:
+                    // it thins out there instead of costing triangles.
+                    let tiny = info.radius * size * 750.0;
+                    let speck = s == meadow::ROCK && d > tiny;
+                    let seen_at = if speck { d.max(TREE_END * k * (0.85 + (d - tiny) / tiny * 0.75)) } else { d };
                     if frustum.sphere(centre, radius) {
-                        for (lod, share) in Self::levels(s, d, k).into_iter().flatten() {
+                        for (lod, share) in Self::levels(s, seen_at, k).into_iter().flatten() {
                             let mut drawn = *p;
                             drawn.info[2] = share;
                             main[slot(lod)].push(drawn);
@@ -288,7 +298,7 @@ impl Planner {
                     let low = s == 4 || s == 9;
                     if near_box.sphere(centre, radius) {
                         near[slot(if low || d <= 45.0 * k { 1 } else { 2 })].push(*p);
-                    } else if far_box.sphere(centre, radius) {
+                    } else if !(speck && d > tiny * 1.2) && far_box.sphere(centre, radius) {
                         far[slot(if s == 4 { 2 } else if low { 1 } else { 3 })].push(*p);
                     }
                 }
@@ -350,7 +360,7 @@ impl Planner {
                 wanted.push((d, i, j, level, blades, sown, segments));
             }
         }
-        let spare = TIERS[tier].saturating_sub(plan.triangles + plan.shadow_triangles) as f32;
+        let spare = TIERS[tier].saturating_sub(plan.triangles + plan.shadow_triangles).max(GRASS_FLOOR[tier]) as f32;
         // Never a bare meadow: a floor of grass even when the rest fills the tier.
         let fits = (spare / cost.max(1.0)).clamp(0.035, 1.0);
         // The share moves slowly: blades must not come and go as the view turns.
@@ -490,7 +500,9 @@ mod tests {
                             let d = (p.rows[0][3] - eye[0]).hypot(p.rows[2][3] - eye[2]);
                             // Plants at the very end of their range are thinned out.
                             // Lower tiers also sow fewer flowers, wherever they are.
-                            if d > radius || ((5..=8).contains(&s) && p.info[1] >= 0.8) {
+                            let size = (p.rows[0][0].powi(2) + p.rows[1][0].powi(2) + p.rows[2][0].powi(2)).sqrt();
+                            let speck = s == meadow::ROCK && d > planner.species[s as usize].radius * size * 750.0;
+                            if d > radius || speck || ((5..=8).contains(&s) && p.info[1] >= 0.8) {
                                 continue;
                             }
                             let world = |v: &V3| -> V3 {
