@@ -775,9 +775,10 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         float warm = smoothstep(0.08, 0.2, dot(tint, float3(0.33)));
         float3 r = reflect(-view, n);
         float3 glass = mix(float3(0.05, 0.08, 0.12), sky_at(float3(r.x, abs(r.y), r.z), sky, 1.5), saturate(r.y * 1.6 + 0.35));
-        glass += smoothstep(0.72, 0.8, fract((in.world.x + in.world.z + in.world.y) * 1.5)) * 0.1;
         color = mix(glass, tint * 0.4, warm * 0.3) + tint * warm * 0.12;
-        color += float3(3.0, 2.5, 1.8) * pow(saturate(dot(r, sun)), 60.0);
+        // The sun only glints where it reaches; looked up for glinting pixels only.
+        float glint = pow(saturate(dot(r, sun)), 60.0);
+        if (glint > 0.004 && in.indoor < 0.5) { color += float3(3.0, 2.5, 1.8) * glint * shadow_at(in.world, n, u, near, far); }
     } else if (layer > 50.0) {       // lanterns, jars
         color = tint * 1.1;
     } else {

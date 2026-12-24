@@ -703,7 +703,9 @@ impl Site {
             state.wanted_open = inside || near < if state.wanted_open { 3.1 } else { 2.5 };
             let box_ = &self.instances[room.room];
             let far = distance_to(eye, box_.low, box_.high);
-            state.wanted_shown = inside || far < if state.wanted_shown { 10.0 } else { 9.0 };
+            // The art side asks for 6 m: nearer, the fake room behind the
+            // windows gives way; farther, it costs nothing and reads the same.
+            state.wanted_shown = inside || far < if state.wanted_shown { 7.0 } else { 6.0 };
             let go = |v: f32, wanted: bool, s: f32| if at_once { f32::from(u8::from(wanted)) } else if wanted { (v + s).min(1.0) } else { (v - s).max(0.0) };
             state.open = go(state.open, state.wanted_open, step * 0.55);
             state.shown = go(state.shown, state.wanted_shown, step);

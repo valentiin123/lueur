@@ -91,10 +91,10 @@ pub fn draw(world: &World, x0: f32, z0: f32, size: f32, n: usize, out: &mut [u8]
     let Some(site) = village::site() else { return };
     site.footprints(|x, z, reach, inside| {
         // Small things and people also get a dense core right under them.
-        let core = if reach < 0.6 { 0.95 } else { 0.0 };
+        let core = if reach < 0.6 { 1.0 } else { 0.0 };
         map.splat(x, z, reach + 0.9, 0, |dx, dz| {
             let d = inside(x + dx, z + dz);
-            (0.72 * (1.0 - smoothstep(0.0, 0.9, d))).max(core * (1.0 - smoothstep(0.05, 0.38, d)))
+            (0.72 * (1.0 - smoothstep(0.0, 0.9, d))).max(core * (1.0 - smoothstep(0.08, 0.48, d)))
         });
     });
     for path in PATHS {
