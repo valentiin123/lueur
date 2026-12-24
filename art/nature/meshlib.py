@@ -130,7 +130,7 @@ def simplify(part, triangles, sloppy=True):
     n = lib.meshopt_simplifyWithAttributes(ptr(out), ptr(idx), len(idx), ptr(p), len(p), 12, ptr(att), 20,
                                            ptr(weights), 5, None, triangles * 3, 1.0, 0, ctypes.byref(error))
     result = out[:n].copy()
-    if sloppy and n > triangles * 3 * 1.2:
+    if sloppy and n > triangles * 3 * 1.65:
         out2 = np.zeros_like(idx)
         low, high = triangles * 3, n
         n2 = lib.meshopt_simplifySloppy(ptr(out2), ptr(result), len(result), ptr(p), len(p), 12, low, 1.0,

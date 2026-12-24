@@ -8,18 +8,23 @@ from PIL import Image
 VERTEX = """#version 330
 in vec3 p; in vec3 n; in vec2 uv;
 uniform mat4 view;
-out vec3 v_n; out vec2 v_uv;
-void main(){ v_n = n; v_uv = uv; gl_Position = view * vec4(p, 1.0); }
+out vec3 v_n, v_p; out vec2 v_uv;
+void main(){ v_p = p; v_n = n; v_uv = uv; gl_Position = view * vec4(p, 1.0); }
 """
 FRAGMENT = """#version 330
-in vec3 v_n; in vec2 v_uv;
+in vec3 v_n, v_p; in vec2 v_uv;
+uniform vec3 crown; uniform float bend, flip;
 uniform sampler2D color; uniform mat3 basis; uniform int pass_id; uniform float cutout;
 out vec4 o;
 void main(){
     vec4 c = texture(color, v_uv);
-    if (cutout > 0.5 && c.a < 0.45) discard;
-    vec3 n = basis * normalize(v_n);
-    if (!gl_FrontFacing && cutout > 0.5) n = -n;
+    vec2 px = v_uv * vec2(textureSize(color, 0));
+    float level = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
+    if (cutout > 0.5 && c.a * (1.0 + 0.3 * level) < 0.45) discard;
+    vec3 n = normalize(v_n);
+    if (!gl_FrontFacing && cutout * flip > 0.5) n = -n;
+    if (cutout > 0.5 && bend > 0.0) n = normalize(mix(n, normalize(v_p - crown + vec3(0.0, 0.3, 0.0)), bend));
+    n = basis * n;
     o = pass_id == 0 ? vec4(c.rgb, 1.0) : vec4(n * 0.5 + 0.5, 1.0);
 }
 """
@@ -51,7 +56,7 @@ class Baker:
             out.append((vao, self.texture(image, part.material[0]), cutout))
         return out
 
-    def render(self, draws, centre, right, up, half_w, half_h, size, object_normals=False, ss=2):
+    def render(self, draws, centre, right, up, half_w, half_h, size, object_normals=False, ss=2, bend=0.0, flip=1.0):
         """(albedo RGBA, normal RGB) seen along -(right x up)."""
         back = np.cross(right, up)
         rows = np.stack([right / half_w, up / half_h, -back / 50.0])
@@ -65,6 +70,9 @@ class Baker:
         self.prog["view"].write(view.T.astype("f4").tobytes())
         basis = np.eye(3) if object_normals else np.stack([right, up, back])
         self.prog["basis"].write(basis.T.astype("f4").tobytes())
+        for name, value in (("crown", tuple(centre)), ("bend", bend), ("flip", flip)):
+            if name in self.prog:
+                self.prog[name] = value
         images = []
         for pass_id in (0, 1):
             fbo.clear(0, 0, 0, 0)
@@ -110,7 +118,22 @@ def octahedral_direction(u, v):
     return d / np.linalg.norm(d)
 
 
-def impostor(baker, draws, centre, radius, frames=8, cell=128):
+def keep_coverage(image):
+    """Thin needles average to a low alpha: rescale it so that an alpha test at
+    one half keeps the area they really cover."""
+    a = np.asarray(image, np.float32).copy()
+    alpha = a[..., 3] / 255
+    wanted, low, high = alpha.mean(), 1.0, 8.0
+    if wanted == 0:
+        return image
+    for _ in range(14):
+        mid = (low + high) / 2
+        low, high = (mid, high) if (alpha * mid > 0.5).mean() < wanted else (low, mid)
+    a[..., 3] = np.clip(alpha * high, 0, 1) * 255
+    return Image.fromarray((a + 0.5).astype(np.uint8), "RGBA")
+
+
+def impostor(baker, draws, centre, radius, frames=8, cell=128, flip=1.0):
     albedo = Image.new("RGBA", (frames * cell, frames * cell))
     normal = Image.new("RGB", (frames * cell, frames * cell), (128, 128, 255))
     for j in range(frames):
@@ -120,7 +143,8 @@ def impostor(baker, draws, centre, radius, frames=8, cell=128):
             if np.linalg.norm(right) < 1e-4:
                 right = np.array([1.0, 0.0, 0.0])
             right = right / np.linalg.norm(right)
-            a, n = baker.render(draws, centre, right, np.cross(d, right), radius, radius, (cell, cell), True)
-            albedo.paste(a, (i * cell, j * cell))
+            a, n = baker.render(draws, centre, right, np.cross(d, right), radius, radius, (cell, cell), True, 4, 0.65,
+                                flip)
+            albedo.paste(keep_coverage(a), (i * cell, j * cell))
             normal.paste(n, (i * cell, j * cell))
     return albedo, normal

@@ -11,7 +11,6 @@ import pathlib
 import shutil
 import sys
 import zipfile
-import zlib
 
 import numpy as np
 from PIL import Image
@@ -29,10 +28,10 @@ CACHE, OUT = HERE / ".cache", HERE / "out"
 UP = np.array([0.0, 1.0, 0.0])
 
 # Triangles per level, nearest first.
-BUDGET = {"bush": (3200, 800), "grass": (600, 140), "plant": (1500, 300), "moss": (200,),
+BUDGET = {"bush": (3200, 800), "grass": (600, 200), "plant": (1500, 300), "moss": (900, 200),
           "rock": (3500, 800, 160), "pebble": (220, 48), "wood": (4000, 900, 180), "litter": (300, 60),
           "tree": (12000, 3200)}
-OVERRIDE = {"boulder_01": (5000, 1200, 240), "pine_roots": (6000, 1400, 260),
+OVERRIDE = {"boulder_01": (5000, 1200, 240), "pine_roots": (6000, 1400, 190),
             "dry_branches_medium_01": (2600, 700, 150)}
 VARIANTS = {"grass": 6, "plant": 5, "moss": 4, "rock": 7, "bush": 4, "tree": 3, "wood": 3, "litter": 4,
             "pebble": 2}
@@ -41,12 +40,14 @@ TEXTURE = {"moss_01": 512, "dandelion_01": 512, "celandine_01": 512, "shrub_sorr
 # Distance in metres where the next level (or the impostor) takes over, and where
 # the instance may go. null = never removed (impostor or ground texture takes it).
 DISTANCE = {"tree": ([18, 55], None), "bush": ([10, 30], None), "grass": ([9], 40), "plant": ([10], 45),
-            "moss": ([], 14), "rock": ([15, 45], 260), "pebble": ([7], 30), "wood": ([14, 40], 180),
+            "moss": ([5], 16), "rock": ([15, 45], 260), "pebble": ([7], 30), "wood": ([14, 40], 180),
             "litter": ([8], 28)}
 SCALE = {"pine_sapling_small": [1.5, 3.5], "fir_sapling_medium": [0.8, 1.5], "tree_small_02": [0.9, 1.35],
          "shrub_01": [1.0, 2.5], "shrub_04": [1.5, 3.5], "rock_09": [0.4, 1.2], "stone_01": [0.3, 1.0]}
 CLUMPS = {"tree_small_02": (1500, 200), "fir_sapling_medium": (1500, 260), "pine_sapling_small": (700, 130),
-          "shrub_01": (600, 120)}
+          "shrub_01": (350, 70)}
+# Sources whose single mesh is a row of separate plants.
+ROWS = {"shrub_01"}
 
 
 def layer_entry(arrays, array, name, albedo, normal, orm):
@@ -130,11 +131,11 @@ def emit(name, level, pieces, out_parts):
                             "min": np.round(p.min(0), 3).tolist(), "max": np.round(p.max(0), 3).tolist()}
 
 
-def make_impostor(baker, name, draws, points, cell):
+def make_impostor(baker, name, draws, points, cell, flip=1.0):
     low, high = points.min(0), points.max(0)
     centre = (low + high) / 2
     radius = float(np.linalg.norm(points - centre, axis=1).max())
-    albedo, normal = impostor(baker, draws, centre, radius, 8, cell)
+    albedo, normal = impostor(baker, draws, centre, radius, 8, cell, flip)
     folder = OUT / "textures" / f"impostor_{cell * 8}"
     folder.mkdir(parents=True, exist_ok=True)
     albedo.save(folder / f"{name}_albedo.png")
@@ -175,7 +176,7 @@ def build_props(asset, category, variants, arrays, kit, baker):
                 key = part.material[0]
                 target = max(8, int(budget * len(part.idx) / total))
                 if cut[key]:
-                    low = thin(part, target, seed=v + 1, grow=1.5 + 0.7 * level)
+                    low = thin(part, target, seed=v + 1, grow=1.5 + (0.25 if category == "grass" else 0.7) * level)
                 else:
                     low = simplify(part, target, sloppy=level > 0 or len(part.idx) > budget * 6)
                 if not len(low.idx):
@@ -192,6 +193,47 @@ def build_props(asset, category, variants, arrays, kit, baker):
         if category == "bush":
             entry["impostor"] = make_impostor(baker, name, baker.upload(parts, images), points, 64)
         kit[name] = entry
+
+
+def moss_patches(variants):
+    """A single scanned tuft is a few centimetres: patches gather many of them."""
+    tufts = [parts for _, parts in variants]
+    width = float(np.median([np.ptp(np.concatenate([p.p for p in t])[:, 0]) for t in tufts]))
+    out = []
+    for v in range(4):
+        rng = np.random.default_rng(40 + v)
+        placed = []
+        for _ in range(70):
+            r, a = width * 4.5 * rng.random() ** 0.6, rng.uniform(0, 6.283)
+            yaw, scale = rng.uniform(0, 6.283), rng.uniform(0.7, 1.35)
+            c, s = np.cos(yaw), np.sin(yaw)
+            turn = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], np.float32)
+            for part in tufts[rng.integers(len(tufts))]:
+                p = (part.p * scale) @ turn.T + (r * np.cos(a), 0, r * np.sin(a))
+                placed.append(Part(p.astype(np.float32), part.n @ turn.T, part.uv, part.idx, part.material))
+        offsets = np.cumsum([0] + [len(p.p) for p in placed])
+        merged = Part(*(np.concatenate([getattr(p, k) for p in placed]) for k in ("p", "n", "uv")),
+                      np.concatenate([p.idx + o for p, o in zip(placed, offsets)]), placed[0].material)
+        out.append((f"patch{v}", [merged]))
+    return out
+
+
+def split_row(variants, gap=0.06):
+    """Cuts a row of plants at the empty stretches along x."""
+    (name, parts), = variants
+    xs = np.sort(np.concatenate([p.p[p.idx].mean(1)[:, 0] for p in parts]))
+    cuts = [-np.inf, *((xs[:-1] + xs[1:]) / 2)[np.diff(xs) > gap], np.inf]
+    out = []
+    for low, high in zip(cuts[:-1], cuts[1:]):
+        chunk = []
+        for p in parts:
+            x = p.p[p.idx].mean(1)[:, 0]
+            inside = (x > low) & (x <= high)
+            if inside.sum() > 2000:
+                chunk.append(Part(p.p, p.n, p.uv, p.idx[inside], p.material).compact())
+        if chunk:
+            out.append((f"{name}_{len(out)}", chunk))
+    return sorted(out, key=lambda v: -sum(len(p.idx) for p in v[1]))
 
 
 def entry_for(asset, category, lods, points):
@@ -304,7 +346,7 @@ def wood_mesh(parts, budget, layer_of, height):
 
 
 def build_tree(asset, category, variants, arrays, kit, baker):
-    variants = variants[:1 if category == "bush" else VARIANTS["tree"]]
+    variants = variants[:VARIANTS["tree"]]
     images, layer_of, leaf_names = {}, {}, set()
     for _, parts in variants:
         for part in parts:
@@ -390,7 +432,7 @@ def build_broadleaf(baker, arrays, kit, wood, frames, crown, height, atlas, atla
     entry = entry_for("tree_small_02", "tree", lods, points)
     entry["scale_range"] = [0.85, 1.3]
     entry["derived"] = True
-    entry["impostor"] = make_impostor(baker, "broadleaf_large_0", baker.upload(parts, images), points, 128)
+    entry["impostor"] = make_impostor(baker, "broadleaf_large_0", baker.upload(parts, images), points, 128, flip=0.0)
     kit["broadleaf_large_0"] = entry
 
 
@@ -497,7 +539,11 @@ def main():
         if only and asset not in only:
             continue
         variants = load_gltf(CACHE / asset / "model.gltf")
+        if asset in ROWS:
+            variants = split_row(variants)
         place(variants)
+        if category == "moss":
+            variants = moss_patches(variants)
         baker.textures.clear()
         if asset in CLUMPS:
             build_tree(asset, category, variants, arrays, kit, baker)
