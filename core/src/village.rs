@@ -533,26 +533,40 @@ impl Site {
         let lift = lerp(1.25, 0.95, inside);
         let longest = lerp(OUT_BOOM, ROOM_BOOM, inside);
         let target = [x, ground + lift, z];
-        let solid = |p: V3| match room {
+        // `kept`: the camera must also stay within the room itself.
+        let solid = |p: V3, kept: bool| match room {
             // Inside: the room's own walls, floor and ceiling.
             Some((r, _)) => {
-                let inside = r.inside.local(p[0], p[2]);
-                let over = inside[0].abs() < r.inside.half[0] && inside[1].abs() < r.inside.half[1];
+                let q = r.inside.local(p[0], p[2]);
+                let over = q[0].abs() < r.inside.half[0] && q[1].abs() < r.inside.half[1];
                 r.walls.iter().any(|b| {
                     let q = b.local(p[0], p[2]);
                     p[1] < b.height[1] + 0.6 && q[0].abs() < b.half[0] + 0.12 && q[1].abs() < b.half[1] + 0.12
                 }) || over && p[1] > r.inside.height[1] - 0.1
+                    || kept && (q[0].abs() > r.inside.half[0] - 0.06 || q[1].abs() > r.inside.half[1] - 0.06)
             }
             None => self.inside_building(p),
         };
-        let mut d = 0.05;
-        while d < longest {
-            if solid([target[0] - dir[0] * d, target[1] - dir[1] * d, target[2] - dir[2] * d]) {
-                return (lift, (d - if inside > 0.0 { 0.1 } else { 0.35 }).max(0.05 + 0.85 * (1.0 - inside)));
+        // Marching the arm: at most 52 steps against a dozen boxes, twice indoors.
+        let free = |kept: bool| {
+            let mut d = 0.05;
+            while d < longest {
+                if solid([target[0] - dir[0] * d, target[1] - dir[1] * d, target[2] - dir[2] * d], kept) {
+                    return (d - if inside > 0.0 { 0.1 } else { 0.35 }).max(0.05 + 0.85 * (1.0 - inside));
+                }
+                d += 0.1;
             }
-            d += 0.1;
-        }
-        (lift, longest)
+            longest
+        };
+        // Through the doorway the camera follows the walker; once well in, it
+        // stays in the room, so that the door frame never fills the picture.
+        let in_room = room.map_or(0.0, |(r, _)| {
+            let p = r.inside.local(x, z);
+            smoothstep(0.3, 0.9, (r.inside.half[0] - p[0].abs()).min(r.inside.half[1] - p[1].abs()))
+        });
+        let open = free(false);
+        let arm = if in_room > 0.0 { lerp(open, free(true).max(0.45), in_room) } else { open };
+        (lift, arm)
     }
 
     /// Whether a point is inside a building: the camera stays out of them.

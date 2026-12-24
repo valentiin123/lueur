@@ -114,6 +114,9 @@ public final class Renderer {
             compiled = Result { try Renderer.compile(device, library, samples: samples) }
             compileMs = -start.timeIntervalSinceNow * 1000
         }
+        var toneTable: MTLTexture?
+        let first = ToneCurve.neutral
+        DispatchQueue.global(qos: .userInitiated).async(group: compiling) { toneTable = first.table(device) }
         // The village goes into the world before the game looks at it.
         village = try url.map { try Village(device: device, url: $0, lap: lap) }
         contact = ContactMap(device: device)
@@ -174,8 +177,7 @@ public final class Renderer {
         grassCache = GrassCache(device: device)
         pipelines[samples] = made.scene
         timer = PassTimer(device: device, slots: Renderer.inFlight)
-        tables[tone] = tone.table(device)
-        lap("courbe tonale")
+        tables[first] = toneTable
         setupPhases = phases
     }
 
@@ -656,9 +658,9 @@ public final class Renderer {
         "square": (-11, 33, 0.25, -0.10),
         "bridge": (-10.5, 42.5, -0.55, -0.22),
         "meadow": (-6, 62, 2.3, -0.16),
-        "door": (-4.6, 24.4, 1.57, -0.12),
-        "inn": (-2.3, 24.6, 1.75, -0.22),
-        "bakery": (-15.0, 41.4, -1.57, -0.22),
-        "mill": (-24.6, 41.3, 0.05, -0.22),
+        "door": (-4.2, 24.35, 1.57, -0.3),
+        "inn": (-1.6, 24.35, 1.75, -0.3),
+        "bakery": (-15.4, 41.1, -1.57, -0.3),
+        "mill": (-24.3, 40.9, 0.05, -0.3),
     ]
 }

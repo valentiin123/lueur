@@ -415,7 +415,9 @@ def main():
                              index[r["backs"]["module"], r["backs"]["instance"]], first, len(walls),
                              len(walls) + len(furniture), min(occluders), len(occluders),
                              cx, cz, ryaw, hx, hz, r["floor_height"], height, door[0], door[2],
-                             r["door"]["open_angle"], 0, 0)
+                             # Folded well back: at the angle of the art (95°) the leaf stands
+                             # in front of the camera of whoever has just walked in.
+                             2.7, 0, 0)
     replaced = {i for r in p.get("interiors", []) for i in r["collision"]["replaces_boxes"]}
     terrace, bridge = col["terrace"], col["bridge"]
     meta = struct.pack("<17f", half, *terrace["rect_x0_x1_z0_z1"], terrace["height"], *terrace["stairs_x0_x1_z0_z1"],

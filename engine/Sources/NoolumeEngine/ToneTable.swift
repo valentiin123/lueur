@@ -6,7 +6,7 @@ import simd
 public enum ToneCurve: Int, CaseIterable {
     /// The one of 0.8.0: ACES fit, exposure 1.55, 8 % towards grey.
     case aces = 0
-    /// Khronos PBR Neutral without its toe offset, which crushed the shadows.
+    /// Khronos PBR Neutral with a softened toe.
     case neutral = 1
     /// AgX (B. Wrensch's polynomial fit) with a slight contrast.
     case agx = 2
@@ -26,7 +26,10 @@ public enum ToneCurve: Int, CaseIterable {
                            simd_dot(c, SIMD3(-0.00327, -0.07276, 1.07602))))
             return clip(simd_mix(SIMD3(repeating: simd_dot(c, luma)), c, SIMD3(repeating: 0.92)))
         case .neutral:
-            var c = x * 1.05
+            // Three fifths of the toe of the specification: the whole of it
+            // closed the shadows, none of it left them milky.
+            let low = x.min()
+            var c = (x - SIMD3(repeating: 0.6 * (low < 0.08 ? low - 6.25 * low * low : 0.04))) * 1.05
             let start: Float = 0.76, d: Float = 1 - 0.76
             let peak = c.max()
             if peak < start { return clip(c) }
@@ -35,8 +38,9 @@ public enum ToneCurve: Int, CaseIterable {
             let g = 1 - 1 / (0.15 * (peak - new) + 1)
             return clip(simd_mix(c, SIMD3(repeating: new), SIMD3(repeating: g)))
         case .agx:
+            // Same white point as the other two on screen.
             var c = SIMD3(simd_dot(x, SIMD3(0.842479, 0.0784336, 0.0792237)), simd_dot(x, SIMD3(0.0423282, 0.878468, 0.0791661)),
-                          simd_dot(x, SIMD3(0.0423756, 0.0784336, 0.879142)))
+                          simd_dot(x, SIMD3(0.0423756, 0.0784336, 0.879142))) * 1.35
             for i in 0..<3 { c[i] = min(max((log2(max(c[i], 1e-10)) + 12.47393) / 16.5, 0), 1) }
             let c2 = c * c
             let c4 = c2 * c2
