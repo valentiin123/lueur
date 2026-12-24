@@ -93,36 +93,29 @@ public final class Renderer {
         }
         guard let queue = device.makeCommandQueue() else { throw EngineError("no command queue") }
         self.queue = queue
+        // Shaders compile on another core while the village loads. MetalFX
+        // temporal draws one sample, every other path four.
+        let samples = Targets.supportsTemporal(device) || !device.supportsTextureSampleCount(4) ? 1 : 4
+        var compiled: Result<Compiled, Error>?
+        var compileMs = 0.0
+        let compiling = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: compiling) {
+            let start = Date()
+            compiled = Result { try Renderer.compile(device, library, samples: samples) }
+            compileMs = -start.timeIntervalSinceNow * 1000
+        }
         // The village goes into the world before the game looks at it.
         village = try url.map { try Village(device: device, url: $0, lap: lap) }
         contact = ContactMap(device: device)
-        lap("contact")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
         lap("cœur")
-
-        func function(_ name: String) throws -> MTLFunction {
-            guard let f = library.makeFunction(name: name) else { throw EngineError("missing shader \(name)") }
-            return f
-        }
-        let shadow = MTLRenderPipelineDescriptor()
-        shadow.depthAttachmentPixelFormat = .depth32Float
-        shadow.vertexFunction = try function("ground_shadow_vertex")
-        groundShadow = try device.makeRenderPipelineState(descriptor: shadow)
-        lap("premier pipeline")
-        shadow.vertexFunction = try function("plant_shadow_vertex")
-        plantShadow = try device.makeRenderPipelineState(descriptor: shadow)
-        shadow.vertexFunction = try function("village_shadow_vertex")
-        villageShadow = try device.makeRenderPipelineState(descriptor: shadow)
-        shadow.fragmentFunction = try function("village_shadow_fragment")
-        villageLeafShadow = try device.makeRenderPipelineState(descriptor: shadow)
-        let blit = MTLRenderPipelineDescriptor()
-        blit.vertexFunction = try function("screen_vertex")
-        blit.fragmentFunction = try function("screen_fragment")
-        blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
-        screen = try device.makeRenderPipelineState(descriptor: blit)
-        lap("pipelines ombre+écran")
-
+        compiling.wait()
+        lap("attente des pipelines")
+        phases.append(("pipelines (en parallèle)", compileMs))
+        let made = try compiled!.get()
+        (groundShadow, plantShadow, screen) = (made.groundShadow, made.plantShadow, made.screen)
+        (villageShadow, villageLeafShadow) = (made.villageShadow, made.villageLeafShadow)
         func depth(_ compare: MTLCompareFunction, _ write: Bool) throws -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor()
             d.depthCompareFunction = compare
@@ -168,6 +161,7 @@ public final class Renderer {
         lap("plantes")
         nodeCache = NodeCache(device: device)
         grassCache = GrassCache(device: device)
+        pipelines[samples] = made.scene
         setupPhases = phases
     }
 
@@ -180,6 +174,12 @@ public final class Renderer {
 
     private func pipelines(samples: Int) throws -> Pipelines {
         if let p = pipelines[samples] { return p }
+        let made = try Renderer.scenePipelines(device, library, samples: samples)
+        pipelines[samples] = made
+        return made
+    }
+
+    private static func scenePipelines(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Pipelines {
         func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
@@ -217,8 +217,37 @@ public final class Renderer {
                                  villageLeaf: make("village_vertex", "village_leaf_fragment", leaf: true),
                                  villageWater: make("village_water_vertex", "water_fragment", blend: true),
                                  smoke: make("smoke_vertex", "smoke_fragment", blend: true))
-        pipelines[samples] = made
         return made
+    }
+
+    /// Everything the compiler has to build before the first frame.
+    private struct Compiled {
+        let groundShadow, plantShadow, villageShadow, villageLeafShadow, screen: MTLRenderPipelineState
+        let scene: Pipelines
+    }
+
+    private static func compile(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Compiled {
+        func function(_ name: String) throws -> MTLFunction {
+            guard let f = library.makeFunction(name: name) else { throw EngineError("missing shader \(name)") }
+            return f
+        }
+        let shadow = MTLRenderPipelineDescriptor()
+        shadow.depthAttachmentPixelFormat = .depth32Float
+        shadow.vertexFunction = try function("ground_shadow_vertex")
+        let ground = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.vertexFunction = try function("plant_shadow_vertex")
+        let plant = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.vertexFunction = try function("village_shadow_vertex")
+        let village = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.fragmentFunction = try function("village_shadow_fragment")
+        let leaf = try device.makeRenderPipelineState(descriptor: shadow)
+        let blit = MTLRenderPipelineDescriptor()
+        blit.vertexFunction = try function("screen_vertex")
+        blit.fragmentFunction = try function("screen_fragment")
+        blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
+        return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
+                        screen: try device.makeRenderPipelineState(descriptor: blit),
+                        scene: try scenePipelines(device, library, samples: samples))
     }
 
     public func makeCommandBuffer() -> MTLCommandBuffer? { queue.makeCommandBuffer() }

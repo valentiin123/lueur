@@ -82,23 +82,18 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             arm()
             guard let village = Bundle.main.url(forResource: "village", withExtension: "nvil")
             else { throw EngineError("village absent de l'application") }
-            let renderer = try Renderer(device: device, library: library, settings: settings, village: village)
-            self.renderer = renderer
-            if !renderer.settingsErrors.isEmpty { Journal.shared.log(renderer.settingsErrors) }
-            Journal.shared.phase("moteur")
+            // Loaded off the main thread: the launch picture stays up and the
+            // app keeps answering while the world is read and compiled.
+            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                let made = Result { try Renderer(device: device, library: library, settings: settings, village: village) }
+                DispatchQueue.main.async { self?.ready(made) }
+            }
         } catch {
-            failure = "\(error)"
-            Journal.shared.log("erreur : \(error)")
-            cover.isHidden = true
-            panel.showReport("Noolume ne peut pas démarrer :\n\(error)")
+            fail(error)
         }
 
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-stats") { panel.open() }
-        if arguments.contains("-report"), let renderer {
-            noolume_demo_report(renderer.game)
-            panel.showReport(reportText(renderer))
-        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
@@ -112,6 +107,28 @@ final class GameViewController: UIViewController, MTKViewDelegate {
                 }
             }
         }
+    }
+
+    private func ready(_ made: Result<Renderer, Error>) {
+        do {
+            let renderer = try made.get()
+            self.renderer = renderer
+            if !renderer.settingsErrors.isEmpty { Journal.shared.log(renderer.settingsErrors) }
+            Journal.shared.phase("moteur")
+            if ProcessInfo.processInfo.arguments.contains("-report") {
+                noolume_demo_report(renderer.game)
+                panel.showReport(reportText(renderer))
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    private func fail(_ error: Error) {
+        failure = "\(error)"
+        Journal.shared.log("erreur : \(error)")
+        cover.isHidden = true
+        panel.showReport("Noolume ne peut pas démarrer :\n\(error)")
     }
 
     private func arm() {

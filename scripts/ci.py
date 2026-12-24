@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Dispatch the engine workflow, wait, and download its artifact. Linux, stdlib only.
 
-usage: ci.py <output directory> [record] [no-simulator]
+usage: ci.py <output directory> [record] [no-simulator] [run=<id>]
+`run=<id>` only waits for and downloads a run dispatched earlier.
 The GitHub token is read from GITHUB_PERSONAL_ACCESS_TOKEN (environment or
 ~/.hermes/.env) and never printed.
 """
@@ -41,17 +42,21 @@ def api(path, body=None, raw=False):
 def main():
     out = Path(sys.argv[1])
     head = subprocess.check_output(["git", "rev-parse", "origin/main"], text=True).strip()
-    before = {r["id"] for r in api("/actions/workflows/engine.yml/runs?per_page=10")["workflow_runs"]} \
-        if any(w["path"].endswith("engine.yml") for w in api("/actions/workflows")["workflows"]) else set()
-    api("/actions/workflows/engine.yml/dispatches", {"ref": "main", "inputs": {
-        "record": "true" if "record" in sys.argv else "false",
-        "simulator": "false" if "no-simulator" in sys.argv else "true"}})
-    run = None
-    while run is None:
-        time.sleep(5)
-        runs = api("/actions/workflows/engine.yml/runs?per_page=10")["workflow_runs"]
-        run = next((r for r in runs if r["id"] not in before), None)
-    print("run", run["id"], run["head_sha"][:7], "expected", head[:7], flush=True)
+    known = next((a[4:] for a in sys.argv if a.startswith("run=")), None)
+    if known:
+        run = api(f"/actions/runs/{known}")
+    else:
+        before = {r["id"] for r in api("/actions/workflows/engine.yml/runs?per_page=10")["workflow_runs"]} \
+            if any(w["path"].endswith("engine.yml") for w in api("/actions/workflows")["workflows"]) else set()
+        api("/actions/workflows/engine.yml/dispatches", {"ref": "main", "inputs": {
+            "record": "true" if "record" in sys.argv else "false",
+            "simulator": "false" if "no-simulator" in sys.argv else "true"}})
+        run = None
+        while run is None:
+            time.sleep(5)
+            runs = api("/actions/workflows/engine.yml/runs?per_page=10")["workflow_runs"]
+            run = next((r for r in runs if r["id"] not in before), None)
+        print("run", run["id"], run["head_sha"][:7], "expected", head[:7], flush=True)
     while run["status"] != "completed":
         time.sleep(15)
         run = api(f"/actions/runs/{run['id']}")

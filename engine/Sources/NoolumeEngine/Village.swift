@@ -49,8 +49,6 @@ final class Village {
             return made
         }
 
-        vertices = try buffer("VERT")
-        indices = try buffer("INDX")
         let table = try section("MESH")
         meshes = (0..<table.count).map { i in
             let at = table.offset + i * 48
@@ -94,12 +92,26 @@ final class Village {
             }
             return t
         }
-        lap("village : géométrie")
-        albedo = try texture("TALB")
-        normal = try texture("TNRM")
-        foliage = try texture("TFOL")
-        lap("village : textures")
-
+        // The copies are what takes time: one core each.
+        var geometry: (Result<MTLBuffer, Error>, Result<MTLBuffer, Error>)?
+        var textures = [Result<MTLTexture, Error>?](repeating: nil, count: 3)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 4) { task in
+            if task == 3 {
+                let made = (Result { try buffer("VERT") }, Result { try buffer("INDX") })
+                lock.lock()
+                geometry = made
+                lock.unlock()
+            } else {
+                let made = Result { try texture(["TALB", "TNRM", "TFOL"][task]) }
+                lock.lock()
+                textures[task] = made
+                lock.unlock()
+            }
+        }
+        (vertices, indices) = (try geometry!.0.get(), try geometry!.1.get())
+        (albedo, normal, foliage) = (try textures[0]!.get(), try textures[1]!.get(), try textures[2]!.get())
+        lap("village : géométrie et textures")
         let chimneys = try section("SMOK")
         var anchor: [Float] = [0, 0, 0]
         anchor.withUnsafeMutableBufferPointer { noolume_village_anchor($0.baseAddress) }
