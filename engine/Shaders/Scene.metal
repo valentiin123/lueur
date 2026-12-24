@@ -485,7 +485,7 @@ struct BladeState {
     float2 lean, before;   // where the tip goes, now and at the previous frame
     float2 facing;
     float height, contact;
-    half cloud;
+    half2 cloud;   // at the root and at the tip
     packed_half3 tint, glow_root, glow_tip;
 };
 
@@ -532,11 +532,12 @@ kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uni
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));
     s.tint = half3(mix(float3(1), float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r))
                    * mix(float3(1), float3(1.28, 1.14, 0.74), smoothstep(0.55, 0.72, patch.g)));
-    // Clouds vary over hundreds of metres, lamp light over metres: the root
-    // (and the tip for the lamps) is enough.
-    s.cloud = half(cloud_shade(root, u, noise));
+    // Cloud shade and lamp light vary little along a blade: root and tip, then
+    // interpolated. (The cloud alone at the root shows: it is read along the
+    // sun, so height moves it.)
     float l = length(s.lean);
     float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
+    s.cloud = half2(cloud_shade(root, u, noise), cloud_shade(tip, u, noise));
     s.glow_root = half3(lamp_glow(root, volume, area));
     s.glow_tip = half3(lamp_glow(tip, volume, area));
     states[instance] = s;
@@ -614,7 +615,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     GrassOut o;
     o.glow = half3(mix(float3(s.glow_root), float3(s.glow_tip), t));
     o.world = world;
-    o.cloud = s.cloud;
+    o.cloud = mix(s.cloud.x, s.cloud.y, half(t));
     o.normal = half3(normalize(mix(normalize(face + across * side * 0.55), float3(0, 1, 0), 0.42)));
     o.color = half3(color);
     o.shade = half2(float2(t, mix(0.40, 1.0, saturate(t * 1.5)) * (1.0 - s.contact * 0.55)));
