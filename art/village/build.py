@@ -248,6 +248,8 @@ def terrain_tile(m, x0, z0, size, cell, skirt=0.6):
 
 def cobble(m, x, y, z, rx, rz, turn, colour, h=0.032, sides=6, layer=STONE, rng=None):
     """One rounded paving stone: a low irregular dome."""
+    if meshlib.SMOOTH and sides == 6:
+        sides = 8
     pts, nrm = [(x, y + h, z)], [(0, 1, 0)]
     wob = [rng.uniform(0.8, 1.18) if rng else 1.0 for _ in range(sides)]
     for scale, up, lean in ((0.74, 0.92, 0.35), (1.0, 0.05, 1.3)):
@@ -1429,9 +1431,12 @@ def split(piece):
         keys = sector_of(a[0][idx].mean(axis=1)[:, [0, 2]])
         for key in sorted({(int(k[0]), int(k[1])) for k in np.unique(keys, axis=0)}):
             tris = idx[np.all(keys == key, axis=1)]
-            used, remap = np.unique(tris, return_inverse=True)
             m = getattr(out.setdefault(key, Piece()), kind)
-            m.parts.append(tuple(a[i][used] for i in range(6)) + (remap.reshape(-1, 3),))
+            # one part per material: the colour of a level is matched per material
+            layer = a[5][tris[:, 0], 0] if kind == "o" else np.zeros(len(tris))
+            for value in np.unique(layer):
+                used, remap = np.unique(tris[layer == value], return_inverse=True)
+                m.parts.append(tuple(a[i][used] for i in range(6)) + (remap.reshape(-1, 3),))
     return out
 
 
@@ -1593,7 +1598,9 @@ def light_map(lamps):
     for band, height_ in enumerate((0.3, 2.3)):
         for pos, radius, power in lamps:
             d2 = (gx - pos[0]) ** 2 + (gz - pos[2]) ** 2 + (height_ - pos[1]) ** 2 * 0.7
-            image[:, :, band] += np.clip(1 - np.sqrt(d2) / (radius * 1.15), 0, 1) ** 2 * power
+            # street lamps and lanterns make pools; windows only warm their sill
+            weight = 1.5 if radius > 3.0 else 0.45
+            image[:, :, band] += np.clip(1 - np.sqrt(d2) / (radius * 1.15), 0, 1) ** 2 * power * weight
     image = 1 - np.exp(-image * 1.3)
     (OUT / "textures").mkdir(parents=True, exist_ok=True)
     Image.fromarray((image * 255).astype(np.uint8)).save(OUT / "textures" / "lightmap.png")
@@ -1607,14 +1614,13 @@ def main():
     instances = scatter()
     missing = set(instances) - set(mods)
     assert not missing, missing
-    def level(spec, lod):
-        if lod:
-            meshlib.SMOOTH = False
+    def level(name, spec, lod):
+        meshlib.SMOOTH = not lod and name != "sheep"  # wool is many bumps already
         piece = spec[0](lod)
         meshlib.SMOOTH = True
         return piece
 
-    built = {name: [level(spec, 0), level(spec, 1) if spec[1] else None]
+    built = {name: [level(name, spec, 0), level(name, spec, 1) if spec[1] else None]
              for name, spec in mods.items() if name in instances}
 
     for name, levels in built.items():
@@ -1757,7 +1763,7 @@ def main():
     boxes = [[cx, cz, hx + 0.12, hz + 0.12, yaw] for cx, cz, hx, hz, yaw, _, _ in BOXES]
     for name, list_ in instances.items():
         half = {"stall_fruit": (0.95, 0.55), "stall_veg": (0.95, 0.55), "stall_potion": (0.95, 0.55),
-                "woodpile": (0.55, 0.22), "wheelbarrow": (0.3, 0.45), "bench": (0.55, 0.2), "fence": (0.75, 0.06)}.get(name)
+                "woodpile": (0.55, 0.22), "wheelbarrow": (0.3, 0.45), "bench": (0.62, 0.25), "fence": (0.75, 0.06)}.get(name)
         if half:
             boxes += [[x, z, half[0] * s, half[1] * s, yaw] for x, y, z, yaw, s in list_]
     x0, x1, z0, z1 = TERRACE

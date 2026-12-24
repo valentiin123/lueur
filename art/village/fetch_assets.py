@@ -31,7 +31,8 @@ LAYERS = [
     "weathered_brown_planks", "red_brick_03", "rough_linen", "rusty_metal_02",
     "brown_mud_leaves_01", "stone_tiles_02", "bark_brown_02", "stone_wall", None,
 ]
-# Layers 13 to 15 are painted by script: meadow grass, thatch, moss.
+# Layers 13 to 15, photoscans from ambientCG: meadow grass, thatch, moss.
+SCANS = ["Grass004", "ThatchedRoof001A", "Moss002"]
 ATLASES = ["LeafSet014", "LeafSet023", "LeafSet024"]
 TILE = 512
 
@@ -56,7 +57,7 @@ def source_list():
         for key in ("Diffuse", "nor_gl", "arm"):  # arm: occlusion, roughness, metal
             entry = data.get(key) or data["diff" if key == "Diffuse" else key]
             files[f"{asset}/{key}.jpg"] = entry["1k"]["jpg"]["url"]
-    for asset in ATLASES:
+    for asset in ATLASES + SCANS:
         files[f"{asset}.zip"] = f"https://ambientcg.com/get?file={asset}_1K-JPG.zip"
     return files
 
@@ -79,27 +80,6 @@ def download(update):
         result[name] = {"url": url, "sha256": digest, "bytes": len(data)}
     if update:
         LOCK.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
-
-
-def painted(kind):
-    """A tileable height picture: short grass strokes, straw, or moss cushions."""
-    import numpy as np
-    from PIL import Image, ImageDraw
-
-    rng = random.Random(kind * 31)
-    image = Image.new("L", (TILE * 2, TILE * 2), 90)
-    draw = ImageDraw.Draw(image)
-    count, length, width = {1: (5200, (10, 34), 4), 2: (4200, (50, 130), 5), 3: (7000, (2, 7), 7)}[kind]
-    for i in range(count):
-        x, y = rng.uniform(0, TILE), rng.uniform(0, TILE)
-        a = rng.uniform(-1.1, 1.1) if kind == 1 else rng.gauss(0, 0.13) if kind == 2 else rng.uniform(0, math.tau)
-        n = rng.uniform(*length)
-        dx, dy = math.sin(a) * n, math.cos(a) * n
-        shade = int(rng.uniform(50, 210) * 0.5 + 100 * i / count + 30)
-        for ox in (0, TILE):  # drawn four times so that the picture tiles
-            for oy in (0, TILE):
-                draw.line([(x + ox, y + oy), (x + ox + dx, y + oy + dy)], fill=shade, width=width)
-    return np.asarray(image.crop((TILE // 2, TILE // 2, TILE * 3 // 2, TILE * 3 // 2)), float)
 
 
 def single_leaf():
@@ -146,19 +126,19 @@ def texture_sheets():
         albedo.paste(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)), at)
         normal.paste(Image.open(CACHE / asset / "nor_gl.jpg").convert("RGB").resize((TILE, TILE), Image.LANCZOS), at)
         orm.paste(Image.open(CACHE / asset / "arm.jpg").convert("RGB").resize((TILE, TILE), Image.LANCZOS), at)
-    for i, (name, height) in enumerate((("grass", painted(1)), ("thatch", painted(2)), ("moss", painted(3))), 13):
+    for i, asset in enumerate(SCANS, 13):
         at = (i % 4 * TILE, i // 4 * TILE)
-        a = np.clip(186 + (height - height.mean()) / max(height.std(), 1e-6) * (13 if name == "grass" else 30), 0, 255)
-        albedo.paste(Image.fromarray(a.astype(np.uint8)).convert("RGB"), at)
-        gy, gx = np.gradient(height / max(height.std(), 1e-6))
-        n = np.dstack([-gx * 0.35, gy * 0.35, np.ones_like(gx)])
-        n /= np.linalg.norm(n, axis=2, keepdims=True)
-        normal.paste(Image.fromarray(((n * 0.5 + 0.5) * 255).astype(np.uint8)), at)
-    for i, (height, rough) in enumerate(((painted(1), 0.86), (painted(2), 0.8), (painted(3), 0.93)), 13):
-        d = (height - height.mean()) / max(height.std(), 1e-6)
-        ao = np.clip(232 + d * 26, 120, 255)
-        r = np.clip(rough * 255 - d * 9, 0, 255)
-        orm.paste(Image.fromarray(np.dstack([ao, r, np.zeros_like(r)]).astype(np.uint8)), (i % 4 * TILE, i // 4 * TILE))
+        with zipfile.ZipFile(CACHE / f"{asset}.zip") as z:
+            def read(kind, mode):
+                with z.open(f"{asset}_1K-JPG_{kind}.jpg") as f:
+                    return Image.open(f).convert(mode).resize((TILE, TILE), Image.LANCZOS)
+            lum = np.asarray(read("Color", "L"), float)
+            # same mean as every other layer, the hue stays with the vertex colour
+            a = 186 + (lum - lum.mean()) / max(lum.std(), 1) * (20 if i == 13 else 30)
+            albedo.paste(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGB"), at)
+            normal.paste(read("NormalGL", "RGB"), at)
+            ao, rough = read("AmbientOcclusion", "L"), read("Roughness", "L")
+            orm.paste(Image.merge("RGB", (ao, rough, Image.new("L", ao.size, 0))), at)
     orm.save(OUT / "orm.png")
     albedo.save(OUT / "albedo.png")
     normal.save(OUT / "normal.png")

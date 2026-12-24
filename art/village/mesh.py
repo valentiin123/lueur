@@ -50,11 +50,11 @@ SMOOTH = True  # off while far levels and the horizon are built
 
 def segments(sides, radius):
     """Sides a round needs so that no facet shows: the chord strays less than
-    1.2 mm from the circle. Callers that ask for fewer than six sides (far
+    4 mm from the circle. Callers that ask for fewer than six sides (far
     levels, square lanterns, wires) keep what they ask for."""
-    if not SMOOTH or sides < 6 or not 0.008 < radius < 0.7:
+    if not SMOOTH or sides < 6 or not 0.025 < radius < 0.7:
         return sides
-    return max(sides, min(20, math.ceil(math.pi / math.acos(max(1 - 0.002 / radius, -1.0)))))
+    return max(sides, min(16, math.ceil(math.pi / math.acos(max(1 - 0.004 / radius, -1.0)))))
 
 
 def rounded(points, radii):

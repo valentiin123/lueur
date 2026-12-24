@@ -33,7 +33,7 @@ def samples(parts, key):
 def shade(part, occlusion, foliage):
     """The part with its occlusion written in the colour alpha."""
     p, n, t, uv, c, uv2, idx = part
-    c = c.copy()
+    c = np.clip(c, 0, 1)  # what the export keeps
     if foliage:
         c[:, 3] = occlusion.ao(p, np.tile([0.0, 1.0, 0.0], (len(p), 1))) * 0.6 + 0.4
     else:
@@ -75,14 +75,17 @@ def seen(parts, foliage, layers):
     """(sum of colour x area, area) of built parts, with the formula of `mean`."""
     total, area = np.zeros(3), 0.0
     for part in parts:
-        p, c, uv2, idx = part[0], part[4], part[5], part[6]
+        p, c, uv2, idx = part[0], np.clip(part[4], 0, 1), part[5], part[6]  # as exported
         v = p[idx]
         a = np.linalg.norm(np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]), axis=1) / 2
         rgb, ao = c[idx][:, :, :3].mean(1), c[idx][:, :, 3].mean(1)
         if foliage:
             rgb = rgb * ao[:, None]
-        elif int(uv2[0, 0]) < 100:
-            rgb = np.minimum(layers[int(uv2[0, 0])] * rgb * 1.9, 0.92) * (ao * ao * 0.55 + ao * 0.45)[:, None]
+        else:
+            layer = np.rint(uv2[idx[:, 0], 0]).astype(int)
+            lit = layer >= 100
+            shaded = np.minimum(layers[np.where(lit, 0, layer)] * rgb * 1.9, 0.92) * (ao * ao * 0.55 + ao * 0.45)[:, None]
+            rgb = np.where(lit[:, None], rgb, shaded)
         total += (rgb * a[:, None]).sum(0)
         area += a.sum()
     return total, area
@@ -96,8 +99,8 @@ def balance(near, far, layers):
         return (a[0] + b[0]) / max(a[1] + b[1], 1e-9)
 
     want = mean_of(near)
-    for _ in range(6):
-        gain = np.clip(want / np.maximum(mean_of(far), 1e-5), 0.6, 1.6)
+    for _ in range(14):
+        gain = np.clip(want / np.maximum(mean_of(far), 1e-5), 0.5, 2.0)
         if np.abs(gain - 1).max() < 0.005:
             break
         for mesh in (far.o, far.f):

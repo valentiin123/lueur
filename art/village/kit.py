@@ -819,16 +819,29 @@ def stall(seed, colours, kind, lod=0):
 
 
 def bench(p, rng, at, yaw, lod=0):
+    """Public garden bench: painted slats on two cast iron ends."""
     r, at = rot_y(yaw), np.asarray(at, float)
-    wood = linear("#c08d63")
-    for i in range(3 if lod == 0 else 1):
-        d = 0.1 if lod == 0 else 0.32
-        p.o.box((1.0, 0.045, d - 0.008), at + r @ [0, 0.32, (i - 1) * 0.11 if lod == 0 else 0], PLANK,
-                wood * rng.uniform(0.9, 1.1), 0.01 if lod == 0 else 0, rot=r)
-    p.o.box((1.0, 0.14, 0.035), at + r @ [0, 0.56, -0.17], PLANK, wood, 0.012 if lod == 0 else 0, rot=r)
+    wood, iron = linear("#4d6b55"), linear("#2f3a38")
+    slats = [(0.39, z, 0.0) for z in (-0.105, -0.035, 0.035, 0.105)]
+    slats += [(0.5, -0.175, -0.16), (0.575, -0.19, -0.2), (0.65, -0.207, -0.24)]
+    if lod:
+        slats = [(0.39, 0.0, 0.0), (0.575, -0.19, -0.2)]
+    for k, (y, z, tilt) in enumerate(slats):
+        deep = (0.06 if y < 0.45 else 0.022) if lod == 0 else (0.28 if y < 0.45 else 0.03)
+        high = (0.022 if y < 0.45 else 0.06) if lod == 0 else (0.03 if y < 0.45 else 0.21)
+        p.o.box((1.2, high, deep), at + r @ [0, y, z], PLANK, wood * rng.uniform(0.88, 1.08),
+                0.008 if lod == 0 else 0, rot=r @ rot_x(tilt))
     for s in (-1, 1):
-        p.o.box((0.06, 0.32, 0.3), at + r @ [s * 0.4, 0.16, 0], PLANK, wood * 0.7, 0.012 if lod == 0 else 0, rot=r)
-        p.o.box((0.05, 0.34, 0.04), at + r @ [s * 0.4, 0.48, -0.17], PLANK, wood * 0.7, rot=r)
+        def path(points, radius, sides=8):
+            p.o.tube([at + r @ [s * 0.52, y, z] for z, y in points], radius, METAL, iron, sides if lod == 0 else 3)
+        path([(0.15, 0.0), (0.11, 0.14), (0.12, 0.3), (0.13, 0.37)], 0.018)
+        path([(-0.2, 0.0), (-0.14, 0.18), (-0.15, 0.37), (-0.2, 0.52), (-0.235, 0.69)], 0.018)
+        if lod == 0:
+            path([(-0.15, 0.37), (0.13, 0.37)], 0.015)
+            path([(0.13, 0.37), (0.14, 0.49), (0.06, 0.53), (-0.08, 0.51), (-0.19, 0.52)], 0.016)
+            path([(0.11, 0.14), (0.03, 0.2), (-0.07, 0.2), (-0.14, 0.14)], 0.008, 6)
+            for z in (0.15, -0.2):
+                p.o.ball(at + r @ [s * 0.52, 0.012, z], (0.032, 0.014, 0.032), METAL, iron, 4, 10)
 
 
 def tea_table(p, rng, at, lod=0):
@@ -922,8 +935,13 @@ def fence(p, rng, a, b, lod=0):
     for i in range(n + 1):
         q = a + u * length * i / n
         h = 0.46 + rng.uniform(-0.025, 0.025)
-        p.o.box((0.065, h, 0.028), q + [0, h / 2, 0], PLANK, col * rng.uniform(0.85, 1.05), 0.012 if lod == 0 else 0,
-                rot=yaw)
+        shade = col * rng.uniform(0.85, 1.05)
+        p.o.box((0.065, h, 0.028), q + [0, h / 2, 0], PLANK, shade, 0.01 if lod == 0 else 0, rot=yaw)
+        if lod == 0:  # pointed head
+            side = u * 0.0325
+            face = np.array([-u[2], 0.0, u[0]]) * 0.012
+            for f in (face, -face):
+                p.o.tri(q - side + f + [0, h, 0], q + side + f + [0, h, 0], q + [0, h + 0.05, 0], PLANK, shade)
     for y in (0.14, 0.33):
         p.o.box((length, 0.04, 0.025), (a + b) / 2 + [0, y, 0] - np.cross(u, [0, 1, 0]) * 0.025, PLANK, col * 0.75,
                 rot=yaw)
@@ -933,14 +951,16 @@ def well(seed, roof="#4f8f8a", lod=0):
     rng = random.Random(seed)
     p = Piece()
     for row in range(3 if lod == 0 else 1):
-        n = 11 if lod == 0 else 8
+        n = 14 if lod == 0 else 8
         rh = 0.17 if lod == 0 else 0.5
         for i in range(n):
             a = (i + 0.5 * (row % 2)) * math.tau / n
-            p.o.box((0.56 * math.tau / n, rh - 0.012, 0.18), (math.sin(a) * 0.56, rh * (row + 0.5), math.cos(a) * 0.56),
-                    STONE, tint(rng.choice(STONES), rng), 0.025 if lod == 0 else 0, rot=a)
-    p.o.lathe([(0.66, 0.52), (0.68, 0.57), (0.46, 0.57), (0.46, 0.3), (0.001, 0.28)], (0, 0, 0), STONE,
-              linear("#cabfae"), 14 if lod == 0 else 8)
+            p.o.box((0.56 * math.tau / n * rng.uniform(0.93, 1.04), rh - 0.012, 0.18), (math.sin(a) * 0.56, rh * (row + 0.5), math.cos(a) * 0.56),
+                    STONE, tint(rng.choice(STONES), rng), 0.035 if lod == 0 else 0, rot=a)
+    p.o.lathe([(0.65, 0.52), (0.685, 0.545), (0.67, 0.575), (0.63, 0.585), (0.49, 0.585), (0.465, 0.565),
+               (0.46, 0.53)], (0, 0, 0), STONE, linear("#cabfae"), 28 if lod == 0 else 8)
+    p.o.lathe([(0.46, 0.53), (0.46, 0.22)], (0, 0, 0), STONE, linear("#4a463f"), 28 if lod == 0 else 8)
+    p.o.lathe([(0.46, 0.34), (0.001, 0.34)], (0, 0, 0), GLASS, linear("#15232a"), 28 if lod == 0 else 8)
     for s in (-1, 1):
         p.o.box((0.1, 1.2, 0.1), (s * 0.6, 1.1, 0), PLANK, linear(BEAM), 0.02 if lod == 0 else 0)
     p.o.tube([(-0.62, 1.38, 0), (0.62, 1.38, 0)], 0.035, PLANK, linear(WOOD), 7)
@@ -951,6 +971,9 @@ def well(seed, roof="#4f8f8a", lod=0):
         p.o.box((0.1, 0.34, 0.1), (s * 0.6, 1.8, 0), PLANK, linear(BEAM))
         p.o.box((0.09, 0.08, 1.2), (s * 0.6, 1.7, 0), PLANK, linear(BEAM))
     p.o.tube([(0.03, 0.84, 0), (0.12, 0.93, 0), (0.21, 0.84, 0)], 0.008, METAL, linear(IRON), 4)
+    if lod == 0:  # winding handle
+        p.o.tube([(0.62, 1.38, 0), (0.7, 1.38, 0), (0.7, 1.22, 0), (0.8, 1.22, 0)], 0.012, METAL, linear(IRON), 8)
+        p.o.tube([(0.74, 1.22, 0), (0.83, 1.22, 0)], 0.022, PLANK, linear(WOOD), 10)
     q = Piece()
     gable_roof(q, rng, 1.35, 0.8, 1.68, 0.48, roof, lod, over=0.16)
     p.stamp(q, (0, 0, 0), math.pi / 2)

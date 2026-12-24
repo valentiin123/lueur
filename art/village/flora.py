@@ -306,7 +306,7 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
         a = k * math.tau / 6 + rng.uniform(-0.4, 0.4)
         d = np.array([math.cos(a), 0, math.sin(a)])
         p.o.tube([at + [0, base * 2.2, 0] + d * base * 0.4, at + d * base * 1.7 + [0, base * 0.45, 0],
-                  at + d * base * rng.uniform(2.6, 4.0) - [0, 0.06, 0]], [base * 0.5, base * 0.32, 0.015], BARK,
+                  at + d * base * rng.uniform(2.2, 3.2) - [0, 0.09, 0]], [base * 0.62, base * 0.26, 0.01], BARK,
                  linear("#a98f7c"), 6)
         if k % 2:
             moss_cushion(p.o, rng, at + d * base * 2.0 + [0, 0.02, 0], 0.2, 0.2, 0.06)
@@ -318,14 +318,19 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
         clumps.append((end, radius * rng.uniform(0.36, 0.52)))
         if lod == 0:
             mid = (trunk[2] + end) / 2 + [0, radius * 0.2, 0]
-            p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.28, 0.015], BARK, linear("#a98f7c"), 5)
+            p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.28, 0.015], BARK, linear("#a98f7c"), 6)
+            for side in (-1, 1):  # twigs that carry the outer leaves
+                tip = end + [math.cos(a + side) * radius * 0.34, radius * rng.uniform(0.05, 0.3),
+                             math.sin(a + side) * radius * 0.34]
+                p.o.tube([mid, (mid + tip) / 2 + [0, radius * 0.1, 0], tip], [base * 0.16, base * 0.09, 0.006], BARK,
+                         linear("#a98f7c"), 5)
     for centre, r in clumps:
-        count = int(r * r * (400 if lod == 0 else 80))
+        count = int(r * r * (540 if lod == 0 else 80))
         if colours:
             shade = blossom if blossom else colours[0]
-            lumps(p.o, rng, centre, (r * 0.62, r * 0.46, r * 0.62), linear(shade) * (0.7 if blossom else 0.8),
+            lumps(p.o, rng, centre, (r * 0.46, r * 0.34, r * 0.46) if lod == 0 else (r * 0.62, r * 0.46, r * 0.62), linear(shade) * (0.7 if blossom else 0.8),
                   4 if lod == 0 else 3, 9 if lod == 0 else 6)
-            blob(p.f, rng, centre, (r, r * 0.74, r), count, (0.15 if lod == 0 else 0.3) * min(1.2, 0.55 + radius * 0.3),
+            blob(p.f, rng, centre, (r, r * 0.74, r), count, (0.125 if lod == 0 else 0.3) * min(1.2, 0.55 + radius * 0.3),
                  [shade, colours[0]] if blossom and lod else colours, 0.28)
         if blossom and lod == 0:
             for _ in range(int(r * r * 45)):

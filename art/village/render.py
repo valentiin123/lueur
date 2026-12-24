@@ -155,7 +155,7 @@ void main() {
         c += sun_col * f * min(d * g * 0.25 * nl, 6.0) * lit;
         vec3 fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
         c += fr * ambient(reflect(-v, bump)) * ao * (1.0 - rough * 0.6) * 1.4;
-        c += base * vec3(1.0, 0.52, 0.2) * lamp_at(world) * night * 1.15 * mix(0.3, 1.0, ao) * (1.0 - indoor);
+        c += base * vec3(1.0, 0.6, 0.3) * lamp_at(world) * night * 2.1 * mix(0.3, 1.0, ao) * (1.0 - indoor);
     }
     frag = vec4(fog(c, world), 1.0);
 }
@@ -170,7 +170,7 @@ void main() {
     vec3 base = tex.rgb * col.rgb, n = normalize(nrm);
     float sun = (max(dot(n, sun_dir), 0.0) * 0.6 + 0.35) * mix(0.25, 1.0, shadow(world + sun_dir * 0.12));
     vec3 c = base * (sun_col * sun + ambient(n) * (0.35 + 0.65 * col.a) * 1.25);
-    c += base * mix(vec3(1.0, 0.56, 0.24) * lamp_at(world) * night * 1.5, vec3(1.0, 0.66, 0.38) * uv2.y * 1.5, indoor);
+    c += base * mix(vec3(1.0, 0.56, 0.24) * lamp_at(world) * night * 2.2, vec3(1.0, 0.66, 0.38) * uv2.y * 1.5, indoor);
     frag = vec4(fog(c, world), clamp(a, 0.0, 1.0));
 }
 """

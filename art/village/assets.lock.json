@@ -1,4 +1,9 @@
 {
+ "Grass004.zip": {
+  "bytes": 11003149,
+  "sha256": "4b63495f459db8481f4d5144e4e9069345c81cf898cc71f2216f5dd3bb344469",
+  "url": "https://ambientcg.com/get?file=Grass004_1K-JPG.zip"
+ },
  "LeafSet014.zip": {
   "bytes": 3868150,
   "sha256": "6608b4ebfc74fad675adea30ec1a23a53dd8905b2d9cc9435653aa7bcc00da31",
@@ -13,6 +18,16 @@
   "bytes": 4744373,
   "sha256": "5038f0dfb53647b2eed16adb9043f530f82a4fde3321f91ae59df74ba2f7ace1",
   "url": "https://ambientcg.com/get?file=LeafSet024_1K-JPG.zip"
+ },
+ "Moss002.zip": {
+  "bytes": 10391949,
+  "sha256": "727d4e3134f604837c2e11aa3bf12417a022d3c668a6d7339efa572fdbb056bb",
+  "url": "https://ambientcg.com/get?file=Moss002_1K-JPG.zip"
+ },
+ "ThatchedRoof001A.zip": {
+  "bytes": 9010905,
+  "sha256": "b5a4f98009ee7df8c180cb0d969f1243704354ab43b72452bd36b1756121d2c3",
+  "url": "https://ambientcg.com/get?file=ThatchedRoof001A_1K-JPG.zip"
  },
  "bark_brown_02/Diffuse.jpg": {
   "bytes": 659592,
