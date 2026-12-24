@@ -2,8 +2,8 @@
 
 Lire d'abord `docs/00-cahier-des-charges.md`, puis `docs/01-decisions.md`, puis le document de ton domaine. Documents en français, code et identifiants en anglais.
 
-## Graine du concept (à critiquer et améliorer, pas à recopier)
-Monde ouvert où le savoir est lumière. Le héros, **Nouk**, petit nounours fantastique. Chaque cours importé devient une région ; chaque notion, un être ou un lieu du monde dont la lumière suit sa probabilité de rappel (répétition espacée, FSRS). Oublier assombrit, se souvenir rallume. Le savoir n'est pas une question posée sur le côté : c'est la mécanique elle-même (intégration intrinsèque). Sans cours, le monde reste un jeu complet.
+## Concept
+Le concept, les noms et les exigences vivent dans `docs/` (les précisions datées à la fin du cahier des charges priment). Constante : **le jeu d'abord**, un univers autonome ; l'apprentissage est activable.
 
 ## Honnêteté
 - On n'apprend pas inconsciemment au sens strict. L'objectif est d'apprendre **sans avoir l'impression de réviser** : rappel actif déguisé en jeu. Ne rien promettre que la recherche ne soutient pas.
