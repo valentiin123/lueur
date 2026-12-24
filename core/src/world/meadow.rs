@@ -196,16 +196,21 @@ fn split(node: (f32, f32, f32), px: f32, pz: f32, out: &mut Vec<Node>) {
 /// coarser with distance.
 pub fn terrain_nodes(px: f32, pz: f32) -> Vec<Node> {
     let mut out = Vec::new();
+    terrain_nodes_into(px, pz, &mut out);
+    out
+}
+
+/// `terrain_nodes` into a list kept from one frame to the next.
+pub fn terrain_nodes_into(px: f32, pz: f32, out: &mut Vec<Node>) {
     let (cx, cz) = ((px / ROOT).floor() as i32, (pz / ROOT).floor() as i32);
     for j in -2..=1 {
         for i in -2..=1 {
             // Centre the 4 x 4 roots on the nearest root corner.
             let ox = if px / ROOT - cx as f32 > 0.5 { 1 } else { 0 };
             let oz = if pz / ROOT - cz as f32 > 0.5 { 1 } else { 0 };
-            split(((cx + i + ox) as f32 * ROOT, (cz + j + oz) as f32 * ROOT, ROOT), px, pz, &mut out);
+            split(((cx + i + ox) as f32 * ROOT, (cz + j + oz) as f32 * ROOT, ROOT), px, pz, out);
         }
     }
-    out
 }
 
 /// Terrain vertex, 20 bytes, read as is by the vertex shader.

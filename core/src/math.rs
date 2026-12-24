@@ -87,7 +87,15 @@ pub fn invert(m: &M4) -> M4 {
 
 /// Frustum planes (inside is positive), for sphere tests. Works for both depth
 /// directions.
-pub struct Frustum([[f32; 4]; 6]);
+///
+/// Stored by component, eight lanes wide, so that the compiler tests all planes
+/// of one sphere in two SIMD operations without a branch per plane.
+pub struct Frustum {
+    x: [f32; 8],
+    y: [f32; 8],
+    z: [f32; 8],
+    w: [f32; 8],
+}
 
 impl Frustum {
     pub fn new(m: &M4) -> Self {
@@ -98,15 +106,43 @@ impl Frustum {
             let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-9);
             p.map(|v| v / l)
         };
-        Self([plane(w, 1.0, x), plane(w, -1.0, x), plane(w, 1.0, y), plane(w, -1.0, y), plane(w, -1.0, z), plane(z, 0.0, z)])
+        // The sixth plane (far or near depending on the depth direction) is
+        // left out: distance limits already bound what is submitted. The
+        // spare lanes repeat the first plane.
+        let first = plane(w, 1.0, x);
+        let planes = [first, plane(w, -1.0, x), plane(w, 1.0, y), plane(w, -1.0, y), plane(w, -1.0, z), first, first, first];
+        let lanes = |k: usize| std::array::from_fn(|p| planes[p][k]);
+        Self { x: lanes(0), y: lanes(1), z: lanes(2), w: lanes(3) }
     }
 
+    #[inline]
+    fn distances(&self, c: V3) -> [f32; 8] {
+        std::array::from_fn(|p| self.x[p] * c[0] + self.y[p] * c[1] + self.z[p] * c[2] + self.w[p])
+    }
+
+    #[inline]
     pub fn sphere(&self, c: V3, r: f32) -> bool {
-        // The sixth plane (far or near depending on the depth direction) is
-        // skipped: distance limits already bound what is submitted.
-        self.0[..5].iter().all(|p| p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] > -r)
+        self.distances(c).iter().fold(true, |all, &d| all & (d > -r))
+    }
+
+    /// Where a group lies, from the sphere that holds it: `OUT`, no sphere
+    /// inside can pass `sphere`; `IN`, all of them do; `CUT`, test each.
+    #[inline]
+    pub fn classify(&self, c: V3, r: f32) -> u8 {
+        let d = self.distances(c);
+        if !d.iter().fold(true, |all, &d| all & (d > -r)) {
+            OUT
+        } else if d.iter().fold(true, |all, &d| all & (d > r + 0.05)) {
+            IN
+        } else {
+            CUT
+        }
     }
 }
+
+pub const OUT: u8 = 0;
+pub const CUT: u8 = 1;
+pub const IN: u8 = 2;
 
 #[cfg(test)]
 mod tests {
