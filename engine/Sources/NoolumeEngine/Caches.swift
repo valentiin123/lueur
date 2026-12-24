@@ -33,6 +33,7 @@ final class GrassCache {
         var missing: [Key] = []
         for draw in draws {
             let key = Key(cx: draw.cx, cz: draw.cz, level: draw.level)
+            cells[key]?.used = frame
             if cells[key] == nil && (blocking || !pending.contains(key)) { missing.append(key) }
         }
         if blocking {
@@ -66,7 +67,7 @@ final class GrassCache {
             noolume_record_sown(game, key.cx, key.cz, key.level, UInt32(count))
             created += 1
         }
-        if frame % 240 == 0 && cells.count > 300 {
+        if frame % 240 == 0 && cells.count > 600 {
             cells = cells.filter { frame - $0.value.used < 240 }
         }
     }
@@ -91,7 +92,7 @@ final class GrassCache {
 /// Terrain node meshes. Few change from one frame to the next.
 final class NodeCache {
     struct Key: Hashable { let x, z, size: Float }
-    struct Node { let buffer: MTLBuffer; let low: Float; var used: Int }
+    struct Node { let buffer: MTLBuffer; let low: Float; var used: Int; var flags: UInt32 = 0 }
 
     private let device: MTLDevice
     private var nodes: [Key: Node] = [:]
@@ -119,8 +120,9 @@ final class NodeCache {
         for (key, node) in zip(missing, made) { if let node { nodes[key] = node } }
         var result: [Node] = []
         result.reserveCapacity(keys.count)
-        for key in keys {
+        for (key, asked) in zip(keys, wanted) {
             if var node = nodes[key] {
+                node.flags = asked.quads
                 node.used = frame
                 nodes[key] = node
                 result.append(node)

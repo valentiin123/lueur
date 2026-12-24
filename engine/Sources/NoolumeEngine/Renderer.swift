@@ -365,8 +365,10 @@ public final class Renderer {
             }
         }
 
+        let villageFar = UnsafeBufferPointer(start: f.village_far, count: Int(f.village_far_count))
+
         func shadowPass(_ texture: MTLTexture, _ matrix: (inout NoolumeUniforms) -> Void,
-                        _ casters: [UnsafeBufferPointer<NoolumeDraw>]) {
+                        _ casters: [UnsafeBufferPointer<NoolumeDraw>], _ built: UnsafeBufferPointer<NoolumeVillageDraw>) {
             let pass = MTLRenderPassDescriptor()
             pass.depthAttachment.texture = texture
             pass.depthAttachment.loadAction = .clear
@@ -380,12 +382,13 @@ public final class Renderer {
             // `matrix` leaves the wanted light matrix in `view_projection`.
             withUnsafeBytes(of: u.view_projection) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 1) }
             e.setRenderPipelineState(groundShadow)
-            for node in nodes { drawNode(e, node) }
+            // The near cascade is drawn every frame: only its own ground.
+            for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
             e.setRenderPipelineState(plantShadow)
             for list in casters { drawPlants(e, list) }
             if let village {
                 e.setFragmentTexture(village.foliage, index: 6)
-                for d in villageCasters where d.flags & 3 != 2 {
+                for d in built where d.flags & 3 != 2 {
                     e.setRenderPipelineState(d.flags & 3 == 1 ? villageLeafShadow : villageShadow)
                     drawVillage(e, d)
                 }
@@ -393,9 +396,9 @@ public final class Renderer {
             e.endEncoding()
         }
 
-        shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters])
+        shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
         if f.update_far_shadow != 0 {
-            shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [nearCasters, farCasters])
+            shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [nearCasters, farCasters], villageFar)
         }
 
         guard let e = commands.makeRenderCommandEncoder(descriptor: targets.pass()) else { throw EngineError("no encoder") }
@@ -431,7 +434,7 @@ public final class Renderer {
 
         e.setRenderPipelineState(set.grass)
         let reach: Float = 88 * [0.75, 0.9, 1.0][Int(min(f.tier, 2))]
-        for draw in grassDraws {
+        for draw in grassDraws where draw.segments > 0 {
             guard let (buffer, count) = grassCache.find(draw, frame: frameNumber) else { continue }
             var params = GrassParams(width: draw.width, segments: Float(draw.segments), reach: reach, count: Float(count))
             e.setVertexBuffer(buffer, offset: 0, index: 0)
@@ -440,7 +443,7 @@ public final class Renderer {
         }
 
         e.setRenderPipelineState(set.ground)
-        for node in nodes { drawNode(e, node) }
+        for node in nodes where node.flags & 1 != 0 { drawNode(e, node) }
 
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)
@@ -448,7 +451,7 @@ public final class Renderer {
 
         e.setRenderPipelineState(set.water)
         e.setDepthStencilState(waterDepth)
-        for node in nodes where node.low < 0.05 { drawNode(e, node, skirt: false) }
+        for node in nodes where node.flags & 1 != 0 && node.low < 0.05 { drawNode(e, node, skirt: false) }
         if let village {
             e.setRenderPipelineState(set.villageWater)
             for d in villageDraws where d.flags & 3 == 2 { drawVillage(e, d) }

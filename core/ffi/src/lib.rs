@@ -43,6 +43,8 @@ pub struct Frame {
     pub village_count: u32,
     pub village_shadow: *const village::Draw,
     pub village_shadow_count: u32,
+    pub village_far: *const village::Draw,
+    pub village_far_count: u32,
     pub village_instances: *const Prop,
     pub village_instance_count: u32,
     pub triangles: u32,
@@ -173,6 +175,8 @@ pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> F
         village_count: p.village.draws.len() as u32,
         village_shadow: p.village.shadow.as_ptr(),
         village_shadow_count: p.village.shadow.len() as u32,
+        village_far: p.village.far_shadow.as_ptr(),
+        village_far_count: p.village.far_shadow.len() as u32,
         village_instances: p.village.instances.as_ptr(),
         village_instance_count: p.village.instances.len() as u32,
         triangles: p.triangles,
@@ -348,7 +352,7 @@ mod tests {
 
     #[test]
     fn layouts_match_the_header() {
-        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 5 * 16);
+        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 6 * 16);
         assert_eq!(size_of::<Input>(), 44);
         assert_eq!(size_of::<GrassDraw>(), 24);
         assert_eq!(size_of::<PropDraw>(), 16);

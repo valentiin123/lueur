@@ -107,6 +107,8 @@ pub struct Bucket {
     cpu_ms: f64,
     thermal: u32,
     triangles: u64,
+    /// Above this a frame missed its refresh.
+    limit_ms: f32,
 }
 
 impl Bucket {
@@ -117,7 +119,7 @@ impl Bucket {
     }
     fn push(&mut self, s: Sample) {
         self.frames += 1;
-        self.slow += u32::from(s.frame_ms > 20.0);
+        self.slow += u32::from(s.frame_ms > self.limit_ms.max(20.0));
         self.total_ms += s.frame_ms as f64;
         self.worst = self.worst.max(s.frame_ms);
         self.gpu_ms += s.gpu_ms as f64;
@@ -190,9 +192,19 @@ pub struct Run {
     pub warmup_every_slice: bool,
     buckets: Vec<Bucket>,
     elapsed: f32,
+    fps: u32,
 }
 
 impl Run {
+    /// Judges the run against the thresholds of 30 or 60 frames a second.
+    pub fn at(mut self, fps: u32) -> Self {
+        self.fps = fps;
+        if fps <= 30 {
+            self.buckets.iter_mut().for_each(|b| b.limit_ms = 40.0);
+        }
+        self
+    }
+
     /// Ten one-minute slices after 10 s.
     pub fn trial() -> Self {
         Self::new((1..=10).map(|m| format!("min {m:<2}")).collect(), 60.0, 10.0, false)
@@ -203,7 +215,7 @@ impl Run {
     }
     fn new(labels: Vec<String>, slice_s: f32, warmup_s: f32, warmup_every_slice: bool) -> Self {
         let buckets = vec![Bucket::default(); labels.len()];
-        Self { labels, slice_s, warmup_s, warmup_every_slice, buckets, elapsed: 0.0 }
+        Self { labels, slice_s, warmup_s, warmup_every_slice, buckets, elapsed: 0.0, fps: 60 }
     }
 
     /// Slice being run and seconds spent in it, warm-up included.
@@ -252,14 +264,20 @@ impl Run {
         }
         let worst = |f: &dyn Fn(&Bucket) -> Verdict| used.iter().map(|b| f(b)).max().unwrap_or(Verdict::Grey);
         let drift = used[used.len() - 1].fps() - used[0].fps();
+        // fps, slow frame, GPU, CPU and drift limits (docs/tech/perf.md).
+        let l: [f32; 10] = if self.fps <= 30 {
+            [29.5, 28.5, 66.7, 100.0, 22.0, 26.0, 10.0, 20.0, -0.5, -1.5]
+        } else {
+            [59.0, 57.0, 33.4, 100.0, 10.0, 14.0, 6.0, 12.0, -1.0, -3.0]
+        };
         [
-            worst(&|b| grade(b.fps() >= 59.0, b.fps() < 57.0)),
+            worst(&|b| grade(b.fps() >= l[0], b.fps() < l[1])),
             worst(&|b| grade(b.slow_percent() <= 1.0, b.slow_percent() > 5.0)),
-            worst(&|b| grade(b.worst <= 33.4, b.worst > 100.0)),
-            worst(&|b| grade(b.gpu() <= 10.0, b.gpu() > 14.0)),
-            worst(&|b| grade(b.cpu() <= 6.0, b.cpu() > 12.0)),
+            worst(&|b| grade(b.worst <= l[2], b.worst > l[3])),
+            worst(&|b| grade(b.gpu() <= l[4], b.gpu() > l[5])),
+            worst(&|b| grade(b.cpu() <= l[6], b.cpu() > l[7])),
             worst(&|b| grade(b.thermal <= 1, b.thermal >= 2)),
-            grade(drift >= -1.0, drift < -3.0),
+            grade(drift >= l[8], drift < l[9]),
         ]
         .into_iter()
         .max()
@@ -301,7 +319,7 @@ impl Run {
 /// Steps the quality down when the device heats, back up after a calm minute.
 #[derive(Default, Debug)]
 pub struct Governor {
-    /// 0 full quality, 1 reduced, 2 minimum.
+    /// 0 full, 1 fewer pixels, 2 and cheaper filters, 3 and 30 frames a second.
     pub level: u32,
     calm_s: f32,
 }
@@ -309,9 +327,10 @@ pub struct Governor {
 impl Governor {
     pub fn update(&mut self, thermal: u32, dt: f32) -> u32 {
         let wanted = match thermal {
-            0 | 1 => 0,
-            2 => 1,
-            _ => 2,
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ => 3,
         };
         if wanted >= self.level {
             self.level = wanted;
@@ -388,12 +407,12 @@ mod tests {
     #[test]
     fn governor_steps_down_at_once_and_up_after_a_minute() {
         let mut g = Governor::default();
-        assert_eq!(g.update(1, 1.0), 0);
-        assert_eq!(g.update(2, 1.0), 1);
-        assert_eq!(g.update(3, 1.0), 2);
+        assert_eq!(g.update(0, 1.0), 0);
+        assert_eq!(g.update(1, 1.0), 1);
+        assert_eq!(g.update(3, 1.0), 3);
         for _ in 0..59 {
-            assert_eq!(g.update(0, 1.0), 2);
+            assert_eq!(g.update(0, 1.0), 3);
         }
-        assert_eq!(g.update(0, 1.0), 1);
+        assert_eq!(g.update(0, 1.0), 2);
     }
 }

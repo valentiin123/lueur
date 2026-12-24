@@ -55,6 +55,16 @@ pub struct Plan {
     pub shadow_triangles: u32,
 }
 
+/// Bits of `Node::quads` in a plan: in view, and caster of the near cascade.
+/// A node with neither only casts in the far cascade.
+pub const NODE_SEEN: u32 = 1;
+pub const NODE_NEAR: u32 = 2;
+
+/// Distances (tier factor 1) where the last trees and the last small plants
+/// have thinned out. The cells are loaded a little further.
+pub const TREE_END: f32 = 820.0;
+pub const SMALL_END: f32 = 92.0;
+
 /// Prop cells built per frame and per layer once the surroundings are loaded.
 const CELLS_PER_FRAME: usize = 2;
 
@@ -90,6 +100,9 @@ pub struct Planner {
     pub lean: bool,
     /// Load everything missing in the next plan.
     complete: bool,
+    share: f32,
+    share_tier: usize,
+    fresh_share: bool,
     /// Prop cells built by the last plan.
     pub built: u32,
 }
@@ -121,31 +134,45 @@ impl Planner {
                 info
             })
             .collect();
-        Self { species, cells: HashMap::new(), sown: HashMap::new(), frame: 0, complete: true, built: 0, lean: false }
+        Self { species, cells: HashMap::new(), sown: HashMap::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false }
     }
 
     /// The next plan loads everything around the camera (teleport, tests).
     pub fn reload(&mut self) {
         self.complete = true;
+        self.fresh_share = true;
     }
 
     pub fn record_sown(&mut self, cx: i32, cz: i32, level: u32, count: u32) {
         self.sown.insert((cx, cz, level), count);
     }
 
-    /// Level of detail of a plant at `d` metres, or `None` when not drawn.
-    /// `k` scales the distances with the tier.
-    fn lod(species: u32, d: f32, k: f32) -> Option<u32> {
+    /// Levels of detail of a plant at `d` metres with the share of pixels of
+    /// each (the dither value of the shader: positive keeps the low part,
+    /// negative the rest). Two levels share the pixels around a limit, and the
+    /// last one thins out before the cells end. `k` scales with the tier.
+    fn levels(species: u32, d: f32, k: f32) -> [Option<(u32, f32)>; 2] {
         let limits: &[f32] = match species {
-            0 | 2 => &[24.0, 60.0, 150.0, 650.0],
-            1 => &[24.0, 60.0, 150.0, 650.0],
-            3 => &[65.0, 130.0, 300.0, 900.0],
-            4 => &[30.0, 260.0],
-            5..=8 => &[34.0],
-            9 => &[26.0, 90.0],
-            _ => &[70.0],
+            0..=2 => &[24.0, 60.0, 150.0, TREE_END],
+            3 => &[65.0, 130.0, 300.0, TREE_END],
+            4 => &[30.0, 140.0, TREE_END],
+            5..=8 => &[SMALL_END * 0.7],
+            9 => &[26.0, SMALL_END],
+            _ => &[SMALL_END * 0.7],
         };
-        limits.iter().position(|&l| d < l * k).map(|i| i as u32)
+        for (i, &limit) in limits.iter().enumerate() {
+            let at = limit * k;
+            let last = i + 1 == limits.len();
+            let (from, to) = if last { (at * 0.75, at) } else { (at * 0.9, at * 1.1) };
+            if d < from {
+                return [Some((i as u32, 1.0)), None];
+            }
+            if d < to {
+                let keep = (1.0 - (d - from) / (to - from)).clamp(0.01, 0.99);
+                return [Some((i as u32, keep)), (!last).then_some((i as u32 + 1, -keep))];
+            }
+        }
+        [None, None]
     }
 
     fn cells(&mut self, world: &World, layer: u32, x: f32, z: f32, radius: f32) -> Vec<(i32, i32)> {
@@ -184,11 +211,12 @@ impl Planner {
     /// Fills `plan` for a camera at `eye` with the given view-projection and
     /// the two shadow boxes (centre, half width).
     #[allow(clippy::too_many_arguments)]
-    pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_box: (V3, f32), far_box: (V3, f32)) {
+    pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_light: &[f32; 16], far_light: &[f32; 16]) {
         self.frame += 1;
         let tier = tier.min(2) as usize;
         let k = [0.54, 0.85, 1.0][tier];
         let frustum = Frustum::new(view_projection);
+        let (near_box, far_box) = (Frustum::new(near_light), Frustum::new(far_light));
         plan.nodes.clear();
         plan.grass.clear();
         plan.instances.clear();
@@ -198,23 +226,30 @@ impl Planner {
         plan.triangles = 0;
         plan.shadow_triangles = 0;
 
-        for node in meadow::terrain_nodes(eye[0], eye[2]) {
+        for mut node in meadow::terrain_nodes(eye[0], eye[2]) {
             let half = node.size * 0.5;
             let centre = [node.x + half, 30.0, node.z + half];
             // Heights span roughly -5..400 m.
-            if frustum.sphere(centre, half * 1.42 + if node.size > 200.0 { 380.0 } else { 60.0 }) {
+            let seen = frustum.sphere(centre, half * 1.42 + if node.size > 200.0 { 380.0 } else { 60.0 });
+            // Casting is judged around the ground itself, not the tall box above.
+            let ground = world.height(node.x + half, node.z + half);
+            let inside = |b: &Frustum| {
+                let slack = if node.size > 200.0 { 380.0 } else { 8.0 + node.size * 0.12 };
+                b.sphere([node.x + half, ground, node.z + half], half * 1.42 + slack)
+            };
+            let flags = u32::from(seen) * NODE_SEEN + u32::from(inside(&near_box)) * NODE_NEAR;
+            if seen || inside(&far_box) {
+                node.quads = flags;
                 plan.nodes.push(node);
-                plan.triangles += NODE_TRIANGLES;
-                if (node.x + half - near_box.0[0]).abs() < half + near_box.1 && (node.z + half - near_box.0[2]).abs() < half + near_box.1 {
-                    plan.shadow_triangles += NODE_TRIANGLES;
-                }
+                plan.triangles += if seen { NODE_TRIANGLES } else { 0 };
+                plan.shadow_triangles += if flags & NODE_NEAR != 0 { NODE_TRIANGLES } else { 0 };
             }
         }
 
         // Plants: visible instances and shadow casters, bucketed by (species, lod).
         let before = self.cells.len();
-        let trees = self.cells(world, 0, eye[0], eye[2], 640.0 * k);
-        let small = self.cells(world, 1, eye[0], eye[2], 70.0 * k);
+        let trees = self.cells(world, 0, eye[0], eye[2], (TREE_END + 30.0) * k);
+        let small = self.cells(world, 1, eye[0], eye[2], (SMALL_END + 8.0) * k);
         self.built = (self.cells.len() - before) as u32;
         self.complete = false;
         let buckets = SPECIES as usize * flora::LODS as usize;
@@ -237,20 +272,24 @@ impl Planner {
                     let slot = |lod: u32| (s * flora::LODS + lod) as usize;
                     let centre = [pos[0], pos[1] + info.height * size * 0.5, pos[2]];
                     let radius = (info.height * 0.5).hypot(info.radius) * size * 1.1;
-                    if let Some(lod) = Self::lod(s, d, k)
-                        && frustum.sphere(centre, radius)
-                    {
-                        main[slot(lod)].push(*p);
+                    if frustum.sphere(centre, radius) {
+                        for (lod, share) in Self::levels(s, d, k).into_iter().flatten() {
+                            let mut drawn = *p;
+                            drawn.info[2] = share;
+                            main[slot(lod)].push(drawn);
+                        }
                     }
                     // Flowers, reeds and pebbles cast no shadow.
                     if (5..=8).contains(&s) || s == 10 || (s == 4 && size < 0.4) {
                         continue;
                     }
-                    let inside = |b: (V3, f32)| (pos[0] - b.0[0]).abs() < b.1 + radius && (pos[2] - b.0[2]).abs() < b.1 + radius;
-                    if inside(near_box) {
-                        near[slot(if s == 4 || s == 9 { 1 } else { 1 + u32::from(d > 45.0 * k) })].push(*p);
-                    } else if s <= 3 && inside(far_box) {
-                        far[slot(3)].push(*p);
+                    // Both cascades hold every caster of their box, seen or
+                    // not: the shader blends one into the other.
+                    let low = s == 4 || s == 9;
+                    if near_box.sphere(centre, radius) {
+                        near[slot(if low || d <= 45.0 * k { 1 } else { 2 })].push(*p);
+                    } else if far_box.sphere(centre, radius) {
+                        far[slot(if s == 4 { 2 } else if low { 1 } else { 3 })].push(*p);
                     }
                 }
             }
@@ -259,20 +298,22 @@ impl Planner {
             .into_iter()
             .enumerate()
         {
+            // The far cascade is redrawn one frame in six.
+            let every = if pass == 2 { 6 } else { 1 };
             let total = if pass == 0 { &mut plan.triangles } else { &mut plan.shadow_triangles };
             for (slot, items) in list.into_iter().enumerate() {
                 if items.is_empty() {
                     continue;
                 }
                 let (species, lod) = (slot as u32 / flora::LODS, slot as u32 % flora::LODS);
-                *total += self.species[species as usize].triangles[lod as usize] * items.len() as u32;
+                *total += self.species[species as usize].triangles[lod as usize] * items.len() as u32 / every;
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.extend(items);
             }
         }
 
         if let Some(site) = village::site() {
-            site.visible(eye, view_projection, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
+            site.visible(eye, view_projection, [near_light, far_light], [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
             plan.triangles += plan.village.triangles;
             plan.shadow_triangles += plan.village.shadow_triangles;
         }
@@ -283,6 +324,7 @@ impl Planner {
         let (cx, cz) = ((eye[0] / CELL).floor() as i32, (eye[2] / CELL).floor() as i32);
         let mut wanted = Vec::new();
         let mut cost = 0.0f32;
+        let mut around = Vec::new();
         for j in cz - n..=cz + n {
             for i in cx - n..=cx + n {
                 let (mx, mz) = ((i as f32 + 0.5) * CELL - eye[0], (j as f32 + 0.5) * CELL - eye[2]);
@@ -291,22 +333,32 @@ impl Planner {
                     continue;
                 }
                 let ground = world.height((i as f32 + 0.5) * CELL, (j as f32 + 0.5) * CELL);
-                if !frustum.sphere([(i as f32 + 0.5) * CELL, ground + 0.4, (j as f32 + 0.5) * CELL], CELL * 0.75 + 1.0) {
-                    continue;
-                }
+                let seen = frustum.sphere([(i as f32 + 0.5) * CELL, ground + 0.4, (j as f32 + 0.5) * CELL], CELL * 0.75 + 2.5);
                 let nearest = (d - CELL * 0.5).max(0.0);
                 let level = meadow::level_for(nearest);
                 let full = meadow::capacity(level);
                 let blades = (density(nearest) * CELL * CELL).min(full as f32);
                 let sown = self.sown.get(&(i, j, level)).map_or(1.0, |&c| c as f32 / full as f32);
                 let segments = if nearest < 9.0 { 3 } else if nearest < 30.0 { 2 } else { 1 };
+                // Cells behind the camera are sown ahead of time, so that
+                // turning never shows a bare one.
+                if !seen {
+                    around.push((d, GrassDraw { cx: i, cz: j, level, count: 0, segments: 0, width: 1.0 }));
+                    continue;
+                }
                 cost += blades * sown * (2 * segments - 1) as f32;
                 wanted.push((d, i, j, level, blades, sown, segments));
             }
         }
         let spare = TIERS[tier].saturating_sub(plan.triangles + plan.shadow_triangles) as f32;
         // Never a bare meadow: a floor of grass even when the rest fills the tier.
-        let share = (spare / cost.max(1.0)).clamp(0.035, 1.0);
+        let fits = (spare / cost.max(1.0)).clamp(0.035, 1.0);
+        // The share moves slowly: blades must not come and go as the view turns.
+        self.fresh_share |= self.share_tier != tier;
+        self.share_tier = tier;
+        self.share = if self.fresh_share { fits } else { self.share + (fits - self.share).clamp(-0.004, 0.004) };
+        self.fresh_share = false;
+        let share = self.share;
         // Near cells first, so that the depth test rejects the far ones.
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, i, j, level, blades, sown, segments) in wanted {
@@ -319,6 +371,8 @@ impl Planner {
             plan.grass.push(GrassDraw { cx: i, cz: j, level, count, segments, width });
             plan.triangles += real * (2 * segments - 1);
         }
+        around.sort_by(|a, b| a.0.total_cmp(&b.0));
+        plan.grass.extend(around.into_iter().map(|a| a.1));
 
         if self.frame % 600 == 0 {
             let limit = self.frame - 600;
@@ -333,7 +387,7 @@ impl Planner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::{look_at, mul, perspective_reversed};
+    use crate::math::{look_at, mul, orthographic, perspective_reversed};
 
     const W: World = World { seed: 7 };
 
@@ -342,7 +396,12 @@ mod tests {
         let eye = [-yaw.sin() * 5.0, ground + 2.2, yaw.cos() * 5.0];
         let vp = mul(&perspective_reversed(0.9, 2.16, 0.2, 5000.0), &look_at(eye, [0.0, ground + 1.2, 0.0]));
         let mut out = Plan::default();
-        planner.plan(&W, &mut out, tier, eye, &vp, ([0.0, ground, 0.0], 30.0), ([0.0, ground, 0.0], 180.0));
+        let light = |half: f32| {
+            let sun = crate::game::sun();
+            let at = [sun[0] * 400.0, ground + sun[1] * 400.0, sun[2] * 400.0];
+            mul(&orthographic(half, 1.0, 900.0), &look_at(at, [0.0, ground, 0.0]))
+        };
+        planner.plan(&W, &mut out, tier, eye, &vp, &light(30.0), &light(180.0));
         out
     }
 
@@ -367,12 +426,91 @@ mod tests {
                     out.grass.len(),
                     out.nodes.len() + out.grass.len() + out.props.len() + out.near_shadow.len() + out.far_shadow.len(),
                 );
-                assert!(total < TIERS[tier as usize] * 115 / 100, "{total}");
+                // Nothing is cut by distance any more: the plants and the
+                // village keep their cost, grass takes what is left.
+                // The lowest tier is a choice in the panel only.
+                let slack = if tier == 0 { 155 } else { 135 };
+                assert!(total < TIERS[tier as usize] * slack / 100, "{total}");
                 if yaw == 0.0 {
                     assert!(total > TIERS[tier as usize] * 80 / 100, "{total}");
                 }
             }
         }
+    }
+
+    /// Turns and walks: every plant with a point on screen is submitted, and
+    /// every caster with a point in the near shadow box casts.
+    #[test]
+    fn turning_and_walking_never_drop_a_visible_plant() {
+        let k = 0.85;
+        let mut planner = Planner::new();
+        let mut out = Plan::default();
+        let mut cells: HashMap<(u32, i32, i32), Vec<Prop>> = HashMap::new();
+        let points: Vec<Vec<V3>> = (0..SPECIES)
+            .map(|s| {
+                let m = flora::mesh(s, 0);
+                m.vertices.iter().step_by((m.vertices.len() / 24).max(1)).map(|v| v.position).collect()
+            })
+            .collect();
+        let visible = |m: &[f32; 16], p: V3| {
+            let c = crate::math::apply(m, p);
+            c[3] > 0.0 && c[0].abs() <= c[3] && c[1].abs() <= c[3] && c[2] >= 0.0 && c[2] <= c[3]
+        };
+        let (mut x, mut z, mut checked) = (0.0_f32, 0.0_f32, 0usize);
+        for frame in 0..48 {
+            let yaw = frame as f32 * 0.21;
+            x += yaw.sin() * 0.6;
+            z -= yaw.cos() * 0.6;
+            let ground = W.height(x, z);
+            let eye = [x - yaw.sin() * 5.0, ground + 2.2, z + yaw.cos() * 5.0];
+            let vp = mul(&perspective_reversed(0.9, 2.16, 0.2, 5000.0), &look_at(eye, [x, ground + 1.2, z]));
+            let sun = crate::game::sun();
+            let at = [x + sun[0] * 400.0, ground + sun[1] * 400.0, z + sun[2] * 400.0];
+            let near = mul(&orthographic(22.0, 1.0, 900.0), &look_at(at, [x, ground, z]));
+            let far = mul(&orthographic(240.0, 1.0, 900.0), &look_at(at, [x, ground, z]));
+            planner.plan(&W, &mut out, 1, eye, &vp, &near, &far);
+            if frame == 0 {
+                continue;
+            }
+            let drawn = |list: &[PropDraw]| {
+                list.iter()
+                    .flat_map(|d| &out.instances[d.first as usize..(d.first + d.count) as usize])
+                    .map(|p| (p.rows[0][3].to_bits(), p.rows[2][3].to_bits()))
+                    .collect::<std::collections::HashSet<_>>()
+            };
+            let (main, cast) = (drawn(&out.props), drawn(&out.near_shadow));
+            for (layer, radius) in [(0u32, TREE_END * k * 0.9), (1, SMALL_END * k * 0.6)] {
+                let size = PROP_CELL[layer as usize];
+                let n = (radius / size).ceil() as i32;
+                let (cx, cz) = ((eye[0] / size).floor() as i32, (eye[2] / size).floor() as i32);
+                for j in cz - n..=cz + n {
+                    for i in cx - n..=cx + n {
+                        for p in cells.entry((layer, i, j)).or_insert_with(|| meadow::props(&W, layer, i, j)) {
+                            let s = p.info[0] as u32;
+                            let d = (p.rows[0][3] - eye[0]).hypot(p.rows[2][3] - eye[2]);
+                            // Plants at the very end of their range are thinned out.
+                            // Lower tiers also sow fewer flowers, wherever they are.
+                            if d > radius || ((5..=8).contains(&s) && p.info[1] >= 0.8) {
+                                continue;
+                            }
+                            let world = |v: &V3| -> V3 {
+                                std::array::from_fn(|r| p.rows[r][0] * v[0] + p.rows[r][1] * v[1] + p.rows[r][2] * v[2] + p.rows[r][3])
+                            };
+                            let key = (p.rows[0][3].to_bits(), p.rows[2][3].to_bits());
+                            if points[s as usize].iter().any(|v| visible(&vp, world(v))) {
+                                checked += 1;
+                                assert!(main.contains(&key), "frame {frame}: species {s} at {d:.0} m is on screen and not drawn");
+                            }
+                            let casts = !((5..=8).contains(&s) || s == 10 || s == 4);
+                            if casts && points[s as usize].iter().any(|v| visible(&near, world(v))) {
+                                assert!(cast.contains(&key), "frame {frame}: species {s} at {d:.0} m casts no shadow");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
     }
 
     #[test]

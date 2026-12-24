@@ -130,20 +130,26 @@ def dress_ground(position, color, uv2, indices):
     return position, color
 
 
-def thicken_tufts(name, list_):
-    """Lone pointed tufts become small soft clumps: (x, y, z, yaw, scale) of
-    the extra plants around each one."""
-    if not name.startswith("tuft_"):
-        return []
-    rng = np.random.default_rng(len(name) + len(list_))
-    out = []
-    for i, (x, y, z, yaw, scale) in enumerate(list_):
-        for k in range(2):
-            a = rng.uniform(0, math.tau)
-            d = rng.uniform(0.13, 0.27)
-            out.append((i, [x + math.cos(a) * d, y, z + math.sin(a) * d, rng.uniform(0, math.tau),
-                            scale * rng.uniform(0.45, 0.75)]))
-    return out
+def thicken_tuft(g):
+    """A lone pointed tuft becomes a small soft clump: two smaller turned
+    copies join the close level only, so the far cost does not change."""
+    n = len(g["POSITION"])
+    parts = {key: [value] for key, value in g.items()}
+    for k, (dx, dz, yaw, scale) in enumerate(((0.19, 0.07, 2.1, 0.66), (-0.11, -0.17, 4.3, 0.52))):
+        cos, sin = math.cos(yaw), math.sin(yaw)
+        turn = np.array([[cos, 0, sin], [0, 1, 0], [-sin, 0, cos]], "f4")
+        for key, value in g.items():
+            if key == "POSITION":
+                value = (value @ turn.T) * scale + np.array([dx, 0, dz], "f4")
+            elif key == "NORMAL":
+                value = value @ turn.T
+            elif key == "TANGENT":
+                value = value.copy()
+                value[:, :3] = value[:, :3] @ turn.T
+            elif key == "indices":
+                value = value + n * (k + 1)
+            parts[key].append(value)
+    return {key: np.concatenate(value) for key, value in parts.items()}
 
 
 class Cooker:
@@ -177,6 +183,9 @@ class Cooker:
         key = (info["file"], material)
         if key not in self.cache:
             g = read_glb(self.source / info["file"])
+            name = Path(info["file"]).name
+            if name.startswith("tuft_") and "_lod0" in name:
+                g = thicken_tuft(g)
             c = g["COLOR_0"] / 65535.0
             if material == OPAQUE and Path(info["file"]).name.startswith("ground_"):
                 g["POSITION"], c = dress_ground(g["POSITION"].copy(), c.copy(), g["TEXCOORD_1"], g["indices"])
@@ -372,10 +381,6 @@ def main():
             inst[6] = len(clusters)
         clusters.append((len(models), p["far_lod_distance"], -1))
         models.append(model([{OPAQUE: cooker.mesh(p["far"], OPAQUE)}], 0, 0, False, 1))
-
-    for name, list_ in p["instances"].items():
-        for i, extra in thicken_tufts(name, list_):
-            instances.append([ids[name], *extra, instances[index[name, i]][6]])
 
     water_mesh, water_points, water_tris = cooker.water(p["water"], half)
     instances.append([len(models), 0, 0, 0, 0, 1, -1])

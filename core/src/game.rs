@@ -10,8 +10,8 @@ use crate::world::terrain::World;
 
 pub const SEED: u32 = 7;
 /// Half widths of the two shadow boxes, metres.
-pub const SHADOW_NEAR: f32 = 30.0;
-pub const SHADOW_FAR: f32 = 190.0;
+pub const SHADOW_NEAR: f32 = 22.0;
+pub const SHADOW_FAR: f32 = 240.0;
 pub const SHADOW_SIZE: f32 = 2048.0;
 
 /// Shader constants. Only `float4x4` and `float4`, so the layout is the same in
@@ -37,6 +37,8 @@ pub struct Uniforms {
     pub screen: [f32; 4],
     /// Player position, wind strength.
     pub player: [f32; 4],
+    /// Mip bias of the material textures; the rest is unused.
+    pub detail: [f32; 4],
 }
 
 #[repr(C)]
@@ -161,7 +163,7 @@ impl Game {
 
     pub fn start(&mut self, kind: RunKind) {
         let run = match kind {
-            RunKind::Trial => Run::trial(),
+            RunKind::Trial => Run::trial().at(self.settings.fps),
             RunKind::Modes => Run::comparison(&["tempor.", "MSAA", "spatial"]),
             RunKind::Tiers => Run::comparison(&["0,5 M", "1 M", "1,5 M"]),
         };
@@ -177,6 +179,7 @@ impl Game {
         match what {
             0 => self.settings.mode = Mode::from_index((self.settings.mode as u32 + 1) % 3),
             2 => self.settings.lean_village = !self.settings.lean_village,
+            3 => self.settings.fps = if self.settings.fps > 30 { 30 } else { 60 },
             _ => self.settings.tier = (self.settings.tier + 1) % 3,
         }
         self.reset = true;
@@ -184,11 +187,12 @@ impl Game {
 
     pub fn describe(&self) -> String {
         format!(
-            "{} · palier {} · village {} · 3D {:.0} %",
+            "{} · {} i/s · palier {} · village {} · 3D {:.0} %",
             self.settings.mode.label(),
+            self.settings.fps,
             ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
             if self.settings.lean_village { "lean" } else { "full" },
-            self.settings.render_scale * 100.0
+            self.settings.render_scale * if self.settings.fps > 30 { 0.88 } else { 1.0 } * 100.0
         )
     }
 
@@ -246,8 +250,9 @@ impl Game {
         if mode == Mode::Spatial && input.spatial_supported == 0 {
             mode = Mode::Msaa;
         }
-        let tier = tier.saturating_sub(level);
-        let render = self.settings.render_scale * [1.0, 0.9, 0.8][level.min(2) as usize];
+        // 60 i/s leaves half the time per frame: fewer pixels, same content.
+        let pace = if self.settings.fps > 30 { 0.88 } else { 1.0 };
+        let render = self.settings.render_scale * pace * [1.0, 0.88, 0.78, 0.72][level.min(3) as usize];
         let size = |v: u32| (((v as f32 * render) as u32) & !1).max(64);
         let (w, h) = (size(input.width), size(input.height));
 
@@ -275,8 +280,9 @@ impl Game {
 
         let forward = norm([view.target[0] - view.eye[0], 0.0, view.target[2] - view.eye[2]]);
         let near_focus = add(view.eye, scale(forward, SHADOW_NEAR * 0.7));
-        let far_focus = add(view.eye, scale(forward, SHADOW_FAR * 0.55));
-        let update_far = self.reset || self.frame.is_multiple_of(if level > 0 { 16 } else { 6 });
+        // Centred on the eye: turning does not move the far shadows.
+        let far_focus = view.eye;
+        let update_far = self.reset || self.frame.is_multiple_of(if level >= 2 { 16 } else { 6 });
         if update_far {
             self.shadow_far = cascade(far_focus, SHADOW_FAR);
         }
@@ -289,20 +295,21 @@ impl Game {
         self.previous = Some((current, view.eye, self.time));
 
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
-        self.planner.lean = self.settings.lean_village || level > 0;
+        self.planner.lean = self.settings.lean_village;
+        let shadow_near = cascade(near_focus, SHADOW_NEAR);
         self.planner.plan(
             &self.world,
             &mut self.plan,
             tier,
             view.eye,
             &current,
-            (near_focus, SHADOW_NEAR),
-            (far_focus, SHADOW_FAR),
+            &shadow_near,
+            &self.shadow_far,
         );
 
         let idle = self.run.is_none() && self.idle > self.settings.idle_after_s;
         let mut fps = if idle { self.settings.idle_fps } else { self.settings.fps };
-        if level >= 2 {
+        if level >= 3 {
             fps = fps.min(30);
         }
         let s = sun();
@@ -312,13 +319,16 @@ impl Game {
                 current,
                 previous,
                 inverse: invert(&current),
-                shadow_near: cascade(near_focus, SHADOW_NEAR),
+                shadow_near,
                 shadow_far: self.shadow_far,
                 eye: [view.eye[0], view.eye[1], view.eye[2], self.time],
                 previous_eye: [previous_eye[0], previous_eye[1], previous_eye[2], previous_time],
                 sun: [s[0], s[1], s[2], self.settings.exposure],
                 screen: [jitter[0] * self.settings.jitter_sign_x, jitter[1] * self.settings.jitter_sign_y, w as f32, h as f32],
                 player: [self.player.x, view.target[1], self.player.z, self.settings.wind],
+                // With temporal accumulation the textures can be read finer
+                // than the render size; without it that would shimmer.
+                detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, 0.0, 0.0, 0.0],
             },
             mode,
             tier,
@@ -397,7 +407,7 @@ mod tests {
             let dx = (b[0] / b[3] - a[0] / a[3]) * 0.5 * u.screen[2];
             let dy = -(b[1] / b[3] - a[1] / a[3]) * 0.5 * u.screen[3];
             assert!((dx - u.screen[0]).abs() < 0.01 && (dy - u.screen[1]).abs() < 0.01, "{dx} {dy} {:?}", u.screen);
-            assert_eq!((f.render_width, f.render_height), (1696, 782));
+            assert_eq!((f.render_width, f.render_height), (1492, 688));
         }
     }
 
@@ -412,13 +422,13 @@ mod tests {
     }
 
     #[test]
-    fn heat_lowers_tier_resolution_and_rate_and_idling_lowers_rate() {
+    fn heat_keeps_the_content_and_lowers_resolution_and_rate() {
         let mut g = Game::new("triangles = 1.5\nidle_after_s = 5");
         let cool = g.frame(&input());
         let mut hot = input();
         hot.thermal = 3;
         let f = g.frame(&hot);
-        assert_eq!((cool.tier, f.tier, f.fps), (2, 0, 30));
+        assert_eq!((cool.tier, f.tier, f.fps), (2, 2, 30));
         assert!(f.render_width < cool.render_width);
         let mut g = Game::new("idle_after_s = 5");
         let mut slow = input();

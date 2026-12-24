@@ -27,6 +27,7 @@ pub struct Draw {
 pub struct Visible {
     pub draws: Vec<Draw>,
     pub shadow: Vec<Draw>,
+    pub far_shadow: Vec<Draw>,
     pub instances: Vec<Prop>,
     pub triangles: u32,
     pub shadow_triangles: u32,
@@ -43,8 +44,6 @@ pub struct Visible {
 struct Fade {
     far: f32,
     far_wanted: bool,
-    shown: f32,
-    shown_wanted: bool,
     frame: u64,
 }
 
@@ -83,7 +82,6 @@ struct Cluster {
 #[derive(Clone, Copy)]
 struct Tier {
     lod: f32,
-    sight: f32,
     houses: u32,
 }
 
@@ -128,7 +126,6 @@ pub struct Site {
     stairs: [f32; 4],
     bridge: [f32; 4],
     band: f32,
-    shadow_distance: f32,
     tiers: [Tier; 2],
     meshes: Vec<MeshInfo>,
     models: Vec<Model>,
@@ -237,9 +234,20 @@ impl Site {
                 shadow: if shadow < 0 { None } else { Some(instance(shadow as usize, [0.0; 3], 0.0, 1.0, -1)?) },
             })
         })?;
-        let full = Tier { lod: 1.0, sight: 1.0, houses: u32::MAX };
+        // A cluster is seen whenever one of its members is: its simpler mesh
+        // may be smaller than what it stands for.
+        let mut clusters = clusters;
+        for i in &instances {
+            if let Some(c) = usize::try_from(i.cluster).ok().and_then(|c| clusters.get_mut(c)) {
+                for k in 0..3 {
+                    c.instance.low[k] = c.instance.low[k].min(i.low[k]);
+                    c.instance.high[k] = c.instance.high[k].max(i.high[k]);
+                }
+            }
+        }
+        let full = Tier { lod: 1.0, houses: u32::MAX };
         let tiers = r
-            .records(b"TIER", 12, |a| Some(Tier { lod: r.f(a)?, sight: r.f(a + 4)?, houses: r.u(a + 8)? }))
+            .records(b"TIER", 12, |a| Some(Tier { lod: r.f(a)?, houses: r.u(a + 8)? }))
             .and_then(|t| <[Tier; 2]>::try_from(t).ok())
             .unwrap_or([full, full]);
         let circles = r.records(b"CIRC", 12, |a| {
@@ -274,7 +282,6 @@ impl Site {
             stairs: [meta[6], meta[7], meta[8], meta[9]],
             bridge: [meta[10], meta[11], meta[12], meta[13]],
             band: meta[15].max(0.1),
-            shadow_distance: meta[16],
             grid,
             cell: r.f(g + 4)?,
             flags: data.get(g + 12..g + 12 + cells)?.to_vec(),
@@ -459,18 +466,26 @@ impl Site {
 
     /// What to draw from `eye`; `k` scales the distances with the tier, `lean`
     /// takes the sober level written in the village file.
-    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], k: f32, lean: bool, out: &mut Visible) {
+    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], lights: [&[f32; 16]; 2], k: f32, lean: bool, out: &mut Visible) {
         let tier = self.tiers[usize::from(lean)];
         let frustum = Frustum::new(view_projection);
-        let seen = |i: &Instance| {
+        // A caster is kept when its box meets the light's box, seen or not.
+        let [near_light, far_light] = lights.map(Frustum::new);
+        let sphere = |i: &Instance| {
             let centre: V3 = std::array::from_fn(|a| (i.low[a] + i.high[a]) * 0.5);
             let radius = (0..3).map(|a| (i.high[a] - i.low[a]).powi(2)).sum::<f32>().sqrt() * 0.5;
-            frustum.sphere(centre, radius)
+            // Wind moves leaves a little outside the box.
+            (centre, radius + 0.5)
+        };
+        let seen = |i: &Instance| {
+            let (c, r) = sphere(i);
+            frustum.sphere(c, r)
         };
         // (mesh, fading) -> instances, for the view and for the shadow.
         let slots = self.meshes.len() * 2;
         let mut main: Vec<Vec<Prop>> = vec![Vec::new(); slots];
         let mut shadow: Vec<Vec<Prop>> = vec![Vec::new(); slots];
+        let mut far_shadow: Vec<Vec<Prop>> = vec![Vec::new(); slots];
         let prop = |i: &Instance, fade: f32| Prop { rows: i.rows, info: [0.0, fade, 0.0, 0.0] };
         let push = |list: &mut Vec<Vec<Prop>>, i: &Instance, lod: usize, fade: f32| {
             let model = &self.models[i.model];
@@ -481,7 +496,6 @@ impl Site {
                 }
             }
         };
-        let merged: Vec<bool> = self.clusters.iter().map(|c| distance_to(eye, c.instance.low, c.instance.high) >= c.distance * k).collect();
         // Only the closest houses keep their detailed level.
         let mut houses: Vec<(f32, usize)> = Vec::new();
         if tier.houses != u32::MAX {
@@ -490,66 +504,109 @@ impl Site {
         }
         let forced_far: Vec<usize> = houses.iter().skip(tier.houses as usize).map(|h| h.1).collect();
         let merged_shadows = self.clusters.iter().any(|c| c.shadow.is_some());
-        let far = self.clusters.iter().zip(&merged).enumerate().filter(|(_, (_, m))| **m).map(|(n, (c, _))| (self.instances.len() + n, &c.instance));
-        let single = self.instances.iter().enumerate().filter(|(_, i)| i.cluster < 0 || !merged.get(i.cluster as usize).copied().unwrap_or(false));
         out.frame += 1;
         out.fades.resize(self.instances.len() + self.clusters.len(), Fade::default());
         let step = out.step.clamp(0.0, 1.0);
         let towards = |v: f32, wanted: bool| if wanted { (v + step).min(1.0) } else { (v - step).max(0.0) };
-        for (index, i) in single.chain(far) {
+        let frame = out.frame;
+        let band = self.band;
+        // Hysteresis around a limit; a first sight is settled at once.
+        let settle = |state: &mut f32, wanted: &mut bool, fresh: bool, d: f32, at: f32, forced: bool| {
+            let over = if fresh { d > at } else if *wanted { d > at - band } else { d > at + band };
+            *wanted = over || forced;
+            *state = if fresh { f32::from(u8::from(*wanted)) } else { towards(*state, *wanted) };
+        };
+        // How far each cluster has gone from its members (0) to its merged mesh (1).
+        let merged: Vec<f32> = self.clusters.iter().enumerate().map(|(n, c)| {
+            let fade = &mut out.fades[self.instances.len() + n];
+            let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
+            let d = distance_to(eye, c.instance.low, c.instance.high);
+            settle(&mut fade.far, &mut fade.far_wanted, fresh, d, c.distance * k, false);
+            fade.frame = frame;
+            fade.far
+        }).collect();
+        for (c, &m) in self.clusters.iter().zip(&merged) {
+            let i = &c.instance;
+            if m > 0.0 && seen(i) && !self.hidden(eye, i.low, i.high) {
+                // The complement of what the members keep.
+                push(&mut main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
+            }
+        }
+        for (index, i) in self.instances.iter().enumerate() {
             let model = &self.models[i.model];
             let d = distance_to(eye, i.low, i.high);
-            let limit = if model.max_distance > 0.0 { model.max_distance * k * tier.sight } else { f32::MAX };
             let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
-            let switch = model.lod_distance * k * tier.lod;
+            // Small things are never cut: past the range the village file gave
+            // for them they take their sober level much earlier.
+            let near = if model.max_distance > 0.0 { model.lod_distance.min(model.max_distance * 0.7) } else { model.lod_distance };
+            let switch = near * k * tier.lod;
+            let group = usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
             let fade = &mut out.fades[index];
-            // Hysteresis around both limits; a first sight is settled at once.
-            let fresh = fade.frame == 0 || fade.frame + 1 != out.frame || step >= 1.0;
-            let edge = |d: f32, at: f32, was: bool| if fresh { d > at } else if was { d > at - self.band } else { d > at + self.band };
-            fade.far_wanted = has_far && switch > 0.0 && (edge(d, switch, fade.far_wanted) || forced_far.contains(&index));
-            fade.shown_wanted = limit == f32::MAX || !edge(d, limit, !fade.shown_wanted);
-            if fresh {
-                fade.far = f32::from(u8::from(fade.far_wanted));
-                fade.shown = f32::from(u8::from(fade.shown_wanted));
+            let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
+            if has_far && switch > 0.0 {
+                settle(&mut fade.far, &mut fade.far_wanted, fresh, d, switch, forced_far.contains(&index));
             } else {
-                fade.far = towards(fade.far, fade.far_wanted);
-                fade.shown = towards(fade.shown, fade.shown_wanted);
+                (fade.far, fade.far_wanted) = (0.0, false);
             }
-            fade.frame = out.frame;
-            let (t, shown) = (fade.far, fade.shown);
-            if shown <= 0.0 {
-                continue;
-            }
-            if seen(i) && !self.hidden(eye, i.low, i.high) {
+            fade.frame = frame;
+            let t = fade.far;
+            // Nothing is ever cut by distance: an object only gives way to the
+            // merged mesh of its cluster.
+            if group >= 1.0 {
+            } else if group > 0.0 {
+                if seen(i) && !self.hidden(eye, i.low, i.high) {
+                    push(&mut main, i, usize::from(t >= 0.5), (1.0 - group).max(0.02));
+                }
+            } else if seen(i) && !self.hidden(eye, i.low, i.high) {
                 // 0 near level only, 1 far level only.
                 if t <= 0.0 {
-                    push(&mut main, i, 0, shown);
+                    push(&mut main, i, 0, 1.0);
                 } else if t >= 1.0 {
-                    push(&mut main, i, 1, shown);
+                    push(&mut main, i, 1, 1.0);
                 } else {
                     // Complementary dither patterns: negative keeps the rest.
                     push(&mut main, i, 0, (1.0 - t).max(0.02));
                     push(&mut main, i, 1, -(1.0 - t).max(0.02));
                 }
             }
+            // Casters do not depend on the view nor on the distance: what is
+            // off screen still shades what is on screen.
             let merged_caster = merged_shadows && i.cluster >= 0 || model.flags & 1 != 0 && merged_shadows;
-            if !merged_caster && model.shadow && d < self.shadow_distance * k {
-                push(&mut shadow, i, usize::from(has_far), 1.0);
+            if !merged_caster && model.shadow {
+                let (c, r) = sphere(i);
+                if near_light.sphere(c, r) {
+                    push(&mut shadow, i, usize::from(has_far), 1.0);
+                }
+                if far_light.sphere(c, r) {
+                    push(&mut far_shadow, i, usize::from(has_far), 1.0);
+                }
             }
         }
         for c in &self.clusters {
-            if let Some(s) = &c.shadow
-                && distance_to(eye, s.low, s.high) < self.shadow_distance * k
-            {
-                push(&mut shadow, s, 0, 1.0);
+            if let Some(s) = &c.shadow {
+                let (c, r) = sphere(s);
+                if near_light.sphere(c, r) {
+                    push(&mut shadow, s, 0, 1.0);
+                }
+                if far_light.sphere(c, r) {
+                    push(&mut far_shadow, s, 0, 1.0);
+                }
             }
         }
         out.draws.clear();
         out.shadow.clear();
+        out.far_shadow.clear();
         out.instances.clear();
         out.triangles = 0;
         out.shadow_triangles = 0;
-        for (lists, draws, total) in [(main, &mut out.draws, &mut out.triangles), (shadow, &mut out.shadow, &mut out.shadow_triangles)] {
+        // The far cascade is redrawn one frame in six.
+        let mut far_triangles = 0;
+        let passes = [
+            (main, &mut out.draws, &mut out.triangles),
+            (shadow, &mut out.shadow, &mut out.shadow_triangles),
+            (far_shadow, &mut out.far_shadow, &mut far_triangles),
+        ];
+        for (lists, draws, total) in passes {
             for (slot, items) in lists.into_iter().enumerate() {
                 if items.is_empty() {
                     continue;
@@ -561,6 +618,7 @@ impl Site {
                 out.instances.extend(items);
             }
         }
+        out.shadow_triangles += far_triangles / 6;
         // Opaque first, then cut-outs, water last (it blends).
         out.draws.sort_by_key(|d| (d.flags & 3, d.flags >> 2));
         debug_assert!(self.models.iter().any(|m| m.flags == 2));
@@ -647,7 +705,7 @@ pub(crate) mod tests {
                 &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
                 &crate::math::look_at(eye, [ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]),
             );
-            s.visible(eye, &m, 1.0, false, out);
+            s.visible(eye, &m, [&m, &m], 1.0, false, out);
         };
         let house = |d: f32| [ORIGIN.0 + 5.0, LEVEL + 1.5, ORIGIN.1 + 1.0 + d];
         view(house(4.0), &mut out);
@@ -661,6 +719,40 @@ pub(crate) mod tests {
             view(house(30.0), &mut out);
         }
         assert!(out.draws.iter().any(|d| d.mesh == 1) && !out.draws.iter().any(|d| d.mesh == 0));
+    }
+
+    /// Walks and turns: whatever has a corner of its box on screen, and is not
+    /// behind a building, covers all its pixels, itself or through its cluster.
+    fn assert_nothing_is_dropped(s: &Site, eye: V3, m: &[f32; 16], out: &Visible, when: usize) {
+        let share = |instance: &Instance, mesh: i32| -> f32 {
+            out.draws
+                .iter()
+                .filter(|d| d.mesh as i32 == mesh)
+                .flat_map(|d| &out.instances[d.first as usize..(d.first + d.count) as usize])
+                .filter(|p| p.rows == instance.rows)
+                .map(|p| if p.info[1] >= 0.0 { p.info[1] } else { 1.0 + p.info[1] })
+                .sum()
+        };
+        let cover = |i: &Instance, material: usize| {
+            let meshes = &s.models[i.model].mesh;
+            [meshes[material], meshes[2 + material]].iter().filter(|&&m| m >= 0).map(|&m| share(i, m)).sum::<f32>()
+        };
+        for (n, i) in s.instances.iter().enumerate() {
+            let on_screen = (0..8).any(|corner| {
+                let p: V3 = std::array::from_fn(|k| if corner >> k & 1 == 0 { i.low[k] } else { i.high[k] });
+                let c = crate::math::apply(m, p);
+                c[3] > 0.0 && c[0].abs() <= c[3] && c[1].abs() <= c[3] && c[2] >= 0.0 && c[2] <= c[3]
+            });
+            if !on_screen || s.hidden(eye, i.low, i.high) {
+                continue;
+            }
+            let merged = usize::try_from(i.cluster).ok().and_then(|c| s.clusters.get(c));
+            let total = (0..2)
+                .map(|material| cover(i, material) + merged.map_or(0.0, |c| cover(&c.instance, material)))
+                .fold(0.0, f32::max);
+            assert!(total >= 0.95, "frame {when}: instance {n} on screen covers {total}: model {} flags {} meshes {:?} cluster {} box {:?} {:?} eye {eye:?}",
+                i.model, s.models[i.model].flags, s.models[i.model].mesh, i.cluster, i.low, i.high);
+        }
     }
 
     /// With NOOLUME_VILLAGE set to a cooked file: the trial walk stays out of
@@ -682,7 +774,12 @@ pub(crate) mod tests {
                     &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
                     &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]),
                 );
-                s.visible(eye, &m, 0.9, lean, &mut out);
+                s.visible(eye, &m, [&m, &m], 0.9, lean, &mut out);
+                if i % 3 == 0 {
+                    assert_nothing_is_dropped(&s, eye, &m, &out, i);
+                }
+                // From then on levels hand over in time, as in the game.
+                out.step = 0.05;
                 let row = [out.triangles, out.shadow_triangles, out.draws.len() as u32, out.shadow.len() as u32];
                 for (list, v) in costs.iter_mut().zip(row) {
                     list.push(v);

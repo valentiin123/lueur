@@ -86,6 +86,34 @@ Source : capture d'écran de l'utilisateur. Première mesure du moteur Metal sur
 
 La durée de l'essai n'est pas connue : **la chauffe longue n'est pas mesurée**, et ce n'est pas un verdict. À partir de la 0.5.0, la pire image est datée (démarrage : les 10 premières secondes ; ou en jeu) et chaque image de plus de 33,4 ms est journalisée avec les temps GPU/CPU et le nombre de cellules créées.
 
+## Moteur Metal, IPA 0.6.0 sur iPhone 13, iOS 27.3 (essai de Valentin, 24/12/2026) : ÉCHEC
+
+Temporel, palier 1 M, 3D 67 % (1696×782), 451 Mo. Chiffres relevés sur sa capture.
+
+| | Minutes 1 à 5 | À partir de la minute 6 |
+|---|---|---|
+| Images par seconde | 59,4 à 59,9 | jusqu'à 55,5 |
+| Temps GPU | 15 à 17 ms | 20 à 21 ms |
+| Chaleur | nominale | « modéré » |
+| Images lentes | | 7,3 % |
+| Pire image | | 64,5 ms |
+
+Démarrage : 3 447 ms, jugé assez rapide par Valentin. Une « pire image » de 274 926 ms à 390 s ressemble à une mise en veille (hypothèse) : depuis la 0.7.0, rien n'est dessiné ni mesuré en arrière-plan et un intervalle d'une seconde ou plus est ignoré.
+
+## Seuils du mode 30 i/s (écrits avant toute mesure de la 0.7.0)
+
+Ceux du tableau principal restent ceux de 60 i/s. Le bilan de l'essai applique ceux de la cadence choisie (`core/src/trial.rs`).
+
+| Critère à 30 i/s | Réussite | Échec |
+|---|---|---|
+| Images par seconde de chaque minute | ≥ 29,5 | < 28,5 sur une minute |
+| Images de plus de 40 ms | ≤ 1 % de chaque minute | > 5 % sur une minute |
+| Pire image | ≤ 66,7 ms | > 100 ms |
+| Temps GPU moyen | ≤ 22 ms | > 26 ms |
+| Temps CPU moyen | ≤ 10 ms | > 20 ms |
+| Images par seconde, minute 10 − minute 1 | ≥ −0,5 | < −1,5 |
+| Chaleur | « modéré » au plus | « élevé » ou « critique » |
+
 ## Monde 0.3.0 (`game/world/`) : non mesuré sur appareil
 
 Godot 4.8 sur Metal, renderer Mobile : seul **MetalFX spatial** est disponible (temporel et FSR refusés, voir `moteur.md`). Il est activé si l'appareil le déclare, sinon bilinéaire.

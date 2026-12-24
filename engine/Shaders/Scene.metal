@@ -4,7 +4,7 @@ using namespace metal;
 // Layouts shared with core/ (see noolume_core.h).
 struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
-    float4 eye, previousEye, sun, screen, player;
+    float4 eye, previousEye, sun, screen, player, detail;
 };
 struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover; };
 struct Blade { packed_float3 position; packed_uchar4 shape; packed_uchar4 tone; };
@@ -84,6 +84,13 @@ static float dither(float2 pixel) {
     return fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
+// Negative fade keeps the complement of the same pattern, so the two levels
+// of a hand-over always cover each pixel once.
+static bool faded(float fade, float2 pixel) {
+    float d = dither(pixel);
+    return fade >= 0.0 ? d >= fade : d < -fade;
+}
+
 static float cell_random(float2 c) {
     return fract(sin(dot(c, float2(127.1, 311.7))) * 43758.5453);
 }
@@ -97,22 +104,31 @@ static float cloud_shade(float3 world, constant Uniforms &u, texture2d<float> no
 static float shadow_at(float3 world, float3 n, constant Uniforms &u,
                        depth2d<float> near, depth2d<float> far) {
     float4 p = u.shadowNear * float4(world + n * 0.07, 1);
-    if (all(abs(p.xy) < 0.97) && p.z < 1.0) {
+    float edge = max(abs(p.x), abs(p.y));
+    float out = p.z < 1.0 ? smoothstep(0.72, 0.96, edge) : 1.0;
+    float lit = 1.0;
+    if (out < 1.0) {
         float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
         float texel = 1.0 / near.get_width();
-        float lit = near.sample_compare(compare, uv, p.z - 0.00025) * 2.0;
+        lit = near.sample_compare(compare, uv, p.z - 0.00025) * 2.0;
         lit += near.sample_compare(compare, uv + float2(1.4, 0.5) * texel, p.z - 0.00025);
         lit += near.sample_compare(compare, uv + float2(-1.4, -0.5) * texel, p.z - 0.00025);
         lit += near.sample_compare(compare, uv + float2(-0.5, 1.4) * texel, p.z - 0.00025);
         lit += near.sample_compare(compare, uv + float2(0.5, -1.4) * texel, p.z - 0.00025);
-        return lit / 6.0;
+        lit /= 6.0;
     }
-    float4 q = u.shadowFar * float4(world + n * 0.5, 1);
-    if (all(abs(q.xy) < 1.0) && q.z < 1.0) {
-        float2 uv = float2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-        return far.sample_compare(compare, uv, q.z - 0.0008);
+    // One cascade melts into the next, and the last one into full light.
+    if (out > 0.0) {
+        float4 q = u.shadowFar * float4(world + n * 0.5, 1);
+        float reach = max(abs(q.x), abs(q.y));
+        float behind = 1.0;
+        if (reach < 1.0 && q.z < 1.0) {
+            float2 uv = float2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+            behind = mix(far.sample_compare(compare, uv, q.z - 0.0008), 1.0, smoothstep(0.75, 1.0, reach));
+        }
+        lit = mix(lit, behind, out);
     }
-    return 1.0;
+    return lit;
 }
 
 static float3 light(float3 albedo, float3 n, float lit, float ao, constant Uniforms &u) {
@@ -320,7 +336,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 
     float distance = length(root.xz - u.eye.xz);
     float height = shape.y * 1.2;
-    height *= 1.0 - smoothstep(g.reach * 0.55, g.reach, distance) * 0.85;
+    height *= 1.0 - smoothstep(g.reach * 0.55, g.reach * 0.96, distance);
     // The last blades of the drawn prefix grow in instead of popping.
     height *= 0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0));
 
@@ -447,6 +463,7 @@ struct PlantOut {
     float above;     // metres above the foot of the object
     float4 current;
     float4 previous;
+    float fade [[flat]];
 };
 
 static float3 place(Prop p, float3 local) {
@@ -487,6 +504,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     }
     o.extra = extra;
     o.species = p.info.x;
+    o.fade = p.info.z;
     o.fray = float(in.extra[3]) / 255.0;
     o.above = base.y - p.r1.w;
     o.position = u.viewProjection * float4(world, 1);
@@ -498,6 +516,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                 texture2d<float> noise [[texture(2)]]) {
+    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
     float3 n = normalize(in.normal);
     float3 albedo = in.color;
     float3 q = in.world;
@@ -697,13 +716,6 @@ vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance
     return o;
 }
 
-// Negative fade keeps the complement of the same pattern, so the two levels
-// of a hand-over always cover each pixel once.
-static bool faded(float fade, float2 pixel) {
-    float d = dither(pixel);
-    return fade >= 0.0 ? d >= fade : d < -fade;
-}
-
 static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                                texture2d<float> noise, texture2d_array<float> albedo, texture2d_array<float> normals,
                                texture2d<float> contacts, float4 rect, float4 area) {
@@ -727,7 +739,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         color = tint * 1.1;
     } else {
         uint slice = uint(layer);
-        float3 base = min(albedo.sample(aniso, in.uv, slice).rgb * tint * 1.72, float3(0.84));
+        float3 base = min(albedo.sample(aniso, in.uv, slice, bias(u.detail.x)).rgb * tint * 1.72, float3(0.84));
         if (layer < 0.5) {           // weathered lime wash, damp foot
             float patches = noise.sample(tiled, float2(in.world.x + in.world.z, in.world.y) / 4.3).r;
             base *= 0.74 + 0.5 * patches;
@@ -743,7 +755,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             base = mix(base, meadow, mix(1.0, 0.45, smoothstep(0.0, 11.0, edge)));
         }
         float3 t = normalize(in.tangent - n * dot(n, in.tangent) + 1e-5);
-        float3 nm = normals.sample(aniso, in.uv, slice).rgb * 2.0 - 1.0;
+        float3 nm = normals.sample(aniso, in.uv, slice, bias(u.detail.x * 0.5)).rgb * 2.0 - 1.0;
         float3 bump = normalize(t * nm.x - cross(n, t) * nm.y + n * max(nm.z, 0.2));
         float ao = in.color.a * in.color.a * 0.6 + in.color.a * 0.4;
         // Stone (posts, walls, paving): veins, speckle, grime at the foot and

@@ -96,6 +96,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         if arguments.contains("-stats") { panel.open() }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(resumed), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
 
         if arguments.contains("-probe"), let device = metalView.device {
@@ -145,6 +146,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     @objc private func interrupted() {
         // Leaving the app is not a crash.
         disarm()
+        // Nothing is drawn nor measured in the background.
+        metalView.isPaused = true
         // A pause is not a slow frame, and a run that was left is not valid.
         lastDraw = 0
         releaseTouches()
@@ -155,6 +158,11 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             panel.showProgress("")
             panel.showReport("Mesure annulée : l'application a été quittée.\nLa relancer sans toucher à l'écran.")
         }
+    }
+
+    @objc private func resumed() {
+        lastDraw = 0
+        metalView.isPaused = false
     }
 
     @objc private func lowMemory() {
@@ -169,6 +177,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             noolume_cycle(renderer.game, 0)
         case .tier: noolume_cycle(renderer.game, 1)
         case .village: noolume_cycle(renderer.game, 2)
+        case .rate: noolume_cycle(renderer.game, 3)
         case .trial, .modes, .tiers:
             noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
             UIApplication.shared.isIdleTimerDisabled = true
@@ -230,7 +239,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let first = firstDraw == 0
         if first { firstDraw = now }
-        let elapsed = lastDraw > 0 ? Float(now - lastDraw) : 0
+        // An interval of a second or more is a pause, not a frame.
+        let elapsed = lastDraw > 0 && now - lastDraw < 1 ? Float(now - lastDraw) : 0
         lastDraw = now
 
         var input = FrameInput()

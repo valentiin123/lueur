@@ -256,7 +256,7 @@ fn broadleaf(species: u32, lod: u32) -> Mesh {
     }
     if lod >= 3 {
         let c = [0.0, height * 0.72, 0.0];
-        m.lump(c, [spread * 1.15, height * 0.3, spread * 1.15], 5, 8, 0.32, scale(leaf_color, 0.95), 1.0, 0.5, 11);
+        m.lump(c, [spread * 1.15, height * 0.3, spread * 1.15], 3, 6, 0.32, scale(leaf_color, 0.95), 1.0, 0.5, 11);
     }
     m
 }
@@ -273,8 +273,13 @@ fn conifer(lod: u32) -> Mesh {
     let green = [0.16, 0.34, 0.22];
     m.limb([0.0, -0.3, 0.0], [0.0, height * 0.9, 0.0], 0.28, 0.04, if lod == 0 { 9 } else { 4 }, BARK, (0.0, 0.3));
     if lod >= 2 {
-        let sides = if lod == 2 { 9 } else { 6 };
-        for (y, r, h) in [(1.4, 2.3, 3.4), (3.0, 2.0, 3.2), (4.6, 1.65, 3.0), (6.1, 1.25, 2.8), (7.5, 0.85, 2.5)] {
+        let sides = if lod == 2 { 9 } else { 5 };
+        let whorls: &[(f32, f32, f32)] = if lod == 2 {
+            &[(1.4, 2.3, 3.4), (3.0, 2.0, 3.2), (4.6, 1.65, 3.0), (6.1, 1.25, 2.8), (7.5, 0.85, 2.5)]
+        } else {
+            &[(1.4, 2.4, 4.4), (4.0, 1.8, 4.0), (6.6, 1.1, 3.4)]
+        };
+        for &(y, r, h) in whorls {
             let first = m.vertices.len();
             m.limb([0.0, y, 0.0], [0.0, y + h, 0.0], r, 0.02, sides, green, (0.2, 0.6));
             for v in &mut m.vertices[first..] {
@@ -314,7 +319,11 @@ fn conifer(lod: u32) -> Mesh {
 
 fn rock(lod: u32) -> Mesh {
     let mut m = Mesh::default();
-    let (rings, sectors) = if lod == 0 { (16, 22) } else { (5, 8) };
+    let (rings, sectors) = match lod {
+        0 => (16, 22),
+        1 => (5, 8),
+        _ => (3, 5),
+    };
     m.lump([0.0, 0.35, 0.0], [1.0, 0.72, 0.9], rings, sectors, 0.34, [0.55, 0.52, 0.54], 0.0, 0.0, 77);
     m
 }
@@ -386,7 +395,7 @@ pub fn mesh(species: u32, lod: u32) -> Mesh {
     match species {
         1 => conifer(lod),
         0 | 2 | 3 => broadleaf(species, lod),
-        4 => rock(lod.min(1)),
+        4 => rock(lod.min(2)),
         5..=8 => flower(species - 5),
         9 => bush(lod.min(1)),
         _ => reed(),
