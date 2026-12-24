@@ -9,7 +9,7 @@ public enum Probe {
     public static let tests: [(String, (MTLDevice) throws -> String)] = [
         ("claims", claims), ("compute", compute), ("msaa4_memoryless", memoryless), ("indirect_command_buffer", indirect),
         ("mesh_shader", mesh), ("tile_shader", tile), ("raytracing", raytracing),
-        ("metalfx_spatial", spatial), ("metalfx_temporal", temporal), ("gpu_timestamps", timestamps),
+        ("metalfx_spatial", spatial), ("metalfx_temporal", temporal), ("gpu_timestamps", timestamps), ("astc", astc),
     ]
 
     static func claims(_ d: MTLDevice) -> String {
@@ -332,6 +332,35 @@ public enum Probe {
         let ms = (c.gpuEndTime - c.gpuStartTime) * 1000
         if !(ms > 0) { throw EngineError("gpuEndTime - gpuStartTime = \(ms)") }
         return "gpuStartTime/gpuEndTime non zero (\(ms) ms for one clear; meaning on a virtual GPU unknown)"
+    }
+
+    static func astc(_ d: MTLDevice) throws -> String {
+        guard d.supportsFamily(.apple2) else { throw EngineError("unsupported family") }
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .astc_4x4_ldr, width: 4, height: 4, mipmapped: false)
+        t.usage = .shaderRead
+        t.storageMode = .shared
+        guard let texture = d.makeTexture(descriptor: t) else { throw EngineError("no ASTC texture") }
+        // One "void extent" block: a constant opaque red.
+        let block: [UInt8] = [0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF]
+        texture.replace(region: MTLRegionMake2D(0, 0, 4, 4), mipmapLevel: 0, withBytes: block, bytesPerRow: 16)
+        let l = try library(d, """
+        kernel void k(texture2d<float> t [[texture(0)]], device float4 *out [[buffer(0)]]) { out[0] = t.read(uint2(1, 1)); }
+        """)
+        let pipeline = try d.makeComputePipelineState(function: l.makeFunction(name: "k")!)
+        let out = d.makeBuffer(length: 16, options: .storageModeShared)!
+        let c = try commands(d)
+        let e = c.makeComputeCommandEncoder()!
+        e.setComputePipelineState(pipeline)
+        e.setTexture(texture, index: 0)
+        e.setBuffer(out, offset: 0, index: 0)
+        let one = MTLSize(width: 1, height: 1, depth: 1)
+        e.dispatchThreadgroups(one, threadsPerThreadgroup: one)
+        e.endEncoding()
+        c.commit()
+        c.waitUntilCompleted()
+        let color = out.contents().load(as: SIMD4<Float>.self)
+        if color != SIMD4(1, 0, 0, 1) { throw EngineError("wrong colour \(color)") }
+        return "4x4 block decoded to red"
     }
 
     public static func run(_ name: String, on device: MTLDevice) -> String {
