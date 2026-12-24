@@ -21,6 +21,9 @@ final class Village {
     /// Chimneys in world space (xyz, unused).
     let smoke: MTLBuffer?
     let smokeCount: Int
+    /// Glows around the lamps: position and size.
+    let halos: MTLBuffer?
+    let haloCount: Int
     /// Centre (x, z) and half side of the built square, in the world.
     let area: SIMD4<Float>
 
@@ -87,14 +90,21 @@ final class Village {
         let d = MTLTextureDescriptor()
         d.textureType = .type3D
         d.pixelFormat = .rgba8Unorm
-        (d.width, d.height, d.depth) = (u32(volume), u32(volume + 4), u32(volume + 8))
+        // Three slabs along z, on one grid: indirect light, then the irradiance
+        // of the lamps and the direction it comes from (scripts/bake_light.py).
+        let slab = u32(volume + 8)
+        let lamp = try section("LAMP").offset
+        (d.width, d.height, d.depth) = (u32(volume), u32(volume + 4), slab * 3)
         d.usage = .shaderRead
         d.storageMode = .shared
         guard let probes = device.makeTexture(descriptor: d) else { throw EngineError("village : lumière") }
+        let slabBytes = d.width * d.height * slab * 4
         data.withUnsafeBytes {
-            probes.replace(region: MTLRegionMake3D(0, 0, 0, d.width, d.height, d.depth), mipmapLevel: 0, slice: 0,
-                           withBytes: $0.baseAddress! + volume + 16, bytesPerRow: d.width * 4,
-                           bytesPerImage: d.width * d.height * 4)
+            for (k, at) in [volume + 16, lamp + 16, lamp + 16 + slabBytes].enumerated() {
+                probes.replace(region: MTLRegionMake3D(0, 0, k * slab, d.width, d.height, slab), mipmapLevel: 0, slice: 0,
+                               withBytes: $0.baseAddress! + at, bytesPerRow: d.width * 4,
+                               bytesPerImage: d.width * d.height * 4)
+            }
         }
         light = probes
         lap("village : géométrie et textures")
@@ -107,6 +117,14 @@ final class Village {
             func f(_ k: Int) -> Float { Float(bitPattern: UInt32(u32(at + k * 4))) }
             return SIMD4(f(0) + anchor[0], f(1) + anchor[1], f(2) + anchor[2], 0)
         }
+        let glows = try section("HALO")
+        let halo: [SIMD4<Float>] = (0..<glows.count).map { i in
+            let at = glows.offset + i * 16
+            func f(_ k: Int) -> Float { Float(bitPattern: UInt32(u32(at + k * 4))) }
+            return SIMD4(f(0) + anchor[0], f(1) + anchor[1], f(2) + anchor[2], f(3))
+        }
+        haloCount = halo.count
+        halos = halo.isEmpty ? nil : device.makeBuffer(bytes: halo, length: halo.count * 16)
         smokeCount = points.count
         smoke = points.isEmpty ? nil : device.makeBuffer(bytes: points, length: points.count * 16)
     }

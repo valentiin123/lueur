@@ -10,9 +10,12 @@ import numpy as np
 from PIL import Image
 
 SPACING, HEIGHT, VOXEL = 0.5, 8.0, 0.25
-SUN = np.array([-0.66, 0.42, 0.34]) / np.linalg.norm([-0.66, 0.42, 0.34])  # core/src/game.rs
-SUN_LIGHT = np.array([3.2, 2.6, 1.8], "f4")
-SKY_LIGHT = np.array([0.45, 0.60, 0.90], "f4")
+SUN = np.array([-0.74, 0.15, 0.40]) / np.linalg.norm([-0.74, 0.15, 0.40])  # core/src/game.rs
+SUN_LIGHT = np.array([2.3, 1.4, 0.8], "f4")   # dusk
+SKY_LIGHT = np.array([0.26, 0.34, 0.62], "f4")
+# Lamps: colour of a flame, and the range of the volume (Scene.metal).
+LAMP = np.array([1.0, 0.58, 0.24], "f4")
+LAMP_RANGE = 6.0
 RAYS = 72
 
 
@@ -158,4 +161,57 @@ def bake(source, p, read_glb):
     out[..., 3] = np.round(np.clip(volume[..., 3], 0, 1) * 255)
     print("light volume %dx%dx%d, mean sky %.2f, bounce %.3f, buried %d"
           % (nx, ny, nz, sky.mean(), bounce.mean(), buried.sum()))
-    return struct.pack("<4I", nx, ny, nz, 0) + out.tobytes()
+    return struct.pack("<4I", nx, ny, nz, 0) + out.tobytes(), density
+
+
+def lamps(density, lights, half):
+    """Every lamp of the village baked into two volumes on the probe grid of the
+    indirect light: irradiance (rgb, square root) and mean direction towards the
+    light (rgb) with how directed it is (a). The shader reads both once, however
+    many lamps there are. Cost here: one march per probe in reach of a lamp."""
+    nx = nz = int(2 * half / SPACING)
+    ny = int(HEIGHT / SPACING)
+    colour = np.zeros((nz, ny, nx, 3), "f4")
+    toward = np.zeros((nz, ny, nx, 3), "f4")
+    weight = np.zeros((nz, ny, nx), "f4")
+    origin = np.array([-half, 0.0, -half])
+    size = np.array([nx, ny, nz])
+    for light in lights:
+        at = np.array(light["position"], "f4")
+        reach = float(light["radius"]) * 1.8
+        low = np.maximum(np.floor((at - reach - origin) / SPACING).astype(int), 0)
+        high = np.minimum(np.ceil((at + reach - origin) / SPACING).astype(int), size)
+        if np.any(low >= high):
+            continue
+        z, y, x = np.meshgrid(*(np.arange(low[k], high[k]) for k in (2, 1, 0)), indexing="ij")
+        ids = np.stack([x, y, z], -1).reshape(-1, 3)
+        probe = (ids + 0.5) * SPACING + origin
+        d = at - probe
+        length = np.maximum(np.linalg.norm(d, axis=1), 1e-3)
+        near = length < reach
+        ids, probe, d, length = ids[near], probe[near], d[near], length[near]
+        direction = d / length[:, None]
+        # Walls stop the light; the first and last steps are the lamp itself.
+        through = np.ones(len(probe), "f4")
+        for step in np.arange(0.3, reach, VOXEL):
+            walking = step < length - 0.35
+            if not walking.any():
+                break
+            cell = np.floor((probe[walking] + direction[walking] * step + (half, 2.0, half)) / VOXEL).astype(int)
+            cell = np.clip(cell, 0, np.array(density.shape) - 1)
+            through[walking] *= 1.0 - density[tuple(cell.T)] * 0.9
+        fall = (1 - (length / reach) ** 2) ** 2 / (0.35 + length ** 2 * 0.55)
+        power = float(light["power"]) * fall * through * 2.2
+        where = (ids[:, 2], ids[:, 1], ids[:, 0])
+        np.add.at(colour, where, LAMP * power[:, None])
+        np.add.at(toward, where, direction * power[:, None])
+        np.add.at(weight, where, power)
+    directed = np.linalg.norm(toward, axis=3)
+    out = np.zeros((nz, ny, nx, 4), "u1")
+    out[..., :3] = np.round(np.sqrt(np.clip(colour / LAMP_RANGE, 0, 1)) * 255)
+    out[..., 3] = 255
+    aim = np.zeros((nz, ny, nx, 4), "u1")
+    aim[..., :3] = np.round((toward / np.maximum(directed, 1e-6)[..., None] * 0.5 + 0.5) * 255)
+    aim[..., 3] = np.round(np.clip(directed / np.maximum(weight, 1e-6), 0, 1) * 255)
+    print("lamp volumes %dx%dx%d, %d lamps, lit probes %d" % (nx, ny, nz, len(lights), (weight > 0.05).sum()))
+    return struct.pack("<4I", nx, ny, nz, 0) + out.tobytes() + aim.tobytes()

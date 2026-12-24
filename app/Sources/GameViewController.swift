@@ -134,7 +134,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         failure = "\(error)"
         Journal.shared.log("erreur : \(error)")
         cover.isHidden = true
-        panel.showReport("Noolume ne peut pas démarrer :\n\(error)")
+        panel.showReport("Noolum ne peut pas démarrer :\n\(error)")
     }
 
     private func arm() {
@@ -185,6 +185,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         case .village: noolume_cycle(renderer.game, 2)
         case .rate: noolume_cycle(renderer.game, 3)
         case .nature: renderer.nature.toggle()
+        case .lamps: renderer.lamps.toggle()
         case .tone:
             renderer.tone = ToneCurve(rawValue: (renderer.tone.rawValue + 1) % ToneCurve.allCases.count) ?? .neutral
             UserDefaults.standard.set(renderer.tone.rawValue, forKey: "tone")
@@ -350,10 +351,10 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     }
 
     private func reportText(_ renderer: Renderer) -> String {
-        "Noolume \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
+        "Noolum \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
-            + "courbe \(renderer.tone.name) · \(renderer.natureSummary)\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
+            + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
             + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo\n"
             + "démarrage (ms) : " + Journal.shared.startupText
     }
@@ -370,12 +371,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         if panel.isOpen || force {
             let temporal = info.mode == .temporal ? "" : " (affiché : \(info.mode == .spatial ? "spatial" : "MSAA"))"
             panel.show("""
-            Noolume \(version) · \(renderer.text(6))\(temporal)
+            Noolum \(version) · \(renderer.text(6))\(temporal)
             \(renderer.text(0))
             3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo (libre \(Journal.availableMB))
             \(renderer.text(4))
             courbe des couleurs : \(renderer.tone.name)
-            \(renderer.natureSummary)
+            \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non")
             GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
             \(renderer.settingsErrors)
