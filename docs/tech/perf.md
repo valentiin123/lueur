@@ -166,3 +166,20 @@ Mesure de départ (Valentin, iPhone 13, 0.8.0, « comparaison des paliers », 30
 | Temps par passe | horodatages GPU aux bornes des passes (`MTLCounterSampleBuffer`), lus une image sur 6 | 2 à 4 horodatages par passe, négligeable ; non disponible sur le GPU du runner | un command buffer par passe (perturbe le recouvrement des passes) |
 
 Non retenu pour la 0.9.0, à décider sur la mesure par passe : cible HDR en `rg11b10Float` (moitié de bande passante, risque de bandes dans le ciel), filtre d'ombre, ombre des nuages.
+
+## 0.9.0 : avant / après (IPA 4560a22)
+
+| Ce qui est mesuré | Avant | Après | Où, et limite |
+|---|---|---|---|
+| Plan du monde sur processeur, en marche (`core/examples/timing`, minimum de 8 passages alternés, même village à 17 intérieurs) | 2,88 ms (ce4601c) | 1,88 ms (4560a22) | VPS chargé : seul le rapport compte |
+| Cascade d'ombre proche redessinée, en marche | 240 images sur 240 | 7 sur 240 (mesuré à d78dfd4) | test du cœur ; immobile : 0 |
+| Images après tri par cellule et ombres gardées | | identiques aux références d'avant (écart moyen < 0,0003 niveau, 0 pixel changé au seuil du test) | run 51668614693 |
+| Village seul, triangles en médiane (marche d'essai) | 486 741 (pièces dessinées à 9 m) | 442 276 (à 6 m) | test du cœur, palier plein |
+| Village cuit | 55,6 Mo (3 intérieurs) | 73,8 Mo (17), dont pièces 19,7 Mo et 803 k triangles au total | |
+| IPA | 34,8 Mo (0.8.0) | 43,8 Mo | |
+
+**Le temps GPU, la chauffe, la mémoire et le démarrage sur iPhone 13 ne sont pas mesurés.** Le GPU du runner n'a pas d'horodatages par passe et ses durées sont sans valeur. Le gain sur la chauffe est attendu (moins de passes d'ombre, moins de processeur), pas démontré ; les 14 intérieurs ajoutés pèsent dans l'autre sens. La carte d'ombre proche passe de 2048² à 2560² (+9 Mo).
+
+Prochaine capture demandée à Valentin : « Comparer paliers », puis la capture du bilan, qui donne le temps par passe avec le nombre d'images lues.
+
+Couleurs : courbes comparées sur quatre vues (run avant le pied adouci). « neutre » (défaut) monte le 1er centile de luminance de 11–19 à 31–39 et le 99e de 229–231 à 236–239 sur les vues extérieures ; AgX tombait à 205–208 avant le ×1,35. Aucun pixel écrêté. Le jugement se fait sur son écran (bouton « Courbe »). Chaîne sRGB/linéaire : textures d'albédo et écran en sRGB, calcul en linéaire `rgba16Float`, table de courbe suivie de l'encodage de la cible ; P3, True Tone et les intensités de lumière n'ont pas été audités à fond.

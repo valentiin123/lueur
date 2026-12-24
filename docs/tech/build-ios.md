@@ -152,3 +152,6 @@ Total arrondi à la minute par job : **14 minutes macOS**, 0 $ facturé à ce jo
 - **Le chargement de gdext sur iOS à l'exécution.** Compilation, liaison et symbole d'entrée sont vérifiés ; l'exécution ne l'est pas. Seul le lancement sur appareil le dira : l'écran doit afficher `Rust (ios-aarch64) : …` et non `Rust : ABSENT`.
 - Le rendu Metal, les FPS, la zone sûre, la rotation, l'iPad, la chauffe et la batterie.
 - **Simulateur :** essayé deux fois, sans succès. La bibliothèque moteur « simulator » release du template officiel 4.8 ne contient que des objets x86_64, d'où l'échec de l'édition de liens en arm64 (`_main` introuvable). Une variante x86_64 sous Rosetta n'a pas été essayée. L'étape a été retirée du workflow ; cette version allégée du workflow n'a pas été relancée.
+
+## IPA 0.9.0 (moteur Metal)
+`noolume-0.9.0-4560a22-unsigned.ipa`, 43 808 679 octets, SHA-256 `23a080f48053c50ccd1adf993c409ca3ed1ca651e7b50c11dbdc93afb06678f7`, run 51670413628 (arm64, sans signature, `com.valentiin.noolume`, version 0.9.0 (9)). Limites : `HANDOFF.md`.
