@@ -131,14 +131,14 @@ jobs:
           MTL_DEBUG_LAYER: "1"
         run: |
           NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" \
+          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
             swift test --package-path engine 2>&1 | tee build/out/test.log
           if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
 
       - name: Launch image, icon and Xcode project
         run: |
           "$(swift build --package-path engine --show-bin-path)/noolume-render" \
-            build/scene.metallib build/out/render app/Generated/village.nvil | tee build/out/render.txt
+            build/scene.metallib build/out/render app/Generated/village.nvil app/Generated/nature.nnat | tee build/out/render.txt
           python3 scripts/make_app_assets.py build/out/render
           curl -sfL -o build/xcodegen.zip \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"

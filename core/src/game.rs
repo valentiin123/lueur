@@ -424,7 +424,7 @@ impl Game {
                 player: [self.player.x, view.target[1], self.player.z, self.settings.wind],
                 // With temporal accumulation the textures can be read finer
                 // than the render size; without it that would shimmer.
-                detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], 0.0],
+                detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
             },
             mode,
             tier,

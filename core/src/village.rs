@@ -39,6 +39,8 @@ pub struct Visible {
     /// Per room: how far the door is open and how far the room has taken the
     /// place of the fake rooms behind its windows.
     doors: Vec<RoomState>,
+    /// Instances drawn by the rooms themselves, kept to avoid an allocation.
+    special: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -696,7 +698,9 @@ impl Site {
         // room takes over from the fake one behind the windows.
         out.doors.resize(self.rooms.len(), RoomState::default());
         let at_once = step >= 1.0;
-        let mut special: Vec<usize> = Vec::new();
+        let mut special = std::mem::take(&mut out.special);
+        special.resize(self.instances.len(), false);
+        special.fill(false);
         // Swung leaves, so that their shadow opens with them.
         let mut swung: Vec<(usize, Instance)> = Vec::new();
         for (room, state) in self.rooms.iter().zip(&mut out.doors) {
@@ -714,7 +718,7 @@ impl Site {
             state.shown = go(state.shown, state.wanted_shown, step);
             // The leaf stays shut until the room has faded in behind it.
             state.open = go(state.open, state.wanted_open && state.shown >= 1.0, step * 0.55);
-            special.extend([room.room, room.door, room.backs]);
+            [room.room, room.door, room.backs].iter().for_each(|&i| special[i] = true);
             let t = state.shown;
             let room_box = &self.instances[room.room];
             if t > 0.0 && (seen(room_box) || seen(&self.instances[room.backs])) {
@@ -755,7 +759,7 @@ impl Site {
         }
         for (index, i) in self.instances.iter().enumerate() {
             let model = &self.models[i.model];
-            if special.contains(&index) {
+            if special[index] {
                 let i = swung.iter().find(|(door, _)| *door == index).map_or(i, |(_, turned)| turned);
                 if model.shadow {
                     let (c, r) = sphere(i);
@@ -831,6 +835,7 @@ impl Site {
                 }
             }
         }
+        out.special = special;
         out.draws.clear();
         out.shadow.clear();
         out.far_shadow.clear();

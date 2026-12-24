@@ -3,7 +3,7 @@ import UIKit
 /// The measurements, hidden until the small dot of the top right corner is
 /// touched, and the report of a run, readable on one screenshot.
 final class Panel: UIView {
-    enum Action: Int { case mode, tier, trial, modes, tiers, close, village, rate, tone }
+    enum Action: Int { case mode, tier, trial, modes, tiers, close, village, rate, tone, nature }
 
     var act: ((Action) -> Void)?
     private let dot = UIButton(type: .custom)
@@ -45,10 +45,20 @@ final class Panel: UIView {
         label(text, 11)
         label(progress, 12)
         label(reportText, 13)
+        // Two rows: one did not fit across an iPhone 13.
+        func row(_ views: [UIView]) -> UIStackView {
+            let r = UIStackView(arrangedSubviews: views)
+            r.spacing = 6
+            return r
+        }
         let buttons = UIStackView(arrangedSubviews: [
-            button("Mode", .mode), button("Palier", .tier), button("Village", .village), button("Courbe", .tone), button("Auto / 30 / 60", .rate), button("Essai 10 min", .trial),
-            button("Comparer modes", .modes), button("Comparer paliers", .tiers),
+            row([button("Mode", .mode), button("Palier", .tier), button("Village", .village), button("Courbe", .tone),
+                 button("Nature ancienne / nouvelle", .nature)]),
+            row([button("Auto / 30 / 60", .rate), button("Essai 10 min", .trial),
+                 button("Comparer modes", .modes), button("Comparer paliers", .tiers)]),
         ])
+        buttons.axis = .vertical
+        buttons.alignment = .leading
         buttons.spacing = 6
         box.axis = .vertical
         box.spacing = 8

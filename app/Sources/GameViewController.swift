@@ -82,10 +82,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             arm()
             guard let village = Bundle.main.url(forResource: "village", withExtension: "nvil")
             else { throw EngineError("village absent de l'application") }
+            guard let nature = Bundle.main.url(forResource: "nature", withExtension: "nnat")
+            else { throw EngineError("nature absente de l'application") }
             // Loaded off the main thread: the launch picture stays up and the
             // app keeps answering while the world is read and compiled.
             DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-                let made = Result { try Renderer(device: device, library: library, settings: settings, village: village) }
+                let made = Result { try Renderer(device: device, library: library, settings: settings, village: village, nature: nature) }
                 DispatchQueue.main.async { self?.ready(made) }
             }
         } catch {
@@ -182,6 +184,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         case .tier: noolume_cycle(renderer.game, 1)
         case .village: noolume_cycle(renderer.game, 2)
         case .rate: noolume_cycle(renderer.game, 3)
+        case .nature: renderer.nature.toggle()
         case .tone:
             renderer.tone = ToneCurve(rawValue: (renderer.tone.rawValue + 1) % ToneCurve.allCases.count) ?? .neutral
             UserDefaults.standard.set(renderer.tone.rawValue, forKey: "tone")
@@ -350,7 +353,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         "Noolume \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
-            + "courbe \(renderer.tone.name)\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
+            + "courbe \(renderer.tone.name) · \(renderer.natureSummary)\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
             + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo\n"
             + "démarrage (ms) : " + Journal.shared.startupText
     }
@@ -372,6 +375,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo (libre \(Journal.availableMB))
             \(renderer.text(4))
             courbe des couleurs : \(renderer.tone.name)
+            \(renderer.natureSummary)
             GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
             \(renderer.settingsErrors)

@@ -34,6 +34,18 @@ public struct FrameInfo {
     public var planMs = 0.0, groundMs = 0.0, grassMs = 0.0
 }
 
+/// Raised on the completion thread, read on the drawing one.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+    func set() { lock.lock(); raised = true; lock.unlock() }
+    func take() -> Bool {
+        lock.lock()
+        defer { raised = false; lock.unlock() }
+        return raised
+    }
+}
+
 private struct GrassParams {
     var width, segments, reach, count: Float
 }
@@ -61,6 +73,7 @@ public final class Renderer {
     private struct Pipelines {
         let ground, grass, plant, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
+        let natureSolid, natureFade, natureLeaf, impostor: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
     private let groundShadow, plantShadow, screen: MTLRenderPipelineState
@@ -78,6 +91,23 @@ public final class Renderer {
     private let contact: ContactMap
     private let villageShadow, villageLeafShadow: MTLRenderPipelineState
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
+    private let scanned: Nature?
+    private let natureShadow, natureLeafShadow: MTLRenderPipelineState
+    /// Photoscanned nature, or the procedural one it replaces.
+    public var nature: Bool {
+        didSet {
+            noolume_set_nature(game, nature ? 1 : 0)
+            resetPassTimes()
+        }
+    }
+    public var hasNature: Bool { scanned != nil }
+    public var natureSummary: String {
+        nature ? "nature nouvelle : \(noolume_nature_triangles(game) / 1000) k triangles à l'écran" : "nature ancienne"
+    }
+    /// Back faces of the closed scanned meshes are not rasterised (tests compare).
+    var cullsBackFaces = true
+    /// Set by a command buffer the GPU rejected.
+    private let lost = Flag()
     private var temporalBroken = false
     private var frameNumber = 0
     private var timer: PassTimer?
@@ -94,7 +124,8 @@ public final class Renderer {
     public private(set) var setupPhases: [(String, Double)] = []
     public func note(_ name: String, ms: Double) { setupPhases.append((name, ms)) }
 
-    public init(device: MTLDevice, library: MTLLibrary, settings: String = "", village url: URL? = nil) throws {
+    public init(device: MTLDevice, library: MTLLibrary, settings: String = "", village url: URL? = nil,
+                nature natureURL: URL? = nil) throws {
         self.device = device
         self.library = library
         var mark = Date()
@@ -116,6 +147,15 @@ public final class Renderer {
             compiled = Result { try Renderer.compile(device, library, samples: samples) }
             compileMs = -start.timeIntervalSinceNow * 1000
         }
+        var loaded: Result<Nature, Error>?
+        var natureMs = 0.0
+        if let natureURL {
+            DispatchQueue.global(qos: .userInitiated).async(group: compiling) {
+                let start = Date()
+                loaded = Result { try Nature(device: device, url: natureURL) }
+                natureMs = -start.timeIntervalSinceNow * 1000
+            }
+        }
         var toneTable: MTLTexture?
         let first = ToneCurve.neutral
         DispatchQueue.global(qos: .userInitiated).async(group: compiling) { toneTable = first.table(device) }
@@ -129,6 +169,13 @@ public final class Renderer {
         lap("attente des pipelines")
         phases.append(("pipelines (en parallèle)", compileMs))
         let made = try compiled!.get()
+        scanned = try loaded?.get()
+        if let scanned {
+            phases.append(("nature (en parallèle)", natureMs))
+            scanned.described.withUnsafeBufferPointer { noolume_set_kits(game, $0.baseAddress, UInt32($0.count)) }
+        }
+        nature = scanned != nil
+        (natureShadow, natureLeafShadow) = (made.natureShadow, made.natureLeafShadow)
         (groundShadow, plantShadow, screen) = (made.groundShadow, made.plantShadow, made.screen)
         (villageShadow, villageLeafShadow) = (made.villageShadow, made.villageLeafShadow)
         func depth(_ compare: MTLCompareFunction, _ write: Bool) throws -> MTLDepthStencilState {
@@ -236,13 +283,18 @@ public final class Renderer {
                                  villageFade: make("village_vertex", "village_fade_fragment"),
                                  villageLeaf: make("village_vertex", "village_leaf_fragment", leaf: true),
                                  villageWater: make("village_water_vertex", "water_fragment", blend: true),
-                                 smoke: make("smoke_vertex", "smoke_fragment", blend: true))
+                                 smoke: make("smoke_vertex", "smoke_fragment", blend: true),
+                                 natureSolid: make("nature_vertex", "nature_fragment"),
+                                 natureFade: make("nature_vertex", "nature_fade_fragment"),
+                                 natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
+                                 impostor: make("impostor_vertex", "impostor_fragment", leaf: true))
         return made
     }
 
     /// Everything the compiler has to build before the first frame.
     private struct Compiled {
         let groundShadow, plantShadow, villageShadow, villageLeafShadow, screen: MTLRenderPipelineState
+        let natureShadow, natureLeafShadow: MTLRenderPipelineState
         let scene: Pipelines
     }
 
@@ -293,12 +345,18 @@ public final class Renderer {
         let village = try device.makeRenderPipelineState(descriptor: shadow)
         shadow.fragmentFunction = try function("village_shadow_fragment")
         let leaf = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.vertexFunction = try function("nature_shadow_vertex")
+        shadow.fragmentFunction = nil
+        let scan = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.fragmentFunction = try function("nature_shadow_fragment")
+        let scanLeaf = try device.makeRenderPipelineState(descriptor: shadow)
         let blit = MTLRenderPipelineDescriptor()
         blit.vertexFunction = try function("screen_vertex")
         blit.fragmentFunction = try function("screen_fragment")
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
                         screen: try device.makeRenderPipelineState(descriptor: blit),
+                        natureShadow: scan, natureLeafShadow: scanLeaf,
                         scene: try scenePipelines(device, library, samples: samples))
     }
 
@@ -326,7 +384,14 @@ public final class Renderer {
         }
         semaphore.wait()
         var submitted = false
-        defer { if !submitted { semaphore.signal() } }
+        // A frame that is dropped never drew its shadow maps.
+        defer {
+            if !submitted {
+                noolume_forget_shadows(game)
+                semaphore.signal()
+            }
+        }
+        if lost.take() { noolume_forget_shadows(game) }
         frameNumber += 1
 
         var i = NoolumeInput()
@@ -415,7 +480,7 @@ public final class Renderer {
         let farCasters = UnsafeBufferPointer(start: f.far_shadow, count: Int(f.far_shadow_count))
 
         func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>) {
-            for d in draws {
+            for d in draws where d.species < UInt32(Plants.species) {
                 guard let mesh = plants.mesh(d.species, d.lod) else { continue }
                 e.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
@@ -425,6 +490,54 @@ public final class Renderer {
         }
 
         let villageFar = UnsafeBufferPointer(start: f.village_far, count: Int(f.village_far_count))
+
+        /// Scanned meshes of `draws`: the opaque or the cut-out part, whole or
+        /// dithered ones (`faded` nil: both).
+        func drawScanned(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
+                         foliage: Bool, faded: Bool?, textured: Bool) {
+            guard let scanned else { return }
+            var bound = -1
+            for d in draws where d.species >= UInt32(Plants.species) {
+                let kit = scanned.kits[Int(d.species) - Plants.species]
+                let level = Int(d.lod & 3)
+                if level >= kit.lods.count || faded.map({ $0 != (d.lod & 4 != 0) }) ?? false { continue }
+                let index = foliage ? kit.lods[level].1 : kit.lods[level].0
+                if index < 0 { continue }
+                let mesh = scanned.meshes[index]
+                if textured && bound != mesh.array {
+                    bound = mesh.array
+                    let a = scanned.arrays[bound]
+                    e.setFragmentTexture(a.albedo, index: 10)
+                    e.setFragmentTexture(a.normal, index: 11)
+                    e.setFragmentTexture(a.orm, index: 12)
+                }
+                e.setVertexBuffer(scanned.vertices, offset: mesh.vertexOffset, index: 0)
+                e.setVertexBytes(mesh.box, length: 32, index: 4)
+                e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
+                e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
+                                        indexBuffer: scanned.indices, indexBufferOffset: mesh.indexOffset,
+                                        instanceCount: Int(d.count))
+            }
+        }
+
+        func drawImpostors(_ e: MTLRenderCommandEncoder) {
+            guard let scanned else { return }
+            e.setFragmentTexture(scanned.impostorAlbedo, index: 10)
+            e.setFragmentTexture(scanned.impostorNormal, index: 11)
+            for d in props where d.species >= UInt32(Plants.species) {
+                let kit = scanned.kits[Int(d.species) - Plants.species]
+                guard Int(d.lod & 3) == kit.lods.count, let impostor = kit.impostor else { continue }
+                e.setVertexBytes(impostor, length: 32, index: 4)
+                e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(d.count))
+            }
+        }
+
+        /// Closed scanned meshes: their inner side is never seen.
+        func cull(_ e: MTLRenderCommandEncoder, _ on: Bool) {
+            e.setFrontFacing(on ? .counterClockwise : .clockwise)
+            e.setCullMode(on && cullsBackFaces ? .back : .none)
+        }
 
         func shadowPass(_ texture: MTLTexture, _ matrix: (inout NoolumeUniforms) -> Void,
                         _ casters: [UnsafeBufferPointer<NoolumeDraw>], _ built: UnsafeBufferPointer<NoolumeVillageDraw>) {
@@ -446,6 +559,12 @@ public final class Renderer {
             for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
             e.setRenderPipelineState(plantShadow)
             for list in casters { drawPlants(e, list) }
+            if let scanned {
+                e.setRenderPipelineState(natureShadow)
+                for list in casters { drawScanned(e, list, foliage: false, faded: nil, textured: false) }
+                e.setRenderPipelineState(natureLeafShadow)
+                for list in casters { drawScanned(e, list, foliage: true, faded: nil, textured: true) }
+            }
             if let village {
                 e.setFragmentTexture(village.foliage, index: 6)
                 for d in built where d.flags & 3 != 2 {
@@ -494,11 +613,24 @@ public final class Renderer {
         } else {
             e.setFragmentTexture(noLight, index: 9)
         }
+        if let scanned {
+            e.setFragmentTexture(scanned.ground.albedo, index: 13)
+            e.setFragmentTexture(scanned.ground.normal, index: 14)
+            e.setFragmentTexture(scanned.ground.orm, index: 15)
+        }
         // Opaque first, alpha tested after: the depth they leave spares the
         // shading of hidden leaves.
         for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
             e.setRenderPipelineState(set.village)
             drawVillage(e, d)
+        }
+
+        if scanned != nil {
+            // Before everything it hides, and without any test per pixel.
+            cull(e, true)
+            e.setRenderPipelineState(set.natureSolid)
+            drawScanned(e, props, foliage: false, faded: false, textured: true)
+            cull(e, false)
         }
 
         e.setRenderPipelineState(set.grass)
@@ -519,6 +651,17 @@ public final class Renderer {
         for d in villageDraws where d.flags & 3 != 2 && (d.flags & 3 == 1 || d.flags & 4 != 0) {
             e.setRenderPipelineState(d.flags & 3 == 1 ? set.villageLeaf : set.villageFade)
             drawVillage(e, d)
+        }
+
+        if scanned != nil {
+            cull(e, true)
+            e.setRenderPipelineState(set.natureFade)
+            drawScanned(e, props, foliage: false, faded: true, textured: true)
+            cull(e, false)
+            e.setRenderPipelineState(set.natureLeaf)
+            drawScanned(e, props, foliage: true, faded: nil, textured: true)
+            e.setRenderPipelineState(set.impostor)
+            drawImpostors(e)
         }
 
         e.setRenderPipelineState(set.sky)
@@ -564,7 +707,9 @@ public final class Renderer {
         // Read one frame in seven, out of step with the far cascade: enough for a mean, and nothing allocated on the others.
         let timed = frameNumber % 7 == 0 ? timer : nil
         let passes = timed?.slots[slot] ?? []
-        commands.addCompletedHandler { _ in
+        let lost = lost
+        commands.addCompletedHandler { buffer in
+            if buffer.status == .error { lost.set() }
             timed?.collect(slot: slot, passes: passes)
             done.signal()
         }

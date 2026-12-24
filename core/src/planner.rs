@@ -494,6 +494,9 @@ impl Planner {
         for list in [&mut main, &mut near, &mut far] {
             list.resize_with(buckets, Vec::new);
         }
+        // In view, scanned meshes mid hand-over are kept apart from the whole
+        // ones, which are then drawn without any test per pixel.
+        main.resize_with(buckets * 2, Vec::new);
         let mut far_only = 0;
         for (layer, keys) in [(0u32, &trees), (1, &small), (DETAIL_LAYER, &detail)] {
             for &(i, j) in keys {
@@ -541,9 +544,9 @@ impl Planner {
                                 Some(old) => {
                                     let mut far = scaled(drawn, 1.0 / fit(&self.species, old, s));
                                     far.info[0] = old as f32;
-                                    main[slot(old, 2)].push(far);
+                                    main[slot(old, 2) * 2].push(far);
                                 }
-                                None => main[slot(s, lod)].push(drawn),
+                                None => main[slot(s, lod) * 2 + usize::from(share != 1.0)].push(drawn),
                             }
                         }
                     }
@@ -603,12 +606,15 @@ impl Planner {
                 if items.is_empty() {
                     continue;
                 }
-                let (species, lod) = (slot as u32 / flora::LODS, slot as u32 % flora::LODS);
+                let (bucket, faded) = if pass == 0 { (slot / 2, slot & 1) } else { (slot, 0) };
+                let (species, lod) = (bucket as u32 / flora::LODS, bucket as u32 % flora::LODS);
                 if pass == 0 {
                     let drawn = self.species[species as usize].triangles[lod as usize] * items.len() as u32;
                     plan.triangles += drawn;
                     scanned += if species >= SPECIES { drawn } else { 0 };
                 }
+                // Bit 2 of the level: scanned instances that need the dither.
+                let lod = if species >= SPECIES { lod | (faded as u32) << 2 } else { lod };
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.append(items);
             }
@@ -908,8 +914,8 @@ mod tests {
         // Every level drawn exists for its kit (the impostor after the meshes).
         for d in out.props.iter().filter(|d| scanned(d)) {
             let kit = kits()[(d.species - SPECIES) as usize];
-            assert!(kit.class != nature::ROCK || d.lod < 3, "far rocks take the light mesh");
-            assert!(d.lod < kit.meshes + kit.impostor);
+            assert!(kit.class != nature::ROCK || d.lod & 3 < 3, "far rocks take the light mesh");
+            assert!(d.lod & 3 < kit.meshes + kit.impostor);
         }
         assert!(planner.nature_triangles <= NATURE_HIGH || planner.nature_k <= 0.6,
             "{} at {}", planner.nature_triangles, planner.nature_k);
@@ -919,7 +925,7 @@ mod tests {
             let class = kits()[(d.species - SPECIES) as usize].class;
             let t = by_class.entry((class, d.lod)).or_insert((0, 0));
             t.0 += d.count;
-            t.1 += planner.species[d.species as usize].triangles[d.lod as usize] * d.count;
+            t.1 += planner.species[d.species as usize].triangles[(d.lod & 3) as usize] * d.count;
         }
         println!("scanned by (class, lod): (instances, triangles) {by_class:?}");
         planner.set_nature(false);

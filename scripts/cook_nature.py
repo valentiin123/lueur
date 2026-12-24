@@ -18,10 +18,25 @@ from PIL import Image
 
 from cook_village import VERTEX, astcenc, read_glb, texture, unit_bytes
 
-CATEGORY = ["tree", "bush", "grass", "plant", "moss", "rock", "pebble", "wood", "litter"]
 ARRAYS = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
 MAPS = {"albedo": (6, True), "normal": (5, False), "orm": (6, False)}
 IMPOSTOR = 1024
+# Classes of `core/src/world/nature.rs`.
+BROAD, CONIFER, SMALL_TREE, SHRUB, ROCK, TUFT, PLANT, MOSS, PEBBLE, LOG, TWIGS, LITTER, SEEDLING = (
+    0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+
+
+def class_of(name, category):
+    """What the engine does with a kit; None drops it."""
+    if name.startswith("shrub_01"):   # changes look from one level to the next
+        return None
+    if category == "tree":
+        return {"broadleaf": BROAD, "fir": CONIFER, "tree": SMALL_TREE, "pine": SEEDLING}[name.split("_")[0]]
+    if category == "bush":
+        return SHRUB if name.startswith("shrub_02") else SEEDLING
+    if category == "wood":
+        return TWIGS if name.startswith(("dry_", "pine_")) else LOG
+    return {"grass": TUFT, "plant": PLANT, "moss": MOSS, "rock": ROCK, "pebble": PEBBLE, "litter": LITTER}[category]
 
 
 def main():
@@ -83,13 +98,16 @@ def main():
 
     kits, impostors = [], []
     for name, entry in catalog["kit"].items():
+        role = class_of(name, entry["category"])
+        if role is None:
+            continue
         lods = []
         for level in entry["lods"]:
             parts = {key: mesh(level[key], key == "foliage") if key in level else -1
                      for key in ("opaque", "foliage")}
             parts["triangles"] = sum(level[k]["triangles"] for k in ("opaque", "foliage") if k in level)
             lods.append(parts)
-        kit = {"name": name, "category": CATEGORY.index(entry["category"]), "lods": lods,
+        kit = {"name": name, "class": role, "lods": lods,
                "distances": entry["lod_distances"], "far": entry["max_distance"] or 0,
                "height": entry["height"], "radius": entry["radius"], "shadow": entry["cast_shadow"]}
         if "impostor" in entry:

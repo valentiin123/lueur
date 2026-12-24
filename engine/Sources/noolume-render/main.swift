@@ -2,7 +2,7 @@ import Foundation
 import Metal
 import NoolumeEngine
 
-// noolume-render <shaders.metallib> <output directory> [village.nvil]
+// noolume-render <shaders.metallib> <output directory> [village.nvil] [nature.nnat]
 let arguments = CommandLine.arguments
 guard arguments.count >= 3, let device = MTLCreateSystemDefaultDevice() else {
     print("usage: noolume-render <metallib> <out> [village]  (needs a Metal device)")
@@ -14,7 +14,8 @@ let library = try device.makeLibrary(URL: URL(fileURLWithPath: arguments[1]))
 
 func renderer(_ settings: String) throws -> Renderer {
     try Renderer(device: device, library: library, settings: settings,
-                 village: arguments.count > 3 ? URL(fileURLWithPath: arguments[3]) : nil)
+                 village: arguments.count > 3 ? URL(fileURLWithPath: arguments[3]) : nil,
+                 nature: arguments.count > 4 ? URL(fileURLWithPath: arguments[4]) : nil)
 }
 
 func shot(_ r: Renderer, _ name: String, _ width: Int, _ height: Int, _ view: String) throws {
@@ -41,6 +42,13 @@ for curve in ToneCurve.allCases {
     }
 }
 best.tone = .neutral
+// Old and new nature on the same frames.
+for view in ["square", "tree", "start", "grove", "close", "village"] {
+    best.nature = false
+    try shot(best, "old-\(view)", 844, 390, view)
+    best.nature = true
+    try shot(best, "new-\(view)", 844, 390, view)
+}
 print("passes: \(best.passReport)")
 // Same picture as the phone would compute it, by mode and tier.
 for (mode, name) in [("msaa", "msaa"), ("spatial", "spatial")] {

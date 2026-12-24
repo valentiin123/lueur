@@ -61,38 +61,7 @@ final class Village {
         }
 
         func texture(_ tag: String) throws -> MTLTexture {
-            var at = try section(tag).offset
-            let (width, height, layers, levels) = (u32(at), u32(at + 4), u32(at + 8), u32(at + 12))
-            let (block, srgb) = (u32(at + 16), u32(at + 20) != 0)
-            at += 24
-            let format: MTLPixelFormat
-            switch (block, srgb) {
-            case (5, true): format = .astc_5x5_srgb
-            case (5, false): format = .astc_5x5_ldr
-            case (6, true): format = .astc_6x6_srgb
-            case (6, false): format = .astc_6x6_ldr
-            default: throw EngineError("village : bloc ASTC \(block)")
-            }
-            let d = MTLTextureDescriptor()
-            d.textureType = .type2DArray
-            d.pixelFormat = format
-            (d.width, d.height, d.arrayLength, d.mipmapLevelCount) = (width, height, layers, levels)
-            d.usage = .shaderRead
-            d.storageMode = .shared
-            guard let t = device.makeTexture(descriptor: d) else { throw EngineError("village : texture \(tag)") }
-            for layer in 0..<layers {
-                for level in 0..<levels {
-                    let (w, h) = (max(width >> level, 1), max(height >> level, 1))
-                    let row = (w + block - 1) / block * 16
-                    let bytes = row * ((h + block - 1) / block)
-                    data.withUnsafeBytes {
-                        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: level, slice: layer,
-                                  withBytes: $0.baseAddress! + at, bytesPerRow: row, bytesPerImage: 0)
-                    }
-                    at += bytes
-                }
-            }
-            return t
+            try astcArray(device, data, at: try section(tag).offset, name: tag)
         }
         // The copies are what takes time: one core each.
         var geometry: (Result<MTLBuffer, Error>, Result<MTLBuffer, Error>)?
@@ -141,4 +110,42 @@ final class Village {
         smokeCount = points.count
         smoke = points.isEmpty ? nil : device.makeBuffer(bytes: points, length: points.count * 16)
     }
+}
+
+/// A texture array as `scripts/cook_village.py` writes it: width, height,
+/// layers, levels, block, sRGB, then every mip of each layer in turn.
+func astcArray(_ device: MTLDevice, _ data: Data, at start: Int, name: String) throws -> MTLTexture {
+    var at = start
+    let (width, height, layers, levels, block, srgb) = data.withUnsafeBytes { b -> (Int, Int, Int, Int, Int, Bool) in
+        func u(_ k: Int) -> Int { Int(b.loadUnaligned(fromByteOffset: start + k * 4, as: UInt32.self)) }
+        return (u(0), u(1), u(2), u(3), u(4), u(5) != 0)
+    }
+    at += 24
+    let format: MTLPixelFormat
+    switch (block, srgb) {
+    case (5, true): format = .astc_5x5_srgb
+    case (5, false): format = .astc_5x5_ldr
+    case (6, true): format = .astc_6x6_srgb
+    case (6, false): format = .astc_6x6_ldr
+    default: throw EngineError("\(name) : bloc ASTC \(block)")
+    }
+    let d = MTLTextureDescriptor()
+    d.textureType = .type2DArray
+    d.pixelFormat = format
+    (d.width, d.height, d.arrayLength, d.mipmapLevelCount) = (width, height, layers, levels)
+    d.usage = .shaderRead
+    d.storageMode = .shared
+    guard let t = device.makeTexture(descriptor: d) else { throw EngineError("texture \(name)") }
+    for layer in 0..<layers {
+        for level in 0..<levels {
+            let (w, h) = (max(width >> level, 1), max(height >> level, 1))
+            let row = (w + block - 1) / block * 16
+            data.withUnsafeBytes {
+                t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: level, slice: layer,
+                          withBytes: $0.baseAddress! + at, bytesPerRow: row, bytesPerImage: 0)
+            }
+            at += row * ((h + block - 1) / block)
+        }
+    }
+    return t
 }

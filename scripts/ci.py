@@ -66,7 +66,10 @@ def main():
         for step in job["steps"]:
             print(" ", step["conclusion"], step["name"])
         out.mkdir(parents=True, exist_ok=True)
-        (out / "job.log").write_bytes(api(f"/actions/jobs/{job['id']}/logs", raw=True))
+        try:  # one log per job; a missing one must not lose the artifacts
+            (out / f"{job['name']}.log").write_bytes(api(f"/actions/jobs/{job['id']}/logs", raw=True))
+        except OSError as error:
+            print("  no log for", job["name"], error)
     for artifact in api(f"/actions/runs/{run['id']}/artifacts")["artifacts"]:
         if artifact["name"] == "nature-pack":
             continue

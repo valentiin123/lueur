@@ -20,8 +20,9 @@ final class RenderTests: XCTestCase {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
         let path = try XCTUnwrap(environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
         let village = try XCTUnwrap(environment["NOOLUME_VILLAGE"], "NOOLUME_VILLAGE is not set")
+        let nature = try XCTUnwrap(environment["NOOLUME_NATURE"], "NOOLUME_NATURE is not set")
         return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)), settings: settings,
-                            village: URL(fileURLWithPath: village))
+                            village: URL(fileURLWithPath: village), nature: URL(fileURLWithPath: nature))
     }
 
     private var out: URL {
@@ -72,6 +73,45 @@ final class RenderTests: XCTestCase {
         let d = first.difference(from: kept)
         XCTAssertLessThan(d.mean, 0.01)
         XCTAssertLessThan(d.changed, 0.001)
+    }
+
+    /// A frame without a drawable never drew its shadows: the next one must.
+    func testADroppedFrameDrawsItsShadowsAgain() throws {
+        let expected = try makeRenderer().still(width: 422, height: 195, at: Renderer.views["square"]!).0
+        let renderer = try makeRenderer()
+        renderer.blocking = true
+        let v = Renderer.views["square"]!
+        noolume_place(renderer.game, v.0, v.1, v.2, v.3)
+        let commands = try XCTUnwrap(renderer.makeCommandBuffer())
+        XCTAssertThrowsError(try renderer.encode(into: commands, width: 422, height: 195, input: FrameInput()) { nil })
+        let after = try renderer.render(width: 422, height: 195).0
+        let d = expected.difference(from: after)
+        XCTAssertLessThan(d.mean, 0.2)
+        XCTAssertLessThan(d.changed, 0.005)
+    }
+
+    /// The scanned nature is drawn, can be switched off, and culling its back
+    /// faces removes nothing that shows.
+    func testScannedNature() throws {
+        let renderer = try makeRenderer()
+        XCTAssertTrue(renderer.hasNature)
+        for view in ["tree", "grove", "close"] {
+            let at = Renderer.views[view]!
+            renderer.cullsBackFaces = false
+            let both = try renderer.still(width: 844, height: 390, at: at).0
+            renderer.cullsBackFaces = true
+            let culled = try renderer.still(width: 844, height: 390, at: at).0
+            let d = both.difference(from: culled)
+            print("CULL \(view) mean=\(d.mean) changed=\(d.changed)")
+            XCTAssertLessThan(d.mean, 0.3, view)
+            XCTAssertLessThan(d.changed, 0.01, view)
+            XCTAssertLessThan(noolume_nature_triangles(renderer.game), 460_000, view)
+            XCTAssertGreaterThan(noolume_nature_triangles(renderer.game), 20_000, view)
+            renderer.nature = false
+            let old = try renderer.still(width: 844, height: 390, at: at).0
+            renderer.nature = true
+            XCTAssertFalse(matches(old, culled), view)
+        }
     }
 
     /// The comparison must be able to fail: a camera turned a little is rejected.

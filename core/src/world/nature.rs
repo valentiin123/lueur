@@ -110,12 +110,12 @@ pub fn details(world: &World, kits: &[Kit], pools: &[Vec<u32>; CLASSES], first: 
             // Cumulated chances per square metre of each family.
             let f = s.forest;
             let chances: &[(u32, f32)] = &if s.path {
-                [(PEBBLE, 0.30), (LITTER, 0.05), (TUFT, 0.0), (PLANT, 0.0), (MOSS, 0.0), (TWIGS, 0.02), (SEEDLING, 0.0)]
+                [(PEBBLE, 0.30), (LITTER, 0.05), (TUFT, 0.0), (PLANT, 0.0), (MOSS, 0.0), (TWIGS, 0.02), (SEEDLING, 0.0), (LOG, 0.0)]
             } else if s.village {
-                [(PEBBLE, 0.08), (LITTER, 0.06), (TUFT, 0.32), (PLANT, 0.07), (MOSS, 0.03), (TWIGS, 0.01), (SEEDLING, 0.01)]
+                [(PEBBLE, 0.08), (LITTER, 0.06), (TUFT, 0.32), (PLANT, 0.07), (MOSS, 0.03), (TWIGS, 0.01), (SEEDLING, 0.01), (LOG, 0.0)]
             } else {
                 [(PEBBLE, 0.05), (LITTER, 0.04 + f * 0.30), (TUFT, 0.55 * (1.0 - f * 0.6)), (PLANT, 0.05 + f * 0.10),
-                 (MOSS, f * 0.07), (TWIGS, 0.008 + f * 0.04), (SEEDLING, 0.01 + f * 0.04)]
+                 (MOSS, f * 0.07), (TWIGS, 0.008 + f * 0.04), (SEEDLING, 0.01 + f * 0.04), (LOG, f * 0.006)]
             };
             let mut left = r;
             let Some(class) = chances.iter().find(|&&(_, p)| {

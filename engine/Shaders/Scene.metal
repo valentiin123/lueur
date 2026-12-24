@@ -62,7 +62,7 @@ static float3 meadow_color(float2 p, float dry, float distance, texture2d<float>
     float4 mid = noise.sample(tiled, p / 13.0);
     float4 patch = noise.sample(tiled, p / 41.0 + 0.19);
     float4 grain = noise.sample(tiled, p / 1.9);
-    float3 c = mix(float3(0.125, 0.245, 0.036), float3(0.350, 0.260, 0.072), dry);
+    float3 c = mix(float3(0.115, 0.230, 0.045), float3(0.285, 0.250, 0.098), dry);
     c *= 0.68 + mid.r * 0.50 + (grain.g - 0.5) * 0.45;
     c = mix(c, float3(0.075, 0.180, 0.040), smoothstep(0.55, 0.75, patch.r) * 0.75);
     c = mix(c, float3(0.330, 0.360, 0.060), smoothstep(0.56, 0.72, patch.g) * 0.55);
@@ -152,18 +152,19 @@ static float4 indirect(float3 world, float3 n, texture3d<float> volume, float4 a
 
 static float3 ambient_light(float3 n, float4 gi) {
     float3 sky = float3(0.40, 0.55, 0.90) * (0.62 + 0.55 * n.y) * gi.a;
-    float3 ground = gi.rgb * (1.0 - 0.35 * n.y);
+    // Bounced light keeps a little of the colour it left, not all of it.
+    float3 ground = mix(float3(dot(gi.rgb, float3(0.2126, 0.7152, 0.0722))), gi.rgb, 0.6) * (1.0 - 0.35 * n.y);
     return sky * 0.80 + ground * 1.15 + float3(0.035, 0.032, 0.030);
 }
 
 static float3 indoor_light(float3 albedo, float3 n, float ao, float lamp) {
-    float3 day = float3(0.56, 0.50, 0.45) * (0.82 + 0.18 * n.y);
+    float3 day = float3(0.53, 0.50, 0.47) * (0.82 + 0.18 * n.y);
     return albedo * (day * ao + float3(1.55, 1.02, 0.58) * lamp * mix(0.35, 1.0, ao));
 }
 
 static float3 light_in(float3 albedo, float3 n, float lit, float ao, float4 gi, constant Uniforms &u) {
     float wrap = saturate((dot(n, u.sun.xyz) + 0.12) / 1.12);
-    return albedo * (float3(3.75, 3.00, 2.00) * wrap * lit + ambient_light(n, gi) * ao);
+    return albedo * (float3(3.42, 3.06, 2.55) * wrap * lit + ambient_light(n, gi) * ao);
 }
 
 static float3 light(float3 albedo, float3 n, float lit, float ao, constant Uniforms &u) {
@@ -183,6 +184,23 @@ static float2 wind_at(float2 p, float time, float phase, float strength, texture
     float push = 0.10 + smoothstep(0.35, 0.75, gust) * 0.55 + (wave - 0.5) * 0.45;
     float flutter = sin(time * 3.7 + phase * 6.283 + dot(p, direction) * 1.9) * 0.07;
     return (direction * (push + flutter) + float2(-direction.y, direction.x) * flutter * 0.8) * strength;
+}
+
+// ---------------------------------------------------------------- scanned ground
+
+// Layers of the `ground_1024` array (art/nature/out/catalog.json).
+constant uint G_LITTER = 2, G_PATH = 3, G_MUD = 4, G_GRAVEL = 5, G_ROCK = 6, G_GRASS = 7;
+constant float G_SIDE = 2.2;   // metres covered by one tile
+
+struct Matter { float3 albedo; float3 normal; float3 orm; };   // orm: occlusion, roughness, height
+
+static Matter matter(uint layer, float2 uv, float2 dx, float2 dy, texture2d_array<float> albedo,
+                     texture2d_array<float> normals, texture2d_array<float> orm) {
+    Matter m;
+    m.albedo = albedo.sample(aniso, uv, layer, gradient2d(dx, dy)).rgb;
+    m.normal = normals.sample(tiled, uv, layer, gradient2d(dx, dy)).rgb * 2.0 - 1.0;
+    m.orm = orm.sample(tiled, uv, layer, gradient2d(dx, dy)).rgb;
+    return m;
 }
 
 // ---------------------------------------------------------------- ground
@@ -212,7 +230,10 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
                                  depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                  texture2d<float> noise [[texture(2)]], texture2d<float> contacts [[texture(3)]],
                                  constant float4 &rect [[buffer(2)]], constant float4 &area [[buffer(5)]],
-                                 texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]]) {
+                                 texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]],
+                                 texture2d_array<float> g_albedo [[texture(13)]],
+                                 texture2d_array<float> g_normal [[texture(14)]],
+                                 texture2d_array<float> g_orm [[texture(15)]]) {
     float3 n = normalize(in.normal);
     float2 p = in.world.xz;
     float2 contact = contact_at(p, rect, contacts);
@@ -222,53 +243,100 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float4 fine = noise.sample(tiled, p / 2.3);
     float4 grain = noise.sample(tiled, p / 0.55);
 
+    bool scanned = u.detail.w > 0.5;
     float dry = saturate(in.cover.y + (broad.g - 0.5) * 0.9);
-    float3 soil = mix(float3(0.070, 0.140, 0.022), float3(0.220, 0.160, 0.048), dry);
-    // Short growth between the tufts.
-    soil *= 0.55 + fine.b * 0.6 + grain.g * 0.45;
-    // Fallen blades and thatch: thin crossed streaks, close to the eye only.
-    float close = 1.0 - smoothstep(6.0, 18.0, distance);
-    float straw = 0.0;
-    if (close > 0.0) {
-        straw = max(smoothstep(0.62, 0.80, noise.sample(tiled, float2(p.x + p.y, (p.x - p.y) * 9.0) / 5.0, level(1)).b),
-                    smoothstep(0.64, 0.80, noise.sample(tiled, float2((p.x - p.y) * 0.8 + p.y, p.x * 8.0) / 4.3 + 0.31, level(1)).b));
-    }
-    soil = mix(soil * (1.0 - 0.25 * close), mix(float3(0.16, 0.30, 0.04), float3(0.42, 0.30, 0.09), dry), straw * close * 0.7);
-    // Under the tufts the ground already has the colour of the meadow, more so
-    // with distance, so the end of the blades does not show.
-    float3 meadow = meadow_color(p, dry, distance, noise);
-    float3 albedo = mix(mix(soil, meadow * 0.62, 0.45), meadow, smoothstep(8.0, 42.0, distance));
-    if (close > 0.0) {
-        // Clover carpets, bare crumbs of earth, fallen petals.
-        float clover = smoothstep(0.55, 0.68, noise.sample(tiled, p / 7.3 + 0.61).r);
-        float2 c = float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) / 0.11
-            + (noise.sample(tiled, p / 0.9).rg - 0.5) * 2.2;
-        float2 id = floor(c);
-        float r = cell_random(id);
-        float2 q = fract(c) - 0.5 - (float2(r, fract(r * 9.7)) - 0.5) * 0.45;
-        float lobes = 0.30 + 0.13 * cos(atan2(q.y, q.x) * 3.0 + r * 40.0);
-        float leaf = (1.0 - smoothstep(lobes - 0.10, lobes + 0.05, length(q))) * step(0.35, fract(r * 3.1));
-        albedo = mix(albedo, float3(0.070, 0.200, 0.040) * (0.8 + r * 0.6), leaf * clover * close * 0.7);
-        float earth = smoothstep(0.60, 0.74, noise.sample(tiled, p / 4.1 + 0.27).g);
-        albedo = mix(albedo, float3(0.165, 0.100, 0.050) * (0.6 + grain.a * 0.8), earth * close * 0.75);
-        float petal = step(0.993, fract(r * 5.3)) * leaf * close;
-        albedo = mix(albedo, fract(r * 31.0) > 0.5 ? float3(0.90, 0.62, 0.66) : float3(0.92, 0.88, 0.70), petal);
-    }
-    float3 forest = mix(float3(0.060, 0.050, 0.022), float3(0.075, 0.125, 0.030), smoothstep(0.4, 0.65, mid.g));
-    forest = mix(forest, float3(0.170, 0.085, 0.030), smoothstep(0.66, 0.80, fine.r));
-    albedo = mix(albedo, forest, in.cover.x * 0.85);
-    float3 sand = float3(0.36, 0.27, 0.15) * (0.6 + grain.a * 0.55 + fine.r * 0.35);
-    float pebble = smoothstep(0.62, 0.74, grain.b);
-    sand = mix(sand, float3(0.23, 0.21, 0.19), pebble * 0.8);
-    float beach = smoothstep(0.25, 0.75, in.cover.z + (fine.g - 0.5) * 0.9 + (mid.r - 0.5) * 0.6);
-    albedo = mix(albedo, mix(sand, soil, smoothstep(0.55, 0.75, mid.b) * 0.7), beach);
-    // Bare rock with strata on steep slopes.
     float steep = smoothstep(0.20, 0.36, 1.0 - n.y + (mid.b - 0.5) * 0.14);
-    float strata = noise.sample(tiled, float2(in.world.y / 9.0, (p.x + p.y) / 140.0)).g;
-    float3 rock = mix(float3(0.135, 0.125, 0.135), float3(0.33, 0.29, 0.25), strata) * (0.7 + mid.r * 0.6);
-    albedo = mix(albedo, rock, steep);
     float snow = smoothstep(0.35, 0.65, in.cover.w + (mid.r - 0.5) * 0.5) * (1.0 - steep * 0.7);
-    albedo = mix(albedo, float3(0.66, 0.70, 0.84), snow);
+    float beach = smoothstep(0.25, 0.75, in.cover.z + (fine.g - 0.5) * 0.9 + (mid.r - 0.5) * 0.6);
+    float path = smoothstep(0.12, 0.62, contact.y + (fine.r - 0.5) * 0.45);
+    float2 cobble = float2(0);
+    float2 relief = float2(0);   // tangent normal of the scanned matter
+    float cavity = 1.0;
+    float3 albedo;
+    float3 meadow = meadow_color(p, dry, distance, noise);
+    float2 uv = p / G_SIDE, dx = dfdx(uv), dy = dfdy(uv);
+    if (scanned) {
+        // Meadow underneath, and the one other ground that weighs most here:
+        // never more than two matters, six texture reads.
+        float near_ = 1.0 - smoothstep(40.0, 70.0, distance);
+        float earth = smoothstep(0.58, 0.76, noise.sample(tiled, p / 4.1 + 0.27).g);
+        uint other = G_MUD;
+        float weight = earth * 0.8;
+        if (in.cover.x > weight) { other = G_LITTER; weight = in.cover.x; }
+        if (beach > weight) { other = G_GRAVEL; weight = beach; }
+        if (path > weight) { other = mid.g > 0.52 ? G_GRAVEL : G_PATH; weight = path; }
+        if (steep > weight) { other = G_ROCK; weight = steep; }
+        float3 tint = mix(float3(dot(meadow, float3(0.2126, 0.7152, 0.0722))), meadow, 0.85);
+        float3 grass = mix(tint * 0.75, float3(0.10, 0.13, 0.05), dry * 0.3);
+        float3 flat_ = other == G_ROCK ? float3(0.16, 0.155, 0.145) : other == G_LITTER ? float3(0.075, 0.062, 0.034)
+            : other == G_GRAVEL ? float3(0.20, 0.175, 0.14) : float3(0.12, 0.092, 0.062);
+        float3 under = grass, over = flat_;
+        float2 under_n = float2(0), over_n = float2(0);
+        float under_c = 1.0, over_c = 1.0, under_h = 0.5, over_h = 0.5;
+        if (near_ > 0.0) {
+            if (weight < 0.98) {
+                Matter m = matter(G_GRASS, uv, dx, dy, g_albedo, g_normal, g_orm);
+                float lum = dot(m.albedo, float3(0.2126, 0.7152, 0.0722));
+                under = mix(grass, mix(m.albedo, tint * (0.35 + lum * 4.0), 0.45), near_);
+                under_n = m.normal.xy; under_c = m.orm.r; under_h = m.orm.b;
+            }
+            if (weight > 0.02) {
+                Matter m = matter(other, uv + 0.37, dx, dy, g_albedo, g_normal, g_orm);
+                over = mix(flat_, m.albedo, near_);
+                over_n = m.normal.xy; over_c = m.orm.r; over_h = m.orm.b;
+            }
+        }
+        // The higher relief wins inside the band: stones stand out of the grass.
+        float share = saturate((weight - 0.5) * 2.2 + 0.5 + (over_h - under_h) * 1.4 * weight * (1.0 - weight) * 4.0);
+        albedo = mix(under, over, share) * (0.80 + broad.r * 0.25 + mid.r * 0.2);
+        relief = mix(under_n, over_n, share) * near_;
+        cavity = mix(1.0, mix(under_c, over_c, share), near_);
+        albedo = mix(albedo, meadow, smoothstep(14.0, 55.0, distance) * (1.0 - share));
+    } else {
+        float3 soil = mix(float3(0.070, 0.140, 0.022), float3(0.220, 0.160, 0.048), dry);
+        // Short growth between the tufts.
+        soil *= 0.55 + fine.b * 0.6 + grain.g * 0.45;
+        // Fallen blades and thatch: thin crossed streaks, close to the eye only.
+        float close = 1.0 - smoothstep(6.0, 18.0, distance);
+        float straw = 0.0;
+        if (close > 0.0) {
+            straw = max(smoothstep(0.62, 0.80, noise.sample(tiled, float2(p.x + p.y, (p.x - p.y) * 9.0) / 5.0, level(1)).b),
+                        smoothstep(0.64, 0.80, noise.sample(tiled, float2((p.x - p.y) * 0.8 + p.y, p.x * 8.0) / 4.3 + 0.31, level(1)).b));
+        }
+        soil = mix(soil * (1.0 - 0.25 * close), mix(float3(0.16, 0.30, 0.04), float3(0.42, 0.30, 0.09), dry), straw * close * 0.7);
+        // Under the tufts the ground already has the colour of the meadow, more so
+        // with distance, so the end of the blades does not show.
+        albedo = mix(mix(soil, meadow * 0.62, 0.45), meadow, smoothstep(8.0, 42.0, distance));
+        if (close > 0.0) {
+            // Clover carpets, bare crumbs of earth, fallen petals.
+            float clover = smoothstep(0.55, 0.68, noise.sample(tiled, p / 7.3 + 0.61).r);
+            float2 c = float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) / 0.11
+                + (noise.sample(tiled, p / 0.9).rg - 0.5) * 2.2;
+            float2 id = floor(c);
+            float r = cell_random(id);
+            float2 q = fract(c) - 0.5 - (float2(r, fract(r * 9.7)) - 0.5) * 0.45;
+            float lobes = 0.30 + 0.13 * cos(atan2(q.y, q.x) * 3.0 + r * 40.0);
+            float leaf = (1.0 - smoothstep(lobes - 0.10, lobes + 0.05, length(q))) * step(0.35, fract(r * 3.1));
+            albedo = mix(albedo, float3(0.070, 0.200, 0.040) * (0.8 + r * 0.6), leaf * clover * close * 0.7);
+            float earth = smoothstep(0.60, 0.74, noise.sample(tiled, p / 4.1 + 0.27).g);
+            albedo = mix(albedo, float3(0.165, 0.100, 0.050) * (0.6 + grain.a * 0.8), earth * close * 0.75);
+            float petal = step(0.993, fract(r * 5.3)) * leaf * close;
+            albedo = mix(albedo, fract(r * 31.0) > 0.5 ? float3(0.90, 0.62, 0.66) : float3(0.92, 0.88, 0.70), petal);
+        }
+        float3 forest = mix(float3(0.060, 0.050, 0.022), float3(0.075, 0.125, 0.030), smoothstep(0.4, 0.65, mid.g));
+        forest = mix(forest, float3(0.170, 0.085, 0.030), smoothstep(0.66, 0.80, fine.r));
+        albedo = mix(albedo, forest, in.cover.x * 0.85);
+        float3 sand = float3(0.36, 0.27, 0.15) * (0.6 + grain.a * 0.55 + fine.r * 0.35);
+        float pebble = smoothstep(0.62, 0.74, grain.b);
+        sand = mix(sand, float3(0.23, 0.21, 0.19), pebble * 0.8);
+        albedo = mix(albedo, mix(sand, soil, smoothstep(0.55, 0.75, mid.b) * 0.7), beach);
+        // Bare rock with strata on steep slopes.
+        float strata = noise.sample(tiled, float2(in.world.y / 9.0, (p.x + p.y) / 140.0)).g;
+        float3 rock = mix(float3(0.135, 0.125, 0.135), float3(0.33, 0.29, 0.25), strata) * (0.7 + mid.r * 0.6);
+        albedo = mix(albedo, rock, steep);
+        albedo = mix(albedo, float3(0.66, 0.70, 0.84), snow);
+    }
+    if (scanned) { albedo = mix(albedo, float3(0.66, 0.70, 0.84), snow); }
 
     // Far away: a patchwork of fields and woods, so that the hills do not
     // read as one pale sheet.
@@ -282,9 +350,7 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     }
 
     // Trodden earth with flat stones, and a ragged grassy edge.
-    float path = smoothstep(0.12, 0.62, contact.y + (fine.r - 0.5) * 0.45);
-    float2 cobble = float2(0);
-    if (path > 0.0) {
+    if (!scanned && path > 0.0) {
         float3 earth = float3(0.290, 0.195, 0.105) * (0.70 + mid.g * 0.35 + grain.a * 0.3);
         float2 c = p / 0.27 + (noise.sample(tiled, p / 1.3).rg - 0.5) * 0.8;
         float2 base = floor(c);
@@ -324,9 +390,11 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float2 bump = (fine.rg - 0.5) * 0.7 + (grain.rg - 0.5) * 0.5 * (1.0 - smoothstep(10.0, 30.0, distance));
     bump += (mid.gb - 0.5) * (0.3 + steep);
     bump = mix(bump, cobble * 1.4, path * 0.8);
+    // Image up is towards -z when the matter is laid from above.
+    if (scanned) { bump = bump * 0.25 + float2(relief.x, -relief.y) * 0.9; }
     float3 bumped = normalize(n + float3(bump.x, 0, bump.y));
     float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
-    float ao = (1.0 - (1.0 - smoothstep(20.0, 60.0, distance)) * 0.22) * (1.0 - contact.x * 0.68);
+    float ao = (1.0 - (1.0 - smoothstep(20.0, 60.0, distance)) * (scanned ? 0.0 : 0.22)) * (1.0 - contact.x * 0.68) * cavity;
     float3 color = light_in(albedo, bumped, lit * (1.0 - contact.x * 0.45), ao,
                             indirect(in.world, n, volume, area), u);
 
@@ -439,7 +507,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 
     float dry = saturate(tone.x + (tone.z - 0.6) * 0.5);
     float3 base = mix(float3(0.035, 0.095, 0.012), float3(0.150, 0.100, 0.022), dry);
-    float3 top = mix(float3(0.245, 0.450, 0.060), float3(0.700, 0.500, 0.140), dry);
+    float3 top = mix(float3(0.225, 0.420, 0.075), float3(0.560, 0.470, 0.200), dry);
     float3 color = mix(base, top, pow(t, 1.15)) * (0.72 + tone.z * 0.45);
     if (kind == 1 && t > 0.66) { color = mix(float3(0.46, 0.34, 0.13), float3(0.34, 0.17, 0.13), fract(phase * 3.7)); }
     if (kind == 2) { color = mix(color, top * 0.85, 0.45) * float3(0.95, 1.1, 0.95); }
@@ -447,7 +515,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     // Drifts of darker clover green and of sunny straw.
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));
     color = mix(color, color * float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r));
-    color = mix(color, color * float3(1.45, 1.18, 0.60), smoothstep(0.55, 0.72, patch.g));
+    color = mix(color, color * float3(1.28, 1.14, 0.74), smoothstep(0.55, 0.72, patch.g));
 
     if (dot(face, view) < 0) { face = -face; }
     GrassOut o;
@@ -527,8 +595,9 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float3 local = float3(in.position);
     float3 extra = float3(uchar4(in.extra).xyz) / 255.0;
     float3 base = place(p, local);
-    float3 world = sway(base, extra.x, extra.y, u.eye.w, u.player.w);
-    float3 before = sway(base, extra.x, extra.y, u.previousEye.w, u.player.w);
+    bool still = extra.x == 0.0;
+    float3 world = still ? base : sway(base, extra.x, extra.y, u.eye.w, u.player.w);
+    float3 before = still ? base : sway(base, extra.x, extra.y, u.previousEye.w, u.player.w);
     float3 n = float3(in.normal);
     PlantOut o;
     o.world = world;
@@ -759,7 +828,9 @@ vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance
 static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                                texture2d<float> noise, texture2d_array<float> albedo, texture2d_array<float> normals,
                                texture2d<float> contacts, float4 rect, float4 area,
-                               texture2d_array<float> orm, texture2d<float> sky, texture3d<float> volume) {
+                               texture2d_array<float> orm, texture2d<float> sky, texture3d<float> volume,
+                               texture2d_array<float> g_albedo, texture2d_array<float> g_normal,
+                               texture2d_array<float> g_orm) {
     float3 n = normalize(in.normal);
     float3 view = normalize(u.eye.xyz - in.world);
     float3 sun = u.sun.xyz;
@@ -767,14 +838,16 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
     float layer = floor(in.layer + 0.5);
     float3 tint = in.color.rgb;
     // Painted surfaces lean towards earth and lime: no candy colours.
-    if (layer < 50.0) { tint = mix(float3(dot(tint, float3(0.2126, 0.7152, 0.0722))), tint, 0.86) * float3(1.01, 1.0, 0.97); }
+    if (layer < 50.0) { tint = mix(float3(dot(tint, float3(0.2126, 0.7152, 0.0722))), tint, 0.86); }
     if (layer > 101.5) {             // the room behind a window
         float warm = smoothstep(0.25, 0.45, tint.r);
         color = tint * (0.45 + warm * 0.35);
     } else if (layer > 100.5) {      // window panes
         float warm = smoothstep(0.08, 0.2, dot(tint, float3(0.33)));
         float3 r = reflect(-view, n);
-        float3 glass = mix(float3(0.05, 0.08, 0.12), sky_at(float3(r.x, abs(r.y), r.z), sky, 1.5), saturate(r.y * 1.6 + 0.35));
+        float fresnel = pow(1.0 - saturate(dot(n, view)), 5.0);
+        float3 glass = mix(float3(0.030, 0.042, 0.055), sky_at(float3(r.x, abs(r.y), r.z), sky, 1.5) * 0.7,
+                           saturate(0.10 + 0.9 * fresnel + max(r.y, 0.0) * 0.25));
         color = mix(glass, tint * 0.4, warm * 0.3) + tint * warm * 0.12;
         // The sun only glints where it reaches; looked up for glinting pixels only.
         float glint = pow(saturate(dot(r, sun)), 60.0);
@@ -788,6 +861,16 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             float patches = noise.sample(tiled, float2(in.world.x + in.world.z, in.world.y) / 4.3).r;
             base *= 0.74 + 0.5 * patches;
             base *= mix(float3(0.72, 0.70, 0.60), float3(1.0), smoothstep(0.1, 1.0, in.height + patches * 0.5 - 0.25));
+        }
+        // Bare soil and lawn of the village are the scanned matters: the old
+        // twig texture read as a crossed pattern between the cobbles.
+        bool laid = u.detail.w > 0.5 && n.y > 0.6 && ((layer > 7.5 && layer < 8.5) || (layer > 12.5 && layer < 13.5));
+        Matter ground_;
+        if (laid) {
+            float2 uv = in.world.xz / G_SIDE;
+            ground_ = matter(layer < 10.0 ? G_MUD : G_GRASS, uv, dfdx(uv), dfdy(uv), g_albedo, g_normal, g_orm);
+            float lum = max(dot(tint, float3(0.2126, 0.7152, 0.0722)), 0.05);
+            base = ground_.albedo * mix(float3(1.0), tint / lum, 0.45) * (layer < 10.0 ? 0.9 : 1.15);
         }
         // The village lawn takes the colour of the meadow towards its border,
         // so that no straight line shows where one ground ends.
@@ -803,6 +886,10 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         nm.xy *= 1.7;   // relief that reads under a grazing sun
         float3 bump = normalize(t * nm.x - cross(n, t) * nm.y + n * max(nm.z, 0.2));
         float3 material = orm.sample(aniso, in.uv, slice, bias(u.detail.x * 0.5)).rgb;
+        if (laid) {
+            bump = normalize(n + float3(ground_.normal.x, 0, -ground_.normal.y));
+            material = float3(ground_.orm.r, ground_.orm.g, 0);
+        }
         float rough = clamp(material.g, 0.25, 1.0);
         float ao = (in.color.a * in.color.a * 0.6 + in.color.a * 0.4) * (0.35 + 0.65 * material.r);
         // Stone (posts, walls, paving): veins, speckle, grime at the foot and
@@ -851,7 +938,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         float nh = saturate(dot(bump, h)), lh = saturate(dot(sun, h));
         float spread = nh * nh * (a2 - 1.0) + 1.0;
         float highlight = a2 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
-        color += float3(3.35, 2.80, 2.00) * 0.04 * min(highlight, 12.0) * saturate(dot(bump, sun)) * lit;
+        color += float3(3.05, 2.85, 2.45) * 0.04 * min(highlight, 12.0) * saturate(dot(bump, sun)) * lit;
         float grazing = pow(1.0 - saturate(dot(bump, view)), 5.0);
         float mirror = 0.03 + (1.0 - rough) * (1.0 - rough) * grazing;
         color += sky_at(reflect(-view, bump), sky, 2.0 + rough * 5.0) * mirror * gi.a * ao;
@@ -869,8 +956,12 @@ fragment Surface village_fragment(VillageOut in [[stage_in]], constant Uniforms 
                                   texture2d<float> contacts [[texture(3)]], constant float4 &rect [[buffer(2)]],
                                   constant float4 &area [[buffer(5)]],
                                   texture2d<float> sky [[texture(7)]], texture2d_array<float> orm [[texture(8)]],
-                                  texture3d<float> volume [[texture(9)]]) {
-    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume);
+                                  texture3d<float> volume [[texture(9)]],
+                                  texture2d_array<float> g_albedo [[texture(13)]],
+                                  texture2d_array<float> g_normal [[texture(14)]],
+                                  texture2d_array<float> g_orm [[texture(15)]]) {
+    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
+                           g_albedo, g_normal, g_orm);
 }
 
 fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
@@ -880,9 +971,13 @@ fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Unif
                                   texture2d<float> contacts [[texture(3)]], constant float4 &rect [[buffer(2)]],
                                   constant float4 &area [[buffer(5)]],
                                   texture2d<float> sky [[texture(7)]], texture2d_array<float> orm [[texture(8)]],
-                                  texture3d<float> volume [[texture(9)]]) {
+                                  texture3d<float> volume [[texture(9)]],
+                                  texture2d_array<float> g_albedo [[texture(13)]],
+                                  texture2d_array<float> g_normal [[texture(14)]],
+                                  texture2d_array<float> g_orm [[texture(15)]]) {
     if (faded(in.fade, in.position.xy)) { discard_fragment(); }
-    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume);
+    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
+                           g_albedo, g_normal, g_orm);
 }
 
 constexpr sampler leaves(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -986,6 +1081,197 @@ fragment float4 smoke_fragment(SmokeOut in [[stage_in]]) {
     return float4(0.80, 0.77, 0.76, soft * in.alpha);
 }
 
+// ---------------------------------------------------------------- photoscanned nature
+
+// Meshes use the village vertex; extra: layer of the array, wind weight.
+struct NatureOut {
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float4 tangent;
+    float2 uv;
+    float4 color;    // linear tint, occlusion
+    uint layer [[flat]];
+    float fade [[flat]];
+    float4 current;
+    float4 previous;
+};
+
+vertex NatureOut nature_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                               const device VillageVertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
+                               const device Prop *props [[buffer(2)]], constant MeshBox &box [[buffer(4)]]) {
+    VillageVertex in = v[id];
+    Prop p = props[instance];
+    float3 base = place(p, unpack(in, box));
+    float weight = float(in.extra[1]) / 255.0;
+    float3 world = base, before = base;
+    if (weight > 0.0) {
+        world = sway(base, sqrt(weight) * 0.6, weight * 0.5, u.eye.w, u.player.w);
+        before = sway(base, sqrt(weight) * 0.6, weight * 0.5, u.previousEye.w, u.player.w);
+    }
+    float4 c = float4(uchar4(in.color)) / 255.0;
+    NatureOut o;
+    o.world = world;
+    o.normal = turn(p, float3(char3(in.normal[0], in.normal[1], in.normal[2])) / 127.0);
+    o.tangent = float4(turn(p, float3(char3(in.tangent[0], in.tangent[1], in.tangent[2])) / 127.0),
+                       in.tangent[3] < 0 ? -1.0 : 1.0);
+    o.uv = float2(in.uv);
+    // Each plant has its own shade.
+    float3 shade = weight > 0.0 ? mix(float3(0.86, 0.95, 0.92), float3(1.14, 1.05, 0.86), fract(p.info.y * 5.7)) : float3(1.0);
+    o.color = float4(c.rgb * c.rgb * shade, c.a);
+    o.layer = in.extra[0];
+    o.fade = p.info.z;
+    o.position = u.viewProjection * float4(world, 1);
+    o.current = u.current * float4(world, 1);
+    o.previous = u.previous * float4(before, 1);
+    return o;
+}
+
+#define NATURE_INPUTS NatureOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    constant float4 &area [[buffer(5)]], texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
+    texture2d_array<float> albedo [[texture(10)]], texture2d_array<float> normals [[texture(11)]], \
+    texture2d_array<float> orm [[texture(12)]]
+#define NATURE_PASS in, u, near, far, noise, area, sky, volume, albedo, normals, orm
+
+// Rocks, trunks, stumps and pebbles.
+static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
+                            texture2d<float> noise, float4 area, texture2d<float> sky, texture3d<float> volume,
+                            texture2d_array<float> albedo, texture2d_array<float> normals, texture2d_array<float> orm) {
+    float3 n = normalize(in.normal);
+    float3 t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz) + 1e-5);
+    float3 nm = normals.sample(aniso, in.uv, in.layer, bias(u.detail.x * 0.5)).rgb * 2.0 - 1.0;
+    float3 bump = normalize(t * nm.x + cross(n, t) * (nm.y * in.tangent.w) + n * max(nm.z, 0.2));
+    float3 material = orm.sample(tiled, in.uv, in.layer, bias(u.detail.x * 0.5)).rgb;
+    float3 base = albedo.sample(aniso, in.uv, in.layer, bias(u.detail.x)).rgb * in.color.rgb;
+    float ao = in.color.a * material.r;
+    float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise) * smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
+    float3 color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, indirect(in.world, n, volume, area), u);
+    float3 view = normalize(u.eye.xyz - in.world);
+    float rough = clamp(material.g, 0.35, 1.0);
+    float gloss = pow(saturate(dot(bump, normalize(view + u.sun.xyz))), 2.0 / (rough * rough * rough * rough));
+    color += float3(0.12, 0.11, 0.095) * gloss * (1.0 - rough) * lit;
+    Surface s;
+    s.color = finish(color, in.world, u, sky);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+fragment Surface nature_fragment(NATURE_INPUTS) {
+    return nature_solid(NATURE_PASS);
+}
+
+fragment Surface nature_fade_fragment(NATURE_INPUTS) {
+    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
+    return nature_solid(NATURE_PASS);
+}
+
+// Leaf cards, grass and plants: light wraps and goes through.
+fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
+    float4 tex = albedo.sample(tiled, in.uv, in.layer, bias(u.detail.x));
+    float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
+    float3 base = tex.rgb * in.color.rgb;
+    float3 n = normalize(in.normal);
+    float3 facing = normalize(n + float3(0, 0.6, 0));
+    float3 view = normalize(u.eye.xyz - in.world);
+    float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
+    float ao = 0.35 + 0.65 * in.color.a;
+    float3 color = light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
+    color += base * float3(1.4, 1.6, 0.6) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao;
+    Surface s;
+    s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+struct ScanShadowOut {
+    float4 position [[position]];
+    float2 uv;
+    uint layer [[flat]];
+};
+
+vertex ScanShadowOut nature_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                          const device VillageVertex *v [[buffer(0)]],
+                                          constant float4x4 &light [[buffer(1)]], const device Prop *props [[buffer(2)]],
+                                          constant MeshBox &box [[buffer(4)]]) {
+    return { light * float4(place(props[instance], unpack(v[id], box)), 1), float2(v[id].uv), v[id].extra[0] };
+}
+
+fragment void nature_shadow_fragment(ScanShadowOut in [[stage_in]], texture2d_array<float> albedo [[texture(10)]]) {
+    if (albedo.sample(tiled, in.uv, in.layer).a < 0.45) { discard_fragment(); }
+}
+
+// Far trees: one quad showing the nearest of 8 x 8 views of the upper half
+// space (hemi-octahedron, art/nature/bake.py).
+struct Impostor { float4 centre; float4 layer; };   // centre.w: radius
+
+struct ImpostorOut {
+    float4 position [[position]];
+    float3 world;
+    float2 uv;
+    float3 turn0 [[flat]], turn1 [[flat]], turn2 [[flat]];
+    uint layer [[flat]];
+    float fade [[flat]];
+    float4 current;
+    float4 previous;
+};
+
+vertex ImpostorOut impostor_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                   constant Uniforms &u [[buffer(1)]], const device Prop *props [[buffer(2)]],
+                                   constant Impostor &kit [[buffer(4)]]) {
+    Prop p = props[instance];
+    float size = length(float3(p.r0.x, p.r1.x, p.r2.x));
+    float3 centre = place(p, kit.centre.xyz);
+    // The inverse of a rotation is its transpose: the eye seen by the object.
+    float3 away = u.eye.xyz - centre;
+    float3 d = float3(dot(float3(p.r0.x, p.r1.x, p.r2.x), away), dot(float3(p.r0.y, p.r1.y, p.r2.y), away),
+                      dot(float3(p.r0.z, p.r1.z, p.r2.z), away));
+    d.y = max(d.y, 0.0);
+    d = normalize(d);
+    float2 oct = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
+    float2 frame = floor((float2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5) * 7.0 + 0.5);
+    float2 e = frame / 7.0 * 2.0 - 1.0;
+    float2 xz = float2(e.x + e.y, e.x - e.y) * 0.5;
+    float3 fd = normalize(float3(xz.x, 1.0 - abs(xz.x) - abs(xz.y), xz.y));
+    float3 right = cross(float3(0, 1, 0), fd);
+    right = length(right) < 1e-4 ? float3(1, 0, 0) : normalize(right);
+    float3 up = cross(fd, right);
+    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    float3 offset = (right * corner.x + up * corner.y) * kit.centre.w;
+    ImpostorOut o;
+    o.world = centre + float3(dot(p.r0.xyz, offset), dot(p.r1.xyz, offset), dot(p.r2.xyz, offset));
+    o.uv = (frame + float2(corner.x, -corner.y) * 0.5 + 0.5) / 8.0;
+    o.turn0 = p.r0.xyz / size;
+    o.turn1 = p.r1.xyz / size;
+    o.turn2 = p.r2.xyz / size;
+    o.layer = uint(kit.layer.x);
+    o.fade = p.info.z;
+    o.position = u.viewProjection * float4(o.world, 1);
+    o.current = u.current * float4(o.world, 1);
+    o.previous = u.previous * float4(o.world, 1);
+    return o;
+}
+
+fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                   depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                   texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
+                                   texture2d_array<float> albedo [[texture(10)]],
+                                   texture2d_array<float> normals [[texture(11)]]) {
+    float4 tex = albedo.sample(leaves, in.uv, in.layer);
+    float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
+    float3 m = normals.sample(leaves, in.uv, in.layer).xyz * 2.0 - 1.0;
+    float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.35, 0));
+    float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
+    // The baked views are flatter and paler than the meshes: held back.
+    float3 color = light(tex.rgb * 0.85, n, lit * 0.8, 0.8, u);
+    Surface s;
+    s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
 // ---------------------------------------------------------------- sky
 
 struct ScreenOut {
@@ -1079,9 +1365,9 @@ static float cloud_density(float3 at, texture2d<float> noise, bool detail) {
     if (d > -0.10 && detail) {
         float a = noise.sample(tiled, (p + at.y * float2(0.9, -0.6)) / 1100.0, level(0)).b;
         float b = noise.sample(tiled, (p - at.y * float2(0.5, 1.1)) / 370.0 + 0.6, level(0)).g;
-        d -= (1.0 - a) * 0.10 + (1.0 - b) * 0.055 - 0.06;
+        d -= (1.0 - a) * 0.17 + (1.0 - b) * 0.095 - 0.105;
     }
-    return saturate(d * 6.5);
+    return saturate(d * 11.0);
 }
 
 fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &sun_ [[buffer(0)]],
@@ -1120,8 +1406,8 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
         }
         float height = saturate((at.y - 1500.0) / 1200.0);
         float3 lit = float3(3.0, 2.7, 2.3) * phase * (exp(-shade * 0.0042) + 0.22 * exp(-shade * 0.0007))
-            + mix(float3(0.34, 0.43, 0.62), zenith * 1.4 + 0.30, height);
-        float kept = exp(-density * step * 0.0085);
+            + mix(float3(0.23, 0.30, 0.46), zenith * 1.4 + 0.30, height * height);
+        float kept = exp(-density * step * 0.0065);
         gathered += through * (1.0 - kept) * lit * 0.72;
         through *= kept;
     }
@@ -1135,39 +1421,40 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
 
 // The tone curve is a table made once at start-up (`ToneTable.swift`), so the
 // choice of curve costs nothing per pixel. Its axes are the logarithm of the
-// linear colour; it holds the square root of the result.
-static float3 develop(float3 c, texture3d<float> table) {
+// linear colour; it holds the square root of the result. This pass covers every
+// pixel of the screen: it computes in 16 bits.
+static half3 develop(half3 c, texture3d<half> table) {
     constexpr sampler grid(filter::linear, address::clamp_to_edge);
-    float3 at = saturate((log2(max(c, 1.0 / 4096.0)) + 12.0) / 16.0);
-    float size = table.get_width();
-    float3 v = table.sample(grid, at * ((size - 1.0) / size) + 0.5 / size).rgb;
+    half3 at = saturate((log2(max(c, 1.0h / 4096.0h)) + 12.0h) / 16.0h);
+    half size = table.get_width();
+    half3 v = table.sample(grid, float3(at * ((size - 1.0h) / size) + 0.5h / size)).rgb;
     return v * v;
 }
 
 // Sharpening happens in a bounded space that can be undone exactly.
-static float3 squeeze(float3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
-static float3 unsqueeze(float3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 64.0); }
+static half3 squeeze(half3 c) { return c / (1.0h + max(c.r, max(c.g, c.b))); }
+static half3 unsqueeze(half3 c) { return c / max(1.0h - max(c.r, max(c.g, c.b)), 1.0h / 64.0h); }
 
-fragment float4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
-                                texture2d<float> image [[texture(0)]], texture3d<float> table [[texture(1)]]) {
+fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
+                               texture2d<half> image [[texture(0)]], texture3d<half> table [[texture(1)]]) {
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float2 texel = 1.0 / float2(image.get_width(), image.get_height());
-    float3 c = image.sample(linear, in.uv).rgb;
+    half3 c = image.sample(linear, in.uv).rgb;
     if (sharpen > 0) {
-        float3 m = squeeze(c);
-        float3 a = squeeze(image.sample(linear, in.uv + float2(texel.x, 0)).rgb);
-        float3 b = squeeze(image.sample(linear, in.uv - float2(texel.x, 0)).rgb);
-        float3 d = squeeze(image.sample(linear, in.uv + float2(0, texel.y)).rgb);
-        float3 e = squeeze(image.sample(linear, in.uv - float2(0, texel.y)).rgb);
-        float3 low = min(m, min(min(a, b), min(d, e)));
-        float3 high = max(m, max(max(a, b), max(d, e)));
-        c = unsqueeze(clamp(m + (m * 4 - a - b - d - e) * sharpen, low, high));
+        half3 m = squeeze(c);
+        half3 a = squeeze(image.sample(linear, in.uv + float2(texel.x, 0)).rgb);
+        half3 b = squeeze(image.sample(linear, in.uv - float2(texel.x, 0)).rgb);
+        half3 d = squeeze(image.sample(linear, in.uv + float2(0, texel.y)).rgb);
+        half3 e = squeeze(image.sample(linear, in.uv - float2(0, texel.y)).rgb);
+        half3 low = min(m, min(min(a, b), min(d, e)));
+        half3 high = max(m, max(max(a, b), max(d, e)));
+        c = unsqueeze(clamp(m + (m * 4.0h - a - b - d - e) * half(sharpen), low, high));
     }
     c = develop(c, table);
     float2 v = in.uv - 0.5;
-    c *= 1.0 - dot(v, v) * 0.22;
+    c *= half(1.0 - dot(v, v) * 0.22);
     // Dither against banding in the sky.
-    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715))));
-    c = max(c + (noise - 0.5) / 255.0 * sqrt(max(c, 0.0)), 0.0);
-    return float4(c, 1);
+    half noise = half(fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))));
+    c = max(c + (noise - 0.5h) / 255.0h * sqrt(max(c, 0.0h)), 0.0h);
+    return half4(c, 1);
 }
