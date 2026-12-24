@@ -44,6 +44,9 @@ pub struct Visible {
     /// Instances drawn by the rooms themselves, kept to avoid an allocation.
     special: Vec<bool>,
     scratch: Scratch,
+    /// Tests only: draw what the box test would drop, to have a reference.
+    #[cfg(test)]
+    unboxed: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -693,9 +696,13 @@ impl Site {
         // box, with the same 0.5 m of wind and a margin for the camera jitter,
         // drops what cannot put a pixel on screen.
         let mut culled = 0;
+        #[cfg(test)]
+        let unboxed = out.unboxed;
+        #[cfg(not(test))]
+        let unboxed = false;
         let boxed = |i: &Instance| {
             let pad = 0.5 + distance_to(eye, i.low, i.high) * 0.004;
-            frustum.boxed([i.low[0] - pad, i.low[1] - pad, i.low[2] - pad], [i.high[0] + pad, i.high[1] + pad, i.high[2] + pad])
+            unboxed || frustum.boxed([i.low[0] - pad, i.low[1] - pad, i.low[2] - pad], [i.high[0] + pad, i.high[1] + pad, i.high[2] + pad])
         };
         // (mesh, fading) -> instances, for the view and for the shadow.
         let slots = self.meshes.len() * 2;
@@ -1085,6 +1092,141 @@ pub(crate) mod tests {
                 .fold(0.0, f32::max);
             assert!(total >= 0.95, "frame {when}: instance {n} on screen covers {total}: model {} flags {} meshes {:?} cluster {} box {:?} {:?} eye {eye:?}",
                 i.model, s.models[i.model].flags, s.models[i.model].mesh, i.cluster, i.low, i.high);
+        }
+    }
+
+    /// Triangles of each mesh of a cooked file, in its own frame.
+    fn triangles_of(data: &[u8]) -> Vec<Vec<[V3; 3]>> {
+        let u = |a: usize| u32::from_le_bytes(data[a..a + 4].try_into().unwrap()) as usize;
+        let half = |a: usize| u16::from_le_bytes(data[a..a + 2].try_into().unwrap()) as usize;
+        let section = |tag: &[u8]| {
+            let at = (0..u(8)).map(|n| 12 + 16 * n).find(|&a| &data[a..a + 4] == tag).unwrap();
+            (u(at + 4), u(at + 12))
+        };
+        let ((meshes, count), (vertices, _), (indices, _)) = (section(b"MESH"), section(b"VERT"), section(b"INDX"));
+        (0..count)
+            .map(|m| {
+                let a = meshes + 48 * m;
+                let [first, _, start, total, size] = std::array::from_fn(|k| u(a + 4 * k));
+                let f = |k: usize| f32::from_bits(u(a + 24 + 4 * k) as u32);
+                let vertex = |n: usize| -> V3 {
+                    let at = indices + start + n * size;
+                    let v = vertices + 28 * (first + if size == 2 { half(at) } else { u(at) });
+                    std::array::from_fn(|k| f(k) + half(v + 2 * k) as f32 / 65535.0 * (f(3 + k) - f(k)))
+                };
+                (0..total / 3).map(|t| std::array::from_fn(|c| vertex(3 * t + c))).collect()
+            })
+            .collect()
+    }
+
+    /// Whether a triangle meets the five planes of a view, each moved out by
+    /// `margin` metres (Sutherland-Hodgman, so a wall crossing the screen with
+    /// no corner on it counts).
+    fn meets(planes: &[[f32; 4]; 5], triangle: [V3; 3], margin: f32) -> bool {
+        let mut polygon = triangle.to_vec();
+        for p in planes {
+            let d = |v: &V3| p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] + margin;
+            let mut kept = Vec::with_capacity(polygon.len() + 1);
+            for (n, a) in polygon.iter().enumerate() {
+                let b = &polygon[(n + 1) % polygon.len()];
+                let (da, db) = (d(a), d(b));
+                if da >= 0.0 {
+                    kept.push(*a);
+                }
+                if (da >= 0.0) != (db >= 0.0) {
+                    let t = da / (da - db);
+                    kept.push(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t));
+                }
+            }
+            if kept.is_empty() {
+                return false;
+            }
+            polygon = kept;
+        }
+        true
+    }
+
+    fn planes(m: &[f32; 16]) -> [[f32; 4]; 5] {
+        let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
+        let (x, y, z, w) = (row(0), row(1), row(2), row(3));
+        [(x, 1.0), (x, -1.0), (y, 1.0), (y, -1.0), (z, -1.0)].map(|(r, s)| {
+            let p: [f32; 4] = std::array::from_fn(|k| w[k] + s * r[k]);
+            let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-9);
+            p.map(|v| v / l)
+        })
+    }
+
+    /// Turns on the spot and walks the whole path: every (mesh, instance) the
+    /// box test drops has no triangle in view, wind included, and both shadow
+    /// lists are those drawn without it.
+    #[test]
+    fn the_cooked_village_loses_nothing_visible_to_the_box_test() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let data = std::fs::read(path).unwrap();
+        let s = Site::parse(&data).unwrap();
+        let meshes = triangles_of(&data);
+        // Wind at its strongest setting (3) moves a vertex by less than this.
+        let margin = 0.12;
+        let mut views = Vec::new();
+        // Walking, looking ahead.
+        for n in 0..300 {
+            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.3);
+            views.push((p, yaw, 2.0, 1.25));
+        }
+        // Full turns from places along the walk, level, up and down.
+        for place in 0..12 {
+            let (p, ..) = crate::player::village_path(place as f32 * 7.5);
+            for (height, target) in [(2.0, 1.25), (5.0, 0.2), (0.6, 3.5)] {
+                for step in 0..48 {
+                    views.push((p, step as f32 * std::f32::consts::TAU / 48.0, height, target));
+                }
+            }
+        }
+        for lean in [false, true] {
+            let mut boxed = Visible { step: 1.0, ..Default::default() };
+            let mut plain = Visible { step: 1.0, unboxed: true, ..Default::default() };
+            let (mut dropped, mut checked) = (0, std::collections::HashSet::new());
+            for (when, &(p, yaw, height, target)) in views.iter().enumerate() {
+                let f = crate::player::forward(yaw);
+                let eye = [p[0] - f[0] * 5.0, LEVEL + height, p[1] - f[1] * 5.0];
+                let at = [p[0], LEVEL + target, p[1]];
+                let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, at));
+                let light = |half| {
+                    let from = [at[0] - 300.0, at[1] + 200.0, at[2] + 40.0];
+                    crate::math::mul(&crate::math::orthographic(half, 1.0, 900.0), &crate::math::look_at(from, at))
+                };
+                let (near, far) = (light(22.0), light(240.0));
+                for out in [&mut boxed, &mut plain] {
+                    s.visible(eye, &m, [&near, &far], &near, p, 0.9, lean, out);
+                }
+                let drawn = |out: &Visible, list: &[Draw]| -> std::collections::BTreeSet<(u32, [u32; 16])> {
+                    list.iter()
+                        .flat_map(|d| {
+                            out.instances[d.first as usize..(d.first + d.count) as usize].iter().map(|q| {
+                                let mut bits = [0; 16];
+                                let values = q.rows.iter().flatten().chain(&q.info);
+                                bits.iter_mut().zip(values).for_each(|(b, v)| *b = v.to_bits());
+                                (d.mesh, bits)
+                            })
+                        })
+                        .collect()
+                };
+                assert_eq!(drawn(&boxed, &boxed.shadow), drawn(&plain, &plain.shadow), "view {when}: near casters");
+                assert_eq!(drawn(&boxed, &boxed.far_shadow), drawn(&plain, &plain.far_shadow), "view {when}: far casters");
+                let (kept, all) = (drawn(&boxed, &boxed.draws), drawn(&plain, &plain.draws));
+                assert!(kept.is_subset(&all));
+                for (mesh, bits) in all.difference(&kept) {
+                    dropped += 1;
+                    checked.insert((*mesh, bits[..12].to_vec()));
+                    let r: [f32; 12] = std::array::from_fn(|k| f32::from_bits(bits[k]));
+                    let world = |v: V3| -> V3 { std::array::from_fn(|k| r[4 * k] * v[0] + r[4 * k + 1] * v[1] + r[4 * k + 2] * v[2] + r[4 * k + 3]) };
+                    let planes = planes(&m);
+                    let seen = meshes[*mesh as usize].iter().any(|t| meets(&planes, t.map(world), margin));
+                    assert!(!seen, "view {when}: mesh {mesh} at {:?} is dropped but shows (eye {eye:?}, yaw {yaw})", [r[3], r[7], r[11]]);
+                }
+            }
+            println!("box test, lean {lean}: {} views, {dropped} draws dropped ({} distinct), none with a triangle in view", views.len(), checked.len());
+            assert!(dropped > 0, "nothing was dropped: the check is empty");
         }
     }
 
