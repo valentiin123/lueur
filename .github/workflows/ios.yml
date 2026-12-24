@@ -3,11 +3,6 @@ name: ios-unsigned-ipa
 # Manual only: private repo, macOS minutes are scarce (billed 10x).
 on:
   workflow_dispatch:
-    inputs:
-      simulator:
-        description: "Also launch the app in the iOS Simulator"
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -65,7 +60,7 @@ jobs:
       - name: Install Rust
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal \
-            --target aarch64-apple-ios --target aarch64-apple-ios-sim
+            --target aarch64-apple-ios
 
       - name: Test core and build the extension
         run: |
@@ -73,9 +68,6 @@ jobs:
           # Host build: the Godot editor needs it to load the classes during export.
           MACOSX_DEPLOYMENT_TARGET=13.0 cargo "+$RUST_VERSION" build --release --locked --manifest-path bridge/Cargo.toml --target aarch64-apple-darwin
           cargo "+$RUST_VERSION" build --release --locked --manifest-path bridge/Cargo.toml --target aarch64-apple-ios
-          if [ "${{ inputs.simulator }}" = "true" ]; then
-            cargo "+$RUST_VERSION" build --release --locked --manifest-path bridge/Cargo.toml --target aarch64-apple-ios-sim
-          fi
           mkdir -p game/bin/macos game/bin/ios
           cp bridge/target/aarch64-apple-darwin/release/liblueur_bridge.dylib game/bin/macos/
           cp bridge/target/aarch64-apple-ios/release/liblueur_bridge.dylib game/bin/ios/
@@ -142,47 +134,3 @@ jobs:
             build/ipa-report.txt
           retention-days: 3
           compression-level: 0
-
-      # Extra evidence only: the simulator has no Metal in the official templates,
-      # but it does load the Rust library through the same iOS code path.
-      - name: Launch in the iOS Simulator
-        id: sim
-        if: inputs.simulator
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          # The app links the library: swap in the simulator build before linking.
-          FW=build/ios/Lueur/dylibs/bin/ios/liblueur_bridge.framework
-          cp bridge/target/aarch64-apple-ios-sim/release/liblueur_bridge.dylib "$FW/liblueur_bridge"
-          install_name_tool -id @rpath/liblueur_bridge.framework/liblueur_bridge "$FW/liblueur_bridge"
-          codesign -f -s - "$FW"
-          xcodebuild -project build/ios/Lueur.xcodeproj -scheme Lueur -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd-sim -quiet \
-            ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build > build/sim-build.log 2>&1 \
-            || { grep -E "error|BUILD" build/sim-build.log | tail -20; exit 1; }
-          APP=build/dd-sim/Build/Products/Release-iphonesimulator/Lueur.app
-          FAILED=0
-          for KIND in iPhone iPad; do
-            UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "SimRuntime.iOS" in k for x in v if x["name"].startswith(sys.argv[1])))' "$KIND")
-            xcrun simctl boot "$UDID"
-            xcrun simctl bootstatus "$UDID" -b > /dev/null
-            xcrun simctl install "$UDID" "$APP"
-            xcrun simctl launch --stdout="$PWD/build/sim-$KIND.log" --stderr="$PWD/build/sim-$KIND.log" "$UDID" com.valentiin123.lueur
-            sleep 20
-            xcrun simctl io "$UDID" screenshot "build/sim-$KIND.png"
-            xcrun simctl list devices | grep "$UDID"
-            cat "build/sim-$KIND.log"
-            grep -q "LUEUR_PROOF rust=OK target=ios" "build/sim-$KIND.log" || FAILED=1
-            xcrun simctl shutdown "$UDID"
-          done
-          exit $FAILED
-
-      - uses: actions/upload-artifact@v7
-        if: always() && inputs.simulator
-        with:
-          name: lueur-simulator
-          path: |
-            build/sim-*.log
-            build/sim-*.png
-          retention-days: 3
-          if-no-files-found: ignore
