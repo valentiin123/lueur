@@ -318,7 +318,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float stature = noise.sample(tiled, root.xz / 9.0 + 0.13, level(0)).g;
     float broad = noise.sample(tiled, root.xz / 31.0 + 0.71, level(0)).r;
     height *= mix(0.40, 1.40, smoothstep(0.30, 0.68, stature)) * (0.8 + 0.4 * broad);
-    height *= 1.0 - smoothstep(0.08, 0.55, contact.y) * 0.95;
+    height *= 1.0 - smoothstep(0.08, 0.45, contact.y);
     height *= 1.0 - contact.x * 0.30;
 
     yaw += (fract(phase * 13.7) - 0.5) * 2.4;
@@ -742,6 +742,11 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             float held = contact_at(in.world.xz, rect, contacts).x;
             ao *= 1.0 - held * 0.62;
             lit *= 1.0 - held * 0.40;
+        }
+        if (layer < 12.5 && in.height < 0.45 && tint.g > tint.r * 1.15 && tint.g > tint.b * 1.15) {
+            base = mix(base, float3(0.200, 0.370, 0.065), 0.55);
+            ao = max(ao, 0.85);
+            bump = normalize(mix(bump, float3(0, 1, 0), 0.7));
         }
         color = light(base, bump, lit * mix(1.0, ao, 0.35), ao, u);
     }

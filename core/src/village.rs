@@ -308,6 +308,11 @@ impl Site {
         lerp(row(j), row(j + 1), tz)
     }
 
+    /// Metres inside the village square (0 or less outside).
+    pub fn depth(&self, x: f32, z: f32) -> f32 {
+        self.half - (x - ORIGIN.0).abs().max((z - ORIGIN.1).abs())
+    }
+
     /// World terrain under and around the village, given the natural height.
     pub fn terrain(&self, x: f32, z: f32, natural: f32) -> f32 {
         let out = self.outside(x, z);
