@@ -19,6 +19,8 @@ final class Village {
     /// Chimneys in world space (xyz, unused).
     let smoke: MTLBuffer?
     let smokeCount: Int
+    /// Centre (x, z) and half side of the built square, in the world.
+    let area: SIMD4<Float>
 
     /// Hands the file to the core (before the game is created) and uploads it.
     init(device: MTLDevice, url: URL) throws {
@@ -98,6 +100,7 @@ final class Village {
         let chimneys = try section("SMOK")
         var anchor: [Float] = [0, 0, 0]
         anchor.withUnsafeMutableBufferPointer { noolume_village_anchor($0.baseAddress) }
+        area = SIMD4(anchor[0], anchor[2], Float(bitPattern: UInt32(u32(try section("META").offset))), 0)
         let points: [SIMD4<Float>] = (0..<chimneys.count).map { i in
             let at = chimneys.offset + i * 12
             func f(_ k: Int) -> Float { Float(bitPattern: UInt32(u32(at + k * 4))) }

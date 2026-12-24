@@ -694,7 +694,8 @@ static bool faded(float fade, float2 pixel) {
 }
 
 static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
-                               texture2d<float> noise, texture2d_array<float> albedo, texture2d_array<float> normals) {
+                               texture2d<float> noise, texture2d_array<float> albedo, texture2d_array<float> normals,
+                               texture2d<float> contacts, float4 rect, float4 area) {
     float3 n = normalize(in.normal);
     float3 view = normalize(u.eye.xyz - in.world);
     float3 sun = u.sun.xyz;
@@ -721,12 +722,27 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             base *= 0.74 + 0.5 * patches;
             base *= mix(float3(0.72, 0.70, 0.60), float3(1.0), smoothstep(0.1, 1.0, in.height + patches * 0.5 - 0.25));
         }
+        // The village lawn takes the colour of the meadow towards its border,
+        // so that no straight line shows where one ground ends.
+        if (layer > 12.5 && layer < 13.5 && tint.g > tint.r) {
+            float edge = area.z - max(abs(in.world.x - area.x), abs(in.world.z - area.y))
+                + (noise.sample(tiled, in.world.xz / 7.0).r - 0.5) * 7.0;
+            float distance = length(in.world - u.eye.xyz);
+            float3 meadow = meadow_color(in.world.xz, 0.3, distance, noise) * mix(0.66, 1.0, smoothstep(8.0, 42.0, distance));
+            base = mix(base, meadow, mix(1.0, 0.45, smoothstep(0.0, 11.0, edge)));
+        }
         float3 t = normalize(in.tangent - n * dot(n, in.tangent) + 1e-5);
         float3 nm = normals.sample(aniso, in.uv, slice).rgb * 2.0 - 1.0;
         float3 bump = normalize(t * nm.x - cross(n, t) * nm.y + n * max(nm.z, 0.2));
         float ao = in.color.a * in.color.a * 0.6 + in.color.a * 0.4;
         float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise)
             * smoothstep(-0.2, 0.05, dot(n, sun));
+        // Soft contact under whatever stands on the flat ground.
+        if (in.height < 0.14 && n.y > 0.7) {
+            float held = contact_at(in.world.xz, rect, contacts).x;
+            ao *= 1.0 - held * 0.62;
+            lit *= 1.0 - held * 0.40;
+        }
         color = light(base, bump, lit * mix(1.0, ao, 0.35), ao, u);
     }
     Surface s;
@@ -738,16 +754,20 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
 fragment Surface village_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                   depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                   texture2d<float> noise [[texture(2)]],
-                                  texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]]) {
-    return village_surface(in, u, near, far, noise, albedo, normals);
+                                  texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]],
+                                  texture2d<float> contacts [[texture(3)]], constant float4 &rect [[buffer(2)]],
+                                  constant float4 &area [[buffer(5)]]) {
+    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area);
 }
 
 fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                        depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                        texture2d<float> noise [[texture(2)]],
-                                       texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]]) {
+                                       texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]],
+                                  texture2d<float> contacts [[texture(3)]], constant float4 &rect [[buffer(2)]],
+                                  constant float4 &area [[buffer(5)]]) {
     if (faded(in.fade, in.position.xy)) { discard_fragment(); }
-    return village_surface(in, u, near, far, noise, albedo, normals);
+    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area);
 }
 
 constexpr sampler leaves(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -767,7 +787,12 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float3 view = normalize(u.eye.xyz - in.world);
     float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
     float ao = 0.35 + 0.65 * in.color.a;
-    float3 color = light(base, normalize(n + float3(0, 0.6, 0)), lit * ao, ao, u);
+    float3 facing = normalize(n + float3(0, 0.6, 0));
+    float low = (1.0 - smoothstep(0.12, 0.40, in.height)) * step(base.r, base.g) * step(base.b, base.g);
+    base = mix(base, float3(0.200, 0.380, 0.060), low * 0.55);
+    facing = normalize(mix(facing, float3(0, 1, 0), low));
+    ao = mix(ao, max(ao, 0.85), low);
+    float3 color = light(base, facing, lit * ao, ao, u);
     color += base * float3(1.4, 1.6, 0.6) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao;
     Surface s;
     s.color = float4(finish(color, in.world, u).rgb, coverage ? alpha : 1.0);

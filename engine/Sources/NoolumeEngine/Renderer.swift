@@ -370,6 +370,8 @@ public final class Renderer {
         e.setFragmentBytes(&rect, length: 16, index: 2)
 
         if let village {
+            var area = village.area
+            e.setFragmentBytes(&area, length: 16, index: 5)
             e.setFragmentTexture(village.albedo, index: 4)
             e.setFragmentTexture(village.normal, index: 5)
             e.setFragmentTexture(village.foliage, index: 6)
