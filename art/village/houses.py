@@ -351,7 +351,7 @@ def volume(p, rng, spec, lod=0, inside=None):
     material = spec.get("material", PLASTER)
     front = spec.get("front", 0.0)          # yaw of the face that carries the door
     shutters = spec.get("shutters")
-    timber = spec.get("timber", True)
+    timber = spec.get("timber", False)
     rise = spec.get("rise") or (w + 2 * jetty) * 0.56
 
     def size_of(yaw, grow):
@@ -454,12 +454,12 @@ def volume(p, rng, spec, lod=0, inside=None):
             wall(q.o, -width / 2, width / 2, g, eave, holes if lod == 0 else [], PLASTER, wc, lod, damp=False)
             for hole, kw in zip(holes, extra):
                 opening(q, rng, *hole, wc, lod=lod, **kw)
-            q.o.box((width + 0.06, 0.12, 0.09), (0, g + 0.02, 0), PLANK, linear(kit.BEAM), 0.018 if lod == 0 else 0)
+            # a moulded stone string course where the upper storey starts
+            q.o.box((width + 0.06, 0.09, 0.1), (0, g + 0.015, 0), kit.STONE, linear("#d6cab4"), 0.022 if lod == 0 else 0)
             if lod == 0:
-                m = max(2, int(width / 0.42))
-                for i in range(m + 1):
-                    q.o.box((0.09, 0.1, jetty + 0.06), (-width / 2 + 0.07 + i * (width - 0.14) / m, g - 0.07, -jetty / 2),
-                            PLANK, linear(kit.BEAM), 0.015)
+                q.o.box((width + 0.1, 0.035, 0.135), (0, g + 0.07, 0), kit.STONE, linear("#e2d8c4"), 0.012)
+                for x in (-width / 2 + 0.09, width / 2 - 0.09):  # consoles under the overhang
+                    q.o.box((0.11, 0.12, jetty + 0.07), (x, g - 0.07, -jetty / 2), kit.STONE, linear("#cbbfa9"), 0.03)
             if timber:
                 posts = [-width / 2 + 0.05, width / 2 - 0.05]
                 posts += [(holes[i][0] + holes[i + 1][0]) / 2 for i in range(len(holes) - 1)]

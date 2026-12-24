@@ -246,10 +246,19 @@ def beehive(p, rng, lod=0):
 
 
 def mailbox(p, rng, lod=0):
-    p.o.tube([(0, 0, 0), (0, 0.62, 0)], 0.035, PLANK, linear("#8d684c"), 7)
-    p.o.box((0.24, 0.17, 0.3), (0, 0.7, 0), PLANK, linear("#d9654f"), 0.05)
-    p.o.box((0.02, 0.13, 0.03), (0.14, 0.8, 0.05), PLANK, linear("#f4c653"))
-    p.o.box((0.13, 0.012, 0.03), (0, 0.72, 0.152), FLAT, linear("#4b3326"))
+    """Cast iron pillar box of the early 1900s: moulded foot, slot under a hood, domed cap."""
+    red, iron = linear("#9c2f28"), linear("#2a2a2c")
+    n = 18 if lod == 0 else 6
+    p.o.lathe([(0.13, 0), (0.13, 0.05), (0.11, 0.065), (0.1, 0.09)], (0, 0, 0), METAL, iron, n)
+    p.o.lathe([(0.1, 0.09), (0.1, 0.72), (0.115, 0.735), (0.115, 0.76), (0.095, 0.775)], (0, 0, 0), METAL, red, n)
+    p.o.lathe([(0.125, 0.775), (0.11, 0.81), (0.07, 0.845), (0.025, 0.86), (0.001, 0.862)], (0, 0, 0), METAL, red, n)
+    if lod == 0:
+        p.o.ball((0, 0.875, 0), 0.022, METAL, red, 6, 10)
+        p.o.box((0.12, 0.016, 0.02), (0, 0.66, 0.098), METAL, iron, 0.004)
+        p.o.box((0.15, 0.022, 0.04), (0, 0.688, 0.103), METAL, red, 0.008)
+        p.o.box((0.11, 0.07, 0.008), (0, 0.55, 0.099), FLAT, linear("#efe6d0"), 0.003)
+        for y in (0.17, 0.46):  # door hinges
+            p.o.box((0.012, 0.05, 0.012), (-0.07, y, 0.074), METAL, iron, 0.003)
 
 
 def chalk(p, rng, lod=0):  # not placed: read as a debug marker
