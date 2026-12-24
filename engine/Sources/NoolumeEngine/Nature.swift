@@ -12,7 +12,7 @@ final class Nature {
             let wide: Bool
             let low, size: [Float]
         }
-        struct Lod: Decodable { let opaque, foliage, triangles: Int }
+        struct Lod: Decodable { let opaque, foliage, triangles, vertices: Int }
         struct Impostor: Decodable {
             let layer: Int
             let centre: [Float]
@@ -86,6 +86,8 @@ final class Nature {
             k.impostor = kit.impostor == nil ? 0 : 1
             let t = kit.lods.map { UInt32($0.triangles) } + [0, 0, 0]
             k.triangles = (t[0], t[1], t[2])
+            let v = kit.lods.map { UInt32($0.vertices) } + [0, 0, 0]
+            k.vertices = (v[0], v[1], v[2])
             k.distances = (kit.distances[0], kit.distances[min(1, kit.distances.count - 1)])
             k.far_end = kit.far
             k.height = kit.height

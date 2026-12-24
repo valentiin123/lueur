@@ -206,7 +206,7 @@ impl Game {
         let run = match kind {
             RunKind::Trial => Run::trial().at(self.wanted_fps()),
             RunKind::Modes => Run::comparison(&["tempor.", "MSAA", "spatial"]),
-            RunKind::Tiers => Run::comparison(&["0,5 M", "1 M", "1,5 M"]),
+            RunKind::Tiers => Run::comparison(&["sobre", "moyen", "riche"]),
         };
         self.run = Some((kind, run));
         self.slowed_at = None;
@@ -233,7 +233,7 @@ impl Game {
             self.settings.mode.label(),
             self.fps,
             self.why,
-            ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
+            ["sobre", "moyen", "riche"][self.settings.tier.min(2) as usize],
             if self.settings.lean_village { "lean" } else { "full" },
             self.settings.render_scale * 100.0
         )
@@ -274,6 +274,10 @@ impl Game {
     pub fn set_nature(&mut self, on: bool) {
         self.planner.set_nature(on);
         self.reset = true;
+    }
+
+    pub fn green_vertices(&self) -> u32 {
+        self.plan.green_vertices
     }
 
     /// The last frame never reached the screen (no drawable, encoding or GPU
@@ -455,7 +459,7 @@ impl Game {
                 run.verdict().label(),
                 self.settings.mode.label(),
                 if self.forced != 0 { self.forced } else { self.settings.fps },
-                ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
+                ["sobre", "moyen", "riche"][self.settings.tier.min(2) as usize],
                 self.settings.render_scale * 100.0
             ),
             RunKind::Modes => "Comparaison des modes (30 s chacun)".to_string(),

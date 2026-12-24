@@ -176,6 +176,17 @@ static float3 lamp_light(float3 world, float3 n, texture3d<float> volume, float4
     return c * mix(0.65, facing * 1.4, aim.a);
 }
 
+// Lamp light on an upward blade: one read, no direction (grass is vertex bound).
+static float3 lamp_glow(float3 world, texture3d<float> volume, float4 area) {
+    constexpr sampler smooth_(filter::linear, address::clamp_to_edge);
+    if (area.z <= 0.0) { return 0.0; }
+    float3 uvw = float3((world.x - area.x) / (2.0 * area.z) + 0.5, (world.y + 0.25 - area.w) / 8.0,
+                        (world.z - area.y) / (2.0 * area.z) + 0.5);
+    if (any(uvw < 0.0) || any(uvw > 1.0)) { return 0.0; }
+    float3 c = volume.sample(smooth_, slab_uv(uvw, volume, 1), level(0)).rgb;
+    return c * c * 6.0;
+}
+
 // Bounced sun (rgb) and share of the sky seen (a). `area`: anchor of the
 // village in x, z, its half extent, its height. Outside: open field.
 static float4 indirect(float3 world, float3 n, texture3d<float> volume, float4 area) {
@@ -562,7 +573,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 
     if (dot(face, view) < 0) { face = -face; }
     GrassOut o;
-    o.glow = lamp_light(world, float3(0, 1, 0), volume, area);
+    o.glow = lamp_glow(world, volume, area);
     o.world = world;
     o.cloud = cloud_shade(world, u, noise);
     o.normal = normalize(mix(normalize(face + across * side * 0.55), float3(0, 1, 0), 0.42));

@@ -253,6 +253,15 @@ pub unsafe extern "C" fn noolume_nature_triangles(h: *const Handle) -> u32 {
     unsafe { &*h }.game.planner.nature_triangles
 }
 
+/// Plant and grass vertices in view in the last frame.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_green_vertices(h: *const Handle) -> u32 {
+    unsafe { &*h }.game.green_vertices()
+}
+
 /// The last frame was dropped or rejected: draw both shadow maps again.
 ///
 /// # Safety

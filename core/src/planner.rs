@@ -56,6 +56,9 @@ pub struct Plan {
     pub village: village::Visible,
     pub triangles: u32,
     pub shadow_triangles: u32,
+    /// Vertices of the plants and grass in view: what the scanned nature
+    /// changes (terrain and village are the same with or without it).
+    pub green_vertices: u32,
 }
 
 fn mix(hash: &mut u64, value: u32) {
@@ -182,6 +185,7 @@ fn spot(world: &World, x: f32, z: f32) -> Option<nature::Spot> {
 
 struct SpeciesInfo {
     triangles: [u32; 4],
+    vertices: [u32; 4],
     height: f32,
     radius: f32,
 }
@@ -233,10 +237,11 @@ impl Planner {
     pub fn new() -> Self {
         let species = (0..SPECIES)
             .map(|s| {
-                let mut info = SpeciesInfo { triangles: [0; 4], height: 0.0, radius: 0.0 };
+                let mut info = SpeciesInfo { triangles: [0; 4], vertices: [0; 4], height: 0.0, radius: 0.0 };
                 for lod in 0..flora::LODS {
                     let m = flora::mesh(s, lod);
                     info.triangles[lod as usize] = m.indices.len() as u32 / 3;
+                    info.vertices[lod as usize] = m.vertices.len() as u32;
                     for v in &m.vertices {
                         info.height = info.height.max(v.position[1]);
                         info.radius = info.radius.max(v.position[0].hypot(v.position[2]));
@@ -260,7 +265,12 @@ impl Planner {
             for (lod, t) in k.triangles.iter().enumerate().take(k.meshes as usize) {
                 triangles[lod] = *t;
             }
-            self.species.push(SpeciesInfo { triangles, height: k.height, radius: k.radius });
+            // An impostor is one quad.
+            let mut vertices = [4; 4];
+            for (lod, v) in k.vertices.iter().enumerate().take(k.meshes as usize) {
+                vertices[lod] = *v;
+            }
+            self.species.push(SpeciesInfo { triangles, vertices, height: k.height, radius: k.radius });
         }
         self.kits = kits.to_vec();
         self.pools = nature::pools(kits);
@@ -498,6 +508,9 @@ impl Planner {
         // ones, which are then drawn without any test per pixel.
         main.resize_with(buckets * 2, Vec::new);
         let mut far_only = 0;
+        // What the scanned kit adds in view over the plants it replaces.
+        let (mut added_vertices, mut added_triangles) = (0.0f32, 0.0f32);
+        plan.green_vertices = 0;
         for (layer, keys) in [(0u32, &trees), (1, &small), (DETAIL_LAYER, &detail)] {
             for &(i, j) in keys {
                 let cell = &self.cells[&(layer, i, j)];
@@ -537,7 +550,24 @@ impl Planner {
                     if frustum.sphere(centre, radius) {
                         // Scanned details leave over a wider band.
                         let soft = if kit.is_some_and(|k| k.class >= nature::TUFT) { 0.7 } else { 0.85 };
+                        if kit.is_some() {
+                            // The plant that stood there, at the same distance.
+                            if let Some(old) = old {
+                                for (lod, _) in Self::levels(self.limits(old, k, 1.0), seen_at, 0.85).into_iter().flatten() {
+                                    added_vertices -= self.species[old as usize].vertices[lod as usize] as f32;
+                                    added_triangles -= self.species[old as usize].triangles[lod as usize] as f32;
+                                }
+                            }
+                        }
                         for (lod, share) in Self::levels(self.limits(s, k, scan), seen_at, soft).into_iter().flatten() {
+                            if kit.is_some() {
+                                let (drawn_as, level) = match old.filter(|_| rock && lod == 3) {
+                                    Some(old) => (old, 2),
+                                    None => (s, lod),
+                                };
+                                added_vertices += self.species[drawn_as as usize].vertices[level as usize] as f32;
+                                added_triangles += self.species[drawn_as as usize].triangles[level as usize] as f32;
+                            }
                             let mut drawn = *p;
                             drawn.info[2] = share;
                             match old.filter(|_| rock && kit.is_some() && lod == 3) {
@@ -611,6 +641,7 @@ impl Planner {
                 if pass == 0 {
                     let drawn = self.species[species as usize].triangles[lod as usize] * items.len() as u32;
                     plan.triangles += drawn;
+                    plan.green_vertices += self.species[species as usize].vertices[lod as usize] * items.len() as u32;
                     scanned += if species >= SPECIES { drawn } else { 0 };
                 }
                 // Bit 2 of the level: scanned instances that need the dither.
@@ -651,6 +682,7 @@ impl Planner {
         let (cx, cz) = ((eye[0] / CELL).floor() as i32, (eye[2] / CELL).floor() as i32);
         let mut wanted = Vec::new();
         let mut cost = 0.0f32;
+        let mut cost_vertices = 0.0f32;
         let mut around = Vec::new();
         for j in cz - n..=cz + n {
             for i in cx - n..=cx + n {
@@ -674,12 +706,17 @@ impl Planner {
                     continue;
                 }
                 cost += blades * sown * (2 * segments - 1) as f32;
+                cost_vertices += blades * sown * (2 * segments + 1) as f32;
                 wanted.push((d, i, j, level, blades, sown, segments));
             }
         }
-        let spare = TIERS[tier].saturating_sub(plan.triangles + plan.shadow_triangles).max(GRASS_FLOOR[tier]) as f32;
+        // The share grass would have without the scanned kit, then the kit's
+        // extra vertices are taken out of it: it replaces, it does not add.
+        let without = (plan.triangles as f32 - added_triangles).max(0.0) as u32;
+        let spare = TIERS[tier].saturating_sub(without + plan.shadow_triangles).max(GRASS_FLOOR[tier]) as f32;
         // Never a bare meadow: a floor of grass even when the rest fills the tier.
         let fits = (spare / cost.max(1.0)).clamp(0.035, 1.0);
+        let fits = (fits - added_vertices.max(0.0) / cost_vertices.max(1.0)).max(0.035);
         // The share moves slowly: blades must not come and go as the view turns.
         self.fresh_share |= self.share_tier != tier;
         self.share_tier = tier;
@@ -694,6 +731,7 @@ impl Planner {
             if real == 0 {
                 continue;
             }
+            plan.green_vertices += real * (2 * segments + 1);
             let width = (meadow::MAX_DENSITY * CELL * CELL / count.max(1) as f32).sqrt().min(4.0);
             plan.grass.push(GrassDraw { cx: i, cz: j, level, count, segments, width });
             plan.triangles += real * (2 * segments - 1);
@@ -866,8 +904,8 @@ mod tests {
 
     /// One kit per class with the triangle counts of the real ones.
     fn kits() -> Vec<Kit> {
-        let row = |class, meshes, impostor, triangles, distances: [f32; 2], far, height, radius| Kit {
-            class, meshes, impostor, triangles, distances, far, height, radius };
+        let row = |class, meshes, impostor, triangles: [u32; 3], distances: [f32; 2], far, height, radius| Kit {
+            class, meshes, impostor, triangles, vertices: triangles.map(|t| t * 17 / 10), distances, far, height, radius };
         use crate::world::nature::*;
         vec![
             row(BROAD, 2, 1, [13_500, 3_300, 0], [18.0, 55.0], 0.0, 10.0, 4.9),
@@ -928,7 +966,12 @@ mod tests {
             t.1 += planner.species[d.species as usize].triangles[(d.lod & 3) as usize] * d.count;
         }
         println!("scanned by (class, lod): (instances, triangles) {by_class:?}");
+        // In view, the kit replaces vertices: never more than without it.
+        let with = out.green_vertices;
         planner.set_nature(false);
+        planner.plan(&W, &mut out, 1, eye, &vp, &near, &light(180.0), &near, true);
+        println!("scanned green vertices: {with} with, {} without", out.green_vertices);
+        assert!(with <= out.green_vertices + out.green_vertices / 33, "{with} > {}", out.green_vertices);
         planner.plan(&W, &mut out, 1, eye, &vp, &near, &light(180.0), &near, true);
         assert!(out.props.iter().all(|d| d.species < SPECIES));
     }

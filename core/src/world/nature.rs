@@ -35,6 +35,7 @@ pub struct Kit {
     pub meshes: u32,
     pub impostor: u32,
     pub triangles: [u32; 3],
+    pub vertices: [u32; 3],
     /// Distances where the next level takes over.
     pub distances: [f32; 2],
     /// Distance where the kit is gone, 0 for the plants it replaces.
@@ -147,7 +148,7 @@ mod tests {
     use super::*;
 
     pub fn kit(class: u32) -> Kit {
-        Kit { class, meshes: 2, impostor: 0, triangles: [600, 200, 0], distances: [9.0, 20.0], far: 40.0, height: 0.2, radius: 0.15 }
+        Kit { class, meshes: 2, impostor: 0, triangles: [600, 200, 0], vertices: [1000, 340, 0], distances: [9.0, 20.0], far: 40.0, height: 0.2, radius: 0.15 }
     }
 
     #[test]
