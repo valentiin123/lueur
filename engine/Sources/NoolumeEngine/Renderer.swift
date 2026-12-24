@@ -247,9 +247,7 @@ public final class Renderer {
         lap("plantes")
         nodeCache = NodeCache(device: device)
         grassCache = GrassCache(device: device)
-        if let kernel = library.makeFunction(name: "grass_prepare") {
-            grassPrepare = try device.makeComputePipelineState(function: kernel)
-        }
+        grassPrepare = made.grassPrepare
         pipelines[samples] = made.scene
         timer = PassTimer(device: device, slots: Renderer.inFlight)
         tables[first] = toneTable
@@ -321,6 +319,7 @@ public final class Renderer {
     /// Everything the compiler has to build before the first frame.
     private struct Compiled {
         let groundShadow, plantShadow, villageShadow, villageLeafShadow, screen: MTLRenderPipelineState
+        let grassPrepare: MTLComputePipelineState?
         let natureShadow, natureLeafShadow: MTLRenderPipelineState
         let scene: Pipelines
     }
@@ -381,8 +380,11 @@ public final class Renderer {
         blit.vertexFunction = try function("screen_vertex")
         blit.fragmentFunction = try function("screen_fragment")
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
+        // Absent from the shaders of older builds, compared with in the tests.
+        let grassPrepare = try library.makeFunction(name: "grass_prepare").map { try device.makeComputePipelineState(function: $0) }
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
                         screen: try device.makeRenderPipelineState(descriptor: blit),
+                        grassPrepare: grassPrepare,
                         natureShadow: scan, natureLeafShadow: scanLeaf,
                         scene: try scenePipelines(device, library, samples: samples))
     }

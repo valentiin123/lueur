@@ -1156,7 +1156,7 @@ pub(crate) mod tests {
         })
     }
 
-    /// Turns on the spot and walks the whole path: every (mesh, instance) the
+    /// Turns on the spot, walks the whole path and enters the houses: every (mesh, instance) the
     /// box test drops has no triangle in view, wind included, and both shadow
     /// lists are those drawn without it.
     #[test]
@@ -1171,14 +1171,22 @@ pub(crate) mod tests {
         // Walking, looking ahead.
         for n in 0..300 {
             let (p, yaw, _) = crate::player::village_path(n as f32 * 0.3);
-            views.push((p, yaw, 2.0, 1.25));
+            views.push((p, yaw, 2.0, 1.25, 5.0));
         }
         // Full turns from places along the walk, level, up and down.
         for place in 0..12 {
             let (p, ..) = crate::player::village_path(place as f32 * 7.5);
             for (height, target) in [(2.0, 1.25), (5.0, 0.2), (0.6, 3.5)] {
                 for step in 0..48 {
-                    views.push((p, step as f32 * std::f32::consts::TAU / 48.0, height, target));
+                    views.push((p, step as f32 * std::f32::consts::TAU / 48.0, height, target, 5.0));
+                }
+            }
+        }
+        // Indoors and on the doorstep of every house one can enter.
+        for room in &s.rooms {
+            for p in [[room.inside.x, room.inside.z], room.door_at] {
+                for step in 0..48 {
+                    views.push((p, step as f32 * std::f32::consts::TAU / 48.0, 1.7, 1.1, 1.5));
                 }
             }
         }
@@ -1186,9 +1194,9 @@ pub(crate) mod tests {
             let mut boxed = Visible { step: 1.0, ..Default::default() };
             let mut plain = Visible { step: 1.0, unboxed: true, ..Default::default() };
             let (mut dropped, mut checked) = (0, std::collections::HashSet::new());
-            for (when, &(p, yaw, height, target)) in views.iter().enumerate() {
+            for (when, &(p, yaw, height, target, back)) in views.iter().enumerate() {
                 let f = crate::player::forward(yaw);
-                let eye = [p[0] - f[0] * 5.0, LEVEL + height, p[1] - f[1] * 5.0];
+                let eye = [p[0] - f[0] * back, LEVEL + height, p[1] - f[1] * back];
                 let at = [p[0], LEVEL + target, p[1]];
                 let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, at));
                 let light = |half| {
