@@ -8,3 +8,6 @@ build/
 # Sons sous licence : jamais dans git (le dépôt peut passer public)
 game/assets/audio/
 .DS_Store
+# Assets CC0 lourds : scripts/fetch_assets.py
+game/assets/world/
+__pycache__/
