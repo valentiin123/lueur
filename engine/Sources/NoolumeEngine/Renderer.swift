@@ -50,6 +50,9 @@ private struct GrassParams {
     var width, segments, reach, count: Float
 }
 
+/// Bytes of `BladeState` in the shaders.
+private let bladeStateStride = 56
+
 /// Draws the world of `core/` into any colour texture: the screen in the app,
 /// an off-screen texture in tests. Not thread safe: one thread drives it.
 public final class Renderer {
@@ -84,6 +87,12 @@ public final class Renderer {
     private let plants: Plants
     private let nodeCache: NodeCache
     private let grassCache: GrassCache
+    /// Per-blade work of the frame (nil with the shaders of older builds).
+    private var grassPrepare: MTLComputePipelineState?
+    private var bladeStates = [MTLBuffer?](repeating: nil, count: inFlight)
+    /// Triangles of the scene pass by family: ground, grass, village, plants, scanned.
+    private var load = [Int](repeating: 0, count: 5)
+    private var grassVertices = 0
     private var instanceBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
@@ -122,7 +131,14 @@ public final class Renderer {
 
     /// Mean GPU time of each pass since the last reset.
     public var passReport: String {
-        timer.map { $0.report } ?? "temps par passe : non mesurable sur ce GPU"
+        (timer.map { $0.report } ?? "temps par passe : non mesurable sur ce GPU") + "\n" + loadReport
+    }
+
+    /// What the vertex stage of the last frame was given.
+    public var loadReport: String {
+        let k = load.map { $0 / 1000 }
+        return "scène, k triangles : sol \(k[0]) · herbe \(k[1]) · village \(k[2]) · plantes \(k[3]) · nature \(k[4])"
+            + " · sommets d'herbe \(grassVertices / 1000) k"
     }
     public func resetPassTimes() { timer?.reset() }
     /// Names and durations of the start-up steps (`init` and first frame), in milliseconds.
@@ -231,6 +247,9 @@ public final class Renderer {
         lap("plantes")
         nodeCache = NodeCache(device: device)
         grassCache = GrassCache(device: device)
+        if let kernel = library.makeFunction(name: "grass_prepare") {
+            grassPrepare = try device.makeComputePipelineState(function: kernel)
+        }
         pipelines[samples] = made.scene
         timer = PassTimer(device: device, slots: Renderer.inFlight)
         tables[first] = toneTable
@@ -471,6 +490,9 @@ public final class Renderer {
             if let source = f.village_instances { villageBuffers[slot]?.contents().copyMemory(from: source, byteCount: villageBytes) }
         }
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
+        load = [0, 0, 0, 0, 0]
+        grassVertices = 0
+        var inScene = false
         let villageCasters = UnsafeBufferPointer(start: f.village_shadow, count: Int(f.village_shadow_count))
 
         func drawVillage(_ e: MTLRenderCommandEncoder, _ d: NoolumeVillageDraw) {
@@ -479,6 +501,7 @@ public final class Renderer {
             e.setVertexBuffer(village.vertices, offset: mesh.vertexOffset, index: 0)
             e.setVertexBytes(mesh.box, length: 32, index: 4)
             e.setVertexBuffer(buffer, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
+            if inScene { load[2] += mesh.indexCount / 3 * Int(d.count) }
             e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
                                     indexBuffer: village.indices, indexBufferOffset: mesh.indexOffset, instanceCount: Int(d.count))
         }
@@ -492,6 +515,7 @@ public final class Renderer {
                 guard let mesh = plants.mesh(d.species, d.lod) else { continue }
                 e.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
+                if inScene { load[3] += mesh.count / 3 * Int(d.count) }
                 e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: .uint32,
                                         indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: Int(d.count))
             }
@@ -522,6 +546,7 @@ public final class Renderer {
                 e.setVertexBuffer(scanned.vertices, offset: mesh.vertexOffset, index: 0)
                 e.setVertexBytes(mesh.box, length: 32, index: 4)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
+                if inScene { load[4] += mesh.indexCount / 3 * Int(d.count) }
                 e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
                                         indexBuffer: scanned.indices, indexBufferOffset: mesh.indexOffset,
                                         instanceCount: Int(d.count))
@@ -591,6 +616,49 @@ public final class Renderer {
             shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [farCasters], villageFar)
         }
 
+        // Timed one frame in seven, out of step with the far cascade.
+        let measuring = frameNumber % 7 == 0 && timer != nil
+        var area = village?.area ?? SIMD4<Float>(repeating: 0)
+        if !lamps { area.z = -area.z }
+        var rect = contact.rect
+        let reach: Float = 88 * [0.75, 0.9, 1.0][Int(min(f.tier, 2))]
+        var cells: [(buffer: MTLBuffer, params: GrassParams, states: Int)] = []
+        var blades = 0
+        for draw in grassDraws where draw.segments > 0 {
+            guard let (buffer, count) = grassCache.find(draw, frame: frameNumber) else { continue }
+            cells.append((buffer, GrassParams(width: draw.width, segments: Float(draw.segments), reach: reach,
+                                              count: Float(count)), blades * bladeStateStride))
+            blades += count
+            grassVertices += count * (Int(draw.segments) * 2 + 1)
+            load[1] += count * (Int(draw.segments) * 2 - 1)
+        }
+        if let grassPrepare, blades > 0 {
+            if (bladeStates[slot]?.length ?? 0) < blades * bladeStateStride {
+                bladeStates[slot] = device.makeBuffer(length: blades * bladeStateStride * 5 / 4, options: .storageModePrivate)
+            }
+            let pass = MTLComputePassDescriptor()
+            timer?.attach(pass, slot: slot)
+            guard let states = bladeStates[slot], let c = commands.makeComputeCommandEncoder(descriptor: pass)
+            else { throw EngineError("no grass pass") }
+            c.setComputePipelineState(grassPrepare)
+            var u = f.uniforms
+            c.setBytes(&u, length: MemoryLayout<NoolumeUniforms>.stride, index: 1)
+            c.setBytes(&rect, length: 16, index: 3)
+            c.setBytes(&area, length: 16, index: 5)
+            c.setTexture(noise, index: 2)
+            c.setTexture(contact.texture, index: 3)
+            c.setTexture(village?.light ?? noLight, index: 9)
+            for cell in cells {
+                var params = cell.params
+                c.setBuffer(cell.buffer, offset: 0, index: 0)
+                c.setBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
+                c.setBuffer(states, offset: cell.states, index: 4)
+                c.dispatchThreadgroups(MTLSize(width: (Int(params.count) + 63) / 64, height: 1, depth: 1),
+                                       threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+            }
+            c.endEncoding()
+        }
+
         let scene = targets.pass()
         timer?.attach(scene, .scene, slot: slot)
         guard let e = commands.makeRenderCommandEncoder(descriptor: scene) else { throw EngineError("no encoder") }
@@ -603,15 +671,13 @@ public final class Renderer {
         e.setFragmentTexture(shadowFar, index: 1)
         e.setFragmentTexture(noise, index: 2)
         e.setDepthStencilState(writeDepth)
-        var rect = contact.rect
+        inScene = true
         e.setVertexTexture(contact.texture, index: 3)
         e.setFragmentTexture(contact.texture, index: 3)
         e.setVertexBytes(&rect, length: 16, index: 3)
         e.setFragmentBytes(&rect, length: 16, index: 2)
 
         e.setFragmentTexture(sky, index: 7)
-        var area = village?.area ?? SIMD4<Float>(repeating: 0)
-        if !lamps { area.z = -area.z }
         e.setFragmentBytes(&area, length: 16, index: 5)
         e.setVertexBytes(&area, length: 16, index: 5)
         if let village {
@@ -646,17 +712,20 @@ public final class Renderer {
         }
 
         e.setRenderPipelineState(set.grass)
-        let reach: Float = 88 * [0.75, 0.9, 1.0][Int(min(f.tier, 2))]
-        for draw in grassDraws where draw.segments > 0 {
-            guard let (buffer, count) = grassCache.find(draw, frame: frameNumber) else { continue }
-            var params = GrassParams(width: draw.width, segments: Float(draw.segments), reach: reach, count: Float(count))
-            e.setVertexBuffer(buffer, offset: 0, index: 0)
+        for cell in cells {
+            var params = cell.params
+            e.setVertexBuffer(cell.buffer, offset: 0, index: 0)
             e.setVertexBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
-            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(draw.segments) * 2 + 1, instanceCount: count)
+            if grassPrepare != nil { e.setVertexBuffer(bladeStates[slot], offset: cell.states, index: 4) }
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(params.segments) * 2 + 1,
+                             instanceCount: Int(params.count))
         }
 
         e.setRenderPipelineState(set.ground)
-        for node in nodes where node.flags & 1 != 0 { drawNode(e, node) }
+        for node in nodes where node.flags & 1 != 0 {
+            load[0] += nodeIndexCount / 3
+            drawNode(e, node)
+        }
 
         e.setRenderPipelineState(set.plant)
         drawPlants(e, props)
@@ -697,10 +766,16 @@ public final class Renderer {
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.haloCount)
             }
         }
+        // MetalFX encodes its own passes: marks around it, ordered by fences,
+        // tell its time from the waits before and after.
+        let marks = measuring && targets.upscales ? timer : nil
+        if let marks { e.updateFence(marks.afterScene, after: .fragment) }
         e.endEncoding()
 
         let jitter = SIMD2(u.screen.0, u.screen.1)
-        targets.upscale(commands, jitter: jitter, reset: f.reset_history != 0)
+        marks?.mark(commands, .scalerIn, slot: slot)
+        targets.upscale(commands, jitter: jitter, reset: f.reset_history != 0, fence: marks?.aroundScaler)
+        marks?.mark(commands, .scalerOut, slot: slot)
 
         step("image 1 : encodage")
         guard let destination = target() else { throw EngineError("no drawable") }
@@ -721,8 +796,8 @@ public final class Renderer {
         }
 
         let done = semaphore
-        // Read one frame in seven, out of step with the far cascade: enough for a mean, and nothing allocated on the others.
-        let timed = frameNumber % 7 == 0 ? timer : nil
+        // Enough for a mean, and nothing allocated on the other frames.
+        let timed = measuring ? timer : nil
         let passes = timed?.slots[slot] ?? []
         let lost = lost
         commands.addCompletedHandler { buffer in

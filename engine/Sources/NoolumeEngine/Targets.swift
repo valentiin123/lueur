@@ -17,7 +17,7 @@ final class Targets {
     let motion, depth: MTLTexture
     /// Image handed to the screen pass.
     let image: MTLTexture
-    private var encodeScaler: ((MTLCommandBuffer, SIMD2<Float>, Bool) -> Void)?
+    private var encodeScaler: ((MTLCommandBuffer, SIMD2<Float>, Bool, MTLFence?) -> Void)?
 
     static func supportsTemporal(_ device: MTLDevice) -> Bool {
         #if canImport(MetalFX) && !targetEnvironment(simulator)
@@ -56,7 +56,7 @@ final class Targets {
         var depthUsage: MTLTextureUsage = [.renderTarget]
         var motionUsage: MTLTextureUsage = [.renderTarget, .shaderRead]
         var output: MTLTexture?
-        var encode: ((MTLCommandBuffer, SIMD2<Float>, Bool) -> Void)?
+        var encode: ((MTLCommandBuffer, SIMD2<Float>, Bool, MTLFence?) -> Void)?
         var inputs: ((MTLTexture, MTLTexture, MTLTexture) -> Void)?
 
         #if canImport(MetalFX) && !targetEnvironment(simulator)
@@ -87,7 +87,8 @@ final class Targets {
                 scaler.motionVectorScaleX = Float(width) * 0.5
                 scaler.motionVectorScaleY = Float(height) * -0.5
             }
-            encode = { commands, jitter, reset in
+            encode = { commands, jitter, reset, fence in
+                scaler.fence = fence
                 scaler.jitterOffsetX = jitter.x
                 scaler.jitterOffsetY = jitter.y
                 scaler.reset = reset
@@ -110,7 +111,10 @@ final class Targets {
                 scaler.inputContentWidth = width
                 scaler.inputContentHeight = height
             }
-            encode = { commands, _, _ in scaler.encode(commandBuffer: commands) }
+            encode = { commands, _, _, fence in
+                scaler.fence = fence
+                scaler.encode(commandBuffer: commands)
+            }
         }
         #endif
 
@@ -153,7 +157,7 @@ final class Targets {
 
     var upscales: Bool { encodeScaler != nil }
 
-    func upscale(_ commands: MTLCommandBuffer, jitter: SIMD2<Float>, reset: Bool) {
-        encodeScaler?(commands, jitter, reset)
+    func upscale(_ commands: MTLCommandBuffer, jitter: SIMD2<Float>, reset: Bool, fence: MTLFence?) {
+        encodeScaler?(commands, jitter, reset, fence)
     }
 }

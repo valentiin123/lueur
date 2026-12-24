@@ -16,9 +16,9 @@ final class RenderTests: XCTestCase {
         .deletingLastPathComponent().appendingPathComponent("reference")
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    private func makeRenderer(_ settings: String = "mode = msaa\nrender_scale = 1") throws -> Renderer {
+    private func makeRenderer(_ settings: String = "mode = msaa\nrender_scale = 1", library override: String? = nil) throws -> Renderer {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
-        let path = try XCTUnwrap(environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
+        let path = try XCTUnwrap(override ?? environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
         let village = try XCTUnwrap(environment["NOOLUME_VILLAGE"], "NOOLUME_VILLAGE is not set")
         let nature = try XCTUnwrap(environment["NOOLUME_NATURE"], "NOOLUME_NATURE is not set")
         return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)), settings: settings,
@@ -49,6 +49,53 @@ final class RenderTests: XCTestCase {
             let d = actual.difference(from: expected)
             print("REFERENCE \(name) mean=\(d.mean) changed=\(d.changed)")
             XCTAssertTrue(matches(actual, expected), "\(name): mean \(d.mean), changed \(d.changed)")
+        }
+    }
+
+    /// Every view drawn with the shaders of `origin/main` and with these ones,
+    /// on the same GPU: an optimisation must not show. MSAA as the references,
+    /// and the temporal path (one sample, leaves cut at 0.5) as on the iPhone.
+    func testSameAsBaselineShaders() throws {
+        guard let base = environment["NOOLUME_BASE_METALLIB"] else { throw XCTSkip("no baseline library") }
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for (label, settings, temporal) in [("msaa", "mode = msaa\nrender_scale = 1", false),
+                                            ("temporal", "mode = temporal\nrender_scale = 1", true)] {
+            for (view, at) in Renderer.views.sorted(by: { $0.key < $1.key }) {
+                func picture(_ library: String?) throws -> Image {
+                    let renderer = try makeRenderer(settings, library: library)
+                    renderer.forceTemporalPath = temporal
+                    return try renderer.still(width: 844, height: 390, at: at).0
+                }
+                let a = try picture(base), b = try picture(nil)
+                if label == "temporal" {
+                    let renderer = try makeRenderer(settings)
+                    _ = try renderer.still(width: 844, height: 390, at: at)
+                    print("LOAD \(view) \(renderer.loadReport)")
+                }
+                var worst = 0, over1 = 0, over4 = 0
+                var amplified = b
+                for p in stride(from: 0, to: a.bgra.count, by: 4) {
+                    var here = 0
+                    for c in 0..<3 {
+                        let d = abs(Int(a.bgra[p + c]) - Int(b.bgra[p + c]))
+                        here = max(here, d)
+                        amplified.bgra[p + c] = UInt8(min(d * 40, 255))
+                    }
+                    worst = max(worst, here)
+                    if here > 1 { over1 += 1 }
+                    if here > 4 { over4 += 1 }
+                }
+                let d = a.difference(from: b)
+                let pixels = Double(844 * 390)
+                print(String(format: "BASELINE %@ %@ mean=%.4f max=%d over1=%.5f over4=%.5f over8=%.5f", label, view,
+                             d.mean, worst, Double(over1) / pixels, Double(over4) / pixels, d.changed))
+                if over4 > 0 {
+                    try a.writePNG(to: out.appendingPathComponent("base-\(label)-\(view).png"))
+                    try amplified.writePNG(to: out.appendingPathComponent("diff-\(label)-\(view).png"))
+                }
+                XCTAssertLessThan(d.mean, 0.1, "\(label) \(view)")
+                XCTAssertLessThan(d.changed, 0.0005, "\(label) \(view)")
+            }
         }
     }
 
