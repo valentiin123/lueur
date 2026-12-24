@@ -29,7 +29,7 @@ Coût mesuré (durée des jobs, arrondie à la minute) : run 51623129949 (avec s
 ### Le GPU du runner `macos-26`
 « Apple Paravirtual device », VM `VirtualMac2,1`, macOS 26.7.3, Xcode 26.6. Familles annoncées : apple1–5, mac2, common1–3.
 
-| Fonction | Runner (hors écran) | Simulateur iOS | iPhone 13 (tables Apple, non mesuré) |
+| Fonction | Runner (hors écran) | Simulateur iOS | iPhone 13 (attendu, non vérifié) |
 |---|---|---|---|
 | Rendu, compute avec mémoire de groupe, ASTC 4×4 | OK | OK | oui |
 | MSAA 4× `memoryless` | OK | OK | oui |
