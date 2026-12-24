@@ -1,0 +1,8 @@
+target/
+.godot/
+build/
+*.ipa
+*.blend1
+.env
+*.key
+.DS_Store
