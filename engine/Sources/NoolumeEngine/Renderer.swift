@@ -73,7 +73,7 @@ public final class Renderer {
     private struct Pipelines {
         let ground, grass, plant, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
-        let natureSolid, natureFade, natureLeaf, impostor: MTLRenderPipelineState
+        let natureSolid, natureFade, natureLeaf, impostor, halo: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
     private let groundShadow, plantShadow, screen: MTLRenderPipelineState
@@ -101,6 +101,10 @@ public final class Renderer {
         }
     }
     public var hasNature: Bool { scanned != nil }
+    /// Lamps and their glows; off only to measure what they cost.
+    public var lamps = true {
+        didSet { resetPassTimes() }
+    }
     public var natureSummary: String {
         nature ? "nature nouvelle : \(noolume_nature_triangles(game) / 1000) k triangles à l'écran" : "nature ancienne"
     }
@@ -247,7 +251,8 @@ public final class Renderer {
     }
 
     private static func scenePipelines(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Pipelines {
-        func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false) throws -> MTLRenderPipelineState {
+        func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false,
+                  add: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             if leaf {
@@ -270,6 +275,7 @@ public final class Renderer {
                 c.destinationRGBBlendFactor = .oneMinusSourceAlpha
                 c.sourceAlphaBlendFactor = .one
                 c.destinationAlphaBlendFactor = .zero
+                if add { (c.sourceRGBBlendFactor, c.destinationRGBBlendFactor) = (.one, .one) }
                 d.colorAttachments[1].writeMask = []
             }
             return try device.makeRenderPipelineState(descriptor: d)
@@ -287,7 +293,8 @@ public final class Renderer {
                                  natureSolid: make("nature_vertex", "nature_fragment"),
                                  natureFade: make("nature_vertex", "nature_fade_fragment"),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
-                                 impostor: make("impostor_vertex", "impostor_fragment", leaf: true))
+                                 impostor: make("impostor_vertex", "impostor_fragment", leaf: true),
+                                 halo: make("halo_vertex", "halo_fragment", blend: true, add: true))
         return made
     }
 
@@ -301,7 +308,7 @@ public final class Renderer {
     /// Air and clouds, computed once: the sun of the game does not move.
     private static func bakeSky(_ device: MTLDevice, _ queue: MTLCommandQueue, _ library: MTLLibrary,
                                 noise: MTLTexture) throws -> MTLTexture {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 1536, height: 384, mipmapped: true)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 2048, height: 512, mipmapped: true)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .private
         let p = MTLRenderPipelineDescriptor()
@@ -317,7 +324,7 @@ public final class Renderer {
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let e = commands.makeRenderCommandEncoder(descriptor: pass) else { throw EngineError("no sky pass") }
-        var sun = SIMD4<Float>(-0.66, 0.42, 0.34, 0)   // core/src/game.rs
+        var sun = SIMD4<Float>(-0.74, 0.15, 0.40, 0)   // core/src/game.rs
         e.setRenderPipelineState(pipeline)
         e.setFragmentBytes(&sun, length: 16, index: 0)
         e.setFragmentTexture(noise, index: 2)
@@ -603,15 +610,19 @@ public final class Renderer {
 
         e.setFragmentTexture(sky, index: 7)
         var area = village?.area ?? SIMD4<Float>(repeating: 0)
+        if !lamps { area.z = -area.z }
         e.setFragmentBytes(&area, length: 16, index: 5)
+        e.setVertexBytes(&area, length: 16, index: 5)
         if let village {
             e.setFragmentTexture(village.albedo, index: 4)
             e.setFragmentTexture(village.normal, index: 5)
             e.setFragmentTexture(village.foliage, index: 6)
             e.setFragmentTexture(village.orm, index: 8)
             e.setFragmentTexture(village.light, index: 9)
+            e.setVertexTexture(village.light, index: 9)
         } else {
             e.setFragmentTexture(noLight, index: 9)
+            e.setVertexTexture(noLight, index: 9)
         }
         if let scanned {
             e.setFragmentTexture(scanned.ground.albedo, index: 13)
@@ -678,6 +689,11 @@ public final class Renderer {
                 e.setRenderPipelineState(set.smoke)
                 e.setVertexBuffer(smoke, offset: 0, index: 0)
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.smokeCount * 7)
+            }
+            if lamps, let halos = village.halos {
+                e.setRenderPipelineState(set.halo)
+                e.setVertexBuffer(halos, offset: 0, index: 0)
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.haloCount)
             }
         }
         e.endEncoding()

@@ -71,7 +71,7 @@ impl Default for Settings {
             jitter_sign_x: 1.0,
             jitter_sign_y: 1.0,
             wind: 1.0,
-            exposure: 1.0,
+            exposure: 1.15,
         }
     }
 }
@@ -155,7 +155,7 @@ impl Settings {
 
     /// The file written on first launch.
     pub fn template() -> &'static str {
-        "# Réglages de Noolume, lus au lancement. Effacer ce fichier les remet par défaut.\n\
+        "# Réglages de Noolum, lus au lancement. Effacer ce fichier les remet par défaut.\n\
          triangles = 1        # palier : 0.5, 1 ou 1.5 million\n\
          mode = temporal      # temporal, msaa ou spatial\n\
          village = full       # full ou lean (sobre)\n\
@@ -169,7 +169,7 @@ impl Settings {
          move_speed = 4.2     # m/s\n\
          look_speed = 1\n\
          wind = 1             # 0 à 3\n\
-         exposure = 1\n\
+         exposure = 1.15\n\
          jitter_sign_x = 1    # essai si l'image temporelle tremble : -1\n\
          jitter_sign_y = 1\n"
     }

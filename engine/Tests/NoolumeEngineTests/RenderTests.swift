@@ -77,10 +77,14 @@ final class RenderTests: XCTestCase {
 
     /// A frame without a drawable never drew its shadows: the next one must.
     func testADroppedFrameDrawsItsShadowsAgain() throws {
-        let expected = try makeRenderer().still(width: 422, height: 195, at: Renderer.views["square"]!).0
+        // Two identical runs: a drawn first frame in one, a dropped one in the other.
+        let v = Renderer.views["square"]!
+        let control = try makeRenderer()
+        noolume_place(control.game, v.0, v.1, v.2, v.3)
+        _ = try control.render(width: 422, height: 195)
+        let expected = try control.render(width: 422, height: 195).0
         let renderer = try makeRenderer()
         renderer.blocking = true
-        let v = Renderer.views["square"]!
         noolume_place(renderer.game, v.0, v.1, v.2, v.3)
         let commands = try XCTUnwrap(renderer.makeCommandBuffer())
         XCTAssertThrowsError(try renderer.encode(into: commands, width: 422, height: 195, input: FrameInput()) { nil })
