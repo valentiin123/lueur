@@ -53,9 +53,9 @@ for num, name, note in rows:
     d.text((180, 88), note, font=font(27), fill=SUB)
     for k, (view, label) in enumerate(VIEWS):
         im = load(i, view, label=label)
-        im.save(os.path.join(out, "images", f"{i:02d}-{slug(name)}-{view}-concept.png"), optimize=True)
+        im.save(os.path.join(out, "images", f"{i:02d}-{slug(name)}-{view}-concept.png"))
         board.paste(im, ((k % 2) * S, 140 + (k // 2) * S))
-    board.save(os.path.join(out, f"planche-{i:02d}-{slug(name)}.png"), optimize=True)
+    board.save(os.path.join(out, f"planche-{i:02d}-{slug(name)}.png"))
 
 # numbered overview: the four views of the four, same camera
 W = 560
@@ -69,7 +69,7 @@ for k, (num, name, note) in enumerate(rows):
     for j, (view, _) in enumerate(VIEWS):
         src = os.path.join(con, f"c{int(num):02d}_{view}.png")
         board.paste(Image.open(src).convert("RGB").resize((W, W), Image.LANCZOS), (j * W, y + 74))
-board.save(os.path.join(out, "planche-00-les-quatre.png"), optimize=True)
+board.save(os.path.join(out, "planche-00-les-quatre.png"))
 
 board = Image.new("RGB", (4 * S, 150 + len(PHONE) * (2 * S + 80)), BG)
 d = ImageDraw.Draw(board)
@@ -82,7 +82,7 @@ for r, i in enumerate(PHONE):
     for k, (view, label) in enumerate(VIEWS):
         board.paste(load(i, view, label=label), (k * S, y + 80))
         im = load(i, view, True, label)
-        im.save(os.path.join(out, "images", f"{i:02d}-{slug(rows[i - 1][1])}-{view}-apercu-iphone.png"), optimize=True)
+        im.save(os.path.join(out, "images", f"{i:02d}-{slug(rows[i - 1][1])}-{view}-apercu-iphone.png"))
         board.paste(im, (k * S, y + 80 + S))
-board.save(os.path.join(out, "planche-90-apercu-iphone.png"), optimize=True)
+board.save(os.path.join(out, "planche-90-apercu-iphone.png"))
 print("ok", len(rows))

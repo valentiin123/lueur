@@ -56,22 +56,22 @@ def unit(v):
 # =============================================================== variants
 def V(name, note, **kw):
     d = dict(name=name, note=note,
-             rx=0.192, ry=0.165, rz=0.156, pear=0.11, zc=0.232,
+             rx=0.192, ry=0.165, rz=0.156, pear=0.11, zc=0.224,
              legx=0.101, legr=0.065,
              eye=(0.055, 0.58, 0.0208, 0.0262),      # x, height in body (0..1), half width, half height
-             fur=0.048, spacing=0.017, tight=0.70)
+             fur=0.034, spacing=0.015, tight=0.42, mouth=False)
     d.update(kw)
     return d
 
 
 VARIANTS = [
-    V("Duvet", "poil très court, appuis moyens, yeux moyens", fur=0.039, spacing=0.015),
-    V("Pelote", "poil plus gonflé, mèches douces", fur=0.056, spacing=0.020, legr=0.067, legx=0.104,
+    V("Duvet", "poil très court, appuis moyens, yeux moyens", fur=0.022, spacing=0.011),
+    V("Pelote", "poil plus gonflé, mèches douces", fur=0.033, spacing=0.017, legr=0.068, legx=0.104,
       eye=(0.057, 0.58, 0.0218, 0.0272)),
-    V("Gros appuis", "appuis très larges, petits yeux écartés", legr=0.078, legx=0.112, rx=0.198,
+    V("Gros appuis", "appuis très larges, petits yeux écartés", legr=0.079, legx=0.110, rx=0.198, fur=0.026,
       eye=(0.062, 0.58, 0.0195, 0.0245)),
-    V("Grands yeux", "yeux plus grands et rapprochés", legr=0.069, legx=0.105,
-      eye=(0.050, 0.57, 0.0250, 0.0315)),
+    V("Grands yeux", "grands yeux rapprochés, petit sourire", legr=0.072, legx=0.107, fur=0.026,
+      eye=(0.050, 0.575, 0.0252, 0.0318), mouth=True),
 ]
 
 # =============================================================== scene helpers
@@ -125,8 +125,8 @@ def body_mesh(s):
     for side in (-1, 1):                    # one wide stub per side: leg and foot are one volume
         for i in range(8):
             u = i / 7
-            z = r * 0.55 + u * (zc - s["rz"] * 0.45 - r * 0.55)
-            rr = r * (1.0 + 0.04 * (1 - u))
+            z = r * 0.78 + u * (zc - s["rz"] * 0.45 - r * 0.78)
+            rr = r * (1.0 + 0.10 * (1 - u) ** 2)
             obs.append(ico((side * s["legx"] * (1 - 0.12 * u), 0.0, z), (rr, rr * 1.04, rr), 4))
     for o in scene.objects:
         o.select_set(o in obs)
@@ -211,7 +211,7 @@ def emission(name, color, strength=1.0):
     return m
 
 
-GLOW = 0.07
+GLOW = 0.06
 
 
 def hair_material():
@@ -238,7 +238,11 @@ def hair_material():
     L(d.outputs[0], mix.inputs[2])
     glow = nt.nodes.new("ShaderNodeEmission")      # a touch of self light: shadows stay white, not grey
     L(att.outputs["Color"], glow.inputs["Color"])
-    glow.inputs["Strength"].default_value = GLOW
+    gs = nt.nodes.new("ShaderNodeMath")
+    gs.operation = "MULTIPLY"
+    gs.inputs[1].default_value = GLOW
+    L(att.outputs[3], gs.inputs[0])                # alpha of "col" carries the local boost
+    L(gs.outputs[0], glow.inputs["Strength"])
     add = nt.nodes.new("ShaderNodeAddShader")
     L(mix.outputs[0], add.inputs[0])
     L(glow.outputs[0], add.inputs[1])
@@ -249,6 +253,10 @@ def hair_material():
 
 M_HAIR = hair_material()
 M_SKIN = principled("skin", (0.93, 0.93, 0.93), 0.9)
+_b = M_SKIN.node_tree.nodes["Principled BSDF"]
+_b.inputs["Emission Color"].default_value = (0.93, 0.93, 0.93, 1)
+_b.inputs["Emission Strength"].default_value = 0.11
+M_MOUTH = principled("mouth", lin("3A2430"), 0.5)
 M_EYE = principled("eye", lin("120F1E"), 0.06, coat=0.6)
 M_EYE.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.25
 M_GLINT = emission("glint", (1, 1, 1), 1.5)
@@ -265,10 +273,10 @@ def guides(bvh, root, nrm, comb, length, rng):
         p = Vector(root[i])
         G[i, 0] = p
         seg = length[i] / (K - 1)
-        v = length[i] * rng.uniform(0.18, 0.42)
+        v = length[i] * rng.uniform(0.28, 0.55)
         for k in range(1, K):
             t = k / (K - 1)
-            d = (d + c * 0.16 + Vector((0, 0, -0.10 * (0.4 + t)))).normalized()
+            d = (d + c * 0.16 + Vector((0, 0, -0.06 * (0.4 + t)))).normalized()
             q = p + d * seg
             loc, sn, _, _ = bvh.find_nearest(q)
             want = 0.001 + v * math.sin(min(t * 1.25, 1.0) * math.pi / 2)
@@ -321,20 +329,21 @@ def build(idx, s):
 
     def lengths(root, nrm):
         L = np.full(len(root), s["fur"])
-        L = L * (1 - 0.48 * face_weight(root, nrm))
+        L = L * (1 - 0.34 * face_weight(root, nrm))
         e = eye_near(root)
-        L = L * (1 - e) + 0.012 * e
-        return np.minimum(L, 0.017 + 0.62 * root[:, 2])      # tidy at the ground: no spreading sole
+        L = L * (1 - e) + 0.013 * e
+        L = L * (1 - 0.30 * ramp(0.0, 0.7, -nrm[:, 2]))     # short chin and belly: no drooping fringe
+        return np.minimum(L, 0.021 + 0.62 * root[:, 2])      # tidy at the ground: no spreading sole
 
     def comb_of(root, nrm):
         away = unit((root - face_c) * np.array((1.0, 0.45, 1.0)))
         c = away * 0.55 + np.array((0, 0.12, -1.0))
         f = face_weight(root, nrm)[:, None]
-        c = c * (1 - f) + (away * 1.0 + np.array((0, 0, -0.35))) * f
+        c = c * (1 - f) + (away * 0.40 + np.array((0, 0, -1.0))) * f
         for hit, _, a, up in eyes:                           # the coat parts around each eye
             d = root - hit
             r = np.sqrt((d @ a / ew) ** 2 + (d @ up / eh) ** 2)
-            w = ((1 - ramp(1.2, 2.4, r)) * (np.linalg.norm(d, axis=1) < 0.09))[:, None]
+            w = (0.35 * (1 - ramp(1.05, 1.8, r)) * (np.linalg.norm(d, axis=1) < 0.09))[:, None]
             c = c * (1 - w) + unit(d) * w
         legs = (1 - ramp(zc - s["rz"] * 0.95, zc - s["rz"] * 0.55, root[:, 2]))[:, None]
         c = c * (1 - legs) + np.array((0, -0.12, -1.0)) * legs
@@ -359,8 +368,14 @@ def build(idx, s):
             front = ((u / (ew * margin)) ** 2 + (v / (eh * margin)) ** 2 < 1) & (w > -0.012) & (w < 0.10)
             side = 1.0 if hit[0] > 0 else -1.0
             lat = (((d[..., 1] / (ew * margin)) ** 2 + (d[..., 2] / (eh * margin)) ** 2 < 1)
-                   & (d[..., 0] * side > 0.0) & (d[..., 0] * side < 0.09))
+                   & (d[..., 0] * side > 0.0) & (d[..., 0] * side < 0.09) & (d[..., 1] < -0.007))
             ok &= ~(front | lat).any(1)
+        if s["mouth"]:
+            hit_m = bvh.ray_cast(Vector((0, -1, ez - 0.031)), Vector((0, 1, 0)))[0]
+            line = ez - 0.031 + 0.0055 * (P_[..., 0] / 0.0138) ** 2     # only what crosses the smile itself
+            gap = ((np.abs(P_[..., 0]) < 0.0155) & (np.abs(P_[..., 2] - line) < 0.0035)
+                   & (P_[..., 1] < hit_m.y - 0.0015))
+            ok &= ~gap.any(1)
         return ok
 
     def roots(n):
@@ -376,6 +391,9 @@ def build(idx, s):
     shape = (G - lroot[:, None, :]) / Lg[:, None, None]
 
     S, N = roots(360000)
+    S2, N2 = roots(360000)
+    rim = np.flatnonzero(eye_near(S2) > 0.3)
+    S, N = np.concatenate((S, S2[rim])), np.concatenate((N, N2[rim]))
     ns = len(S)
     owner = nearest_index(lroot, S)
     ln = lengths(S, N) * np.clip(rng.normal(1.0, 0.11, ns), 0.7, 1.22)
@@ -390,16 +408,17 @@ def build(idx, s):
     tip = np.zeros((len(sub), 3))
     np.add.at(tip, so, P[:, -1])
     tip /= np.maximum(np.bincount(so, minlength=len(sub)), 1)[:, None]
-    P += (tip[so] - P[:, -1])[:, None, :] * 0.45 * t ** 2
+    P += (tip[so] - P[:, -1])[:, None, :] * 0.25 * t ** 2
     P[:, :, 2] = np.maximum(P[:, :, 2], 0.0025)
     C = cheek_tint(S, np.tile(WHITE, (ns, K, 1)))
     R = taper(ns, rng, 0.00025)
-    ok = clear_of_eyes(P, 1.08)
-    P, C, R = P[ok], C[ok], R[ok]
+    lift = 1.0 + 0.2 * (1 - ramp(0.06, 0.23, S[:, 2])) + 0.2 * eye_near(S)    # self light where fur would grey
+    ok = clear_of_eyes(P, 0.90)
+    P, C, R, lift = P[ok], C[ok], R[ok], lift[ok]
 
     eye_objs = []
     for hit, look, a, up in eyes:
-        c = hit + look * 0.004
+        c = hit + look * 0.006
         M = np.stack((a, look, up), 1)
 
         def part(off, size, mat, sub_):
@@ -414,13 +433,21 @@ def build(idx, s):
             ny = math.sqrt(1 - du * du - dv * dv)
             part(c + a * du * ew + up * dv * eh + look * (ny * ew * 0.80 + 0.0003),
                  (r * ew, r * ew * 0.25, r * ew * 1.1), M_GLINT, 3)
+    if s["mouth"]:                                  # tiny smile: a row of overlapping dark beads
+        for u in np.linspace(-1, 1, 17):
+            x, z = 0.0138 * u, ez - 0.031 + 0.0055 * u * u
+            hit, n_, _, _ = bvh.ray_cast(Vector((x, -1, z)), Vector((0, 1, 0)))
+            ob = ico(np.array(hit) + np.array(n_) * 0.0042, (0.0025,) * 3, 2, mat=M_MOUTH)
+            eye_objs.append(ob)
     body.data.materials.clear()
     body.data.materials.append(M_SKIN)
-    return dict(body=body, eyes=eye_objs, P=P, C=C, R=R, spec=s, lroot=lroot, G=G, Lg=Lg, shape=shape,
-                lengths=lengths, tint=cheek_tint, clear=clear_of_eyes, roots=roots, zc=zc)
+    for o in eye_objs:                                   # no shadow socket around the eyes
+        o.visible_shadow = o.visible_diffuse = False
+    return dict(body=body, eyes=eye_objs, P=P, C=C, R=R, lift=lift, spec=s, lroot=lroot, G=G, Lg=Lg, shape=shape,
+                lengths=lengths, eye_near=eye_near, tint=cheek_tint, clear=clear_of_eyes, roots=roots, zc=zc)
 
 
-def hair_object(P, C, R):
+def hair_object(P, C, R, lift):
     crv = bpy.data.hair_curves.new("fur")
     n = len(P)
     crv.add_curves([K] * n)
@@ -428,7 +455,7 @@ def hair_object(P, C, R):
     a = crv.attributes.get("radius") or crv.attributes.new("radius", "FLOAT", "POINT")
     a.data.foreach_set("value", R.astype(np.float32).ravel())
     c = crv.attributes.new("col", "FLOAT_COLOR", "POINT")
-    c.data.foreach_set("color", np.concatenate((C, np.ones((n, K, 1))), 2).astype(np.float32).ravel())
+    c.data.foreach_set("color", np.concatenate((C, np.tile(lift[:, None, None], (1, K, 1))), 2).astype(np.float32).ravel())
     crv.materials.append(M_HAIR)
     ob = bpy.data.objects.new("fur", crv)
     scene.collection.objects.link(ob)
@@ -452,18 +479,19 @@ def lock_atlas():
         cv = cover[:, tile * w:(tile + 1) * w]
         sh = shade[:, tile * w:(tile + 1) * w]
         lean = rng.uniform(-20, 20)
-        for _ in range(95):
+        for _ in range(150):
             x0 = rng.normal(w / 2, w * 0.19)
             x1 = w / 2 + (x0 - w / 2) * rng.uniform(0.55, 1.15) + lean + rng.normal(0, 12)
-            end = rng.uniform(0.45, 1.0)
+            end = rng.uniform(0.55, 1.0)
             c = x0 + (x1 - x0) * v ** 1.3 + rng.uniform(1, 5) * np.sin(v * rng.uniform(3, 8) + rng.uniform(0, 6))
-            wid = 2.3 * np.clip(1 - v / end, 0, 1) ** 0.5
+            wid = 1.9 * np.clip(1 - v / end, 0, 1) ** 0.5
             a = np.clip(wid - np.abs(x - c) + 0.5, 0, 1) * (wid > 0.05)
             m = a > cv
             cv[m] = a[m]
             sh[a > 0.3] = rng.uniform(0.90, 1.06)
     edge = np.clip(np.minimum(x, w - 1 - x) / 14, 0, 1)
     cover *= np.tile(edge, (h, ATLAS)).astype(np.float32)
+    cover *= (1 - 0.55 * ramp(0.45, 0.95, v)).astype(np.float32)     # feathered tips: no saw teeth
     im = bpy.data.images.new("locks", w * ATLAS, h, alpha=False, float_buffer=True)
     im.colorspace_settings.name = "Non-Color"
     im.pixels.foreach_set(np.dstack((cover, shade, cover * 0, np.ones_like(cover))).astype(np.float32).ravel())
@@ -471,7 +499,7 @@ def lock_atlas():
     return im
 
 
-PHONE_AMBIENT = 0.50
+PHONE_AMBIENT = 0.66
 
 
 def phone_material(name, card, image=None):
@@ -499,13 +527,13 @@ def phone_material(name, card, image=None):
 
     col = node("ShaderNodeAttribute", attribute_name="col").outputs["Color"]
     nrm = node("ShaderNodeAttribute", attribute_name="nrm").outputs["Vector"]
-    ao = node("ShaderNodeAttribute", attribute_name="ao").outputs["Fac"]
+    ao = node("ShaderNodeAttribute", attribute_name="ao").outputs[2]
     sun = node("ShaderNodeCombineXYZ", name="sun")
     wrap = op("ADD", op("MULTIPLY", op("DOT_PRODUCT", nrm, sun.outputs[0], True), 0.5), 0.5)
     z = node("ShaderNodeSeparateXYZ")
     L(nrm, z.inputs[0])
     up = op("ADD", op("MULTIPLY", z.outputs[2], 0.5), 0.5)
-    light = op("ADD", op("MULTIPLY", wrap, 0.40), op("MULTIPLY", up, 0.24))
+    light = op("ADD", op("MULTIPLY", wrap, 0.47), op("MULTIPLY", up, 0.24))
     light = op("MULTIPLY", op("ADD", light, PHONE_AMBIENT), ao)
     tint = node("ShaderNodeMix", data_type="RGBA")
     tint.inputs[6].default_value = (0.86, 0.88, 0.96, 1)
@@ -519,7 +547,7 @@ def phone_material(name, card, image=None):
         nz.inputs["Scale"].default_value = 1.0
         nz.inputs["Detail"].default_value = 1.0
         L(op("MULTIPLY", tc.outputs["Object"], (420.0, 420.0, 130.0), True), nz.inputs["Vector"])
-        light = op("MULTIPLY", light, op("ADD", op("MULTIPLY", nz.outputs["Fac"], 0.08), 0.96))
+        light = op("MULTIPLY", light, op("ADD", op("MULTIPLY", nz.outputs[0], 0.08), 0.96))
     if card:
         uv = node("ShaderNodeAttribute", attribute_name="uvc")
         tex = node("ShaderNodeTexImage", image=image, interpolation="Linear", extension="EXTEND")
@@ -566,9 +594,12 @@ def phone_mesh(name, verts, faces, mat, col, nrm, ao, uv=None):
     return ob
 
 
-def cards(model, rng, spacing, length_k, half_width, roll, lift, name):
+def cards(model, rng, spacing, length_k, half_width, roll, lift, name, rim=False):
     """Small flat tufts, evenly rooted on the whole body, bent along the concept groom."""
-    S, N = model["roots"](160000)
+    S, N = model["roots"](400000 if rim else 160000)
+    if rim:
+        keep = model["eye_near"](S) > 0.3
+        S, N = S[keep], N[keep]
     i = poisson(S, spacing, rng)
     S, N = S[i], N[i]
     m = len(S)
@@ -576,6 +607,7 @@ def cards(model, rng, spacing, length_k, half_width, roll, lift, name):
     seg = [0, 2, 4, 7]
     k = len(seg)
     ln = model["lengths"](S, N) * length_k * rng.uniform(0.85, 1.15, m)
+    ln *= 0.45 + 0.55 * ramp(0.01, 0.07, S[:, 2])      # short at the soles: no comb teeth on the ground
     base = S[:, None, :] + model["shape"][owner][:, seg] * ln[:, None, None]
     tan = unit(base[:, -1] - base[:, 0])
     side = unit(np.cross(tan, N))
@@ -584,10 +616,10 @@ def cards(model, rng, spacing, length_k, half_width, roll, lift, name):
     side = side * np.cos(ang) + out * np.sin(ang)
     t = np.linspace(0, 1, k)[None, :]
     base += N[:, None, :] * (rng.uniform(0, lift, (m, 1)) * t)[:, :, None]
-    wd = np.clip(ln * half_width, 0.0032, 0.0105)[:, None] * np.ones((1, k))
+    wd = np.clip(ln * half_width, 0.0026 if rim else 0.0032, 0.0105)[:, None] * np.ones((1, k))
     verts = np.stack((base - side[:, None, :] * wd[:, :, None], base + side[:, None, :] * wd[:, :, None]), 2)
     verts[..., 2] = np.maximum(verts[..., 2], 0.001)
-    ok = model["clear"](verts.reshape(m, -1, 3), 1.12)
+    ok = model["clear"](verts.reshape(m, -1, 3), 1.02)
     verts, S, N = verts[ok], S[ok], N[ok]
     m = len(verts)
     pts = verts.reshape(-1, 3)
@@ -595,7 +627,7 @@ def cards(model, rng, spacing, length_k, half_width, roll, lift, name):
     normals = unit(np.repeat(N, k * 2, axis=0) * 0.75 + unit(pts - cen) * 0.25)
     col = model["tint"](S, np.tile(WHITE, (m, K, 1)))[:, 0]
     col = np.repeat(col, k * 2, axis=0)
-    ao = np.tile(np.repeat(0.90 + 0.14 * np.linspace(0, 1, k), 2), m) * np.repeat(rng.uniform(0.96, 1.03, m), k * 2)
+    ao = np.tile(np.repeat(0.82 + 0.26 * np.linspace(0, 1, k), 2), m) * np.repeat(rng.uniform(0.93, 1.06, m), k * 2)
     tile = rng.integers(0, ATLAS, m)
     uv = np.zeros((m, k, 2, 3))
     uv[..., 0, 0] = (tile / ATLAS + 0.002)[:, None]
@@ -626,7 +658,7 @@ def phone(model):
     col = model["tint"](Q, np.tile(WHITE, (len(Q), K, 1)))[:, 0]
     skin = phone_mesh("skin", Q, T.tolist(), MOBILE["skin"], col, N, np.full(len(Q), 0.95))
     objs, ntri, ncards = [skin], len(T), 0
-    for args_ in ((0.0078, 0.80, 0.22, 0.20, 0.002, "under"), (0.0082, 1.10, 0.17, 0.60, 0.006, "coat")):
+    for args_ in ((0.0078, 0.80, 0.22, 0.20, 0.002, "under"), (0.0072, 0.92, 0.19, 0.35, 0.003, "coat"), (0.0052, 0.95, 0.22, 0.30, 0.002, "rim", True)):
         ob, n, c = cards(model, rng, *args_)
         objs.append(ob)
         ntri += n
@@ -689,8 +721,8 @@ def setup_stage():
     mesh_object("ground", [(-200, -200, 0), (200, -200, 0), (200, 200, 0), (-200, 200, 0)], [[0, 1, 2, 3]],
                 gm, smooth=False)
     suns = []
-    for name, energy, color, angle in (("key", 2.3, (1.0, 0.97, 0.93), 26), ("fill", 0.95, (0.93, 0.95, 1.0), 60),
-                                       ("rim", 1.8, (0.93, 0.95, 1.0), 10)):
+    for name, energy, color, angle in (("key", 1.45, (1.0, 0.97, 0.93), 26), ("fill", 0.55, (0.93, 0.95, 1.0), 60),
+                                       ("rim", 1.2, (0.93, 0.95, 1.0), 10)):
         d = bpy.data.lights.new(name, "SUN")
         d.energy, d.color, d.angle = energy, color, math.radians(angle)
         d.use_shadow = name != "fill"
@@ -723,10 +755,10 @@ def aim(cam, suns, az, width, target, el=8):
 def setup_render(samples, denoise):
     scene.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
-    prefs.compute_device_type = "OPTIX"
+    prefs.compute_device_type = "CUDA"      # OptiX fails to initialise in the Modal container
     prefs.get_devices()
     for d in prefs.devices:
-        d.use = d.type == "OPTIX"
+        d.use = d.type == "CUDA"
     assert any(d.use for d in prefs.devices), "no GPU"
     print("DEVICES", [(d.name, d.type, d.use) for d in prefs.devices], flush=True)
     c = scene.cycles
@@ -746,7 +778,7 @@ def setup_render(samples, denoise):
     scene.cycles_curves.subdivisions = 2
     scene.render.use_persistent_data = True
     scene.view_settings.view_transform = "Standard"
-    scene.view_settings.exposure = -0.24
+    scene.view_settings.exposure = -0.42
     scene.render.resolution_x = scene.render.resolution_y = 1100
     scene.render.resolution_percentage = args.pct
     scene.render.image_settings.file_format = "PNG"
@@ -790,7 +822,7 @@ def main():
             objs = phone(model)
             model["body"].hide_render = True
         else:
-            objs = [hair_object(model["P"], model["C"], model["R"])]
+            objs = [hair_object(model["P"], model["C"], model["R"], model["lift"])]
         # same framing for all, so widths and heights compare honestly
         for view in args.views.split(","):
             path = os.path.join(args.out, f"{'m' if phone_mode else 'c'}{idx:02d}_{view}.png")
