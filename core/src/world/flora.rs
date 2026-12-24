@@ -87,19 +87,28 @@ impl Mesh {
         let side = norm(cross(axis, if axis[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] }));
         let other = cross(axis, side);
         let base = self.vertices.len() as u32;
-        for (k, (p, r, w)) in [(from, r0, sway.0), (to, r1, sway.1)].into_iter().enumerate() {
+        // Thick limbs get a ring per metre, so that shading does not jump where
+        // two of them overlap.
+        let length = dot(sub(to, from), sub(to, from)).sqrt();
+        let parts = if sides >= 10 { (length.ceil() as u32).clamp(1, 10) } else { 1 };
+        for k in 0..=parts {
+            let t = k as f32 / parts as f32;
+            let p = add(from, scale(sub(to, from), t));
+            let (r, w) = (r0 + (r1 - r0) * t, sway.0 + (sway.1 - sway.0) * t);
             for s in 0..=sides {
                 let a = s as f32 / sides as f32 * std::f32::consts::TAU;
                 let n = add(scale(side, a.cos()), scale(other, a.sin()));
                 // Bark ridges.
-                let shade = 0.82 + 0.3 * noise(s as f32 * 1.7, p[1] * 0.9 + k as f32, 5).abs();
+                let shade = 0.82 + 0.3 * noise((s % sides) as f32 * 1.7, p[1] * 0.9, 5).abs();
                 self.vertex(add(p, scale(n, r)), n, scale(color, shade), w, 0.0, 0.55 + 0.4 * (p[1] / 3.0).min(1.0));
             }
         }
-        for s in 0..sides {
-            let a = base + s;
-            let c = a + sides + 1;
-            self.indices.extend([a, a + 1, c, a + 1, c + 1, c]);
+        for k in 0..parts {
+            for s in 0..sides {
+                let a = base + k * (sides + 1) + s;
+                let c = a + sides + 1;
+                self.indices.extend([a, a + 1, c, a + 1, c + 1, c]);
+            }
         }
     }
 

@@ -284,7 +284,7 @@ impl Planner {
                 let full = meadow::capacity(level);
                 let blades = (density(nearest) * CELL * CELL).min(full as f32);
                 let sown = self.sown.get(&(i, j, level)).map_or(1.0, |&c| c as f32 / full as f32);
-                let segments = if nearest < 11.0 { 4 } else if nearest < 30.0 { 2 } else { 1 };
+                let segments = if nearest < 9.0 { 3 } else if nearest < 30.0 { 2 } else { 1 };
                 cost += blades * sown * (2 * segments - 1) as f32;
                 wanted.push((d, i, j, level, blades, sown, segments));
             }

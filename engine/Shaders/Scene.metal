@@ -159,6 +159,11 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float3 soil = mix(float3(0.070, 0.140, 0.022), float3(0.220, 0.160, 0.048), dry);
     // Short growth between the tufts.
     soil *= 0.55 + fine.b * 0.6 + grain.g * 0.45;
+    // Fallen blades and thatch: thin crossed streaks, close to the eye only.
+    float straw = max(smoothstep(0.62, 0.80, noise.sample(tiled, float2(p.x + p.y, (p.x - p.y) * 9.0) / 5.0).b),
+                      smoothstep(0.64, 0.80, noise.sample(tiled, float2((p.x - p.y) * 0.8 + p.y, p.x * 8.0) / 4.3 + 0.31).b));
+    float close = 1.0 - smoothstep(6.0, 18.0, distance);
+    soil = mix(soil * (1.0 - 0.25 * close), mix(float3(0.16, 0.30, 0.04), float3(0.42, 0.30, 0.09), dry), straw * close * 0.7);
     // Far away the ground takes the colour of the grass that is no longer drawn.
     float3 albedo = mix(soil, meadow_color(p, dry, distance, noise), smoothstep(10.0, 55.0, distance));
     float3 forest = mix(float3(0.060, 0.050, 0.022), float3(0.075, 0.125, 0.030), smoothstep(0.4, 0.65, mid.g));
@@ -488,10 +493,11 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     color += float3(9.0, 7.5, 5.0) * spark * lit;
     // Foam: a lacy line at the shore and a second one a little further out.
     float lace = c.x * 0.6 + b.y * 0.6;
-    float foam = (1.0 - smoothstep(0.02, 0.12, depth)) * smoothstep(0.42, 0.66, lace);
+    float foam = (1.0 - smoothstep(0.02, 0.12, depth)) * smoothstep(0.54, 0.78, lace) * 0.65;
     foam += (1.0 - smoothstep(0.0, 0.05, abs(depth - 0.22 - sin(t * 0.9 + lace * 4.0) * 0.05))) * smoothstep(0.60, 0.78, lace) * 0.6;
     color = mix(color, float3(1.1, 1.15, 1.1) * (0.5 + 0.7 * lit), saturate(foam));
-    float alpha = saturate(smoothstep(0.0, 0.35, in.depth) * 0.85 + fresnel + foam);
+    // Clear over the shallows, so that the shore line stays soft.
+    float alpha = saturate(smoothstep(0.0, 0.55, in.depth) * (0.85 + fresnel) + foam);
     color = apply_fog(color, in.world, u) * u.sun.w;
     return float4(tone_map(color), alpha);
 }
