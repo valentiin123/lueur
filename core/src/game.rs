@@ -336,6 +336,7 @@ impl Game {
         self.near_centre = Some(centre);
         let shadow_near = around(centre, SHADOW_NEAR * NEAR_WIDER);
         let offset = apply(&shadow_near, world_of(focus));
+        let shadow_shown = cascade(near_focus, SHADOW_NEAR);
         let update_far = self.reset || self.frame.is_multiple_of(6);
         if update_far {
             self.shadow_far = cascade(far_focus, SHADOW_FAR);
@@ -359,6 +360,7 @@ impl Game {
             &current,
             &shadow_near,
             &self.shadow_far,
+            &shadow_shown,
             update_far,
         );
         // A cascade is drawn again only when what it would hold has changed.

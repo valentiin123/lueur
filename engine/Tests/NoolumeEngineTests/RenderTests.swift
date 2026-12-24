@@ -64,6 +64,7 @@ final class RenderTests: XCTestCase {
     func testKeptShadowsGiveTheSamePicture() throws {
         let renderer = try makeRenderer()
         let first = try renderer.still(width: 422, height: 195, at: Renderer.views["square"]!).0
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let kept = try renderer.render(width: 422, height: 195).0
         let a = out.appendingPathComponent("shadows-drawn.png"), b = out.appendingPathComponent("shadows-kept.png")
         try first.writePNG(to: a)

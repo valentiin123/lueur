@@ -619,11 +619,18 @@ impl Site {
 
     /// What to draw from `eye`; `k` scales the distances with the tier, `lean`
     /// takes the sober level written in the village file.
-    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], lights: [&[f32; 16]; 2], hero: [f32; 2], k: f32, lean: bool, out: &mut Visible) {
+    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], lights: [&[f32; 16]; 2], inner: &[f32; 16], hero: [f32; 2], k: f32, lean: bool, out: &mut Visible) {
         let tier = self.tiers[usize::from(lean)];
         let frustum = Frustum::new(view_projection);
         // A caster is kept when its box meets the light's box, seen or not.
         let [near_light, far_light] = lights.map(Frustum::new);
+        // Casters inside what the near map shows: the ones that are counted.
+        let inner = Frustum::new(inner);
+        let mut counted = 0;
+        let weight = |i: &Instance, lod: usize| {
+            let model = &self.models[i.model];
+            (0..2).filter_map(|m| usize::try_from(model.mesh[lod * 2 + m]).ok()).map(|m| self.meshes[m].triangles).sum::<u32>()
+        };
         let sphere = |i: &Instance| {
             let centre: V3 = std::array::from_fn(|a| (i.low[a] + i.high[a]) * 0.5);
             let radius = (0..3).map(|a| (i.high[a] - i.low[a]).powi(2)).sum::<f32>().sqrt() * 0.5;
@@ -738,6 +745,7 @@ impl Site {
                     let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
                     if near_light.sphere(c, r) {
                         push(&mut shadow, i, usize::from(has_far), 1.0);
+                        counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                     }
                     if far_light.sphere(c, r) {
                         push(&mut far_shadow, i, usize::from(has_far), 1.0);
@@ -787,6 +795,7 @@ impl Site {
                 let (c, r) = sphere(i);
                 if near_light.sphere(c, r) {
                     push(&mut shadow, i, usize::from(has_far), 1.0);
+                    counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                 }
                 if far_light.sphere(c, r) {
                     push(&mut far_shadow, i, usize::from(has_far), 1.0);
@@ -798,6 +807,7 @@ impl Site {
                 let (c, r) = sphere(s);
                 if near_light.sphere(c, r) {
                     push(&mut shadow, s, 0, 1.0);
+                    counted += if inner.sphere(c, r) { weight(s, 0) } else { 0 };
                 }
                 if far_light.sphere(c, r) {
                     push(&mut far_shadow, s, 0, 1.0);
@@ -812,9 +822,10 @@ impl Site {
         out.shadow_triangles = 0;
         // The far cascade is redrawn one frame in six.
         let mut far_triangles = 0;
+        let mut drawn_near = 0;
         let passes = [
             (main, &mut out.draws, &mut out.triangles),
-            (shadow, &mut out.shadow, &mut out.shadow_triangles),
+            (shadow, &mut out.shadow, &mut drawn_near),
             (far_shadow, &mut out.far_shadow, &mut far_triangles),
         ];
         for (lists, draws, total) in passes {
@@ -829,7 +840,7 @@ impl Site {
                 out.instances.extend(items);
             }
         }
-        out.shadow_triangles += far_triangles / 6;
+        out.shadow_triangles += counted + far_triangles / 6;
         // Opaque first, then cut-outs, water last (it blends).
         out.draws.sort_by_key(|d| (d.flags & 3, d.flags >> 2));
         debug_assert!(self.models.iter().any(|m| m.flags == 2));
@@ -916,7 +927,7 @@ pub(crate) mod tests {
                 &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
                 &crate::math::look_at(eye, [ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]),
             );
-            s.visible(eye, &m, [&m, &m], [1000.0; 2], 1.0, false, out);
+            s.visible(eye, &m, [&m, &m], &m, [1000.0; 2], 1.0, false, out);
         };
         let house = |d: f32| [ORIGIN.0 + 5.0, LEVEL + 1.5, ORIGIN.1 + 1.0 + d];
         view(house(4.0), &mut out);
@@ -992,7 +1003,7 @@ pub(crate) mod tests {
                     &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
                     &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]),
                 );
-                s.visible(eye, &m, [&m, &m], [1000.0; 2], 0.9, lean, &mut out);
+                s.visible(eye, &m, [&m, &m], &m, [1000.0; 2], 0.9, lean, &mut out);
                 if i % 3 == 0 {
                     assert_nothing_is_dropped(&s, eye, &m, &out, i);
                 }

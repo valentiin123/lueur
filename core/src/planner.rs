@@ -75,7 +75,7 @@ impl Plan {
                 p.rows.iter().flatten().for_each(|v| mix(h, v.to_bits()));
             }
         };
-        for d in self.near_shadow.iter().chain(if far { &self.far_shadow[..] } else { &[] }) {
+        for d in if far { &self.far_shadow } else { &self.near_shadow } {
             [d.species, d.lod, d.count].iter().for_each(|&v| mix(&mut h, v));
             props(d.first, d.count, &self.instances, &mut h);
         }
@@ -292,12 +292,17 @@ impl Planner {
     /// Fills `plan` for a camera at `eye` with the given view-projection and
     /// the two shadow boxes (centre, half width).
     #[allow(clippy::too_many_arguments)]
-    pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_light: &[f32; 16], far_light: &[f32; 16], update_far: bool) {
+    pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_light: &[f32; 16], far_light: &[f32; 16], inner: &[f32; 16], update_far: bool) {
         self.frame += 1;
         let tier = tier.min(2) as usize;
         let k = [0.54, 0.85, 1.0][tier];
         let frustum = Frustum::new(view_projection);
         let (near_box, far_box) = (Frustum::new(near_light), Frustum::new(far_light));
+        // `near_light` is the kept map, wider than what shows. `inner` is what
+        // shows: it alone decides the triangle budget and what the far map
+        // takes at the near level of detail, whatever the kept map holds.
+        let inner_box = Frustum::new(inner);
+        let mut near_triangles = 0;
         plan.nodes.clear();
         plan.grass.clear();
         plan.instances.clear();
@@ -323,7 +328,7 @@ impl Planner {
                 node.quads = flags;
                 plan.nodes.push(node);
                 plan.triangles += if seen { NODE_TRIANGLES } else { 0 };
-                plan.shadow_triangles += if flags & NODE_NEAR != 0 { NODE_TRIANGLES } else { 0 };
+                near_triangles += if inside(&inner_box) { NODE_TRIANGLES } else { 0 };
             }
         }
 
@@ -338,6 +343,7 @@ impl Planner {
         for list in [&mut main, &mut near, &mut far] {
             list.resize_with(buckets, Vec::new);
         }
+        let mut far_only = 0;
         for (layer, keys) in [(0u32, &trees), (1, &small)] {
             for &(i, j) in keys {
                 let cell = &self.cells[&(layer, i, j)];
@@ -380,45 +386,49 @@ impl Planner {
                     // Both cascades hold every caster of their box, seen or
                     // not: the shader blends one into the other.
                     let low = s == 4 || s == 9;
+                    let close = if low || d <= 45.0 * k { 1 } else { 2 };
                     if near_box.sphere(centre, radius) {
-                        near[slot(if low || d <= 45.0 * k { 1 } else { 2 })].push(*p);
+                        near[slot(close)].push(*p);
+                    }
+                    if inner_box.sphere(centre, radius) {
+                        near_triangles += info.triangles[close as usize];
+                        if update_far {
+                            far[slot(close)].push(*p);
+                        }
                     } else if update_far && !(speck && d > tiny * 1.2) && far_box.sphere(centre, radius) {
-                        far[slot(if s == 4 { 2 } else if low { 1 } else { 3 })].push(*p);
+                        let lod = if s == 4 { 2 } else if low { 1 } else { 3 };
+                        far_only += info.triangles[lod as usize];
+                        far[slot(lod)].push(*p);
                     }
                 }
             }
         }
-        let mut far_triangles = 0;
         for (pass, (list, out)) in [(&mut main, &mut plan.props), (&mut near, &mut plan.near_shadow), (&mut far, &mut plan.far_shadow)]
             .into_iter()
             .enumerate()
         {
-            let total = match pass {
-                0 => &mut plan.triangles,
-                1 => &mut plan.shadow_triangles,
-                _ => &mut far_triangles,
-            };
             for (slot, items) in list.iter_mut().enumerate() {
                 if items.is_empty() {
                     continue;
                 }
                 let (species, lod) = (slot as u32 / flora::LODS, slot as u32 % flora::LODS);
-                // The far cascade is redrawn one frame in six.
-                let every = if pass == 2 { 6 } else { 1 };
-                *total += self.species[species as usize].triangles[lod as usize] * items.len() as u32 / every;
+                if pass == 0 {
+                    plan.triangles += self.species[species as usize].triangles[lod as usize] * items.len() as u32;
+                }
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.append(items);
             }
         }
+        // The far cascade is redrawn one frame in six.
         if update_far {
-            self.far_triangles = far_triangles;
+            self.far_triangles = far_only / 6;
         }
         // Counted every frame: the grass budget must not move with the cascade.
-        plan.shadow_triangles += self.far_triangles;
+        plan.shadow_triangles += near_triangles + self.far_triangles;
         self.lists = [main, near, far];
 
         if let Some(site) = village::site() {
-            site.visible(eye, view_projection, [near_light, far_light], plan.hero, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
+            site.visible(eye, view_projection, [near_light, far_light], inner, plan.hero, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
             plan.triangles += plan.village.triangles;
             plan.shadow_triangles += plan.village.shadow_triangles;
         }
@@ -506,7 +516,7 @@ mod tests {
             let at = [sun[0] * 400.0, ground + sun[1] * 400.0, sun[2] * 400.0];
             mul(&orthographic(half, 1.0, 900.0), &look_at(at, [0.0, ground, 0.0]))
         };
-        planner.plan(&W, &mut out, tier, eye, &vp, &light(30.0), &light(180.0), true);
+        planner.plan(&W, &mut out, tier, eye, &vp, &light(30.0), &light(180.0), &light(30.0), true);
         out
     }
 
@@ -586,7 +596,7 @@ mod tests {
             let at = [x + sun[0] * 400.0, ground + sun[1] * 400.0, z + sun[2] * 400.0];
             let near = mul(&orthographic(22.0, 1.0, 900.0), &look_at(at, [x, ground, z]));
             let far = mul(&orthographic(240.0, 1.0, 900.0), &look_at(at, [x, ground, z]));
-            planner.plan(&W, &mut out, 1, eye, &vp, &near, &far, true);
+            planner.plan(&W, &mut out, 1, eye, &vp, &near, &far, &near, true);
             if frame == 0 {
                 continue;
             }

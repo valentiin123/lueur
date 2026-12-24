@@ -461,7 +461,7 @@ public final class Renderer {
             shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
         }
         if f.update_far_shadow != 0 {
-            shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [nearCasters, farCasters], villageFar)
+            shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [farCasters], villageFar)
         }
 
         let scene = targets.pass()
