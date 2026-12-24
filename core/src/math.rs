@@ -125,6 +125,16 @@ impl Frustum {
         self.distances(c).iter().fold(true, |all, &d| all & (d > -r))
     }
 
+    /// Whether a box meets the view: for each plane, its farthest corner along
+    /// the plane's normal is inside. Never rejects a box that shows.
+    #[inline]
+    pub fn boxed(&self, low: V3, high: V3) -> bool {
+        (0..8).fold(true, |all, p| {
+            let far = |n: f32, k: usize| (n * low[k]).max(n * high[k]);
+            all & (far(self.x[p], 0) + far(self.y[p], 1) + far(self.z[p], 2) + self.w[p] > 0.0)
+        })
+    }
+
     /// Where a group lies, from the sphere that holds it: `OUT`, no sphere
     /// inside can pass `sphere`; `IN`, all of them do; `CUT`, test each.
     #[inline]

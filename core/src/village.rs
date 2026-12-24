@@ -31,6 +31,8 @@ pub struct Visible {
     pub instances: Vec<Prop>,
     pub triangles: u32,
     pub shadow_triangles: u32,
+    /// Triangles in view by their sphere but not by their box: not drawn.
+    pub culled: u32,
     frame: u64,
     /// How far fades advance this frame (1 and more: at once).
     pub step: f32,
@@ -643,6 +645,14 @@ impl Site {
             let (c, r) = sphere(i);
             frustum.sphere(c, r)
         };
+        // The sphere of a long wall or of a whole sector reaches far past it: the
+        // box, with the same 0.5 m of wind and a margin for the camera jitter,
+        // drops what cannot put a pixel on screen.
+        let mut culled = 0;
+        let boxed = |i: &Instance| {
+            let pad = 0.5 + distance_to(eye, i.low, i.high) * 0.004;
+            frustum.boxed([i.low[0] - pad, i.low[1] - pad, i.low[2] - pad], [i.high[0] + pad, i.high[1] + pad, i.high[2] + pad])
+        };
         // (mesh, fading) -> instances, for the view and for the shadow.
         let slots = self.meshes.len() * 2;
         let mut main: Vec<Vec<Prop>> = vec![Vec::new(); slots];
@@ -691,7 +701,11 @@ impl Site {
             let i = &c.instance;
             if m > 0.0 && seen(i) && !self.hidden(eye, i.low, i.high) {
                 // The complement of what the members keep.
-                push(&mut main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
+                if boxed(i) {
+                    push(&mut main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
+                } else {
+                    culled += weight(i, 0);
+                }
             }
         }
         // Doors open before whoever comes near can look in, and the furnished
@@ -795,11 +809,17 @@ impl Site {
             if group >= 1.0 {
             } else if group > 0.0 {
                 if seen(i) && !self.hidden(eye, i.low, i.high) {
-                    push(&mut main, i, usize::from(t >= 0.5), (1.0 - group).max(0.02));
+                    if boxed(i) {
+                        push(&mut main, i, usize::from(t >= 0.5), (1.0 - group).max(0.02));
+                    } else {
+                        culled += weight(i, usize::from(t >= 0.5));
+                    }
                 }
             } else if seen(i) && !self.hidden(eye, i.low, i.high) {
                 // 0 near level only, 1 far level only.
-                if t <= 0.0 {
+                if !boxed(i) {
+                    culled += if t < 1.0 { weight(i, 0) } else { 0 } + if t > 0.0 { weight(i, 1) } else { 0 };
+                } else if t <= 0.0 {
                     push(&mut main, i, 0, 1.0);
                 } else if t >= 1.0 {
                     push(&mut main, i, 1, 1.0);
@@ -836,6 +856,7 @@ impl Site {
             }
         }
         out.special = special;
+        out.culled = culled;
         out.draws.clear();
         out.shadow.clear();
         out.far_shadow.clear();

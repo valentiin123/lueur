@@ -232,6 +232,19 @@ fn fit(species: &[SpeciesInfo], old: u32, new: u32) -> f32 {
     if old == meadow::ROCK { a.radius / b.radius.max(0.01) } else { a.height / b.height.max(0.01) }
 }
 
+/// Whether the ground of a node, its skirt and the water over it can show.
+fn in_view(frustum: &Frustum, eye: V3, node: Node, low: f32, high: f32) -> bool {
+    let (mut bottom, mut top) = (low - (node.size * 0.03).max(0.5), high);
+    // The water pass draws the same node flat at height 0.
+    if low < 0.05 {
+        (bottom, top) = (bottom.min(0.0), top.max(0.0));
+    }
+    // Margin for the sub-pixel jitter of the camera, which grows with distance.
+    let reach = (node.x - eye[0]).abs().max((node.z - eye[2]).abs()) + node.size;
+    let pad = 0.25 + reach * 0.004;
+    frustum.boxed([node.x - pad, bottom - pad, node.z - pad], [node.x + node.size + pad, top + pad, node.z + node.size + pad])
+}
+
 fn scaled(mut p: Prop, factor: f32) -> Prop {
     for row in &mut p.rows {
         row[..3].iter_mut().for_each(|v| *v *= factor);
@@ -735,6 +748,9 @@ impl Planner {
         let mut height = |x: f32, z: f32| *heights.entry((x.to_bits(), z.to_bits())).or_insert_with(|| world.height(x, z));
 
         let mut node_near_triangles = 0;
+        // Submitted by the looser tests, not drawn by the exact ones. The grass
+        // budget still counts them, so that the meadow does not change.
+        let mut culled = 0;
         plan.quadtree.clear();
         meadow::terrain_nodes_into(eye[0], eye[2], &mut plan.quadtree);
         for &node in &plan.quadtree {
@@ -749,7 +765,12 @@ impl Planner {
                 let slack = if node.size > 200.0 { 380.0 } else { 8.0 + node.size * 0.12 };
                 b.sphere([node.x + half, ground, node.z + half], half * 1.42 + slack)
             };
-            let flags = u32::from(seen) * NODE_SEEN + u32::from(inside(&near_box)) * NODE_NEAR;
+            // Once its mesh exists, the real box tells whether it shows at all.
+            let shows = seen && meadow::node_bounds(world, &node).is_none_or(|(low, high)| {
+                in_view(&frustum, eye, node, low, high)
+            });
+            culled += if seen && !shows { NODE_TRIANGLES } else { 0 };
+            let flags = u32::from(shows) * NODE_SEEN + u32::from(inside(&near_box)) * NODE_NEAR;
             if seen || inside(&far_box) {
                 node.quads = flags;
                 plan.nodes.push(node);
@@ -831,7 +852,8 @@ impl Planner {
 
         if let Some(site) = village::site() {
             site.visible(eye, view_projection, [near_light, far_light], inner, plan.hero, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
-            plan.triangles += plan.village.triangles;
+            plan.triangles += plan.village.triangles + plan.village.culled;
+            culled += plan.village.culled;
             plan.shadow_triangles += plan.village.shadow_triangles;
         }
 
@@ -897,6 +919,8 @@ impl Planner {
         plan.grass.extend(around.iter().map(|a| a.1));
         (self.wanted, self.behind) = (wanted, around);
 
+        plan.triangles -= culled;
+
         if self.frame % 600 == 0 {
             let limit = self.frame - 600;
             // Cells listed from the cache have not been stamped since.
@@ -957,8 +981,39 @@ mod tests {
             }
             assert_eq!(format!("{:?}{:?}{:?}{:?}{:?}", a.instances, a.props, a.near_shadow, a.far_shadow, a.grass),
                 format!("{:?}{:?}{:?}{:?}{:?}", b.instances, b.props, b.near_shadow, b.far_shadow, b.grass), "frame {n}");
-            assert_eq!((a.triangles, a.shadow_triangles), (b.triangles, b.shadow_triangles), "frame {n}");
+            // Not `triangles`: tests running aside mesh nodes, which changes
+            // what is left out of the view between the two planners.
+            assert_eq!(a.shadow_triangles, b.shadow_triangles, "frame {n}");
         }
+    }
+
+    #[test]
+    fn a_node_left_out_of_the_view_cannot_show_a_pixel() {
+        let mut planner = Planner::new();
+        let mut culled = 0;
+        for turn in 0..16 {
+            let yaw = turn as f32 * 0.4;
+            let eye = [6.0, 9.0, 11.0];
+            let vp = mul(&perspective_reversed(1.0, 2.16, 0.15, 6000.0),
+                &look_at(eye, [eye[0] + yaw.sin() * 10.0, 6.0, eye[2] - yaw.cos() * 10.0]));
+            let light = mul(&orthographic(340.0, 1.0, 900.0), &look_at([-300.0, 200.0, 40.0], [0.0; 3]));
+            let mut plan = Plan::default();
+            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            // The engine meshes what it is given; the next plan knows the boxes.
+            let meshes: Vec<_> = plan.nodes.iter().map(|n| meadow::node_mesh(&W, n.x, n.z, n.size).0).collect();
+            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            for (node, mesh) in plan.nodes.iter().zip(&meshes).filter(|(n, _)| n.quads & NODE_SEEN == 0) {
+                let mut points: Vec<V3> = mesh.iter().map(|v| v.position).collect();
+                points.extend(mesh.iter().filter(|v| v.position[1] < 0.05).map(|v| [v.position[0], 0.0, v.position[2]]));
+                let clip: Vec<_> = points.iter().map(|&p| crate::math::apply(&vp, p)).collect();
+                // All beyond one side of the clip volume: nothing to rasterise.
+                let beyond = |f: fn(&[f32; 4]) -> bool| clip.iter().all(f);
+                assert!(beyond(|c| c[0] < -c[3]) || beyond(|c| c[0] > c[3]) || beyond(|c| c[1] < -c[3])
+                    || beyond(|c| c[1] > c[3]) || beyond(|c| c[3] < 0.15), "turn {turn}, {node:?}");
+                culled += 1;
+            }
+        }
+        assert!(culled > 100, "{culled}");
     }
 
     #[test]

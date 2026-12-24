@@ -115,6 +115,29 @@ const SCENES: [(&str, [f32; 4], u32, Script); 5] = [
     ("still, forest", [-60.0, -90.0, 1.0, 0.0], 600, |_| ([0.0, 0.0], 0.0)),
 ];
 
+/// What an optimisation of the view must leave alone: grass, plants and every
+/// shadow caster.
+fn hash_kept(h: &mut u64, p: &lueur_core::planner::Plan) {
+    hash(h, &p.grass);
+    hash(h, &p.instances);
+    hash(h, &p.props);
+    hash(h, &p.near_shadow);
+    hash(h, &p.far_shadow);
+    for d in p.village.shadow.iter().chain(&p.village.far_shadow) {
+        hash(h, &[d.mesh, d.flags, d.count]);
+        hash(h, &p.village.instances[d.first as usize..(d.first + d.count) as usize]);
+    }
+}
+
+/// The engine meshes the nodes of a plan; the core learns their boxes from it.
+fn build_nodes(g: &Game, built: &mut std::collections::HashSet<[u32; 3]>) {
+    for n in &g.plan.nodes {
+        if built.insert([n.x.to_bits(), n.z.to_bits(), n.size.to_bits()]) {
+            black_box(meadow::node_mesh(&g.world, n.x, n.z, n.size));
+        }
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = args.next().unwrap_or_default();
@@ -132,19 +155,23 @@ fn main() {
     // Frames.
     for (name, at, frames, script) in SCENES {
         let mut best = f64::MAX;
-        let (mut allocs, mut bytes, mut mean, mut h) = (0, 0, [0u64; 3], 0);
+        let (mut allocs, mut bytes, mut mean, mut h, mut kept) = (0, 0, [0u64; 5], 0, 0);
         for rep in 0..reps {
             let mut g = Game::new("");
             g.set_kits(&kits);
             g.place(at[0], at[1], at[2], at[3]);
             h = 0xcbf2_9ce4_8422_2325;
+            kept = h;
+            let mut built = std::collections::HashSet::new();
             // Loading and the first fades are not the steady state.
             for _ in 0..60 {
                 frame(&mut g, &input(), &mut h);
+                build_nodes(&g, &mut built);
+                hash_kept(&mut kept, &g.plan);
             }
             let (mut total, mut worst) = (0.0, 0.0f64);
             let (mut a, mut b) = (0, 0);
-            mean = [0; 3];
+            mean = [0; 5];
             for n in 0..frames {
                 let (stick, look) = script(n);
                 let i = Input { stick, look: [look, 0.0], ..input() };
@@ -157,7 +184,13 @@ fn main() {
                 b += BYTES.load(Ordering::Relaxed) - b0;
                 total += d;
                 worst = worst.max(d);
+                build_nodes(&g, &mut built);
+                if rep == 0 && n % 7 == 0 {
+                    hash_kept(&mut kept, &g.plan);
+                }
                 let p = &g.plan;
+                mean[3] += p.nodes.iter().filter(|n| n.quads & 1 != 0).count() as u64;
+                mean[4] += u64::from(p.village.triangles);
                 hash(&mut h, std::slice::from_ref(&s.uniforms));
                 hash(&mut h, &[p.triangles, p.shadow_triangles, u32::from(s.update_far_shadow), u32::from(s.update_near_shadow)]);
                 // Hashing everything costs more than a frame: once in the
@@ -181,6 +214,9 @@ fn main() {
                 mean[1] += p.village.instances.len() as u64;
                 mean[2] += u64::from(p.triangles);
             }
+            if rep == 0 {
+                println!("  = {name} kept {kept:016x}");
+            }
             best = best.min(total / f64::from(frames));
             (allocs, bytes) = (a / u64::from(frames), b / u64::from(frames));
             if rep + 1 == reps {
@@ -193,6 +229,7 @@ fn main() {
                     mean[1] / u64::from(frames),
                     mean[2] / u64::from(frames) / 1000,
                 );
+                println!("  drawn: {} nodes, {} k village triangles", mean[3] / u64::from(frames), mean[4] / u64::from(frames) / 1000);
             }
         }
     }

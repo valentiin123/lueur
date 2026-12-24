@@ -2,6 +2,9 @@
 //! selection and prop placement. Pure and deterministic, so any thread may
 //! call it and a cell that is dropped comes back identical.
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
 use super::noise::{hash2, noise, noise4, smoothstep};
 use super::scatter::{self, Kind, STRIDE};
 use super::terrain::{GREAT_TREE, World};
@@ -259,6 +262,19 @@ fn edge_vertex(edge: usize, k: usize) -> usize {
     }
 }
 
+/// Lowest and highest ground of every node meshed so far, by corner, side and
+/// seed: the planner drops from the view the nodes whose real box is outside.
+static NODE_BOUNDS: LazyLock<Mutex<HashMap<[u32; 4], (f32, f32)>>> = LazyLock::new(Default::default);
+
+fn bounds_key(world: &World, x0: f32, z0: f32, size: f32) -> [u32; 4] {
+    [x0.to_bits(), z0.to_bits(), size.to_bits(), world.seed]
+}
+
+/// Lowest and highest ground of a node, once `node_mesh` has built it.
+pub fn node_bounds(world: &World, node: &Node) -> Option<(f32, f32)> {
+    NODE_BOUNDS.lock().ok()?.get(&bounds_key(world, node.x, node.z, node.size)).copied()
+}
+
 /// Vertices of one node in world coordinates, and its lowest and highest ground.
 pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f32, f32) {
     let step = size / NODE_QUADS as f32;
@@ -292,6 +308,9 @@ pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f3
             v.position[1] -= depth;
             out.push(v);
         }
+    }
+    if let Ok(mut all) = NODE_BOUNDS.lock() {
+        all.insert(bounds_key(world, x0, z0, size), (low, high));
     }
     (out, low, high)
 }
