@@ -1,3 +1,7 @@
+# Passation 0.10.0 (en cours)
+
+À faire : [x] deux défauts moyens de la relecture 0.9.0 (déjà corrigés et testés sur main) · [x] tests Rust (52+2) · [x] CI record 51684906726, images regardées · [ ] CI de comparaison + IPA · [ ] IPA contrôlée et déposée sur Drive · [ ] passation finale.
+
 # Passation 0.9.0 (moteur)
 
 IPA `noolume-0.9.0-4560a22-unsigned.ipa` (Drive `04-builds/`), run 51670413628 vert, simulateurs iPhone et iPad compris. Rien n'est essayé sur appareil.
