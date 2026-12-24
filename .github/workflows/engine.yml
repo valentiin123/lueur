@@ -76,6 +76,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the shaders of the merge base are compared
 
       - name: Machine
         run: |
@@ -113,8 +115,8 @@ jobs:
         run: |
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
           # Shaders of main, to check that an optimisation does not show.
-          if git fetch -q --depth=1 origin main; then
-            git show FETCH_HEAD:engine/Shaders/Scene.metal > build/base.metal
+          if base=$(git merge-base origin/main HEAD); then
+            git show "$base":engine/Shaders/Scene.metal > build/base.metal
             xcrun -sdk macosx metal -o build/base.metallib build/base.metal
           fi
           swift build --package-path engine --build-tests
