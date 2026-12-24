@@ -30,6 +30,22 @@ pub struct Visible {
     pub instances: Vec<Prop>,
     pub triangles: u32,
     pub shadow_triangles: u32,
+    frame: u64,
+    /// How far fades advance this frame (1 and more: at once).
+    pub step: f32,
+    /// Per instance, then per cluster.
+    fades: Vec<Fade>,
+}
+
+/// A level hand-over or appearance runs in time, so that standing still never
+/// leaves a dithered object on screen.
+#[derive(Clone, Copy, Default)]
+struct Fade {
+    far: f32,
+    far_wanted: bool,
+    shown: f32,
+    shown_wanted: bool,
+    frame: u64,
 }
 
 struct MeshInfo {
@@ -393,25 +409,42 @@ impl Site {
             }
         };
         let merged: Vec<bool> = self.clusters.iter().map(|c| distance_to(eye, c.instance.low, c.instance.high) >= c.distance * k).collect();
-        let far = self.clusters.iter().zip(&merged).filter(|(_, m)| **m).map(|(c, _)| &c.instance);
-        let single = self.instances.iter().filter(|i| i.cluster < 0 || !merged.get(i.cluster as usize).copied().unwrap_or(false));
-        for i in single.chain(far) {
+        let far = self.clusters.iter().zip(&merged).enumerate().filter(|(_, (_, m))| **m).map(|(n, (c, _))| (self.instances.len() + n, &c.instance));
+        let single = self.instances.iter().enumerate().filter(|(_, i)| i.cluster < 0 || !merged.get(i.cluster as usize).copied().unwrap_or(false));
+        out.frame += 1;
+        out.fades.resize(self.instances.len() + self.clusters.len(), Fade::default());
+        let step = out.step.clamp(0.0, 1.0);
+        let towards = |v: f32, wanted: bool| if wanted { (v + step).min(1.0) } else { (v - step).max(0.0) };
+        for (index, i) in single.chain(far) {
             let model = &self.models[i.model];
             let d = distance_to(eye, i.low, i.high);
             let limit = if model.max_distance > 0.0 { model.max_distance * k } else { f32::MAX };
-            if d > limit {
-                continue;
-            }
             let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
             let switch = model.lod_distance * k;
+            let fade = &mut out.fades[index];
+            // Hysteresis around both limits; a first sight is settled at once.
+            let fresh = fade.frame == 0 || fade.frame + 1 != out.frame || step >= 1.0;
+            let edge = |d: f32, at: f32, was: bool| if fresh { d > at } else if was { d > at - self.band } else { d > at + self.band };
+            fade.far_wanted = has_far && switch > 0.0 && edge(d, switch, fade.far_wanted);
+            fade.shown_wanted = limit == f32::MAX || !edge(d, limit, !fade.shown_wanted);
+            if fresh {
+                fade.far = f32::from(u8::from(fade.far_wanted));
+                fade.shown = f32::from(u8::from(fade.shown_wanted));
+            } else {
+                fade.far = towards(fade.far, fade.far_wanted);
+                fade.shown = towards(fade.shown, fade.shown_wanted);
+            }
+            fade.frame = out.frame;
+            let (t, shown) = (fade.far, fade.shown);
+            if shown <= 0.0 {
+                continue;
+            }
             if seen(i) {
                 // 0 near level only, 1 far level only.
-                let t = if has_far && switch > 0.0 { ((d - switch) / (2.0 * self.band) + 0.5).clamp(0.0, 1.0) } else { 0.0 };
-                let edge = if limit < f32::MAX { ((limit - d) / 3.0).clamp(0.05, 1.0) } else { 1.0 };
                 if t <= 0.0 {
-                    push(&mut main, i, 0, edge);
+                    push(&mut main, i, 0, shown);
                 } else if t >= 1.0 {
-                    push(&mut main, i, 1, edge);
+                    push(&mut main, i, 1, shown);
                 } else {
                     // Complementary dither patterns: negative keeps the rest.
                     push(&mut main, i, 0, (1.0 - t).max(0.02));
@@ -519,7 +552,7 @@ pub(crate) mod tests {
     #[test]
     fn levels_hand_over_with_both_meshes_in_the_band() {
         let s = Site::parse(&tiny()).unwrap();
-        let mut out = Visible::default();
+        let mut out = Visible { step: 1.0, ..Default::default() };
         let view = |eye: V3, out: &mut Visible| {
             let m = crate::math::mul(
                 &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
@@ -530,11 +563,14 @@ pub(crate) mod tests {
         let house = |d: f32| [ORIGIN.0 + 5.0, LEVEL + 1.5, ORIGIN.1 + 1.0 + d];
         view(house(4.0), &mut out);
         assert!(out.draws.iter().any(|d| d.mesh == 0 && d.flags == 0) && !out.draws.iter().any(|d| d.mesh == 1));
-        view(house(10.0), &mut out);
+        out.step = 0.25;
+        view(house(14.0), &mut out);
         let fading: Vec<f32> = out.draws.iter().filter(|d| d.flags == 4).map(|d| out.instances[d.first as usize].info[1]).collect();
         assert_eq!(fading.len(), 2);
         assert!((fading[0] + fading[1]).abs() < 1e-6, "{fading:?}");
-        view(house(30.0), &mut out);
+        for _ in 0..8 {
+            view(house(30.0), &mut out);
+        }
         assert!(out.draws.iter().any(|d| d.mesh == 1) && !out.draws.iter().any(|d| d.mesh == 0));
     }
 
@@ -559,6 +595,7 @@ pub(crate) mod tests {
             s.visible(eye, &m, 0.9, &mut out);
             worst = (worst.0.max(out.triangles + out.shadow_triangles), worst.1.max(out.draws.len() + out.shadow.len()));
         }
+        assert!(worst.0 > 0, "nothing of the village was drawn");
         println!("village worst case: {} triangles, {} draws", worst.0, worst.1);
     }
 

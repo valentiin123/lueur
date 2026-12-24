@@ -18,7 +18,7 @@ pub const GRASS_RADIUS: f32 = 88.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blade {
     pub position: [f32; 3],
-    /// yaw, height, width, kind (0 blade, 1 seed stalk, 2 broad leaf, 3 flower).
+    /// yaw, height, width, kind (0 blade, 1 seed stalk, 2 broad leaf).
     pub shape: [u8; 4],
     /// dryness, forest shade, tint, sway phase.
     pub tone: [u8; 4],
@@ -132,12 +132,9 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let tall = (0.30 + patch * 0.17 + tuft * 0.11 + (s & 255) as f32 / 255.0 * 0.17).max(0.07) * shore * high * tuft_tall;
         let pick = (s >> 8 & 1023) as f32 / 1023.0;
         let stalk_zone = noise(x / 9.0, z / 9.0, world.seed ^ 34);
-        let drift = noise(x / 5.0, z / 5.0, world.seed ^ 37);
-        let kind = if pick > 0.3 && pick < 0.3 + (drift - 0.18).max(0.0) * 0.3 {
-            3
-        } else if pick < 0.035 && stalk_zone > 0.05 {
+        let kind = if pick < 0.035 && stalk_zone > 0.05 {
             1
-        } else if pick > 0.85 {
+        } else if pick > 0.91 {
             2
         } else {
             0
@@ -145,7 +142,6 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let tall = match kind {
             1 => tall * 1.55 + 0.12,
             2 => tall * 0.55,
-            3 => tall * 0.9 + 0.07,
             _ => tall,
         };
         out.push(Blade {

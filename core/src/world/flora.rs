@@ -274,7 +274,7 @@ fn conifer(lod: u32) -> Mesh {
     m.limb([0.0, -0.3, 0.0], [0.0, height * 0.9, 0.0], 0.28, 0.04, if lod == 0 { 9 } else { 4 }, BARK, (0.0, 0.3));
     if lod >= 2 {
         let sides = if lod == 2 { 9 } else { 6 };
-        for (y, r, h) in [(1.6, 2.2, 4.2), (4.0, 1.7, 3.8), (6.4, 1.15, 3.6)] {
+        for (y, r, h) in [(1.4, 2.3, 3.4), (3.0, 2.0, 3.2), (4.6, 1.65, 3.0), (6.1, 1.25, 2.8), (7.5, 0.85, 2.5)] {
             let first = m.vertices.len();
             m.limb([0.0, y, 0.0], [0.0, y + h, 0.0], r, 0.02, sides, green, (0.2, 0.6));
             for v in &mut m.vertices[first..] {

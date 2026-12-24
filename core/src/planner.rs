@@ -185,7 +185,7 @@ impl Planner {
     pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_box: (V3, f32), far_box: (V3, f32)) {
         self.frame += 1;
         let tier = tier.min(2) as usize;
-        let k = [0.6, 0.85, 1.0][tier];
+        let k = [0.54, 0.85, 1.0][tier];
         let frustum = Frustum::new(view_projection);
         plan.nodes.clear();
         plan.grass.clear();
@@ -223,6 +223,11 @@ impl Planner {
             for &(i, j) in keys {
                 for p in &self.cells[&(layer, i, j)].0 {
                     let s = p.info[0] as u32;
+                    // Low tiers keep a share of the flowers, so that grass
+                    // still has triangles left.
+                    if (5..=8).contains(&s) && p.info[1] >= [0.2, 0.8, 1.0][tier] {
+                        continue;
+                    }
                     let info = &self.species[s as usize];
                     let pos = [p.rows[0][3], p.rows[1][3], p.rows[2][3]];
                     let size = (p.rows[0][0].powi(2) + p.rows[1][0].powi(2) + p.rows[2][0].powi(2)).sqrt();
@@ -298,7 +303,8 @@ impl Planner {
             }
         }
         let spare = TIERS[tier].saturating_sub(plan.triangles + plan.shadow_triangles) as f32;
-        let share = (spare / cost.max(1.0)).min(1.0);
+        // Never a bare meadow: a floor of grass even when the rest fills the tier.
+        let share = (spare / cost.max(1.0)).clamp(0.035, 1.0);
         // Near cells first, so that the depth test rejects the far ones.
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, i, j, level, blades, sown, segments) in wanted {

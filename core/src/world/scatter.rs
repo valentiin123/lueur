@@ -35,7 +35,7 @@ impl Kind {
         match self {
             Self::GrassNear => (0.4, 1),
             Self::GrassFar => (0.9, 1),
-            Self::Flowers => (0.8, 4),
+            Self::Flowers => (0.82, 4),
             Self::Trees => (4.6, 3),
             Self::Rocks => (5.5, 4),
             Self::Undergrowth => (1.7, 3),
@@ -162,7 +162,7 @@ pub fn build(world: &World, kind: Kind, x0: f32, z0: f32, size: f32) -> Vec<Vec<
                     }
                     // Drifts of one colour.
                     let drift = noise(x / 7.0, z / 7.0, world.seed ^ 41);
-                    if drift < 0.22 || roll > (drift - 0.22) * 2.2 * (1.0 - cover.forest) {
+                    if drift < 0.05 || roll > (drift - 0.05) * 1.7 * (1.0 - cover.forest) {
                         continue;
                     }
                     let pick = noise(x / 23.0, z / 23.0, world.seed ^ 42);

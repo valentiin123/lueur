@@ -286,6 +286,7 @@ impl Game {
         };
         self.previous = Some((current, view.eye, self.time));
 
+        self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
         self.planner.plan(
             &self.world,
             &mut self.plan,
