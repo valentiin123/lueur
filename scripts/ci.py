@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dispatch the engine workflow, wait, and download its artifact. Linux, stdlib only.
 
-usage: ci.py <output directory> [record] [no-simulator] [run=<id>]
+usage: ci.py <output directory> [record] [no-simulator] [nature-only] [run=<id>]
 `run=<id>` only waits for and downloads a run dispatched earlier.
 The GitHub token is read from GITHUB_PERSONAL_ACCESS_TOKEN (environment or
 ~/.hermes/.env) and never printed.
@@ -50,7 +50,8 @@ def main():
             if any(w["path"].endswith("engine.yml") for w in api("/actions/workflows")["workflows"]) else set()
         api("/actions/workflows/engine.yml/dispatches", {"ref": "main", "inputs": {
             "record": "true" if "record" in sys.argv else "false",
-            "simulator": "false" if "no-simulator" in sys.argv else "true"}})
+            "simulator": "false" if "no-simulator" in sys.argv else "true",
+            "nature_only": "true" if "nature-only" in sys.argv else "false"}})
         run = None
         while run is None:
             time.sleep(5)
@@ -67,6 +68,8 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         (out / "job.log").write_bytes(api(f"/actions/jobs/{job['id']}/logs", raw=True))
     for artifact in api(f"/actions/runs/{run['id']}/artifacts")["artifacts"]:
+        if artifact["name"] == "nature-pack":
+            continue
         zipfile.ZipFile(io.BytesIO(api(f"/actions/artifacts/{artifact['id']}/zip", raw=True))).extractall(out)
     print("downloaded to", out)
 

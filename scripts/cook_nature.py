@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Cooks the photoscanned kit of `art/nature/out/` into one file for the engine.
+
+usage: cook_nature.py <nature out directory> <result.nnat> [--fast]
+
+Layout (little endian): "NNAT", u32 JSON length, JSON, padding to 16, blob.
+Offsets in the JSON are relative to the blob. Textures are stored as written
+by `cook_village.texture` (6 u32, then every mip of every layer), vertices in
+the 28-byte village layout. Readers: `engine/.../Nature.swift`.
+"""
+import json
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from cook_village import VERTEX, astcenc, read_glb, texture, unit_bytes
+
+CATEGORY = ["tree", "bush", "grass", "plant", "moss", "rock", "pebble", "wood", "litter"]
+ARRAYS = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
+MAPS = {"albedo": (6, True), "normal": (5, False), "orm": (6, False)}
+IMPOSTOR = 1024
+
+
+def main():
+    source, result = Path(sys.argv[1]), Path(sys.argv[2])
+    catalog = json.loads((source / "catalog.json").read_text())
+    tool, preset = astcenc(), "-fastest" if "--fast" in sys.argv else "-medium"
+    blob = bytearray()
+
+    def put(data):
+        blob.extend(b"\0" * (-len(blob) % 16))
+        offset = len(blob)
+        blob.extend(data)
+        return {"offset": offset, "size": len(data)}
+
+    textures = {}
+
+    def cook(name, images, kind, coverage=False):
+        block, srgb = MAPS[kind]
+        textures[name] = put(texture(tool, images, block, srgb, preset, coverage))
+        print(name, len(images), "layers", textures[name]["size"] // 1024, "KiB", flush=True)
+
+    arrays = dict(catalog["arrays"])
+    for array, layers in arrays.items():
+        side = 512 if array.endswith("_512") else 1024
+        for kind in MAPS:
+            images = [Image.open(source / x[kind]).convert("RGBA").resize((side, side)) for x in layers]
+            cook(f"{array}_{kind}", images, kind, kind == "albedo" and array.startswith("cutout"))
+
+    vertices, indices, meshes = [], bytearray(), []
+    total = 0
+
+    def mesh(info, foliage):
+        nonlocal total
+        g = read_glb(source / info["file"])
+        position, uv, uv2 = g["POSITION"], g["TEXCOORD_0"], g["TEXCOORD_1"]
+        n = len(position)
+        v = np.zeros(n, VERTEX)
+        low, high = position.min(0), position.max(0)
+        v["position"][:, :3] = np.round((position - low) / np.maximum(high - low, 1e-6) * 65535)
+        v["uv"] = uv - np.floor(uv.min(0))
+        v["normal"], v["tangent"] = unit_bytes(g["NORMAL"], 3), unit_bytes(g["TANGENT"], 4)
+        c = g["COLOR_0"] / 65535.0
+        v["color"][:, :3] = np.round(np.sqrt(c[:, :3]) * 255)
+        v["color"][:, 3] = np.round(c[:, 3] * 255)
+        # Layer of the texture array, then how much the wind moves the vertex.
+        v["extra"][:, 0] = np.round(uv2[:, 1] if foliage else uv2[:, 0])
+        if foliage:
+            v["extra"][:, 1] = np.clip(np.round(uv2[:, 0] * 255), 0, 255)
+        tris = g["indices"]
+        wide = n > 0xFFFF
+        indices.extend(b"\0" * (-len(indices) % 4))
+        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide,
+                       "low": [float(x) for x in low], "size": [float(x) for x in high - low],
+                       "array": ARRAYS.index(info["array"])})
+        indices.extend(tris.astype("<u4" if wide else "<u2").tobytes())
+        vertices.append(v.tobytes())
+        total += n
+        return len(meshes) - 1
+
+    kits, impostors = [], []
+    for name, entry in catalog["kit"].items():
+        lods = []
+        for level in entry["lods"]:
+            parts = {key: mesh(level[key], key == "foliage") if key in level else -1
+                     for key in ("opaque", "foliage")}
+            parts["triangles"] = sum(level[k]["triangles"] for k in ("opaque", "foliage") if k in level)
+            lods.append(parts)
+        kit = {"name": name, "category": CATEGORY.index(entry["category"]), "lods": lods,
+               "distances": entry["lod_distances"], "far": entry["max_distance"] or 0,
+               "height": entry["height"], "radius": entry["radius"], "shadow": entry["cast_shadow"]}
+        if "impostor" in entry:
+            i = entry["impostor"]
+            kit["impostor"] = {"layer": len(impostors), "centre": i["centre"], "radius": i["radius"]}
+            impostors.append(i)
+        kits.append(kit)
+    for kind in ("albedo", "normal"):
+        images = [Image.open(source / i[kind]).convert("RGBA").resize((IMPOSTOR, IMPOSTOR)) for i in impostors]
+        cook(f"impostor_{kind}", images, kind, kind == "albedo")
+
+    header = json.dumps({
+        "textures": textures, "meshes": meshes, "kits": kits,
+        "vertices": put(b"".join(vertices)), "indices": put(bytes(indices)),
+        "ground": [x["name"] for x in catalog["arrays"]["ground_1024"]],
+    }).encode()
+    start = 8 + len(header)
+    result.write_bytes(struct.pack("<4sI", b"NNAT", len(header)) + header + b"\0" * (-start % 16) + blob)
+    print(f"{result}: {result.stat().st_size / 1e6:.1f} MB, {len(kits)} kits, {len(meshes)} meshes, "
+          f"{len(impostors)} impostors")
+
+
+if __name__ == "__main__":
+    main()

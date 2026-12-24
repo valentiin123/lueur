@@ -13,6 +13,10 @@ on:
         description: Run the app in the iPhone and iPad simulators
         type: boolean
         default: true
+      nature_only:
+        description: Only build the nature pack (Linux)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,7 +37,41 @@ defaults:
     shell: bash # adds pipefail: a failed test must fail its step
 
 jobs:
+  nature:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore the cooked pack
+        id: pack
+        uses: actions/cache@v6
+        with:
+          path: build/nature.nnat
+          key: nature-v1-${{ hashFiles('art/nature/*.py', 'art/nature/assets.lock.json', 'scripts/cook_nature.py', 'scripts/cook_village.py') }}
+
+      - name: Build and cook the photoscanned kit (CC0, SHA-256 checked)
+        if: steps.pack.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
+          python3 -m venv build/venv
+          build/venv/bin/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext
+          build/venv/bin/python art/nature/fetch_assets.py | tail -3
+          xvfb-run -a build/venv/bin/python art/nature/build.py | tail -20
+          build/venv/bin/python art/nature/check.py | tail -30
+          build/venv/bin/python scripts/cook_nature.py art/nature/out build/nature.nnat
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nature-pack
+          path: build/nature.nnat
+          retention-days: 1
+          compression-level: 0
+
   engine:
+    needs: nature
+    if: ${{ !inputs.nature_only }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -54,6 +92,12 @@ jobs:
           for target in aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do
             cargo "+$RUST_VERSION" build --release --locked --manifest-path core/ffi/Cargo.toml --target $target
           done
+
+      - name: Nature pack
+        uses: actions/download-artifact@v8
+        with:
+          name: nature-pack
+          path: app/Generated
 
       - name: Cook the village
         run: |
