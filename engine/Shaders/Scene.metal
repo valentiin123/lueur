@@ -142,19 +142,19 @@ static float4 indirect(float3 world, float3 n, texture3d<float> volume, float4 a
     float inside = (1.0 - smoothstep(0.42, 0.49, edge)) * (1.0 - smoothstep(0.85, 1.0, uvw.y));
     if (inside <= 0.0) { return open; }
     float4 probe = volume.sample(smooth_, uvw, level(0));
-    float4 baked = float4(probe.rgb * probe.rgb * 4.2, smoothstep(0.0, 0.92, probe.a));
+    float4 baked = float4(probe.rgb * probe.rgb * 4.2, pow(saturate(probe.a / 0.92), 1.6));
     return mix(open, baked, inside);
 }
 
 static float3 ambient_light(float3 n, float4 gi) {
     float3 sky = float3(0.40, 0.55, 0.90) * (0.62 + 0.55 * n.y) * gi.a;
     float3 ground = gi.rgb * (1.0 - 0.35 * n.y);
-    return sky * 1.05 + ground * 1.25 + float3(0.035, 0.032, 0.030);
+    return sky * 0.90 + ground * 1.25 + float3(0.035, 0.032, 0.030);
 }
 
 static float3 light_in(float3 albedo, float3 n, float lit, float ao, float4 gi, constant Uniforms &u) {
     float wrap = saturate((dot(n, u.sun.xyz) + 0.12) / 1.12);
-    return albedo * (float3(3.35, 2.80, 2.00) * wrap * lit + ambient_light(n, gi) * ao);
+    return albedo * (float3(3.75, 3.00, 2.00) * wrap * lit + ambient_light(n, gi) * ao);
 }
 
 static float3 light(float3 albedo, float3 n, float lit, float ao, constant Uniforms &u) {
@@ -1053,13 +1053,13 @@ static float cloud_density(float3 at, texture2d<float> noise, bool detail) {
     float base = noise.sample(tiled, p / 7300.0, level(0)).r * 0.62
         + noise.sample(tiled, p / 2900.0 + 0.37, level(0)).g * 0.38 + (weather - 0.5) * 0.5;
     float profile = smoothstep(0.0, 0.12, height) * (1.0 - smoothstep(0.25, 1.0, height));
-    float d = base * profile - 0.30;
-    if (d > -0.12 && detail) {
+    float d = base * profile - 0.40;   // scattered fair weather cumulus
+    if (d > -0.10 && detail) {
         float a = noise.sample(tiled, (p + at.y * float2(0.9, -0.6)) / 1100.0, level(0)).b;
         float b = noise.sample(tiled, (p - at.y * float2(0.5, 1.1)) / 370.0 + 0.6, level(0)).g;
         d -= (1.0 - a) * 0.10 + (1.0 - b) * 0.055 - 0.06;
     }
-    return saturate(d * 4.5);
+    return saturate(d * 6.5);
 }
 
 fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &sun_ [[buffer(0)]],
@@ -1072,11 +1072,13 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
     float3 horizon = air(normalize(float3(d.x, 0.04, d.z)), sun);
     float3 zenith = air(float3(0, 1, 0), sun);
 
+    color *= float3(0.74, 0.93, 1.22);   // the curve would otherwise grey the blue
+
     // High thin streaks.
     float2 q = d.xz / (y + 0.06);
     float wisps = noise.sample(tiled, float2(q.x * 0.11 + q.y * 0.03, q.y * 0.55) + 0.37, level(0)).g * 0.7
         + noise.sample(tiled, q * float2(0.6, 1.9), level(0)).b * 0.3;
-    float veil = smoothstep(0.52, 0.80, wisps) * 0.40 * smoothstep(0.04, 0.3, y);
+    float veil = smoothstep(0.62, 0.86, wisps) * 0.22 * smoothstep(0.04, 0.3, y);
     color = mix(color, float3(1.0, 0.97, 0.95), veil);
 
     float near = 1500.0 / max(y, 0.035), far = 2700.0 / max(y, 0.035);
@@ -1095,8 +1097,8 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
             shade += cloud_density(at + sun * float(j * j) * 40.0, noise, false) * float(j) * 80.0;
         }
         float height = saturate((at.y - 1500.0) / 1200.0);
-        float3 lit = float3(2.1, 1.85, 1.55) * phase * (exp(-shade * 0.0042) + 0.22 * exp(-shade * 0.0007))
-            + mix(float3(0.22, 0.27, 0.38), zenith * 1.25 + 0.12, height);
+        float3 lit = float3(3.0, 2.7, 2.3) * phase * (exp(-shade * 0.0042) + 0.22 * exp(-shade * 0.0007))
+            + mix(float3(0.34, 0.43, 0.62), zenith * 1.4 + 0.30, height);
         float kept = exp(-density * step * 0.0085);
         gathered += through * (1.0 - kept) * lit * 0.72;
         through *= kept;
