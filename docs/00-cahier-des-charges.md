@@ -63,3 +63,15 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Couleurs** (précision) : il trouve les couleurs insatisfaisantes depuis le début, pas seulement depuis la 0.8.0.
 - **Moteur soigné**  : tout optimiser à fond, sans code écrit à la va-vite ; chaque traitement est à revoir et réanalysé, sans travail refait à chaque fois ni calculs inutiles qui font chauffer. Règles : `docs/tech/regles-moteur.md`.
 - **Héros, retour sur la v5** : les pattes doivent prolonger le corps et le suivre, sans séparation nette ; le reste du corps (hors pattes) doit être un peu plus grand. Poils un peu plus longs, légèrement espacés, orientés un peu dans toutes les directions, un peu plus lumineux, et beaucoup plus mignon. Y réfléchir beaucoup. Les poils réagissent un peu au vent, sans être plaqués.
+
+## Retours après la 0.9.0 (24/12, priment sur ce qui précède)
+- **Nom** : « Noolum » et non « Noolume » ; identifiant `com.valentiin.noolum`.
+- **Ambiance** : plutôt **crépuscule**, lampes allumées, éléments lumineux, lampadaires. Ciel bien plus réaliste. La courbe **neutre** est la meilleure, mais reste insuffisante.
+- **Personnage provisoire** : un vrai personnage en jeu en attendant le héros définitif.
+- **Détail** : résultat jugé correct, mais il faut beaucoup plus de détails, chaque élément vérifié et modélisé plus précisément, impression de photo. Le village paraît un peu ancien (sens à confirmer).
+- **Optimisations invisibles** : pas de couleurs qui changent quand on s’approche.
+- **Bogue** : des textures (les feuilles, par exemple) bougent quand on bouge au lieu de rester fixées à la surface.
+- **Habitants** : PNJ, des gens avec qui interagir, peut-être des animaux.
+- **Eau, herbe, environnement, physique** : bien meilleurs.
+- **Mouvement et caméra** : appliquer les techniques éprouvées du jeu vidéo.
+- **Ordre pour la suite** : héros définitif, puis l’univers du jeu et l’identité visuelle complète avec un vrai logo (autres consignes à venir). Prendre le temps de bien faire.

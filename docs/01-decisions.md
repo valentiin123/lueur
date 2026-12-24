@@ -4,7 +4,7 @@ Statut : **provisoire** = à confirmer par une preuve ou une recherche ; **acté
 
 | # | Décision | Statut | Raison |
 |---|---|---|---|
-| D1 | Jeu **Noolume**, héros **Pompli**. « lueur » reste le nom du dépôt et du dossier Drive | acté (choix délégué par Valentin) | Noms doux, inventés. Aucun résultat exact vu sur l'App Store US/FR ni dans une recherche web le 24/12 ; marques non vérifiées |
+| D1 | Jeu **Noolum**, héros **Pompli**. « lueur » reste le nom du dépôt et du dossier Drive | acté (choix délégué par Valentin) | Noms doux, inventés. Aucun résultat exact vu sur l'App Store US/FR ni dans une recherche web le 24/12 ; marques non vérifiées |
 | D2 | **Moteur maison en Metal**, Godot abandonné | acté (Valentin, 24/12) | Performance et maîtrise du rendu, sans transition plus tard. Coût accepté : plus long, beaucoup de tests. Le choix des langages est dans `tech/moteur-metal.md` |
 | D3 | Cœur en **Rust** (`core/`, indépendant de tout moteur) | acté (cœur) | Testable sur le VPS ; son branchement au moteur Metal reste à définir |
 | D4 | IPA **non signée** via GitHub Actions macOS | acté (build) | Dépôt public le temps des builds quand le quota est épuisé |
