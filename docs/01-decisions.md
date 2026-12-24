@@ -12,3 +12,7 @@ Statut : **provisoire** = à confirmer par une preuve ou une recherche ; **acté
 | D6 | Rendus et bake sur Colab T4 (seul GPU éligible) | acté | VPS sans GPU |
 | D7 | Clé OmniRoute saisie sur l'appareil, rangée dans le Trousseau iOS | acté | Jamais dans le dépôt ni le binaire |
 | D8 | Le jeu fonctionne hors ligne ; l'IA sert à l'import des cours | provisoire | Batterie, fiabilité, coût |
+| D9 | Prémisse : sept Grands Vents assoupis, une brise court toujours ; on les réveille (remplace « les vents se sont tus ») | provisoire | Monde vivant dès la 1re minute, progression par ajout (`design/gdd.md` §2) |
+| D10 | Héros Nivvock, porteurs de savoir = « échos », 7 régions de la DA | provisoire | Lève les contradictions DA / audio / apprentissage (`gdd.md` §13) |
+| D11 | Tous les verbes dès le départ ; apprentissage activé : verrou sur les souffles et vents seulement, déplacement et exploration libres | provisoire | Le verrou ne se contourne pas par l'acrobatie, le monde reste entier |
+| D12 | Première tranche : J0 corps, J1 jeu sans cours, J2 verrou (M3, M5), J3 import texte | provisoire | Le plaisir de bouger se prouve avant le reste |
