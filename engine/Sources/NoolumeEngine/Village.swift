@@ -8,8 +8,10 @@ final class Village {
     struct Mesh {
         let vertexOffset, indexOffset, indexCount: Int
         let type: MTLIndexType
+        /// Box of the mesh: positions are fractions of it (two float4).
+        let box: [SIMD4<Float>]
     }
-    static let vertexStride = 36
+    static let vertexStride = 28
 
     let vertices, indices: MTLBuffer
     let meshes: [Mesh]
@@ -49,8 +51,10 @@ final class Village {
         let table = try section("MESH")
         meshes = (0..<table.count).map { i in
             let at = table.offset + i * 48
+            func f(_ k: Int) -> Float { Float(bitPattern: UInt32(u32(at + 24 + k * 4))) }
+            let low = SIMD4(f(0), f(1), f(2), 0)
             return Mesh(vertexOffset: u32(at) * Village.vertexStride, indexOffset: u32(at + 8), indexCount: u32(at + 12),
-                        type: u32(at + 16) == 2 ? .uint16 : .uint32)
+                        type: u32(at + 16) == 2 ? .uint16 : .uint32, box: [low, SIMD4(f(3), f(4), f(5), 0) - low])
         }
 
         func texture(_ tag: String) throws -> MTLTexture {

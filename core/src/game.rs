@@ -176,6 +176,7 @@ impl Game {
     pub fn cycle(&mut self, what: u32) {
         match what {
             0 => self.settings.mode = Mode::from_index((self.settings.mode as u32 + 1) % 3),
+            2 => self.settings.lean_village = !self.settings.lean_village,
             _ => self.settings.tier = (self.settings.tier + 1) % 3,
         }
         self.reset = true;
@@ -183,9 +184,10 @@ impl Game {
 
     pub fn describe(&self) -> String {
         format!(
-            "{} · palier {} · 3D {:.0} %",
+            "{} · palier {} · village {} · 3D {:.0} %",
             self.settings.mode.label(),
             ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
+            if self.settings.lean_village { "lean" } else { "full" },
             self.settings.render_scale * 100.0
         )
     }
@@ -287,6 +289,7 @@ impl Game {
         self.previous = Some((current, view.eye, self.time));
 
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
+        self.planner.lean = self.settings.lean_village || level > 0;
         self.planner.plan(
             &self.world,
             &mut self.plan,

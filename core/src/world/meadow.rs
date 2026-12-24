@@ -130,6 +130,8 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let high = 1.0 - smoothstep(85.0, 118.0, h) * 0.6;
         // Height in units of 1 m: mostly 0.2 to 0.6, clumped.
         let tall = (0.30 + patch * 0.17 + tuft * 0.11 + (s & 255) as f32 / 255.0 * 0.17).max(0.07) * shore * high * tuft_tall;
+        // Inside the village the lawn is kept short.
+        let tall = if village.is_some_and(|v| v.outside(x, z) <= 0.0) { tall * 0.5 } else { tall };
         let pick = (s >> 8 & 1023) as f32 / 1023.0;
         let stalk_zone = noise(x / 9.0, z / 9.0, world.seed ^ 34);
         let kind = if pick < 0.035 && stalk_zone > 0.05 {

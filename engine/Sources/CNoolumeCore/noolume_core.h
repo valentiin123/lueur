@@ -72,7 +72,7 @@ uint32_t noolume_sample(NoolumeGame *game, NoolumeSample sample, NoolumeHitch hi
 // 0 ten-minute trial, 1 mode comparison, 2 tier comparison, other: stop.
 void noolume_run(NoolumeGame *game, uint32_t kind);
 void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
-// 0 next display mode, 1 next triangle tier.
+// 0 next display mode, 1 next triangle tier, 2 village full or lean.
 void noolume_cycle(NoolumeGame *game, uint32_t what);
 void noolume_demo_report(NoolumeGame *game);
 // 0 live, 1 progress, 2 report, 3 CSV, 4 worst frames, 5 slow frame journal, 6 mode and tier.

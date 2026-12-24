@@ -151,6 +151,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             arm()
             noolume_cycle(renderer.game, 0)
         case .tier: noolume_cycle(renderer.game, 1)
+        case .village: noolume_cycle(renderer.game, 2)
         case .trial, .modes, .tiers:
             noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
             UIApplication.shared.isIdleTimerDisabled = true

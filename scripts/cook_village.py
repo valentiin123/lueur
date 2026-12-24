@@ -27,7 +27,8 @@ import numpy as np
 from PIL import Image
 
 ASTCENC = "5.7.1"
-VERTEX = np.dtype([("position", "<f4", 3), ("uv", "<f4", 2), ("normal", "i1", 4), ("tangent", "i1", 4),
+# 28 bytes: position as fractions of the mesh box, uv as half floats.
+VERTEX = np.dtype([("position", "<u2", 4), ("uv", "<f2", 2), ("normal", "i1", 4), ("tangent", "i1", 4),
                    ("color", "u1", 4), ("extra", "u1", 4)])
 OPAQUE, FOLIAGE, WATER = 0, 1, 2
 
@@ -89,7 +90,10 @@ class Cooker:
     def add(self, position, uv, normal, tangent, color, extra, indices, material):
         n = len(position)
         v = np.zeros(n, VERTEX)
-        v["position"], v["uv"] = position, uv
+        low, high = position.min(0), position.max(0)
+        v["position"][:, :3] = np.round((position - low) / np.maximum(high - low, 1e-6) * 65535)
+        # Whole repeats carry no information: removing them keeps half floats sharp.
+        v["uv"] = uv - np.floor(uv.min(0))
         v["normal"], v["tangent"] = unit_bytes(normal, 3), unit_bytes(tangent, 3)
         v["color"], v["extra"] = color, extra
         size = 2 if n <= 0xFFFF else 4
@@ -266,7 +270,7 @@ def main():
             continue
         ids[name] = len(models)
         models.append(model([parts_of(cooker, lod) for lod in entry["lods"]], entry["lod_distance"],
-                            entry["max_distance"], entry["cast_shadow"]))
+                            entry["max_distance"], entry["cast_shadow"], 4 if name.startswith("h_") else 0))
     index = {}
     for name, list_ in p["instances"].items():
         for i, (x, y, z, yaw, scale) in enumerate(list_):
@@ -286,12 +290,17 @@ def main():
         for name, members in c["members"].items():
             for i in members:
                 instances[index[name, i]][6] = len(clusters)
-        clusters.append((len(models), p["cluster_distance"]))
+        record = len(models)
         models.append(model([parts_of(cooker, c["mesh"])], 0, 0, True, 1))
+        shadow = -1
+        if "shadow" in c:  # one merged caster replaces the shadows of the members
+            shadow = len(models)
+            models.append(model([{OPAQUE: cooker.mesh(c["shadow"], OPAQUE)}], 0, 0, True, 1))
+        clusters.append((record, p["cluster_distance"], shadow))
     if "far" in p:  # version 1: one block replaces the whole village
         for inst in instances:
             inst[6] = len(clusters)
-        clusters.append((len(models), p["far_lod_distance"]))
+        clusters.append((len(models), p["far_lod_distance"], -1))
         models.append(model([{OPAQUE: cooker.mesh(p["far"], OPAQUE)}], 0, 0, False, 1))
 
     water_mesh, water_points, water_tris = cooker.water(p["water"], half)
@@ -319,7 +328,7 @@ def main():
         (b"INDX", bytes(cooker.indices), len(cooker.indices)),
         (b"MODL", b"".join(models), len(models)),
         (b"INST", b"".join(struct.pack("<I5fiI", *i, 0) for i in instances), len(instances)),
-        (b"CLUS", b"".join(struct.pack("<If", *c) for c in clusters), len(clusters)),
+        (b"CLUS", b"".join(struct.pack("<Ifi", *c) for c in clusters), len(clusters)),
         (b"CIRC", b"".join(struct.pack("<3f", *c) for c in col["circles_xz_r"]), len(col["circles_xz_r"])),
         (b"BOXS", b"".join(struct.pack("<5f", *b) for b in boxes), len(boxes)),
         (b"OCCL", b"".join(struct.pack("<7f", *o["center"], o["yaw"], *o["size"]) for o in p["occluders"]),
@@ -331,6 +340,15 @@ def main():
         (b"TNRM", texture(tool, layers("normal.png"), 5, False, preset), 16),
         (b"TFOL", texture(tool, [Image.open(textures / "foliage.png").convert("RGBA")], 5, True, preset, True), 1),
     ]
+    # Full then lean: distance factors and number of houses kept detailed.
+    tiers = p.get("tiers", {})
+    packed = b""
+    for name in ("full", "lean"):
+        t = tiers.get(name, {})
+        houses = t.get("max_detailed_houses")
+        packed += struct.pack("<2fI", t.get("lod_scale", 1.0), t.get("sight_scale", 1.0),
+                              0xFFFFFFFF if houses is None else houses)
+    sections.append((b"TIER", packed, 2))
     header = 12 + 16 * len(sections)
     table, body = b"", bytearray()
     for tag, data, count in sections:

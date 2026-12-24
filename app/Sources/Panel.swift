@@ -3,7 +3,7 @@ import UIKit
 /// The measurements, hidden until the small dot of the top right corner is
 /// touched, and the report of a run, readable on one screenshot.
 final class Panel: UIView {
-    enum Action: Int { case mode, tier, trial, modes, tiers, close }
+    enum Action: Int { case mode, tier, trial, modes, tiers, close, village }
 
     var act: ((Action) -> Void)?
     private let dot = UIButton(type: .custom)
@@ -46,7 +46,7 @@ final class Panel: UIView {
         label(progress, 12)
         label(reportText, 13)
         let buttons = UIStackView(arrangedSubviews: [
-            button("Mode", .mode), button("Palier", .tier), button("Essai 10 min", .trial),
+            button("Mode", .mode), button("Palier", .tier), button("Village", .village), button("Essai 10 min", .trial),
             button("Comparer modes", .modes), button("Comparer paliers", .tiers),
         ])
         buttons.spacing = 6

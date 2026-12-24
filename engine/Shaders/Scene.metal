@@ -624,10 +624,11 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
 
 // ---------------------------------------------------------------- village
 
-// 36 bytes, written by scripts/cook_village.py.
+// 28 bytes, written by scripts/cook_village.py.
+struct MeshBox { float4 low, size; };
 struct VillageVertex {
-    packed_float3 position;
-    packed_float2 uv;
+    packed_ushort4 position;   // fractions of the mesh box
+    packed_half2 uv;
     packed_char4 normal, tangent;
     packed_uchar4 color, extra;   // colour: square root of the linear tint, AO
 };
@@ -652,16 +653,21 @@ static float3 flutter(float3 world, float weight, float time, float strength) {
         * weight * strength * 0.025;
 }
 
+static float3 unpack(VillageVertex v, constant MeshBox &box) {
+    return box.low.xyz + float3(ushort3(v.position[0], v.position[1], v.position[2])) / 65535.0 * box.size.xyz;
+}
+
 static float3 turn(Prop p, float3 v) {
     return normalize(float3(dot(p.r0.xyz, v), dot(p.r1.xyz, v), dot(p.r2.xyz, v)));
 }
 
 vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                  const device VillageVertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
-                                 const device Prop *props [[buffer(2)]]) {
+                                 const device Prop *props [[buffer(2)]], constant MeshBox &box [[buffer(4)]]) {
     VillageVertex in = v[id];
     Prop p = props[instance];
-    float3 base = place(p, float3(in.position));
+    float3 local = unpack(in, box);
+    float3 base = place(p, local);
     float sway = float(in.extra[1]) / 255.0;
     float3 world = flutter(base, sway, u.eye.w, u.player.w);
     float4 c = float4(uchar4(in.color)) / 255.0;
@@ -673,7 +679,7 @@ vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance
     o.color = float4(c.rgb * c.rgb, c.a);
     o.layer = float(in.extra[0]);
     o.fade = p.info.y;
-    o.height = in.position[1];
+    o.height = local.y;
     o.position = u.viewProjection * float4(world, 1);
     o.current = u.current * float4(world, 1);
     o.previous = u.previous * float4(flutter(base, sway, u.previousEye.w, u.player.w), 1);
@@ -776,8 +782,9 @@ struct ShadowOut {
 
 vertex ShadowOut village_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                        const device VillageVertex *v [[buffer(0)]],
-                                       constant float4x4 &light [[buffer(1)]], const device Prop *props [[buffer(2)]]) {
-    return { light * float4(place(props[instance], float3(v[id].position)), 1), float2(v[id].uv) };
+                                       constant float4x4 &light [[buffer(1)]], const device Prop *props [[buffer(2)]],
+                                       constant MeshBox &box [[buffer(4)]]) {
+    return { light * float4(place(props[instance], unpack(v[id], box)), 1), float2(v[id].uv) };
 }
 
 fragment void village_shadow_fragment(ShadowOut in [[stage_in]], texture2d_array<float> atlas [[texture(6)]]) {
@@ -787,10 +794,10 @@ fragment void village_shadow_fragment(ShadowOut in [[stage_in]], texture2d_array
 // The stream of the village, shaded by the water of the world.
 vertex WaterOut village_water_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                      const device VillageVertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
-                                     const device Prop *props [[buffer(2)]]) {
+                                     const device Prop *props [[buffer(2)]], constant MeshBox &box [[buffer(4)]]) {
     VillageVertex in = v[id];
     WaterOut o;
-    o.world = place(props[instance], float3(in.position));
+    o.world = place(props[instance], unpack(in, box));
     o.depth = 0.04 + 0.62 * (1.0 - min(abs(in.uv[1] - 0.5) * 2.0, 1.0));
     o.position = u.viewProjection * float4(o.world, 1);
     return o;

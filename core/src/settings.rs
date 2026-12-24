@@ -35,6 +35,8 @@ pub struct Settings {
     /// 0, 1, 2: 0.5, 1, 1.5 million triangles.
     pub tier: u32,
     pub mode: Mode,
+    /// Sober level of the village (`village = lean`).
+    pub lean_village: bool,
     pub render_scale: f32,
     pub msaa_samples: u32,
     /// Lower the quality when the device heats up.
@@ -56,6 +58,7 @@ impl Default for Settings {
         Self {
             tier: 1,
             mode: Mode::Temporal,
+            lean_village: false,
             render_scale: 0.67,
             msaa_samples: 4,
             adaptive: true,
@@ -106,6 +109,10 @@ impl Settings {
                     }
                     _ => false,
                 },
+                ("village", _) => {
+                    s.lean_village = value == "lean";
+                    s.lean_village || value == "full"
+                }
                 (_, None) => false,
                 ("triangles", Some(v)) => {
                     s.tier = if v < 0.75 { 0 } else if v < 1.25 { 1 } else { 2 };
@@ -151,6 +158,7 @@ impl Settings {
         "# Réglages de Noolume, lus au lancement. Effacer ce fichier les remet par défaut.\n\
          triangles = 1        # palier : 0.5, 1 ou 1.5 million\n\
          mode = temporal      # temporal, msaa ou spatial\n\
+         village = full       # full ou lean (sobre)\n\
          render_scale = 0.67  # résolution 3D, 0.5 à 1\n\
          msaa_samples = 4     # 2 ou 4 (modes msaa et spatial)\n\
          adaptive = 1         # baisse la qualité si le téléphone chauffe\n\

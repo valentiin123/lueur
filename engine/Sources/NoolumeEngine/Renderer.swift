@@ -300,6 +300,7 @@ public final class Renderer {
             guard let village, let buffer = villageBuffers[slot] else { return }
             let mesh = village.meshes[Int(d.mesh)]
             e.setVertexBuffer(village.vertices, offset: mesh.vertexOffset, index: 0)
+            e.setVertexBytes(mesh.box, length: 32, index: 4)
             e.setVertexBuffer(buffer, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
             e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
                                     indexBuffer: village.indices, indexBufferOffset: mesh.indexOffset, instanceCount: Int(d.count))

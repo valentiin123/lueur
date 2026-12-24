@@ -86,6 +86,8 @@ pub struct Planner {
     /// Blades actually sown in cells generated so far.
     sown: HashMap<(i32, i32, u32), u32>,
     frame: u64,
+    /// Sober village (setting, or a warm device).
+    pub lean: bool,
     /// Load everything missing in the next plan.
     complete: bool,
     /// Prop cells built by the last plan.
@@ -119,7 +121,7 @@ impl Planner {
                 info
             })
             .collect();
-        Self { species, cells: HashMap::new(), sown: HashMap::new(), frame: 0, complete: true, built: 0 }
+        Self { species, cells: HashMap::new(), sown: HashMap::new(), frame: 0, complete: true, built: 0, lean: false }
     }
 
     /// The next plan loads everything around the camera (teleport, tests).
@@ -270,7 +272,7 @@ impl Planner {
         }
 
         if let Some(site) = village::site() {
-            site.visible(eye, view_projection, [0.75, 0.9, 1.0][tier], &mut plan.village);
+            site.visible(eye, view_projection, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
             plan.triangles += plan.village.triangles;
             plan.shadow_triangles += plan.village.shadow_triangles;
         }

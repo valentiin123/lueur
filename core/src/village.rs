@@ -61,7 +61,7 @@ struct Model {
     lod_distance: f32,
     max_distance: f32,
     shadow: bool,
-    /// 1: far cluster, 2: water.
+    /// 1: far cluster, 2: water, 4: house.
     flags: u32,
 }
 
@@ -76,6 +76,15 @@ struct Instance {
 struct Cluster {
     instance: Instance,
     distance: f32,
+    /// Merged shadow caster of the members.
+    shadow: Option<Instance>,
+}
+
+#[derive(Clone, Copy)]
+struct Tier {
+    lod: f32,
+    sight: f32,
+    houses: u32,
 }
 
 struct Block {
@@ -120,6 +129,7 @@ pub struct Site {
     bridge: [f32; 4],
     band: f32,
     shadow_distance: f32,
+    tiers: [Tier; 2],
     meshes: Vec<MeshInfo>,
     models: Vec<Model>,
     instances: Vec<Instance>,
@@ -219,9 +229,19 @@ impl Site {
         let instances = r.records(b"INST", 32, |a| {
             instance(r.u(a)? as usize, r.floats(a + 4)?, r.f(a + 16)?, r.f(a + 20)?, r.u(a + 24)? as i32)
         })?;
-        let clusters = r.records(b"CLUS", 8, |a| {
-            Some(Cluster { instance: instance(r.u(a)? as usize, [0.0; 3], 0.0, 1.0, -1)?, distance: r.f(a + 4)? })
+        let clusters = r.records(b"CLUS", 12, |a| {
+            let shadow = r.u(a + 8)? as i32;
+            Some(Cluster {
+                instance: instance(r.u(a)? as usize, [0.0; 3], 0.0, 1.0, -1)?,
+                distance: r.f(a + 4)?,
+                shadow: if shadow < 0 { None } else { Some(instance(shadow as usize, [0.0; 3], 0.0, 1.0, -1)?) },
+            })
         })?;
+        let full = Tier { lod: 1.0, sight: 1.0, houses: u32::MAX };
+        let tiers = r
+            .records(b"TIER", 12, |a| Some(Tier { lod: r.f(a)?, sight: r.f(a + 4)?, houses: r.u(a + 8)? }))
+            .and_then(|t| <[Tier; 2]>::try_from(t).ok())
+            .unwrap_or([full, full]);
         let circles = r.records(b"CIRC", 12, |a| {
             let [x, z, radius] = r.floats(a)?;
             Some([x + ORIGIN.0, z + ORIGIN.1, radius])
@@ -260,6 +280,7 @@ impl Site {
             flags: data.get(g + 12..g + 12 + cells)?.to_vec(),
             surface: floats(heights)?,
             terrain: floats(heights + cells * 4)?,
+            tiers,
             meshes,
             models,
             instances,
@@ -386,8 +407,45 @@ impl Site {
         })
     }
 
-    /// What to draw from `eye`; `k` scales the distances with the tier.
-    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], k: f32, out: &mut Visible) {
+    /// Whether one building hides the whole box from `eye`. A box is convex
+    /// and so is its shadow: all eight corners behind the same one is enough.
+    fn hidden(&self, eye: V3, low: V3, high: V3) -> bool {
+        let near = distance_to(eye, low, high);
+        if near < 3.0 {
+            return false;
+        }
+        self.occluders.iter().any(|b| {
+            if (b.x - eye[0]).hypot(b.z - eye[2]) > near + b.half[0].hypot(b.half[1]) {
+                return false;
+            }
+            let e = b.local(eye[0], eye[2]);
+            let from = [e[0], eye[1], e[1]];
+            let (min, max) = ([-b.half[0], b.height[0], -b.half[1]], [b.half[0], b.height[1], b.half[1]]);
+            (0..8).all(|corner| {
+                let p: V3 = std::array::from_fn(|k| if corner >> k & 1 == 0 { low[k] } else { high[k] });
+                let q = b.local(p[0], p[2]);
+                let to = [q[0], p[1], q[1]];
+                let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+                for k in 0..3 {
+                    let d = to[k] - from[k];
+                    if d.abs() < 1e-6 {
+                        if from[k] < min[k] || from[k] > max[k] {
+                            return false;
+                        }
+                        continue;
+                    }
+                    let (a, b) = ((min[k] - from[k]) / d, (max[k] - from[k]) / d);
+                    (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+                }
+                enter <= leave
+            })
+        })
+    }
+
+    /// What to draw from `eye`; `k` scales the distances with the tier, `lean`
+    /// takes the sober level written in the village file.
+    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], k: f32, lean: bool, out: &mut Visible) {
+        let tier = self.tiers[usize::from(lean)];
         let frustum = Frustum::new(view_projection);
         let seen = |i: &Instance| {
             let centre: V3 = std::array::from_fn(|a| (i.low[a] + i.high[a]) * 0.5);
@@ -409,6 +467,14 @@ impl Site {
             }
         };
         let merged: Vec<bool> = self.clusters.iter().map(|c| distance_to(eye, c.instance.low, c.instance.high) >= c.distance * k).collect();
+        // Only the closest houses keep their detailed level.
+        let mut houses: Vec<(f32, usize)> = Vec::new();
+        if tier.houses != u32::MAX {
+            houses.extend(self.instances.iter().enumerate().filter(|(_, i)| self.models[i.model].flags & 4 != 0).map(|(n, i)| (distance_to(eye, i.low, i.high), n)));
+            houses.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let forced_far: Vec<usize> = houses.iter().skip(tier.houses as usize).map(|h| h.1).collect();
+        let merged_shadows = self.clusters.iter().any(|c| c.shadow.is_some());
         let far = self.clusters.iter().zip(&merged).enumerate().filter(|(_, (_, m))| **m).map(|(n, (c, _))| (self.instances.len() + n, &c.instance));
         let single = self.instances.iter().enumerate().filter(|(_, i)| i.cluster < 0 || !merged.get(i.cluster as usize).copied().unwrap_or(false));
         out.frame += 1;
@@ -418,14 +484,14 @@ impl Site {
         for (index, i) in single.chain(far) {
             let model = &self.models[i.model];
             let d = distance_to(eye, i.low, i.high);
-            let limit = if model.max_distance > 0.0 { model.max_distance * k } else { f32::MAX };
+            let limit = if model.max_distance > 0.0 { model.max_distance * k * tier.sight } else { f32::MAX };
             let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
-            let switch = model.lod_distance * k;
+            let switch = model.lod_distance * k * tier.lod;
             let fade = &mut out.fades[index];
             // Hysteresis around both limits; a first sight is settled at once.
             let fresh = fade.frame == 0 || fade.frame + 1 != out.frame || step >= 1.0;
             let edge = |d: f32, at: f32, was: bool| if fresh { d > at } else if was { d > at - self.band } else { d > at + self.band };
-            fade.far_wanted = has_far && switch > 0.0 && edge(d, switch, fade.far_wanted);
+            fade.far_wanted = has_far && switch > 0.0 && (edge(d, switch, fade.far_wanted) || forced_far.contains(&index));
             fade.shown_wanted = limit == f32::MAX || !edge(d, limit, !fade.shown_wanted);
             if fresh {
                 fade.far = f32::from(u8::from(fade.far_wanted));
@@ -439,7 +505,7 @@ impl Site {
             if shown <= 0.0 {
                 continue;
             }
-            if seen(i) {
+            if seen(i) && !self.hidden(eye, i.low, i.high) {
                 // 0 near level only, 1 far level only.
                 if t <= 0.0 {
                     push(&mut main, i, 0, shown);
@@ -451,8 +517,16 @@ impl Site {
                     push(&mut main, i, 1, -(1.0 - t).max(0.02));
                 }
             }
-            if model.shadow && d < self.shadow_distance * k * 1.25 {
+            let merged_caster = merged_shadows && i.cluster >= 0 || model.flags & 1 != 0 && merged_shadows;
+            if !merged_caster && model.shadow && d < self.shadow_distance * k {
                 push(&mut shadow, i, usize::from(has_far), 1.0);
+            }
+        }
+        for c in &self.clusters {
+            if let Some(s) = &c.shadow
+                && distance_to(eye, s.low, s.high) < self.shadow_distance * k
+            {
+                push(&mut shadow, s, 0, 1.0);
             }
         }
         out.draws.clear();
@@ -558,7 +632,7 @@ pub(crate) mod tests {
                 &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
                 &crate::math::look_at(eye, [ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]),
             );
-            s.visible(eye, &m, 1.0, out);
+            s.visible(eye, &m, 1.0, false, out);
         };
         let house = |d: f32| [ORIGIN.0 + 5.0, LEVEL + 1.5, ORIGIN.1 + 1.0 + d];
         view(house(4.0), &mut out);
@@ -580,23 +654,47 @@ pub(crate) mod tests {
     fn the_cooked_village_can_be_walked() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
         let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
-        let mut out = Visible::default();
-        let mut worst = (0, 0);
-        for i in 0..900 {
-            let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);
-            assert!(!s.inside_building([p[0], LEVEL + 1.0, p[1]]), "building at {p:?} t={i}");
-            assert!(s.resolve(p[0], p[1]).is_some(), "water at {p:?}");
-            let f = crate::player::forward(yaw);
-            let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
-            let m = crate::math::mul(
-                &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
-                &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]),
-            );
-            s.visible(eye, &m, 0.9, &mut out);
-            worst = (worst.0.max(out.triangles + out.shadow_triangles), worst.1.max(out.draws.len() + out.shadow.len()));
+        for lean in [false, true] {
+            let mut out = Visible { step: 1.0, ..Default::default() };
+            let mut costs: [Vec<u32>; 4] = Default::default();
+            for i in 0..900 {
+                let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);
+                assert!(!s.inside_building([p[0], LEVEL + 1.0, p[1]]), "building at {p:?} t={i}");
+                assert!(s.resolve(p[0], p[1]).is_some(), "water at {p:?}");
+                let f = crate::player::forward(yaw);
+                let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
+                let m = crate::math::mul(
+                    &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
+                    &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]),
+                );
+                s.visible(eye, &m, 0.9, lean, &mut out);
+                let row = [out.triangles, out.shadow_triangles, out.draws.len() as u32, out.shadow.len() as u32];
+                for (list, v) in costs.iter_mut().zip(row) {
+                    list.push(v);
+                }
+            }
+            for (name, list) in ["triangles", "shadow triangles", "draws", "shadow draws"].iter().zip(&mut costs) {
+                list.sort();
+                println!("village {} {name}: median {} max {}", if lean { "lean" } else { "full" }, list[450], list[899]);
+            }
+            assert!(costs[0][899] > 0, "nothing of the village was drawn");
         }
-        assert!(worst.0 > 0, "nothing of the village was drawn");
-        println!("village worst case: {} triangles, {} draws", worst.0, worst.1);
+    }
+
+    #[test]
+    fn a_building_hides_what_is_right_behind_it() {
+        let s = Site::parse(&tiny()).unwrap();
+        let (x, z) = at(5.0, 0.0);
+        let eye = [x, LEVEL + 1.0, z + 8.0];
+        let box_at = |dx: f32, half: f32| {
+            ([x + dx - half, LEVEL + 0.2, z - 4.0], [x + dx + half, LEVEL + 0.8, z - 3.5])
+        };
+        let (low, high) = box_at(0.0, 0.2);
+        assert!(s.hidden(eye, low, high));
+        let (low, high) = box_at(4.0, 0.2);
+        assert!(!s.hidden(eye, low, high));
+        let (low, high) = box_at(0.0, 3.0);
+        assert!(!s.hidden(eye, low, high));
     }
 
     #[test]
