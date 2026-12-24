@@ -79,7 +79,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
                 Journal.shared.log("repli : MSAA (temporel-echec.txt)")
             }
             arm()
-            let renderer = try Renderer(device: device, library: library, settings: settings)
+            guard let village = Bundle.main.url(forResource: "village", withExtension: "nvil")
+            else { throw EngineError("village absent de l'application") }
+            let renderer = try Renderer(device: device, library: library, settings: settings, village: village)
             self.renderer = renderer
             for (name, ms) in renderer.setupPhases { Journal.shared.log(String(format: "préparation %@ : %.0f ms", name, ms)) }
             if !renderer.settingsErrors.isEmpty { Journal.shared.log(renderer.settingsErrors) }

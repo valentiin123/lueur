@@ -1,0 +1,105 @@
+import CNoolumeCore
+import Foundation
+import Metal
+
+/// GPU side of the cooked village (`scripts/cook_village.py`): meshes and
+/// textures. What to draw, and where, is decided by `core/src/village.rs`.
+final class Village {
+    struct Mesh {
+        let vertexOffset, indexOffset, indexCount: Int
+        let type: MTLIndexType
+    }
+    static let vertexStride = 36
+
+    let vertices, indices: MTLBuffer
+    let meshes: [Mesh]
+    let albedo, normal, foliage: MTLTexture
+    /// Chimneys in world space (xyz, unused).
+    let smoke: MTLBuffer?
+    let smokeCount: Int
+
+    /// Hands the file to the core (before the game is created) and uploads it.
+    init(device: MTLDevice, url: URL) throws {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let accepted = data.withUnsafeBytes {
+            noolume_load_village($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+        guard accepted != 0 else { throw EngineError("village illisible") }
+
+        func u32(_ at: Int) -> Int {
+            Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self) })
+        }
+        func section(_ tag: String) throws -> (offset: Int, size: Int, count: Int) {
+            let wanted = Array(tag.utf8)
+            for i in 0..<u32(8) {
+                let at = 12 + i * 16
+                if Array(data[at..<at + 4]) == wanted { return (u32(at + 4), u32(at + 8), u32(at + 12)) }
+            }
+            throw EngineError("village : section \(tag) absente")
+        }
+        func buffer(_ tag: String) throws -> MTLBuffer {
+            let s = try section(tag)
+            let made = data.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress! + s.offset, length: s.size) }
+            guard let made else { throw EngineError("village : mémoire") }
+            return made
+        }
+
+        vertices = try buffer("VERT")
+        indices = try buffer("INDX")
+        let table = try section("MESH")
+        meshes = (0..<table.count).map { i in
+            let at = table.offset + i * 48
+            return Mesh(vertexOffset: u32(at) * Village.vertexStride, indexOffset: u32(at + 8), indexCount: u32(at + 12),
+                        type: u32(at + 16) == 2 ? .uint16 : .uint32)
+        }
+
+        func texture(_ tag: String) throws -> MTLTexture {
+            var at = try section(tag).offset
+            let (width, height, layers, levels) = (u32(at), u32(at + 4), u32(at + 8), u32(at + 12))
+            let (block, srgb) = (u32(at + 16), u32(at + 20) != 0)
+            at += 24
+            let format: MTLPixelFormat
+            switch (block, srgb) {
+            case (5, true): format = .astc_5x5_srgb
+            case (5, false): format = .astc_5x5_ldr
+            case (6, true): format = .astc_6x6_srgb
+            case (6, false): format = .astc_6x6_ldr
+            default: throw EngineError("village : bloc ASTC \(block)")
+            }
+            let d = MTLTextureDescriptor()
+            d.textureType = .type2DArray
+            d.pixelFormat = format
+            (d.width, d.height, d.arrayLength, d.mipmapLevelCount) = (width, height, layers, levels)
+            d.usage = .shaderRead
+            d.storageMode = .shared
+            guard let t = device.makeTexture(descriptor: d) else { throw EngineError("village : texture \(tag)") }
+            for layer in 0..<layers {
+                for level in 0..<levels {
+                    let (w, h) = (max(width >> level, 1), max(height >> level, 1))
+                    let row = (w + block - 1) / block * 16
+                    let bytes = row * ((h + block - 1) / block)
+                    data.withUnsafeBytes {
+                        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: level, slice: layer,
+                                  withBytes: $0.baseAddress! + at, bytesPerRow: row, bytesPerImage: 0)
+                    }
+                    at += bytes
+                }
+            }
+            return t
+        }
+        albedo = try texture("TALB")
+        normal = try texture("TNRM")
+        foliage = try texture("TFOL")
+
+        let chimneys = try section("SMOK")
+        var anchor: [Float] = [0, 0, 0]
+        anchor.withUnsafeMutableBufferPointer { noolume_village_anchor($0.baseAddress) }
+        let points: [SIMD4<Float>] = (0..<chimneys.count).map { i in
+            let at = chimneys.offset + i * 12
+            func f(_ k: Int) -> Float { Float(bitPattern: UInt32(u32(at + k * 4))) }
+            return SIMD4(f(0) + anchor[0], f(1) + anchor[1], f(2) + anchor[2], 0)
+        }
+        smokeCount = points.count
+        smoke = points.isEmpty ? nil : device.makeBuffer(bytes: points, length: points.count * 16)
+    }
+}

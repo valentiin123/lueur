@@ -6,8 +6,8 @@ options:
     iOS: "16.0"
 settings:
   base:
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "6"
     SWIFT_VERSION: "5.0"
     ARCHS: arm64
 targets:
@@ -20,6 +20,8 @@ targets:
       - path: ../engine/Shaders
       - path: LaunchScreen.storyboard
       - path: Generated/Assets.xcassets
+      - path: Generated/village.nvil
+        buildPhase: resources
     info:
       path: Generated/Info.plist
       properties:

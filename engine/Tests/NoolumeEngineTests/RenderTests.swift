@@ -8,7 +8,8 @@ import XCTest
 /// NOOLUME_RECORD=1 (write new references instead of comparing).
 final class RenderTests: XCTestCase {
     static let shots: [(String, Int, Int, String)] = [
-        ("iphone", 844, 390, "start"), ("ipad", 590, 410, "start"), ("tree", 844, 390, "tree"), ("lake", 844, 390, "lake"),
+        ("iphone", 844, 390, "village"), ("ipad", 590, 410, "village"), ("tree", 844, 390, "tree"), ("lake", 844, 390, "lake"),
+        ("square", 844, 390, "square"), ("meadow", 844, 390, "start"),
     ]
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -18,7 +19,9 @@ final class RenderTests: XCTestCase {
     private func makeRenderer(_ settings: String = "mode = msaa\nrender_scale = 1") throws -> Renderer {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
         let path = try XCTUnwrap(environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
-        return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)), settings: settings)
+        let village = try XCTUnwrap(environment["NOOLUME_VILLAGE"], "NOOLUME_VILLAGE is not set")
+        return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)), settings: settings,
+                            village: URL(fileURLWithPath: village))
     }
 
     private var out: URL {

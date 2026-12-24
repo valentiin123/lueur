@@ -1,0 +1,571 @@
+//! The village cooked by `scripts/cook_village.py`: where it stands in the
+//! world, what one frame draws of it (levels of detail with a dithered
+//! hand-over, frustum, far clusters) and what stops the player. The engine only
+//! reads mesh data from the same file, so a new village needs no code change.
+
+use crate::math::{Frustum, V3};
+use crate::world::meadow::Prop;
+use crate::world::noise::{lerp, smoothstep};
+
+/// Where the village centre stands: south-west of the start lake.
+pub const ORIGIN: (f32, f32) = (-12.0, 28.0);
+/// Height of village y = 0 in the world.
+pub const LEVEL: f32 = 3.2;
+const PLAYER_RADIUS: f32 = 0.28;
+
+/// One draw: a mesh of the file, `flags` = material | fading << 2.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Draw {
+    pub mesh: u32,
+    pub flags: u32,
+    pub first: u32,
+    pub count: u32,
+}
+
+#[derive(Default)]
+pub struct Visible {
+    pub draws: Vec<Draw>,
+    pub shadow: Vec<Draw>,
+    pub instances: Vec<Prop>,
+    pub triangles: u32,
+    pub shadow_triangles: u32,
+}
+
+struct MeshInfo {
+    triangles: u32,
+    material: u32,
+    min: V3,
+    max: V3,
+}
+
+struct Model {
+    /// lod0 opaque, lod0 foliage, lod1 opaque, lod1 foliage; -1 when absent.
+    mesh: [i32; 4],
+    lod_distance: f32,
+    max_distance: f32,
+    shadow: bool,
+    /// 1: far cluster, 2: water.
+    flags: u32,
+}
+
+struct Instance {
+    model: usize,
+    rows: [[f32; 4]; 3],
+    cluster: i32,
+    low: V3,
+    high: V3,
+}
+
+struct Cluster {
+    instance: Instance,
+    distance: f32,
+}
+
+struct Block {
+    x: f32,
+    z: f32,
+    half: [f32; 2],
+    sin: f32,
+    cos: f32,
+    height: [f32; 2],
+}
+
+impl Block {
+    fn local(&self, x: f32, z: f32) -> [f32; 2] {
+        let (dx, dz) = (x - self.x, z - self.z);
+        [self.cos * dx - self.sin * dz, self.sin * dx + self.cos * dz]
+    }
+}
+
+static SITE: std::sync::OnceLock<Site> = std::sync::OnceLock::new();
+
+/// The village of this process, once installed.
+pub fn site() -> Option<&'static Site> {
+    SITE.get()
+}
+
+/// Puts the cooked village into the world, for the life of the process. Call
+/// it before the game is created. False when the file cannot be read.
+pub fn install(data: &[u8]) -> bool {
+    match Site::parse(data) {
+        Some(s) => {
+            let _ = SITE.set(s);
+            true
+        }
+        None => false,
+    }
+}
+
+pub struct Site {
+    pub half: f32,
+    terrace: [f32; 5],
+    stairs: [f32; 4],
+    bridge: [f32; 4],
+    band: f32,
+    shadow_distance: f32,
+    meshes: Vec<MeshInfo>,
+    models: Vec<Model>,
+    instances: Vec<Instance>,
+    clusters: Vec<Cluster>,
+    circles: Vec<[f32; 3]>,
+    boxes: Vec<Block>,
+    occluders: Vec<Block>,
+    grid: usize,
+    cell: f32,
+    flags: Vec<u8>,
+    surface: Vec<f32>,
+    terrain: Vec<f32>,
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn u(&self, at: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(self.0.get(at..at + 4)?.try_into().ok()?))
+    }
+    fn f(&self, at: usize) -> Option<f32> {
+        self.u(at).map(f32::from_bits)
+    }
+    fn floats<const N: usize>(&self, at: usize) -> Option<[f32; N]> {
+        let mut out = [0.0; N];
+        for (i, v) in out.iter_mut().enumerate() {
+            *v = self.f(at + i * 4)?;
+        }
+        Some(out)
+    }
+    /// (offset, size, count) of a section.
+    fn section(&self, tag: &[u8; 4]) -> Option<(usize, usize, usize)> {
+        let count = self.u(8)? as usize;
+        (0..count).map(|i| 12 + i * 16).find(|&at| self.0.get(at..at + 4) == Some(tag)).and_then(|at| {
+            let (o, s, n) = (self.u(at + 4)? as usize, self.u(at + 8)? as usize, self.u(at + 12)? as usize);
+            (o + s <= self.0.len()).then_some((o, s, n))
+        })
+    }
+    fn records<T>(&self, tag: &[u8; 4], stride: usize, f: impl Fn(usize) -> Option<T>) -> Option<Vec<T>> {
+        let (o, s, n) = self.section(tag)?;
+        if n.checked_mul(stride)? > s {
+            return None;
+        }
+        (0..n).map(|i| f(o + i * stride)).collect()
+    }
+}
+
+/// Instance rows in world space and its world bounding box.
+fn place(meshes: &[MeshInfo], model: &Model, pos: V3, yaw: f32, scale: f32) -> ([[f32; 4]; 3], V3, V3) {
+    let (s, c) = yaw.sin_cos();
+    let t = [pos[0] + ORIGIN.0, pos[1] + LEVEL, pos[2] + ORIGIN.1];
+    let rows = [[c * scale, 0.0, s * scale, t[0]], [0.0, scale, 0.0, t[1]], [-s * scale, 0.0, c * scale, t[2]]];
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for &m in model.mesh.iter().filter(|&&m| m >= 0) {
+        let b = &meshes[m as usize];
+        for corner in 0..8 {
+            let p: V3 = std::array::from_fn(|k| if corner >> k & 1 == 0 { b.min[k] } else { b.max[k] });
+            for k in 0..3 {
+                let v = rows[k][0] * p[0] + rows[k][1] * p[1] + rows[k][2] * p[2] + rows[k][3];
+                (lo[k], hi[k]) = (lo[k].min(v), hi[k].max(v));
+            }
+        }
+    }
+    (rows, lo, hi)
+}
+
+fn distance_to(p: V3, lo: V3, hi: V3) -> f32 {
+    let d: V3 = std::array::from_fn(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+impl Site {
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        let r = Reader(data);
+        if data.get(0..4)? != b"NVIL" || r.u(4)? != 1 {
+            return None;
+        }
+        let meshes = r.records(b"MESH", 48, |a| {
+            Some(MeshInfo {
+                triangles: r.u(a + 12)? / 3,
+                material: r.u(a + 20)?,
+                min: r.floats(a + 24)?,
+                max: r.floats(a + 36)?,
+            })
+        })?;
+        let models = r.records(b"MODL", 32, |a| {
+            let mesh: [i32; 4] = [r.u(a)? as i32, r.u(a + 4)? as i32, r.u(a + 8)? as i32, r.u(a + 12)? as i32];
+            if mesh.iter().any(|&m| m >= meshes.len() as i32) {
+                return None;
+            }
+            Some(Model { mesh, lod_distance: r.f(a + 16)?, max_distance: r.f(a + 20)?, shadow: r.u(a + 24)? != 0, flags: r.u(a + 28)? })
+        })?;
+        let instance = |model: usize, pos: V3, yaw: f32, scale: f32, cluster: i32| {
+            let (rows, low, high) = place(&meshes, models.get(model)?, pos, yaw, scale);
+            Some(Instance { model, rows, cluster, low, high })
+        };
+        let instances = r.records(b"INST", 32, |a| {
+            instance(r.u(a)? as usize, r.floats(a + 4)?, r.f(a + 16)?, r.f(a + 20)?, r.u(a + 24)? as i32)
+        })?;
+        let clusters = r.records(b"CLUS", 8, |a| {
+            Some(Cluster { instance: instance(r.u(a)? as usize, [0.0; 3], 0.0, 1.0, -1)?, distance: r.f(a + 4)? })
+        })?;
+        let circles = r.records(b"CIRC", 12, |a| {
+            let [x, z, radius] = r.floats(a)?;
+            Some([x + ORIGIN.0, z + ORIGIN.1, radius])
+        })?;
+        let block = |x: f32, z: f32, half: [f32; 2], yaw: f32, height: [f32; 2]| {
+            let (sin, cos) = yaw.sin_cos();
+            Block { x: x + ORIGIN.0, z: z + ORIGIN.1, half, sin, cos, height }
+        };
+        let boxes = r.records(b"BOXS", 20, |a| {
+            let [x, z, hx, hz, yaw] = r.floats(a)?;
+            Some(block(x, z, [hx, hz], yaw, [0.0, 0.0]))
+        })?;
+        let occluders = r.records(b"OCCL", 28, |a| {
+            let [x, y, z, yaw, sx, sy, sz] = r.floats(a)?;
+            Some(block(x, z, [sx * 0.5, sz * 0.5], yaw, [LEVEL + y - sy * 0.5, LEVEL + y + sy * 0.5]))
+        })?;
+        let (m, ..) = r.section(b"META")?;
+        let meta: [f32; 17] = r.floats(m)?;
+        let (g, size, _) = r.section(b"GRID")?;
+        let grid = r.u(g)? as usize;
+        let cells = grid.checked_mul(grid)?;
+        let heights = g + 12 + cells.next_multiple_of(4);
+        if grid < 2 || heights + cells * 8 > g + size {
+            return None;
+        }
+        let floats = |at: usize| (0..cells).map(|i| r.f(at + i * 4)).collect::<Option<Vec<f32>>>();
+        Some(Self {
+            half: meta[0],
+            terrace: [meta[1], meta[2], meta[3], meta[4], meta[5]],
+            stairs: [meta[6], meta[7], meta[8], meta[9]],
+            bridge: [meta[10], meta[11], meta[12], meta[13]],
+            band: meta[15].max(0.1),
+            shadow_distance: meta[16],
+            grid,
+            cell: r.f(g + 4)?,
+            flags: data.get(g + 12..g + 12 + cells)?.to_vec(),
+            surface: floats(heights)?,
+            terrain: floats(heights + cells * 4)?,
+            meshes,
+            models,
+            instances,
+            clusters,
+            circles,
+            boxes,
+            occluders,
+        })
+    }
+
+    /// Metres outside the village square (0 inside).
+    pub fn outside(&self, x: f32, z: f32) -> f32 {
+        let dx = ((x - ORIGIN.0).abs() - self.half).max(0.0);
+        let dz = ((z - ORIGIN.1).abs() - self.half).max(0.0);
+        dx.hypot(dz)
+    }
+
+    fn sample(&self, values: &[f32], x: f32, z: f32) -> f32 {
+        let last = (self.grid - 1) as f32 - 0.001;
+        let at = |v: f32| ((v + self.half) / self.cell - 0.5).clamp(0.0, last);
+        let (fx, fz) = (at(x - ORIGIN.0), at(z - ORIGIN.1));
+        let (i, j) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - i as f32, fz - j as f32);
+        let row = |j: usize| lerp(values[j * self.grid + i], values[j * self.grid + i + 1], tx);
+        lerp(row(j), row(j + 1), tz)
+    }
+
+    /// World terrain under and around the village, given the natural height.
+    pub fn terrain(&self, x: f32, z: f32, natural: f32) -> f32 {
+        let out = self.outside(x, z);
+        if out >= 40.0 {
+            return natural;
+        }
+        lerp(LEVEL + self.sample(&self.terrain, x, z), natural, smoothstep(2.0, 40.0, out))
+    }
+
+    fn flag(&self, x: f32, z: f32) -> u8 {
+        if self.outside(x, z) > 0.0 {
+            return 0;
+        }
+        let at = |v: f32| (((v + self.half) / self.cell) as usize).min(self.grid - 1);
+        self.flags[at(z - ORIGIN.1) * self.grid + at(x - ORIGIN.0)]
+    }
+
+    /// Paved, built or wet: nothing grows there.
+    pub fn bare(&self, x: f32, z: f32) -> bool {
+        self.flag(x, z) != 0
+    }
+
+    fn on_bridge(&self, x: f32, z: f32) -> bool {
+        (x - ORIGIN.0).abs() < self.bridge[0] && (self.bridge[1]..self.bridge[2]).contains(&(z - ORIGIN.1))
+    }
+
+    /// Every solid footprint: centre, radius around it, and the distance from a
+    /// world point to the shape (0 inside).
+    pub fn footprints(&self, mut each: impl FnMut(f32, f32, f32, &dyn Fn(f32, f32) -> f32)) {
+        for &[cx, cz, radius] in &self.circles {
+            each(cx, cz, radius, &move |x, z| ((x - cx).hypot(z - cz) - radius).max(0.0));
+        }
+        for b in &self.boxes {
+            each(b.x, b.z, b.half[0].hypot(b.half[1]), &|x, z| {
+                let p = b.local(x, z);
+                (p[0].abs() - b.half[0]).max(0.0).hypot((p[1].abs() - b.half[1]).max(0.0))
+            });
+        }
+    }
+
+    /// Height walked on inside the village square.
+    pub fn surface(&self, x: f32, z: f32) -> Option<f32> {
+        if self.outside(x, z) > 0.0 {
+            return None;
+        }
+        let (lx, lz) = (x - ORIGIN.0, z - ORIGIN.1);
+        let mut h = self.sample(&self.surface, x, z);
+        let [x0, x1, z0, z1, height] = self.terrace;
+        let [sx0, sx1, sz0, sz1] = self.stairs;
+        if (x0..x1).contains(&lx) && (z0..z1).contains(&lz) {
+            h = h.max(height);
+        } else if (sx0..sx1).contains(&lx) && (sz0..sz1).contains(&lz) {
+            h = h.max(height * (sz1 - lz) / (sz1 - sz0).max(0.01));
+        }
+        if self.on_bridge(x, z) {
+            let t = (lz - self.bridge[1]) / (self.bridge[2] - self.bridge[1]);
+            h = h.max(self.bridge[3] * (std::f32::consts::PI * t).sin());
+        }
+        Some(LEVEL + h)
+    }
+
+    /// The nearest free position to `(x, z)`, or `None` in water.
+    pub fn resolve(&self, mut x: f32, mut z: f32) -> Option<(f32, f32)> {
+        if self.outside(x, z) > 2.0 {
+            return Some((x, z));
+        }
+        // Twice, so that being pushed out of one shape into another is undone.
+        for _ in 0..2 {
+            for &[cx, cz, radius] in &self.circles {
+                let (dx, dz) = (x - cx, z - cz);
+                let (d, r) = (dx.hypot(dz), radius + PLAYER_RADIUS);
+                if d < r && d > 1e-4 {
+                    (x, z) = (cx + dx / d * r, cz + dz / d * r);
+                }
+            }
+            for b in &self.boxes {
+                let p = b.local(x, z);
+                let over = [b.half[0] + PLAYER_RADIUS - p[0].abs(), b.half[1] + PLAYER_RADIUS - p[1].abs()];
+                if over[0] > 0.0 && over[1] > 0.0 {
+                    let mut push = [0.0; 2];
+                    let k = usize::from(over[1] < over[0]);
+                    push[k] = over[k] * p[k].signum();
+                    x += b.cos * push[0] + b.sin * push[1];
+                    z += -b.sin * push[0] + b.cos * push[1];
+                }
+            }
+        }
+        (self.flag(x, z) & 2 == 0 || self.on_bridge(x, z)).then_some((x, z))
+    }
+
+    /// Whether a point is inside a building: the camera stays out of them.
+    pub fn inside_building(&self, p: V3) -> bool {
+        self.occluders.iter().any(|b| {
+            let q = b.local(p[0], p[2]);
+            // A little larger than the occluder, which sits inside the walls.
+            (b.height[0]..b.height[1] + 0.8).contains(&p[1]) && q[0].abs() < b.half[0] + 0.45 && q[1].abs() < b.half[1] + 0.45
+        })
+    }
+
+    /// What to draw from `eye`; `k` scales the distances with the tier.
+    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], k: f32, out: &mut Visible) {
+        let frustum = Frustum::new(view_projection);
+        let seen = |i: &Instance| {
+            let centre: V3 = std::array::from_fn(|a| (i.low[a] + i.high[a]) * 0.5);
+            let radius = (0..3).map(|a| (i.high[a] - i.low[a]).powi(2)).sum::<f32>().sqrt() * 0.5;
+            frustum.sphere(centre, radius)
+        };
+        // (mesh, fading) -> instances, for the view and for the shadow.
+        let slots = self.meshes.len() * 2;
+        let mut main: Vec<Vec<Prop>> = vec![Vec::new(); slots];
+        let mut shadow: Vec<Vec<Prop>> = vec![Vec::new(); slots];
+        let prop = |i: &Instance, fade: f32| Prop { rows: i.rows, info: [0.0, fade, 0.0, 0.0] };
+        let push = |list: &mut Vec<Vec<Prop>>, i: &Instance, lod: usize, fade: f32| {
+            let model = &self.models[i.model];
+            for material in 0..2 {
+                let mesh = model.mesh[lod * 2 + material];
+                if mesh >= 0 {
+                    list[mesh as usize * 2 + usize::from(fade < 1.0)].push(prop(i, fade));
+                }
+            }
+        };
+        let merged: Vec<bool> = self.clusters.iter().map(|c| distance_to(eye, c.instance.low, c.instance.high) >= c.distance * k).collect();
+        let far = self.clusters.iter().zip(&merged).filter(|(_, m)| **m).map(|(c, _)| &c.instance);
+        let single = self.instances.iter().filter(|i| i.cluster < 0 || !merged.get(i.cluster as usize).copied().unwrap_or(false));
+        for i in single.chain(far) {
+            let model = &self.models[i.model];
+            let d = distance_to(eye, i.low, i.high);
+            let limit = if model.max_distance > 0.0 { model.max_distance * k } else { f32::MAX };
+            if d > limit {
+                continue;
+            }
+            let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
+            let switch = model.lod_distance * k;
+            if seen(i) {
+                // 0 near level only, 1 far level only.
+                let t = if has_far && switch > 0.0 { ((d - switch) / (2.0 * self.band) + 0.5).clamp(0.0, 1.0) } else { 0.0 };
+                let edge = if limit < f32::MAX { ((limit - d) / 3.0).clamp(0.05, 1.0) } else { 1.0 };
+                if t <= 0.0 {
+                    push(&mut main, i, 0, edge);
+                } else if t >= 1.0 {
+                    push(&mut main, i, 1, edge);
+                } else {
+                    // Complementary dither patterns: negative keeps the rest.
+                    push(&mut main, i, 0, (1.0 - t).max(0.02));
+                    push(&mut main, i, 1, -(1.0 - t).max(0.02));
+                }
+            }
+            if model.shadow && d < self.shadow_distance * k * 1.25 {
+                push(&mut shadow, i, usize::from(has_far), 1.0);
+            }
+        }
+        out.draws.clear();
+        out.shadow.clear();
+        out.instances.clear();
+        out.triangles = 0;
+        out.shadow_triangles = 0;
+        for (lists, draws, total) in [(main, &mut out.draws, &mut out.triangles), (shadow, &mut out.shadow, &mut out.shadow_triangles)] {
+            for (slot, items) in lists.into_iter().enumerate() {
+                if items.is_empty() {
+                    continue;
+                }
+                let mesh = &self.meshes[slot / 2];
+                *total += mesh.triangles * items.len() as u32;
+                let flags = mesh.material | (slot as u32 & 1) << 2;
+                draws.push(Draw { mesh: (slot / 2) as u32, flags, first: out.instances.len() as u32, count: items.len() as u32 });
+                out.instances.extend(items);
+            }
+        }
+        // Opaque first, then cut-outs, water last (it blends).
+        out.draws.sort_by_key(|d| (d.flags & 3, d.flags >> 2));
+        debug_assert!(self.models.iter().any(|m| m.flags == 2));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A village of one house and one bridge over a stream, as the cooker writes.
+    pub(crate) fn tiny() -> Vec<u8> {
+        let f = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let u = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let mesh = |tri: u32, material: u32| [u(&[0, 3, 0, tri * 3, 2, material]), f(&[-1.0, 0.0, -1.0, 1.0, 3.0, 1.0])].concat();
+        let model = |m: [i32; 4], lod: f32, max: f32, flags: u32| {
+            [u(&m.map(|v| v as u32)), f(&[lod, max]), u(&[1, flags])].concat()
+        };
+        let n = 96usize;
+        let mut grid = [u(&[n as u32]), f(&[0.5, -24.0])].concat();
+        // A stream across the village, z from 8 to 10.
+        for j in 0..n {
+            let z = -24.0 + 0.5 * (j as f32 + 0.5);
+            grid.extend(std::iter::repeat_n(if (8.0..10.0).contains(&z) { 3u8 } else { 0 }, n));
+        }
+        grid.extend(f(&vec![0.0; n * n]));
+        grid.extend(f(&vec![-0.3; n * n]));
+        let sections: Vec<(&[u8; 4], Vec<u8>, u32)> = vec![
+            (b"MESH", [mesh(1000, 0), mesh(100, 0), mesh(10, 0)].concat(), 3),
+            (b"MODL", [model([0, -1, 1, -1], 10.0, 0.0, 0), model([2, -1, -1, -1], 0.0, 0.0, 2)].concat(), 2),
+            (b"INST", [u(&[0]), f(&[5.0, 0.0, 0.0, 0.0, 1.0]), u(&[u32::MAX, 0]), u(&[1]), f(&[0.0, 0.0, 9.0, 0.0, 1.0]), u(&[u32::MAX, 0])].concat(), 2),
+            (b"CLUS", Vec::new(), 0),
+            (b"CIRC", f(&[-5.0, 0.0, 0.5]), 1),
+            (b"BOXS", f(&[5.0, 0.0, 1.0, 1.0, 0.0]), 1),
+            (b"OCCL", f(&[5.0, 1.5, 0.0, 0.0, 1.5, 3.0, 1.5]), 1),
+            (b"META", f(&[24.0, -10.0, 10.0, -17.0, -9.0, 1.2, -1.0, 1.0, -9.0, -7.0, 1.2, 7.5, 10.5, 0.8, -0.1, 1.5, 24.0]), 17),
+            (b"GRID", grid, 1),
+        ];
+        let mut table = Vec::new();
+        let mut body = Vec::new();
+        let header = 12 + 16 * sections.len();
+        for (tag, data, count) in &sections {
+            table.extend_from_slice(*tag);
+            table.extend(u(&[(header + body.len()) as u32, data.len() as u32, *count]));
+            body.extend_from_slice(data);
+        }
+        [b"NVIL".to_vec(), u(&[1, sections.len() as u32]), table, body].concat()
+    }
+
+    fn at(x: f32, z: f32) -> (f32, f32) {
+        (x + ORIGIN.0, z + ORIGIN.1)
+    }
+
+    #[test]
+    fn walls_and_water_stop_the_player_but_not_the_bridge() {
+        let s = Site::parse(&tiny()).unwrap();
+        let (x, z) = at(4.0, 0.0);
+        let (nx, _) = s.resolve(x, z).unwrap();
+        assert!(nx - ORIGIN.0 <= 5.0 - 1.0 - PLAYER_RADIUS + 1e-3, "{nx}");
+        let (x, z) = at(-5.2, 0.0);
+        let (nx, nz) = s.resolve(x, z).unwrap();
+        assert!((nx - (ORIGIN.0 - 5.0)).hypot(nz - ORIGIN.1) >= 0.5 + PLAYER_RADIUS - 1e-3);
+        let (x, z) = at(6.0, 9.0);
+        assert!(s.resolve(x, z).is_none());
+        let (x, z) = at(0.0, 9.0);
+        assert!(s.resolve(x, z).is_some());
+        assert!(s.surface(x, z).unwrap() > LEVEL + 0.5);
+        assert!(s.inside_building([ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]));
+    }
+
+    #[test]
+    fn the_terrain_is_flat_under_the_village_and_natural_far_away() {
+        let s = Site::parse(&tiny()).unwrap();
+        assert!((s.terrain(ORIGIN.0, ORIGIN.1, 20.0) - (LEVEL - 0.3)).abs() < 1e-4);
+        assert_eq!(s.terrain(ORIGIN.0 + 200.0, ORIGIN.1, 20.0), 20.0);
+    }
+
+    #[test]
+    fn levels_hand_over_with_both_meshes_in_the_band() {
+        let s = Site::parse(&tiny()).unwrap();
+        let mut out = Visible::default();
+        let view = |eye: V3, out: &mut Visible| {
+            let m = crate::math::mul(
+                &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
+                &crate::math::look_at(eye, [ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]),
+            );
+            s.visible(eye, &m, 1.0, out);
+        };
+        let house = |d: f32| [ORIGIN.0 + 5.0, LEVEL + 1.5, ORIGIN.1 + 1.0 + d];
+        view(house(4.0), &mut out);
+        assert!(out.draws.iter().any(|d| d.mesh == 0 && d.flags == 0) && !out.draws.iter().any(|d| d.mesh == 1));
+        view(house(10.0), &mut out);
+        let fading: Vec<f32> = out.draws.iter().filter(|d| d.flags == 4).map(|d| out.instances[d.first as usize].info[1]).collect();
+        assert_eq!(fading.len(), 2);
+        assert!((fading[0] + fading[1]).abs() < 1e-6, "{fading:?}");
+        view(house(30.0), &mut out);
+        assert!(out.draws.iter().any(|d| d.mesh == 1) && !out.draws.iter().any(|d| d.mesh == 0));
+    }
+
+    /// With NOOLUME_VILLAGE set to a cooked file: the trial walk stays out of
+    /// buildings and water, and costs are printed.
+    #[test]
+    fn the_cooked_village_can_be_walked() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let mut out = Visible::default();
+        let mut worst = (0, 0);
+        for i in 0..900 {
+            let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);
+            assert!(!s.inside_building([p[0], LEVEL + 1.0, p[1]]), "building at {p:?} t={i}");
+            assert!(s.resolve(p[0], p[1]).is_some(), "water at {p:?}");
+            let f = crate::player::forward(yaw);
+            let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
+            let m = crate::math::mul(
+                &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
+                &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]),
+            );
+            s.visible(eye, &m, 0.9, &mut out);
+            worst = (worst.0.max(out.triangles + out.shadow_triangles), worst.1.max(out.draws.len() + out.shadow.len()));
+        }
+        println!("village worst case: {} triangles, {} draws", worst.0, worst.1);
+    }
+
+    #[test]
+    fn a_broken_file_is_refused() {
+        assert!(Site::parse(b"NVIL").is_none());
+        let data = tiny();
+        assert!(Site::parse(&data[..data.len() / 2]).is_none());
+    }
+}

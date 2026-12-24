@@ -1,5 +1,6 @@
 // C ABI of core/ffi. Keep in sync with core/ffi/src/lib.rs.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #define NOOLUME_SEED 7
@@ -30,6 +31,9 @@ typedef struct { float position[3]; uint8_t shape[4]; uint8_t tone[4]; } Noolume
 typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4]; } NoolumeGround;
 typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t extra[4]; } NoolumeVertex;
 
+// flags: material (0 opaque, 1 foliage, 2 water) | fading << 2.
+typedef struct { uint32_t mesh, flags, first, count; } NoolumeVillageDraw;
+
 typedef struct {
     NoolumeUniforms uniforms;
     uint32_t mode, tier, render_width, render_height, msaa, fps, update_far_shadow, reset_history, level;
@@ -39,6 +43,9 @@ typedef struct {
     const NoolumeDraw *props; uint32_t prop_count;
     const NoolumeDraw *near_shadow; uint32_t near_shadow_count;
     const NoolumeDraw *far_shadow; uint32_t far_shadow_count;
+    const NoolumeVillageDraw *village; uint32_t village_count;
+    const NoolumeVillageDraw *village_shadow; uint32_t village_shadow_count;
+    const NoolumeProp *village_instances; uint32_t village_instance_count;
     uint32_t triangles, shadow_triangles, cells_built;
 } NoolumeFrame;
 
@@ -51,6 +58,9 @@ typedef struct {
     NoolumePlant *owner;
 } NoolumePlantData;
 
+// Before noolume_new. 0 when the cooked file cannot be read.
+uint32_t noolume_load_village(const uint8_t *data, size_t length);
+void noolume_village_anchor(float *xyz);
 NoolumeGame *noolume_new(const char *settings);
 void noolume_free(NoolumeGame *game);
 const char *noolume_settings_template(void);
@@ -74,4 +84,5 @@ void noolume_node(uint32_t seed, float x, float z, float size, NoolumeGround *ou
 uint32_t noolume_node_indices(uint16_t *out);
 NoolumePlantData noolume_plant(uint32_t species, uint32_t lod);
 void noolume_plant_free(NoolumePlant *owner);
+void noolume_contact(uint32_t seed, float x, float z, float size, uint32_t n, uint8_t *out);
 void noolume_noise(uint32_t size, uint32_t seed, uint8_t *out);

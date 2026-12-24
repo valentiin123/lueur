@@ -2,10 +2,10 @@ import Foundation
 import Metal
 import NoolumeEngine
 
-// noolume-render <shaders.metallib> <output directory>
+// noolume-render <shaders.metallib> <output directory> [village.nvil]
 let arguments = CommandLine.arguments
-guard arguments.count == 3, let device = MTLCreateSystemDefaultDevice() else {
-    print("usage: noolume-render <metallib> <out>  (needs a Metal device)")
+guard arguments.count >= 3, let device = MTLCreateSystemDefaultDevice() else {
+    print("usage: noolume-render <metallib> <out> [village]  (needs a Metal device)")
     exit(1)
 }
 let out = URL(fileURLWithPath: arguments[2], isDirectory: true)
@@ -13,7 +13,8 @@ try FileManager.default.createDirectory(at: out, withIntermediateDirectories: tr
 let library = try device.makeLibrary(URL: URL(fileURLWithPath: arguments[1]))
 
 func renderer(_ settings: String) throws -> Renderer {
-    try Renderer(device: device, library: library, settings: settings)
+    try Renderer(device: device, library: library, settings: settings,
+                 village: arguments.count > 3 ? URL(fileURLWithPath: arguments[3]) : nil)
 }
 
 func shot(_ r: Renderer, _ name: String, _ width: Int, _ height: Int, _ view: String) throws {
@@ -28,14 +29,16 @@ func shot(_ r: Renderer, _ name: String, _ width: Int, _ height: Int, _ view: St
 // exactly as the camera (fixed vertical field of view) does. Full resolution.
 let best = try renderer("mode = msaa\nrender_scale = 1")
 for (name, value) in best.setupPhases { print(String(format: "setup %@ %.1f ms", name, value)) }
-try shot(best, "launch", 2532, 1170, "start")
+try shot(best, "launch", 2532, 1170, "village")
 try shot(best, "icon", 1024, 1024, "tree")
 for view in Renderer.views.keys.sorted() { try shot(best, "view-\(view)", 1688, 780, view) }
-try shot(best, "view-ipad", 1180, 820, "start")
+try shot(best, "view-ipad", 1180, 820, "village")
 // Same picture as the phone would compute it, by mode and tier.
 for (mode, name) in [("msaa", "msaa"), ("spatial", "spatial")] {
-    try shot(try renderer("mode = \(mode)"), "mode-\(name)", 2532, 1170, "start")
+    try shot(try renderer("mode = \(mode)"), "mode-\(name)", 2532, 1170, "village")
 }
 for (tier, name) in [("0.5", "05"), ("1.5", "15")] {
-    try shot(try renderer("triangles = \(tier)"), "tier-\(name)", 1688, 780, "start")
+    try shot(try renderer("triangles = \(tier)"), "tier-\(name)", 1688, 780, "village")
 }
+
+print(try renderer("mode = msaa\nrender_scale = 0.7").walk(frames: 900, width: 844, height: 390))

@@ -55,6 +55,16 @@ jobs:
             cargo "+$RUST_VERSION" build --release --locked --manifest-path core/ffi/Cargo.toml --target $target
           done
 
+      - name: Cook the village
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/pip install -q numpy==2.3.4 pillow==12.0.0
+          build/venv/bin/python art/village/fetch_assets.py | tail -3
+          mkdir -p app/Generated
+          build/venv/bin/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tee build/out/village.txt
+          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
+            --manifest-path core/Cargo.toml the_cooked_village -- --nocapture | tee -a build/out/village.txt
+
       - name: Shaders and engine (macOS host)
         run: |
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
@@ -77,13 +87,14 @@ jobs:
           MTL_DEBUG_LAYER: "1"
         run: |
           NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
+          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" \
             swift test --package-path engine 2>&1 | tee build/out/test.log
           if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
 
       - name: Launch image, icon and Xcode project
         run: |
           "$(swift build --package-path engine --show-bin-path)/noolume-render" \
-            build/scene.metallib build/out/render | tee build/out/render.txt
+            build/scene.metallib build/out/render app/Generated/village.nvil | tee build/out/render.txt
           python3 scripts/make_app_assets.py build/out/render
           curl -sfL -o build/xcodegen.zip \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"

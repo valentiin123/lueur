@@ -18,7 +18,7 @@ pub const GRASS_RADIUS: f32 = 88.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blade {
     pub position: [f32; 3],
-    /// yaw, height, width, kind (0 blade, 1 seed stalk, 2 broad leaf).
+    /// yaw, height, width, kind (0 blade, 1 seed stalk, 2 broad leaf, 3 flower).
     pub shape: [u8; 4],
     /// dryness, forest shade, tint, sway phase.
     pub tone: [u8; 4],
@@ -62,6 +62,7 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
     for (k, h) in lattice.iter_mut().enumerate() {
         *h = world.height(x0 + (k % N) as f32 * step, z0 + (k / N) as f32 * step);
     }
+    let village = crate::village::site().filter(|v| v.outside(x0 + CELL * 0.5, z0 + CELL * 0.5) < CELL);
     if lattice.iter().all(|&h| h < 0.1) || lattice.iter().all(|&h| h > 125.0) {
         return Vec::new();
     }
@@ -104,7 +105,9 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let at = |i: usize, j: usize| lattice[j * N + i];
         let (h00, h10, h01, h11) = (at(ix, iz), at(ix + 1, iz), at(ix, iz + 1), at(ix + 1, iz + 1));
         let h = (h00 * (1.0 - tx) + h10 * tx) * (1.0 - tz) + (h01 * (1.0 - tx) + h11 * tx) * tz;
-        if !(0.3..=118.0).contains(&h) {
+        // Some stretches of bank are green down to the water, others are bare.
+        let lush = noise((x0 + lx) / 5.5, (z0 + lz) / 5.5, world.seed ^ 36) > 0.05;
+        if !(if lush { 0.07 } else { 0.34 }..=118.0).contains(&h) {
             continue;
         }
         let slope = (h10 - h00).abs().max((h01 - h00).abs()) / step;
@@ -112,19 +115,27 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
             continue;
         }
         let (x, z) = (x0 + lx, z0 + lz);
+        if village.is_some_and(|v| v.bare(x, z)) {
+            continue;
+        }
+        // Inside the village, grass grows from the ground it brought with it.
+        let h = village.and_then(|v| v.surface(x, z)).unwrap_or(h);
         let patch = noise(x / 4.3, z / 4.3, world.seed ^ 31);
         let tuft = noise(x / 0.9, z / 0.9, world.seed ^ 33);
         if mid.forest * 0.45 > (r >> 16 & 255) as f32 / 255.0 {
             continue;
         }
         let dry = (mid.dry * 0.8 + noise(x / 13.0, z / 13.0, world.seed ^ 32) * 0.55).clamp(0.0, 1.0);
-        let shore = smoothstep(0.3, 1.0, h);
+        let shore = if lush { 0.75 + 0.6 * (1.0 - smoothstep(0.1, 0.9, h)) } else { smoothstep(0.3, 1.0, h) };
         let high = 1.0 - smoothstep(85.0, 118.0, h) * 0.6;
         // Height in units of 1 m: mostly 0.2 to 0.6, clumped.
         let tall = (0.30 + patch * 0.17 + tuft * 0.11 + (s & 255) as f32 / 255.0 * 0.17).max(0.07) * shore * high * tuft_tall;
         let pick = (s >> 8 & 1023) as f32 / 1023.0;
         let stalk_zone = noise(x / 9.0, z / 9.0, world.seed ^ 34);
-        let kind = if pick < 0.035 && stalk_zone > 0.05 {
+        let drift = noise(x / 5.0, z / 5.0, world.seed ^ 37);
+        let kind = if pick > 0.3 && pick < 0.3 + (drift - 0.18).max(0.0) * 0.3 {
+            3
+        } else if pick < 0.035 && stalk_zone > 0.05 {
             1
         } else if pick > 0.85 {
             2
@@ -134,6 +145,7 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let tall = match kind {
             1 => tall * 1.55 + 0.12,
             2 => tall * 0.55,
+            3 => tall * 0.9 + 0.07,
             _ => tall,
         };
         out.push(Blade {
@@ -339,6 +351,20 @@ pub fn props(world: &World, layer: u32, cx: i32, cz: i32) -> Vec<Prop> {
         }
         for (s, b) in scatter::build(world, Kind::Undergrowth, x0, z0, size).iter().enumerate() {
             convert(b, if s == 2 { REED } else { BUSH }, x0, z0, &mut out);
+        }
+    }
+    // Nothing scattered by the world grows through the village.
+    if let Some(v) = crate::village::site() {
+        // Wild flowers still come up wherever the village left soil.
+        out.retain(|p| {
+            let (x, z) = (p.rows[0][3], p.rows[2][3]);
+            let flower = (FLOWER as f32..BUSH as f32).contains(&p.info[0]);
+            v.outside(x, z) > 2.5 || (flower && !v.bare(x, z))
+        });
+        for p in &mut out {
+            if let Some(y) = v.surface(p.rows[0][3], p.rows[2][3]) {
+                p.rows[1][3] = y - 0.02;
+            }
         }
     }
     out

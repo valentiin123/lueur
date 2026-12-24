@@ -172,7 +172,9 @@ impl Mesh {
                 }
                 let tone = 0.85 + 0.3 * noise(p[0] * 3.0 + p[1], p[2] * 3.0, seed ^ 3).abs();
                 let ao = 0.45 + 0.55 * (i as f32 / rings as f32 * -1.0 + 1.0).powf(0.5);
-                self.vertex(p, n, scale(color, tone), sway, leaf, ao);
+                let v = self.vertex(p, n, scale(color, tone), sway, leaf, ao);
+                // Marks a leafy ball: the shader frays its outline.
+                self.vertices[v as usize].extra[3] = if leaf > 0.5 { 255 } else { 0 };
             }
         }
         for i in 0..rings {
@@ -246,7 +248,7 @@ fn broadleaf(species: u32, lod: u32) -> Mesh {
             0 => m.crown(&mut rng, c, radius, if great { 1500 } else { 520 }, if great { 0.42 } else { 0.24 }, leaf_color, height),
             1 => m.crown(&mut rng, c, radius, if great { 330 } else { 120 }, if great { 0.95 } else { 0.55 }, leaf_color, height),
             2 => {
-                m.lump(c, scale(radius, 0.62), 4, 6, 0.25, scale(leaf_color, 0.8), 1.0, 0.6, k_seed(c));
+                m.lump(c, scale(radius, 0.64), 4, 6, 0.22, scale(leaf_color, 0.8), 1.0, 0.6, k_seed(c));
                 m.crown(&mut rng, c, radius, if great { 70 } else { 22 }, if great { 2.0 } else { 1.1 }, leaf_color, height);
             }
             _ => {}
@@ -254,7 +256,7 @@ fn broadleaf(species: u32, lod: u32) -> Mesh {
     }
     if lod >= 3 {
         let c = [0.0, height * 0.72, 0.0];
-        m.lump(c, [spread * 1.15, height * 0.3, spread * 1.15], 4, 7, 0.35, scale(leaf_color, 0.95), 1.0, 0.5, 11);
+        m.lump(c, [spread * 1.15, height * 0.3, spread * 1.15], 5, 8, 0.32, scale(leaf_color, 0.95), 1.0, 0.5, 11);
     }
     m
 }
@@ -273,7 +275,12 @@ fn conifer(lod: u32) -> Mesh {
     if lod >= 2 {
         let sides = if lod == 2 { 9 } else { 6 };
         for (y, r, h) in [(1.6, 2.2, 4.2), (4.0, 1.7, 3.8), (6.4, 1.15, 3.6)] {
+            let first = m.vertices.len();
             m.limb([0.0, y, 0.0], [0.0, y + h, 0.0], r, 0.02, sides, green, (0.2, 0.6));
+            for v in &mut m.vertices[first..] {
+                v.extra[1] = 255;
+                v.extra[3] = 255;
+            }
         }
         return m;
     }

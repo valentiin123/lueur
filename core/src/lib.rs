@@ -1,11 +1,13 @@
 //! Pure game logic, free of any engine or GPU dependency.
 
+pub mod contact;
 pub mod game;
 pub mod math;
 pub mod planner;
 pub mod player;
 pub mod settings;
 pub mod trial;
+pub mod village;
 pub mod world;
 
 /// FSRS-4.5 forgetting curve constants.

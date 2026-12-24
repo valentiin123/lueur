@@ -111,7 +111,7 @@ fn halton(mut i: u32, base: u32) -> f32 {
 
 /// Direction to the sun: late morning, over the left shoulder.
 pub fn sun() -> V3 {
-    norm([-0.62, 0.50, 0.30])
+    norm([-0.66, 0.42, 0.34])
 }
 
 /// Sun matrix for a box centred near `focus`, moved by whole texels so that

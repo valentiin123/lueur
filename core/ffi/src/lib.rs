@@ -11,6 +11,7 @@ use lueur_core::game::{Game, Input, RunKind, Uniforms};
 use lueur_core::planner::{GrassDraw, PropDraw};
 use lueur_core::settings::Settings;
 use lueur_core::trial::{Hitch, Sample};
+use lueur_core::village;
 use lueur_core::world::meadow::{self, Blade, Ground, Node, Prop};
 use lueur_core::world::{flora, noise, terrain::World};
 
@@ -38,9 +39,45 @@ pub struct Frame {
     pub near_shadow_count: u32,
     pub far_shadow: *const PropDraw,
     pub far_shadow_count: u32,
+    pub village: *const village::Draw,
+    pub village_count: u32,
+    pub village_shadow: *const village::Draw,
+    pub village_shadow_count: u32,
+    pub village_instances: *const Prop,
+    pub village_instance_count: u32,
     pub triangles: u32,
     pub shadow_triangles: u32,
     pub cells_built: u32,
+}
+
+/// Puts the cooked village in the world. Call before `noolume_new`. Returns 0
+/// when the file cannot be read.
+///
+/// # Safety
+/// `data` holds `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_load_village(data: *const u8, length: usize) -> u32 {
+    village::install(unsafe { std::slice::from_raw_parts(data, length) }).into()
+}
+
+/// World position of the village origin (xyz), for data the engine places.
+///
+/// # Safety
+/// `out` has room for three floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_village_anchor(out: *mut f32) {
+    let at = [village::ORIGIN.0, village::LEVEL, village::ORIGIN.1];
+    unsafe { std::ptr::copy_nonoverlapping(at.as_ptr(), out, 3) };
+}
+
+/// Contact occlusion and paths of a square of the world, two bytes per texel.
+///
+/// # Safety
+/// `out` has room for `n * n * 2` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_contact(seed: u32, x: f32, z: f32, size: f32, n: u32, out: *mut u8) {
+    let out = unsafe { std::slice::from_raw_parts_mut(out, (n * n * 2) as usize) };
+    lueur_core::contact::draw(&World { seed }, x, z, size, n as usize, out);
 }
 
 pub struct Handle {
@@ -132,6 +169,12 @@ pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> F
         near_shadow_count: p.near_shadow.len() as u32,
         far_shadow: p.far_shadow.as_ptr(),
         far_shadow_count: p.far_shadow.len() as u32,
+        village: p.village.draws.as_ptr(),
+        village_count: p.village.draws.len() as u32,
+        village_shadow: p.village.shadow.as_ptr(),
+        village_shadow_count: p.village.shadow.len() as u32,
+        village_instances: p.village.instances.as_ptr(),
+        village_instance_count: p.village.instances.len() as u32,
         triangles: p.triangles,
         shadow_triangles: p.shadow_triangles,
         cells_built: h.game.planner.built,

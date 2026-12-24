@@ -24,6 +24,12 @@ pub struct Cover {
 
 impl World {
     pub fn height(&self, x: f32, z: f32) -> f32 {
+        let natural = self.natural_height(x, z);
+        crate::village::site().map_or(natural, |v| v.terrain(x, z, natural))
+    }
+
+    /// The land without what was built on it.
+    fn natural_height(&self, x: f32, z: f32) -> f32 {
         let s = self.seed;
         let d0 = (x * x + z * z).sqrt();
         let detail = fbm(x / 34.0, z / 34.0, 3, s ^ 11) * 1.1
@@ -93,7 +99,9 @@ impl World {
             * smoothstep(0.9, 2.4, h)
             * (1.0 - smoothstep(75.0, 110.0, h));
         let dry = smoothstep(-0.05, 0.4, fbm(x / 95.0, z / 95.0, 3, s ^ 23));
-        let sand = 1.0 - smoothstep(0.1, 0.85, h + noise(x / 4.0, z / 4.0, s ^ 24) * 0.55 + noise(x / 1.3, z / 1.3, s ^ 26) * 0.2);
+        // The beach comes and goes: wide coves, then grass down to the water.
+        let sand = 1.0
+            - smoothstep(0.05, 0.75, h + noise(x / 11.0, z / 11.0, s ^ 27) * 0.9 + noise(x / 4.0, z / 4.0, s ^ 24) * 0.5 + noise(x / 1.3, z / 1.3, s ^ 26) * 0.25);
         let snow = smoothstep(82.0, 140.0, h + fbm(x / 70.0, z / 70.0, 3, s ^ 25) * 45.0);
         Cover {
             forest,

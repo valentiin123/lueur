@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::math::{Frustum, V3};
+use crate::village;
 use crate::world::flora;
 use crate::world::meadow::{self, CELL, GRASS_RADIUS, Node, Prop, PROP_CELL, SPECIES};
 use crate::world::terrain::World;
@@ -49,6 +50,7 @@ pub struct Plan {
     pub near_shadow: Vec<PropDraw>,
     /// Casters of the far shadow cascade.
     pub far_shadow: Vec<PropDraw>,
+    pub village: village::Visible,
     pub triangles: u32,
     pub shadow_triangles: u32,
 }
@@ -260,6 +262,12 @@ impl Planner {
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.extend(items);
             }
+        }
+
+        if let Some(site) = village::site() {
+            site.visible(eye, view_projection, [0.75, 0.9, 1.0][tier], &mut plan.village);
+            plan.triangles += plan.village.triangles;
+            plan.shadow_triangles += plan.village.shadow_triangles;
         }
 
         // Grass takes what is left of the budget.

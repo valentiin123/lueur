@@ -1,6 +1,7 @@
 //! The point the camera follows, moved by the fingers or by the trial path.
 
 use crate::math::{V3, add, scale};
+use crate::village;
 use crate::world::terrain::World;
 
 /// Ground lower than this is water: the player does not go there.
@@ -28,7 +29,13 @@ pub fn forward(yaw: f32) -> [f32; 2] {
 
 impl Player {
     pub fn new(world: &World) -> Self {
-        Self { x: 0.0, z: 0.0, yaw: -0.06, pitch: -0.11, velocity: [0.0; 2], height: world.height(0.0, 0.0) }
+        // With a village, the walk starts at its way in, looking up the lane.
+        let (x, z, yaw, pitch) = if village::site().is_some() {
+            (village::ORIGIN.0 + 0.2, village::ORIGIN.1 + 21.0, 0.0, -0.08)
+        } else {
+            (0.0, 0.0, -0.06, -0.11)
+        };
+        Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z) }
     }
 
     /// `stick`: right and forward, each -1..1. `look`: yaw and pitch radians.
@@ -47,6 +54,11 @@ impl Player {
             *v += (w - *v) * k;
         }
         let (nx, nz) = (self.x + self.velocity[0] * dt, self.z + self.velocity[1] * dt);
+        // Walls push back; the stream is crossed on the bridge only.
+        let (nx, nz) = match village::site() {
+            Some(v) => v.resolve(nx, nz).unwrap_or((self.x, self.z)),
+            None => (nx, nz),
+        };
         // Slide along the shore.
         if world.height(nx, nz) >= WADE {
             (self.x, self.z) = (nx, nz);
@@ -55,7 +67,7 @@ impl Player {
         } else if world.height(self.x, nz) >= WADE {
             self.z = nz;
         }
-        let ground = world.height(self.x, self.z);
+        let ground = ground(world, self.x, self.z);
         self.height += (ground - self.height) * (1.0 - (-dt * 8.0).exp());
     }
 
@@ -63,18 +75,48 @@ impl Player {
     pub fn place(&mut self, world: &World, x: f32, z: f32, yaw: f32, pitch: f32) {
         (self.x, self.z, self.yaw, self.pitch) = (x, z, yaw, pitch);
         self.velocity = [0.0; 2];
-        self.height = world.height(x, z);
+        self.height = ground(world, x, z);
     }
 
     pub fn view(&self, world: &World) -> View {
         let f = forward(self.yaw);
         let dir = [f[0] * self.pitch.cos(), self.pitch.sin(), f[1] * self.pitch.cos()];
         let target = [self.x, self.height + 1.25, self.z];
-        let mut eye = add(target, scale(dir, -5.2));
-        eye[1] = eye[1].max(world.height(eye[0], eye[2]).max(0.0) + 0.75);
+        // The camera comes closer rather than entering a house.
+        let mut back = 5.2;
+        if let Some(v) = village::site() {
+            let mut d = 0.8;
+            while d < back {
+                if v.inside_building(add(target, scale(dir, -d))) {
+                    back = (d - 0.35).max(0.9);
+                }
+                d += 0.3;
+            }
+        }
+        let mut eye = add(target, scale(dir, -back));
+        eye[1] = eye[1].max(ground(world, eye[0], eye[2]).max(0.0) + 0.75);
         View { eye, target: add(eye, scale(dir, 5.2)) }
     }
 }
+
+/// Height under the feet: what the village built, else the land.
+fn ground(world: &World, x: f32, z: f32) -> f32 {
+    village::site().and_then(|v| v.surface(x, z)).unwrap_or_else(|| world.height(x, z))
+}
+
+/// The walk through the village: lane, bridge, square, then out to the meadow.
+const VILLAGE_PATH: [[f32; 2]; 10] = [
+    [0.0, 21.0],
+    [-0.4, 13.5],
+    [-0.4, 9.4],
+    [0.9, 1.0],
+    [0.6, -4.8],
+    [-4.8, -6.0],
+    [-6.6, -3.2],
+    [-5.5, 1.5],
+    [0.0, 4.6],
+    [0.2, 16.0],
+];
 
 /// Waypoints of the automatic walk: meadow, great tree, grove, lake shore.
 const PATH: [[f32; 2]; 10] = [
@@ -93,12 +135,24 @@ const PATH: [[f32; 2]; 10] = [
 /// Position and heading after `t` seconds: a closed Catmull-Rom loop walked at
 /// about 2.5 m/s, with a slow look to both sides.
 pub fn path(t: f32) -> ([f32; 2], f32, f32) {
+    if village::site().is_some() {
+        village_path(t)
+    } else {
+        around(&PATH, (0.0, 0.0), t)
+    }
+}
+
+pub fn village_path(t: f32) -> ([f32; 2], f32, f32) {
+    around(&VILLAGE_PATH, village::ORIGIN, t)
+}
+
+fn around(path: &[[f32; 2]; 10], origin: (f32, f32), t: f32) -> ([f32; 2], f32, f32) {
     const SEGMENT: f32 = 9.0;
     let at = |t: f32| {
-        let u = (t / SEGMENT).rem_euclid(PATH.len() as f32);
+        let u = (t / SEGMENT).rem_euclid(path.len() as f32);
         let i = u as usize;
         let f = u - i as f32;
-        let p = |k: usize| PATH[(i + k + PATH.len() - 1) % PATH.len()];
+        let p = |k: usize| path[(i + k + path.len() - 1) % path.len()];
         let (a, b, c, d) = (p(0), p(1), p(2), p(3));
         std::array::from_fn::<f32, 2, _>(|k| {
             0.5 * (2.0 * b[k]
@@ -110,7 +164,7 @@ pub fn path(t: f32) -> ([f32; 2], f32, f32) {
     let here = at(t);
     let ahead = at(t + 1.2);
     let heading = (ahead[0] - here[0]).atan2(-(ahead[1] - here[1]));
-    (here, heading + (t * 0.21).sin() * 0.55, -0.13 + (t * 0.13).sin() * 0.07)
+    ([here[0] + origin.0, here[1] + origin.1], heading + (t * 0.21).sin() * 0.55, -0.13 + (t * 0.13).sin() * 0.07)
 }
 
 #[cfg(test)]

@@ -30,6 +30,8 @@ public struct FrameInfo {
     /// Targets or history were rebuilt: the frame time is not representative.
     public var reset = false
     public var jitter = SIMD2<Float>(0, 0)
+    /// Where the CPU time of the frame went, milliseconds.
+    public var planMs = 0.0, groundMs = 0.0, grassMs = 0.0
 }
 
 private struct GrassParams {
@@ -54,7 +56,10 @@ public final class Renderer {
 
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
-    private struct Pipelines { let ground, grass, plant, water, sky: MTLRenderPipelineState }
+    private struct Pipelines {
+        let ground, grass, plant, water, sky: MTLRenderPipelineState
+        let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
+    }
     private var pipelines: [Int: Pipelines] = [:]
     private let groundShadow, plantShadow, screen: MTLRenderPipelineState
     private let writeDepth, skyDepth, waterDepth, shadowDepth: MTLDepthStencilState
@@ -67,12 +72,16 @@ public final class Renderer {
     private var instanceBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
+    private let village: Village?
+    private let contact: ContactMap
+    private let villageShadow, villageLeafShadow: MTLRenderPipelineState
+    private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private var temporalBroken = false
     private var frameNumber = 0
     /// Names and durations of the slow steps of `init`, in milliseconds.
     public private(set) var setupPhases: [(String, Double)] = []
 
-    public init(device: MTLDevice, library: MTLLibrary, settings: String = "") throws {
+    public init(device: MTLDevice, library: MTLLibrary, settings: String = "", village url: URL? = nil) throws {
         self.device = device
         self.library = library
         var mark = Date()
@@ -83,6 +92,10 @@ public final class Renderer {
         }
         guard let queue = device.makeCommandQueue() else { throw EngineError("no command queue") }
         self.queue = queue
+        // The village goes into the world before the game looks at it.
+        village = try url.map { try Village(device: device, url: $0) }
+        contact = ContactMap(device: device)
+        lap("village")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
         lap("cœur")
@@ -97,6 +110,10 @@ public final class Renderer {
         groundShadow = try device.makeRenderPipelineState(descriptor: shadow)
         shadow.vertexFunction = try function("plant_shadow_vertex")
         plantShadow = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.vertexFunction = try function("village_shadow_vertex")
+        villageShadow = try device.makeRenderPipelineState(descriptor: shadow)
+        shadow.fragmentFunction = try function("village_shadow_fragment")
+        villageLeafShadow = try device.makeRenderPipelineState(descriptor: shadow)
         let blit = MTLRenderPipelineDescriptor()
         blit.vertexFunction = try function("screen_vertex")
         blit.fragmentFunction = try function("screen_fragment")
@@ -160,10 +177,18 @@ public final class Renderer {
 
     private func pipelines(samples: Int) throws -> Pipelines {
         if let p = pipelines[samples] { return p }
-        func make(_ vertex: String, _ fragment: String, blend: Bool = false) throws -> MTLRenderPipelineState {
+        func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
+            if leaf {
+                let constants = MTLFunctionConstantValues()
+                var coverage = samples > 1
+                constants.setConstantValue(&coverage, type: .bool, index: 0)
+                d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: constants)
+                d.isAlphaToCoverageEnabled = coverage
+            } else {
+                d.fragmentFunction = library.makeFunction(name: fragment)
+            }
             d.colorAttachments[0].pixelFormat = Renderer.sceneFormat
             d.colorAttachments[1].pixelFormat = .rg16Float
             d.depthAttachmentPixelFormat = .depth32Float
@@ -183,7 +208,12 @@ public final class Renderer {
                                  grass: make("grass_vertex", "grass_fragment"),
                                  plant: make("plant_vertex", "plant_fragment"),
                                  water: make("water_vertex", "water_fragment", blend: true),
-                                 sky: make("sky_vertex", "sky_fragment"))
+                                 sky: make("sky_vertex", "sky_fragment"),
+                                 village: make("village_vertex", "village_fragment"),
+                                 villageFade: make("village_vertex", "village_fade_fragment"),
+                                 villageLeaf: make("village_vertex", "village_leaf_fragment", leaf: true),
+                                 villageWater: make("village_water_vertex", "water_fragment", blend: true),
+                                 smoke: make("smoke_vertex", "smoke_fragment", blend: true))
         pipelines[samples] = made
         return made
     }
@@ -211,7 +241,14 @@ public final class Renderer {
         i.touched = input.touched ? 1 : 0
         i.temporal_supported = (Targets.supportsTemporal(device) && !temporalBroken) || forceTemporalPath ? 1 : 0
         i.spatial_supported = Targets.supportsSpatial(device) ? 1 : 0
-        var f = noolume_frame(game, &i)
+        var mark = DispatchTime.now().uptimeNanoseconds
+        func lap() -> Double {
+            let now = DispatchTime.now().uptimeNanoseconds
+            defer { mark = now }
+            return Double(now - mark) / 1e6
+        }
+        let f = noolume_frame(game, &i)
+        let planMs = lap()
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
@@ -233,7 +270,10 @@ public final class Renderer {
         let set = try pipelines(samples: samples)
 
         let grassDraws = UnsafeBufferPointer(start: f.grass, count: Int(f.grass_count))
+        _ = lap()
         let nodes = nodeCache.update(UnsafeBufferPointer(start: f.nodes, count: Int(f.node_count)), frame: frameNumber)
+        let groundMs = lap()
+        contact.update(x: f.uniforms.player.0, z: f.uniforms.player.2, blocking: blocking || f.reset_history != 0)
         grassCache.update(grassDraws, game: game, frame: frameNumber, blocking: blocking || f.reset_history != 0)
 
         let slot = frameNumber % Renderer.inFlight
@@ -243,6 +283,27 @@ public final class Renderer {
         }
         guard let instances = instanceBuffers[slot] else { throw EngineError("no instance buffer") }
         if instanceBytes > 0, let source = f.instances { instances.contents().copyMemory(from: source, byteCount: instanceBytes) }
+
+        let grassMs = lap()
+
+        let villageBytes = Int(f.village_instance_count) * MemoryLayout<NoolumeProp>.stride
+        if villageBytes > 0 {
+            if (villageBuffers[slot]?.length ?? 0) < villageBytes {
+                villageBuffers[slot] = device.makeBuffer(length: max(villageBytes * 3 / 2, 1 << 16), options: .storageModeShared)
+            }
+            if let source = f.village_instances { villageBuffers[slot]?.contents().copyMemory(from: source, byteCount: villageBytes) }
+        }
+        let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
+        let villageCasters = UnsafeBufferPointer(start: f.village_shadow, count: Int(f.village_shadow_count))
+
+        func drawVillage(_ e: MTLRenderCommandEncoder, _ d: NoolumeVillageDraw) {
+            guard let village, let buffer = villageBuffers[slot] else { return }
+            let mesh = village.meshes[Int(d.mesh)]
+            e.setVertexBuffer(village.vertices, offset: mesh.vertexOffset, index: 0)
+            e.setVertexBuffer(buffer, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
+                                    indexBuffer: village.indices, indexBufferOffset: mesh.indexOffset, instanceCount: Int(d.count))
+        }
 
         let props = UnsafeBufferPointer(start: f.props, count: Int(f.prop_count))
         let nearCasters = UnsafeBufferPointer(start: f.near_shadow, count: Int(f.near_shadow_count))
@@ -276,6 +337,13 @@ public final class Renderer {
             for node in nodes { drawNode(e, node) }
             e.setRenderPipelineState(plantShadow)
             for list in casters { drawPlants(e, list) }
+            if let village {
+                e.setFragmentTexture(village.foliage, index: 6)
+                for d in villageCasters where d.flags & 3 != 2 {
+                    e.setRenderPipelineState(d.flags & 3 == 1 ? villageLeafShadow : villageShadow)
+                    drawVillage(e, d)
+                }
+            }
             e.endEncoding()
         }
 
@@ -294,6 +362,21 @@ public final class Renderer {
         e.setFragmentTexture(shadowFar, index: 1)
         e.setFragmentTexture(noise, index: 2)
         e.setDepthStencilState(writeDepth)
+        var rect = contact.rect
+        e.setVertexTexture(contact.texture, index: 3)
+        e.setFragmentTexture(contact.texture, index: 3)
+        e.setVertexBytes(&rect, length: 16, index: 3)
+        e.setFragmentBytes(&rect, length: 16, index: 2)
+
+        if let village {
+            e.setFragmentTexture(village.albedo, index: 4)
+            e.setFragmentTexture(village.normal, index: 5)
+            e.setFragmentTexture(village.foliage, index: 6)
+            for d in villageDraws where d.flags & 3 != 2 {
+                e.setRenderPipelineState(d.flags & 3 == 1 ? set.villageLeaf : d.flags & 4 != 0 ? set.villageFade : set.village)
+                drawVillage(e, d)
+            }
+        }
 
         e.setRenderPipelineState(set.plant)
         drawPlants(e, props)
@@ -318,6 +401,15 @@ public final class Renderer {
         e.setRenderPipelineState(set.water)
         e.setDepthStencilState(waterDepth)
         for node in nodes where node.low < 0.05 { drawNode(e, node, skirt: false) }
+        if let village {
+            e.setRenderPipelineState(set.villageWater)
+            for d in villageDraws where d.flags & 3 == 2 { drawVillage(e, d) }
+            if let smoke = village.smoke {
+                e.setRenderPipelineState(set.smoke)
+                e.setVertexBuffer(smoke, offset: 0, index: 0)
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.smokeCount * 7)
+            }
+        }
         e.endEncoding()
 
         let jitter = SIMD2(u.screen.0, u.screen.1)
@@ -350,6 +442,7 @@ public final class Renderer {
         info.triangles = Int(f.triangles + f.shadow_triangles)
         info.built = f.cells_built + UInt32(grassCache.created + nodeCache.created)
         info.jitter = jitter
+        (info.planMs, info.groundMs, info.grassMs) = (planMs, groundMs, grassMs)
         info.reset = f.reset_history != 0
         return info
     }
@@ -386,6 +479,42 @@ public final class Renderer {
         return try render(width: width, height: height)
     }
 
+    /// Walks `frames` frames without waiting for the world, as the app does,
+    /// and tells where the slow ones spent their CPU time.
+    public func walk(frames: Int, width: Int, height: Int) throws -> String {
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.targetFormat, width: width, height: height, mipmapped: false)
+        t.usage = .renderTarget
+        t.storageMode = .private
+        guard let target = device.makeTexture(descriptor: t) else { throw EngineError("no off-screen target") }
+        _ = try render(width: width, height: height)
+        blocking = false
+        var rows: [(total: Double, frame: Int, info: FrameInfo)] = []
+        var input = FrameInput()
+        input.dt = 1.0 / 60
+        input.stick = SIMD2(0, 1)
+        input.look = SIMD2(0.0022, 0)
+        for i in 0..<frames {
+            try autoreleasepool {
+                guard let commands = makeCommandBuffer() else { throw EngineError("no commands") }
+                let start = DispatchTime.now().uptimeNanoseconds
+                let info = try encode(into: commands, width: width, height: height, input: input) { target }
+                let total = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+                commands.commit()
+                commands.waitUntilCompleted()
+                rows.append((total, i, info))
+            }
+        }
+        let sorted = rows.map(\.total).sorted()
+        var out = String(format: "WALK %d frames: cpu median %.2f ms, p99 %.2f, max %.2f\n", frames,
+                         sorted[frames / 2], sorted[frames * 99 / 100], sorted[frames - 1])
+        // The semaphore wait is part of the total; the parts are what matters.
+        for r in rows.sorted(by: { $0.total > $1.total }).prefix(12) {
+            out += String(format: "WALK frame %d: total %.1f = plan %.1f + ground %.1f + grass %.1f (built %d)\n",
+                          r.frame, r.total, r.info.planMs, r.info.groundMs, r.info.grassMs, r.info.built)
+        }
+        return out
+    }
+
     /// Named places for pictures: x, z, heading, pitch.
     public static let views: [String: (Float, Float, Float, Float)] = [
         "start": (0, 0, -0.06, -0.11),
@@ -394,5 +523,9 @@ public final class Renderer {
         "grove": (-44, -22, -1.9, -0.02),
         "hills": (14, 30, 3.5, -0.06),
         "close": (-4, -6, -0.3, -0.45),
+        "village": (-11.8, 49, 0.0, -0.08),
+        "square": (-11, 33, 0.25, -0.10),
+        "bridge": (-10.5, 42.5, -0.55, -0.22),
+        "meadow": (-6, 62, 2.3, -0.16),
     ]
 }
