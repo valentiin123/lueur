@@ -125,16 +125,47 @@ def lantern(p, at, lod=0, light=True):
         hang.lamps.append((at + c * 0.8, 3.4, 1.15))
 
 
-def lamp_post(rng, lod=0, height=1.75):
+def lamp_post(rng, lod=0, height=1.9):
+    """Cast iron street lamp of the early 1900s: moulded base, fluted foot,
+    tapered column, ladder bar and a four paned lantern."""
     p = Piece()
-    p.o.lathe([(0.13, 0), (0.13, 0.1), (0.07, 0.16), (0.05, 0.3), (0.035, height - 0.1), (0.055, height - 0.06),
-               (0.0, height + 0.06)], (0, 0, 0), METAL, linear("#55485c"), 8 if lod == 0 else 4)
-    arm = [(0, height - 0.12, 0), (0.12, height + 0.02, 0), (0.28, height + 0.04, 0), (0.36, height - 0.06, 0)]
-    p.o.tube(arm, 0.018, METAL, linear("#55485c"), 5 if lod == 0 else 3)
+    iron = linear("#2f3a38")
+    n = 16 if lod == 0 else 5
+    p.o.lathe([(0.15, 0), (0.15, 0.05), (0.125, 0.065), (0.11, 0.09), (0.095, 0.1), (0.09, 0.3), (0.105, 0.32),
+               (0.105, 0.345), (0.07, 0.37), (0.052, 0.45), (0.045, 0.5)], (0, 0, 0), METAL, iron, n)
+    p.o.lathe([(0.045, 0.5), (0.03, height - 0.16), (0.048, height - 0.14), (0.048, height - 0.11),
+               (0.028, height - 0.08), (0.028, height), (0.065, height + 0.03), (0.075, height + 0.05)],
+              (0, 0, 0), METAL, iron, n)
+    y = height + 0.05
     if lod == 0:
-        p.o.tube([(0.02, height - 0.42, 0), (0.12, height - 0.22, 0), (0.24, height - 0.02, 0)], 0.01, METAL,
-                 linear("#55485c"), 4)
-    lantern(p, (0.36, height - 0.06, 0), lod)
+        for k in range(8):  # flutes on the foot
+            c, s = math.cos(k * math.tau / 8), math.sin(k * math.tau / 8)
+            p.o.tube([(c * 0.092, 0.11, s * 0.092), (c * 0.088, 0.29, s * 0.088)], 0.012, METAL, iron, 6)
+        p.o.tube([(-0.22, height - 0.125, 0), (0.22, height - 0.125, 0)], 0.012, METAL, iron, 8)
+        for side in (-1, 1):
+            p.o.ball((side * 0.23, height - 0.125, 0), 0.022, METAL, iron, 5, 10)
+            curl = [(side * 0.03, height - 0.3, 0), (side * 0.1, height - 0.27, 0), (side * 0.17, height - 0.19, 0),
+                    (side * 0.19, height - 0.13, 0)]
+            p.o.tube(curl, 0.007, METAL, iron, 6)
+    lo, hi, tall = 0.075, 0.13, 0.25  # half widths and height of the glass
+    low = [np.array([sx * lo, y, sz * lo]) for sx, sz in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    up = [np.array([sx * hi, y + tall, sz * hi]) for sx, sz in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    for k in range(4):
+        j = (k + 1) % 4
+        p.o.quad(low[k], low[j], up[j], up[k], GLOW, linear("#ffc979"))
+        p.o.tube([low[k], up[k]], 0.009, METAL, iron, 6 if lod == 0 else 3)
+        p.o.tube([up[k], up[j]], 0.011, METAL, iron, 6 if lod == 0 else 3)
+        if lod == 0:
+            p.o.tube([low[k], low[j]], 0.01, METAL, iron, 6)
+    top = y + tall
+    p.o.lathe([(0.001, 0), (0.2, 0.005), (0.195, 0.025), (0.14, 0.05), (0.085, 0.095), (0.05, 0.11), (0.05, 0.13),
+               (0.001, 0.145)], (0, top, 0), METAL, iron, 4 if lod else 8, rot=math.pi / 4)
+    if lod == 0:
+        p.o.ball((0, top + 0.17, 0), 0.026, METAL, iron, 6, 12)
+        p.o.lathe([(0.009, 0), (0.001, 0.06)], (0, top + 0.19, 0), METAL, iron, 8)
+    heart = np.array([0, y + tall / 2, 0])
+    p.glows.append((heart, 0.8))
+    p.lamps.append((heart, 3.8, 1.2))
     return p
 
 
@@ -393,6 +424,14 @@ def sign(p, rng, at, kind, lod=0):
         p.o.tube(curl, 0.01, METAL, iron, 4)
         for dz in (0.2, 0.48):
             p.o.tube([(x, y, z + dz), (x, y - 0.1, z + dz)], 0.006, METAL, iron, 3)
+    # an enamelled shade on a goose neck lights the board
+    neck = [(x, y + 0.02, z + 0.02), (x, y + 0.14, z + 0.12), (x, y + 0.17, z + 0.26), (x, y + 0.11, z + 0.34)]
+    p.o.tube(neck, 0.009, METAL, iron, 6 if lod == 0 else 3)
+    p.o.lathe([(0.075, 0.0), (0.055, 0.03), (0.018, 0.05), (0.001, 0.055)], (x, y + 0.065, z + 0.34), METAL,
+              linear("#2f4a42"), 14 if lod == 0 else 4)
+    p.o.ball((x, y + 0.068, z + 0.34), (0.022, 0.018, 0.022), GLOW, linear("#ffd9a0"), 4, 8 if lod == 0 else 4)
+    p.glows.append((np.array([x, y + 0.06, z + 0.34]), 0.3))
+    p.lamps.append((np.array([x, y + 0.02, z + 0.36]), 1.3, 0.5))
     c = np.array([x, y - 0.27, z + 0.34])
     p.o.box((0.055, 0.34, 0.42), c, PLANK, linear("#e2b987"), 0.025 if lod == 0 else 0)
     if lod:

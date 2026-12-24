@@ -45,6 +45,32 @@ def norm(v):
     return v / np.maximum(n, 1e-9)
 
 
+SMOOTH = True  # off while far levels and the horizon are built
+
+
+def segments(sides, radius):
+    """Sides a round needs so that no facet shows: the chord strays less than
+    1.2 mm from the circle. Callers that ask for fewer than six sides (far
+    levels, square lanterns, wires) keep what they ask for."""
+    if not SMOOTH or sides < 6 or not 0.008 < radius < 0.7:
+        return sides
+    return max(sides, min(20, math.ceil(math.pi / math.acos(max(1 - 0.002 / radius, -1.0)))))
+
+
+def rounded(points, radii):
+    """Catmull-Rom through a bent path, one extra point per segment."""
+    d = norm(np.diff(points, axis=0))
+    if not 3 <= len(points) <= 9 or np.sum(d[1:] * d[:-1], axis=1).min() > 0.985:
+        return points, radii
+    q = np.concatenate([[2 * points[0] - points[1]], points, [2 * points[-1] - points[-2]]])
+    mid = (-q[:-3] + 9 * q[1:-2] + 9 * q[2:-1] - q[3:]) / 16
+    out = np.empty((len(points) * 2 - 1, 3))
+    out[::2], out[1::2] = points, mid
+    r = np.empty(len(out))
+    r[::2], r[1::2] = radii, (radii[:-1] + radii[1:]) / 2
+    return out, r
+
+
 class Mesh:
     """A bag of triangle soups; `extra` is (layer, sway) in UV2 for the shaders."""
 
@@ -258,6 +284,16 @@ class Mesh:
     def lathe(self, profile, at, layer, colour, sides=10, rot=None, sway=0.0, uv_rect=None):
         """Revolve [(radius, height), ...] around Y."""
         prof = np.asarray(profile, float)
+        sides = segments(sides, float(prof[:, 0].max()))
+        # Profile normals: shared between two bands unless they meet at a real crease.
+        seg = norm(np.stack([np.diff(prof[:, 1]), -np.diff(prof[:, 0])], 1) + 1e-12)
+        ends = []
+        for k in range(len(seg)):
+            pair = []
+            for other in (k - 1, k + 1):
+                soft = sides >= 6 and 0 <= other < len(seg) and seg[k] @ seg[other] > 0.77  # 40 degrees
+                pair.append(norm(seg[k] + seg[other]) if soft else seg[k])
+            ends.append(pair)
         ang = np.linspace(0, math.tau, sides + 1)
         ca, sa = np.cos(ang), np.sin(ang)
         p, n, t, uv, idx = [], [], [], [], []
@@ -270,10 +306,10 @@ class Mesh:
             dr, dy = r1 - r0, y1 - y0
             step = math.hypot(dr, dy)
             base = len(p)
-            for r, y, v in ((r0, y0, length), (r1, y1, length + step)):
+            for (r, y, v), e in zip(((r0, y0, length), (r1, y1, length + step)), ends[k]):
                 for i in range(row):
                     p.append((r * ca[i], y, r * sa[i]))
-                    n.append((dy * ca[i], -dr, dy * sa[i]))
+                    n.append((e[0] * ca[i], e[1], e[0] * sa[i]))
                     t.append((-sa[i], 0, ca[i]))
                     uv.append((ang[i] * max(max(prof[:, 0]), 0.05) / rep, -v / rep))
             length += step
@@ -290,6 +326,9 @@ class Mesh:
     def tube(self, points, radius, layer, colour, sides=6, sway=0.0):
         pts = np.asarray(points, float)
         radii = np.broadcast_to(np.asarray(radius, float), (len(pts),))
+        if sides >= 5 and SMOOTH:
+            pts, radii = rounded(pts, radii)
+        sides = segments(sides, float(radii.max()))
         d = np.gradient(pts, axis=0)
         d = norm(d)
         up = np.where(np.abs(d[:, 1:2]) > 0.93, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]]))
@@ -309,6 +348,10 @@ class Mesh:
 
     def ball(self, at, radii, layer, colour, rings=5, sides=8, sway=0.0, uv_rect=None):
         radii = np.broadcast_to(np.asarray(radii, float), (3,))
+        if sides >= 6 and rings >= 3:
+            wanted = segments(sides, float(radii.max()))
+            rings = max(rings, round(rings * wanted / sides))
+            sides = wanted
         th = np.linspace(-math.pi / 2, math.pi / 2, rings + 1)
         ph = np.linspace(0, math.tau, sides + 1)
         n = np.stack([np.cos(th)[:, None] * np.cos(ph)[None], np.sin(th)[:, None] * np.ones((1, sides + 1)),
