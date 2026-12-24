@@ -51,7 +51,7 @@ jobs:
         if: steps.godot-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/godot-cache/templates
-          curl -sfL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION/Godot_v${GODOT_VERSION}_macos.universal.zip"
+          curl -sfL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION/Godot_v${GODOT_VERSION}_macos.arm64.zip"
           unzip -q /tmp/godot.zip -d ~/godot-cache
           python3 .github/workflows/fetch_ios_template.py "$GODOT_VERSION" ~/godot-cache/templates
 
