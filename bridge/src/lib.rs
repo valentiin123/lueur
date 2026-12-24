@@ -1,5 +1,7 @@
 //! GDExtension entry point: exposes `lueur-core` to Godot.
 
+mod device;
+
 use godot::prelude::*;
 
 struct LueurExtension;

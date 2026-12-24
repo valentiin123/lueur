@@ -35,3 +35,21 @@ Entre les deux colonnes : **zone grise**. On optimise et on remesure ; on ne con
 
 ## Non représenté par la scène
 Physique et collisions, IA, son, chargement de ressources depuis le disque, textures en volume réel, LightmapGI, interface du jeu.
+
+## Faire l'essai
+1. Installer l'IPA signée, lancer : la scène et l'essai de 10 minutes démarrent seuls (10 s de chauffe des shaders non comptées). Ne rien toucher.
+2. À la fin, le verdict s'affiche en bas à gauche et le tableau minute par minute en bas à droite : **une capture d'écran suffit**.
+3. En cas d'échec ou de zone grise, toucher « Bilan 2 min » et capturer le tableau (coût de chaque élément retiré).
+4. « Palier » passe à Éco (30 i/s), Réf, Haut, Max et relance l'essai. Seul Réf donne un verdict.
+
+Le HUD Metal d'Apple est activé (`MetalHudEnabled`) : il donne le temps GPU si Godot affiche « n/d ». Le tableau est aussi écrit en CSV dans le dossier de l'app (app Fichiers).
+
+## Ce que contient la scène (palier Réf)
+Terrain de 320 m en tuiles à 2 niveaux, herbe en `MultiMesh` chargée par tuiles de 10 m avec vent, arbres à 2 niveaux, lac avec ReflectionProbe, soleil avec ombres 2 splits 2048 jusqu'à 25 m, brouillard, 4 lumières omni, 600 particules, héros de substitution skinné (37 os, fourrure 8 coques) et 6 créatures skinnées, Rust appelé à chaque image. Boucle automatique de 60 s.
+
+Compté sur le VPS (rendu logiciel, donc les temps n'ont aucune valeur) : environ 220 000 à 250 000 triangles et 70 à 80 appels de dessin, ombres comprises.
+
+Écarts avec la cible : géométrie et textures sont procédurales et plus simples que le futur contenu (peu de variété de matériaux, peu de mémoire texture), d'où moins d'appels de dessin que le budget de 130. Une réussite ici laisse donc une marge à vérifier, pas acquise.
+
+## Résultats
+Aucun : rien n'a été lancé sur un iPhone.
