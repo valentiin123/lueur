@@ -40,3 +40,4 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **ElevenLabs** : dépense des crédits autorisée.
 - **Démarrage** : aucun logo ni nom de moteur à l'écran.
 - **Moteur** : la performance prime ; Godot est à remettre en cause s'il ne tient pas sur iPhone 13.
+- **Héros, v1 refusée** (elle évoquait un chat) : plutôt une **boule de poils un peu allongée**, mignonne, modélisée avec bien plus de précision. Bas du corps : il ne doit pas être rond (à confirmer sur silhouettes). Ceci remplace le quadrupède décrit dans la direction artistique. Faire valider la silhouette avant tout modèle détaillé.
