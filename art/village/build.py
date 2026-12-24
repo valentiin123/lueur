@@ -22,6 +22,7 @@ from PIL import Image
 import flora
 import folk
 import houses
+import interiors
 import kit
 from kit import Piece
 from mesh import (COBBLE, FLAT, GRASS, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
@@ -893,6 +894,40 @@ def horizon():
 
 # ---- modules ------------------------------------------------------------------
 
+def take_inside(mesh, hx, hz, top):
+    """Removes from `mesh` the triangles that stand inside the room, and returns
+    them: fake rooms behind the windows, walls of a wing crossing the hall."""
+    taken, kept = Mesh(), []
+    for part in mesh.parts:
+        v = part[0][part[6]]  # any corner clearly past the inner faces, or wholly on them
+        c = v.mean(axis=1)
+        deep = (np.abs(v[..., 0]) < hx - 0.008) & (np.abs(v[..., 2]) < hz - 0.008) & (v[..., 1] < top)
+        inside = deep.any(axis=1) | ((np.abs(c[:, 0]) < hx) & (np.abs(c[:, 2]) < hz) & (c[:, 1] < top))
+        for mask, out in ((inside, taken.parts), (~inside, kept)):
+            if mask.any():
+                used, remap = np.unique(part[6][mask], return_inverse=True)
+                out.append(tuple(a[used] for a in part[:6]) + (remap.reshape(-1, 3),))
+    mesh.parts = kept
+    return taken
+
+
+FURNISHED = {}
+
+
+def furnished(name):
+    """A house one can enter: its levels without what stood inside, that
+    content apart (`backs`), and the room."""
+    if name not in FURNISHED:
+        spec = SPECS[name]
+        near, far = houses.build(spec, 0), houses.build(spec, 1)
+        room = interiors.build(name, spec, near)
+        backs = Piece()
+        for kind in ("o", "f"):
+            setattr(backs, kind, take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02))
+        FURNISHED[name] = {"levels": (near, far), "backs": backs, "room": room}
+    return FURNISHED[name]
+
+
 def modules():
     """name -> (builder(lod) -> Piece, has a far level, casts shadows, sight, lod distance, clustered)"""
     def single(f):
@@ -908,7 +943,13 @@ def modules():
         out[name] = (build, far, shadow, sight, near, cluster)
 
     for name, spec in SPECS.items():
-        add(name, lambda lod, s=spec: houses.build(s, lod), near=6.0)
+        if name not in interiors.NAMES:
+            add(name, lambda lod, s=spec: houses.build(s, lod), near=6.0)
+            continue
+        near, far = furnished(name)["levels"]
+        add(name, lambda lod, a=(near, far): a[lod], near=6.0)
+        add("door_" + name, lambda lod, a=(near, far): a[lod].leaf, near=6.0)
+        add("backs_" + name, lambda lod, b=furnished(name)["backs"]: b, far=False, shadow=False, near=6.0)
     add("tower", lambda lod: kit.tower(6, lod), near=10.0)
     add("mill_wheel", houses.mill_wheel, cluster=False, shadow=False, near=14.0)
     for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
@@ -1044,11 +1085,19 @@ def scatter():
     out = {}
 
     def put(name, x, z, yaw=0.0, scale=1.0, y=None):
+        if name.split("_")[0] in ("tuft", "flowers", "fern", "leaves", "shroom", "bush", "pebbles") and \
+                indoors(x, z, 0.3 * scale + (0.4 if name.startswith("bush") else 0.0)):
+            return
         y = float(height(x, z)) if y is None else y
         out.setdefault(name, []).append([round(float(v), 3) for v in (x, y, z, yaw, scale)])
 
     for name, x, y, z, yaw in PLACES:
         put(name, x, z, yaw, 1.0, y)
+        if name in interiors.NAMES:
+            hx, hz, face = furnished(name)["levels"][0].hinge
+            q = rot_y(yaw) @ [hx, 0, hz]
+            put("door_" + name, x + q[0], z + q[2], yaw + face, 1.0, y)
+            put("backs_" + name, x, z, yaw, 1.0, y)
     put("mill_wheel", -13.1, float(stream_z(-13.1)) + 0.75, 0.0, 1.0, 0.62)
     put("stall_fruit", 5.7, -4.6, W, y=0)
     put("stall_veg", 6.1, -1.9, W + 0.15, y=0)
@@ -1330,6 +1379,37 @@ def sector_of(points):
     return np.clip(np.floor((points + HALF) / SECTOR).astype(int), 0, n - 1)
 
 
+def indoors(x, z, margin):
+    """Inside (or within `margin` of) the walls of a house one can enter."""
+    for name, px, _, pz, yaw in PLACES:
+        if name not in interiors.NAMES:
+            continue
+        _, _, w, d, _ = houses.footprints(SPECS[name])[0]
+        c, s = math.cos(yaw), math.sin(yaw)
+        if abs(c * (x - px) - s * (z - pz)) < w / 2 - interiors.WALL + margin and \
+                abs(s * (x - px) + c * (z - pz)) < d / 2 - interiors.WALL + margin:
+            return True
+    return False
+
+
+def clear_floors(tiles):
+    """Grass and moss of the ground never come up through a floor."""
+    for piece in tiles.values():
+        for i, part in enumerate(piece.f.parts):
+            v = part[0][part[6]]
+            keep = np.ones(len(part[6]), bool)
+            for name, px, _, pz, yaw in PLACES:
+                if name not in interiors.NAMES:
+                    continue
+                _, _, w, d, _ = houses.footprints(SPECS[name])[0]
+                c, s = math.cos(yaw), math.sin(yaw)
+                dx, dz = v[..., 0] - px, v[..., 2] - pz
+                keep &= ~((np.abs(c * dx - s * dz) < w / 2 - 0.1) & (np.abs(s * dx + c * dz) < d / 2 - 0.1)
+                          & (v[..., 1] < 1.0)).any(axis=1)
+            if not keep.all():
+                piece.f.parts[i] = part[:6] + (part[6][keep],)
+
+
 def split(piece):
     """Cuts a unique piece into square sectors so each one can be culled."""
     out = {}
@@ -1358,8 +1438,8 @@ def weld_positions(b):
             np.ones((k, 4)), np.zeros((k, 2)), idx)
 
 
-def save(name, mesh, occlusion, foliage=False):
-    b = bake(mesh, occlusion, [], foliage)
+def save(name, mesh, occlusion, foliage=False, lamps=()):
+    b = bake(mesh, occlusion, lamps, foliage)
     if b is None:
         return None
     if name.startswith("shadow"):
@@ -1377,6 +1457,82 @@ def emit(name, level, piece, occlusion):
         if info:
             parts[label] = info
     return parts
+
+
+def rooms(boxes):
+    """`interiors` of placement.json. World coordinates, except the mesh, which
+    is in the frame of its house (`transform`). `boxes` is the collision list."""
+    out, first = [], 0
+    for name, x, y, z, yaw in PLACES:
+        count = len(houses.footprints(SPECS[name]))
+        mine, first = list(range(first, first + count)), first + count
+        if name not in interiors.NAMES:
+            continue
+        room = furnished(name)["room"]
+        r, origin = rot_y(yaw), np.array([x, y, z])
+
+        def world(px, py, pz):
+            return [round(float(v), 3) for v in r @ [px, py, pz] + origin]
+
+        def box(cx, cz, hx, hz):
+            c = r @ [cx, 0, cz] + origin
+            return [round(float(v), 3) for v in (c[0], c[2], hx, hz, yaw)]
+
+        hx, hz, t = room.hx, room.hz, interiors.WALL
+        dx, dz, dw, dh, face = room.door
+        walls = []
+        for side in range(4):  # +z, +x, -z, -x in the house frame
+            angle = side * math.pi / 2
+            half, depth = (hx, hz) if side % 2 == 0 else (hz, hx)
+            turn = rot_y(angle)
+            spans = [(-half - t, half + t)]
+            if abs(math.remainder(face - angle, math.tau)) < 0.1:
+                gap = float((rot_y(-angle) @ [dx, 0, dz])[0])
+                spans = [(-half - t, gap - dw / 2), (gap + dw / 2, half + t)]
+            for a, b in spans:
+                if b - a > 0.05:
+                    c = turn @ [(a + b) / 2, 0, depth + t / 2]
+                    ex, ez = ((b - a) / 2, t / 2) if side % 2 == 0 else (t / 2, (b - a) / 2)
+                    walls.append(box(c[0], c[2], ex, ez))
+        for ox, oz, ow, od, _ in houses.footprints(SPECS[name])[1:]:  # the parts of a wing outside the hall
+            x0, x1, z0, z1 = ox - ow / 2, ox + ow / 2, oz - od / 2, oz + od / 2
+            if ox <= -hx:
+                x1 = min(x1, -hx - t)
+            elif ox >= hx:
+                x0 = max(x0, hx + t)
+            elif oz >= 0:
+                z0 = max(z0, hz + t)
+            else:
+                z1 = min(z1, -hz - t)
+            walls.append(box((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2))
+        portals = [{"kind": "window", "center": world(px, py + h / 2, pz), "yaw": round(yaw + a, 4), "width": w,
+                    "height": h} for px, pz, py, w, h, a in room.holes]
+        portals.insert(0, {"kind": "door", "center": world(dx, dh / 2, dz), "yaw": round(yaw + face, 4), "width": dw,
+                           "height": dh})
+        mesh = {}
+        occlusion = Occlusion([room.p.o], 4.0, 10.0)
+        lamps = [(q, rad, pw) for q, rad, pw in room.p.lamps]
+        for kind, part, label in (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage")):
+            info = save(f"in_{name}_{kind}", part, occlusion, kind == "f", lamps)
+            if info:
+                mesh[label] = info
+        hinge = furnished(name)["levels"][0].hinge
+        out.append({
+            "name": name, "house": {"module": name, "instance": 0},
+            "door": {"module": "door_" + name, "instance": 0, "open_angle": 1.65, "hinge": world(hinge[0], 0, hinge[1]),
+                     "closed_box": box(dx, dz, *((dw / 2, 0.05) if abs(math.sin(face)) < 0.5 else (0.05, dw / 2)))},
+            "backs": {"module": "backs_" + name, "instance": 0},
+            "transform": [round(float(v), 4) for v in (x, y, z, yaw)], "mesh": mesh,
+            "room": {"center": world(0, room.height / 2, 0), "yaw": round(yaw, 4),
+                     "size": [round(2 * hx, 3), round(room.height, 3), round(2 * hz, 3)]},
+            "floor_height": round(y + interiors.FLOOR, 3), "portals": portals,
+            "load_distance": 14.0, "draw_distance": 6.0,
+            "lights": [{"position": world(*q), "radius": rad, "power": pw} for q, rad, pw in room.p.lamps],
+            "replaces_occluders": mine,
+            "collision": {"replaces_boxes": mine, "boxes_x_z_hx_hz_yaw":
+                          walls + [box(*b) for b in room.blocks]},
+        })
+    return out
 
 
 def water():
@@ -1438,6 +1594,7 @@ def main():
     dress = dressing()
     gather(dress, 0, 0, 0, 0, 1)
     near, far = ground(0), ground(1)
+    clear_floors(near)
 
     scene = Mesh()
     for name, list_ in instances.items():
@@ -1472,6 +1629,8 @@ def main():
         for name, i in members:
             x, y, z, yaw, s = instances[name][i]
             piece = built[name][1] or built[name][0]
+            if name.startswith("backs_"):
+                continue
             merged.o.stamp(piece.o, (x, y, z), yaw, s)
             merged.f.stamp(piece.f, (x, y, z), yaw, s)
         by_module = {}
@@ -1549,7 +1708,9 @@ def main():
     xs = np.arange(-HALF, HALF + 0.1, 1.0)
     hx, hz = np.meshgrid(xs, xs)
     r3 = lambda rows: [[round(float(v), 3) for v in row] for row in rows]
+    interiors_ = rooms(boxes)
     placement = {
+        "interiors": interiors_,
         "format": "noolume-village", "version": 2,
         "units": "metres, Y up, right handed, house fronts face +Z at yaw 0, yaw in radians about +Y",
         "half_extent": HALF, "world_extent": WORLD, "sector_size": SECTOR, "cluster_distance": CLUSTER_DISTANCE,

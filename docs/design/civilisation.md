@@ -67,6 +67,24 @@ Aucun matériau glTF. Couleur opaque : `min(texture × teinte × 1,9 ; 0,92)`. C
 
 Le village apporte son propre sol jusqu'à 224 m (l'ancien bloc `far` disparaît) : le monde doit s'y raccorder ou le remplacer au-delà de 32 m. La collision n'a été essayée dans aucun moteur.
 
+### 3.4 Intérieurs (`interiors`, ajout compatible à la version 2)
+Une entrée par maison où l'on entre. Coordonnées du monde, sauf `mesh`, dans le repère de la maison.
+
+| Clé | Contenu |
+|---|---|
+| `name`, `house` | module de la maison et indice de son instance |
+| `transform`, `mesh` | `[x, y, z, yaw]` ; maillages `opaque` (et `foliage`) de la pièce. Dans `in_*`, `TEXCOORD_1.y` = lumière des lampes cuite par sommet |
+| `room`, `floor_height` | centre, yaw, taille intérieure ; altitude du plancher |
+| `portals` | porte (toujours la première) puis fenêtres : centre, yaw, largeur, hauteur |
+| `load_distance` (14 m), `draw_distance` (6 m) | distance de chargement du maillage, puis de dessin |
+| `door` | module du battant (instance à part), `hinge`, `open_angle`, `closed_box` |
+| `backs` | module du décor factice derrière les fenêtres, caché quand la pièce est dessinée |
+| `lights` | lampes de la pièce (déjà cuites) |
+| `collision` | `boxes_x_z_hx_hz_yaw` : murs et meubles ; `replaces_boxes` : indices de `collision.boxes_*` à retirer |
+| `replaces_occluders` | indices d'occulteurs à ignorer (la maison n'est plus pleine) |
+
+Règles : charger à `load_distance` du volume ; dessiner la pièce dès que le héros est dedans, ou que sa boîte est à moins de `draw_distance` et qu'un portail est dans le champ ; la porte s'ouvre à l'approche, donc avant qu'on voie dedans ; ne jamais remplacer `backs` par la pièce tant qu'elle n'est pas chargée. Référence : `render.py`. `check.py` vérifie à pied que chaque pièce est atteignable depuis la rue.
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.

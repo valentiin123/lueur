@@ -46,7 +46,7 @@ def wall(m, x0, x1, y0, y1, holes, layer, colour, lod=0, damp=True):
             m.quad((xa, ya, 0), (xb, ya, 0), (xb, yb, 0), (xa, yb, 0), layer, tone, uv_off=(xa / 1.6, -ya / 1.6))
 
 
-def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arch=False, lod=0):
+def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arch=False, lod=0, deep=0.24):
     """Frame, reveals and the room behind a window pierced at (cx, y)."""
     if lit is None:
         lit = rng.random() < 0.6
@@ -64,7 +64,6 @@ def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arc
             for s in (-1, 1):
                 p.o.box((w / 2, h, 0.04), (cx + s * (w * 0.75 + 0.07), y + h / 2, 0.03), PLANK, linear(shutters))
         return
-    deep = 0.24
     room = linear(rng.choice(["#ffc46e", "#ffb877", "#ffd292"]) if lit else rng.choice(["#9a7d88", "#848aa6", "#a48672"]))
     lx, ly = rng.uniform(0.3, 0.7), rng.uniform(0.35, 0.65)
     pts, cols = [], []
@@ -140,9 +139,11 @@ def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arc
         if style == 2:  # short valance
             p.o.tri((ex, y1, z), (cx, y1, z), (ex, y1 - h * 0.25, z), LINEN, cloth)
             continue
-        a, b, c = (ex, y1, z), (ex - s * w * 0.42, y1, z), (ex, y + h * 0.36, z)
+        # narrower where one looks out from inside
+        top, foot = (0.42, 0.16) if deep > 0.21 else (0.2, 0.09)
+        a, b, c = (ex, y1, z), (ex - s * w * top, y1, z), (ex, y + h * 0.36, z)
         p.o.tri(a, b, c, LINEN, cloth)
-        p.o.tri(c, (ex - s * w * 0.16, y, z), (ex, y, z), LINEN, cloth * 0.88)
+        p.o.tri(c, (ex - s * w * foot, y, z), (ex, y, z), LINEN, cloth * 0.88)
     for s in (-1, 1):
         p.o.box((0.06, h + 0.1, 0.09), (cx + s * (w / 2 + 0.02), y + h / 2, 0.012), PLANK, frame, 0.012)
     p.o.box((w + 0.16, 0.065, 0.1), (cx, y1 + 0.03, 0.018), PLANK, frame, 0.012)
@@ -302,8 +303,9 @@ def brick_wall_life(q, rng, width, top):
     flora.ivy(q, rng, (rng.choice([-1, 1]) * (width / 2 - 0.2), 0.02, 0.0), 0.0, 0.55, top * 0.95, 0, "#ffd45e")
 
 
-def volume(p, rng, spec, lod=0):
-    """One gabled body: walls with openings, timbering, roof."""
+def volume(p, rng, spec, lod=0, inside=None):
+    """One gabled body: walls with openings, timbering, roof. With `inside`
+    (a dict), the door leaf goes apart and the ground floor openings are listed."""
     w, d, floors = spec["w"], spec["d"], spec.get("floors", 2)
     g = spec.get("ground", GROUND)
     eave = g + (UPPER if floors > 1 else 0)
@@ -328,7 +330,10 @@ def volume(p, rng, spec, lod=0):
         if is_front and spec.get("door", True):
             dw, dh = spec.get("door_size", (0.72, 1.18))
             dx = spec.get("door_x", rng.choice([-1, 1]) * max(0.0, width / 2 - 0.68))
-            kit.door(q, rng, dx, 0.0, spec.get("doorc", "#8b5a43"), dw, dh, lod=lod)
+            leaf = Piece() if inside is not None else None
+            kit.door(q, rng, dx, 0.0, spec.get("doorc", "#8b5a43"), dw, dh, lod=lod, leaf=leaf)
+            if inside is not None:
+                inside["door"] = (dx, out, dw, dh, yaw, leaf)
         if is_front and dx is not None:
             free = [x for x in np.arange(-width / 2 + 0.5, width / 2 - 0.45, 0.05) if abs(x - dx) > 0.95]
             if spec.get("shop") and free:
@@ -348,9 +353,14 @@ def volume(p, rng, spec, lod=0):
                 holes.append((cx, 0.68, 0.46, 0.56))
                 extra.append(dict(shutters=shutters if rng.random() < 0.7 else None, box=rng.random() < 0.45,
                                   arch=rng.random() < 0.25))
-        wall(q.o, -width / 2, width / 2, 0, g, holes if lod == 0 else [], material, wc * 0.93, lod)
+        cut = holes
+        if inside is not None:
+            inside["holes"] += [(cx, out, y, w, h, yaw) for cx, y, w, h in holes]
+            if is_front and dx is not None:
+                cut = holes + [(dx, 0.0, dw, dh)]
+        wall(q.o, -width / 2, width / 2, 0, g, cut if lod == 0 else [], material, wc * 0.93, lod)
         for hole, kw in zip(holes, extra):
-            opening(q, rng, *hole, wc * 0.93, lod=lod, **kw)
+            opening(q, rng, *hole, wc * 0.93, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
         if material == BRICK and lod == 0:
             brick_wall_life(q, rng, width, g)
         # stone plinth
@@ -464,11 +474,27 @@ def volume(p, rng, spec, lod=0):
 def build(spec, lod=0):
     rng = random.Random(spec["seed"])
     p = Piece()
-    for v in spec["volumes"]:
+    for k, v in enumerate(spec["volumes"]):
         q = Piece()
-        volume(q, rng, v, lod)
+        inside = {"holes": []} if spec.get("interior") and k == 0 else None
+        volume(q, rng, v, lod, inside)
         x, z = v.get("at", (0, 0))
-        p.stamp(q, (x, 0, z), v.get("yaw", 0.0))
+        turn = v.get("yaw", 0.0)
+        p.stamp(q, (x, 0, z), turn)
+        if inside is not None:  # the openings, in the house frame
+            def place(cx, out, yaw):
+                return rot_y(turn) @ (rot_y(yaw) @ [cx, 0, out]) + [x, 0, z]
+
+            p.holes = []
+            for cx, out, y, w, h, yaw in inside["holes"]:
+                c = place(cx, out, yaw)
+                p.holes.append((float(c[0]), float(c[2]), y, w, h, turn + yaw))
+            dx, out, dw, dh, yaw, leaf = inside["door"]
+            c, hinge = place(dx, out, yaw), place(dx - dw / 2, out + 0.02, yaw)
+            p.door = (float(c[0]), float(c[2]), dw, dh, turn + yaw)
+            p.leaf = Piece()  # origin on the hinge, closed at yaw 0
+            p.leaf.stamp(leaf, (-(dx - dw / 2), 0, -0.02))
+            p.hinge = (float(hinge[0]), float(hinge[2]), turn + yaw)
     for foot, yaw, width, height in spec.get("ivy", ()):
         flora.ivy(p, rng, (foot[0], 0.02, foot[1]), yaw, width, height, lod, spec.get("bloom"))
     for extra in spec.get("extras", ()):
@@ -576,7 +602,7 @@ def specs():
         ivy=[((-1.0, 1.45), 0.0, 0.7, 2.8)])
     out["h_inn"] = dict(seed=71, volumes=[
         V(w=3.2, d=5.6, yaw=math.pi / 2, front=-math.pi / 2, ground=1.75, wall="#f6e7c4", roof="#b95a45",
-          shutters="#3f7f78", door_x=0.0, door_size=(1.0, 1.36), rise=1.9, dormers=(-1,), rounds=(0.0, math.pi)),
+          shutters="#3f7f78", door_x=-0.45, door_size=(1.0, 1.36), rise=1.9, dormers=(-1,), rounds=(0.0, math.pi)),
         V(w=2.7, d=3.0, at=(1.75, 1.6), ground=1.75, wall="#f0d2a8", roof="#b95a45", shutters="#3f7f78", door=False,
           material=RUBBLE, gable=PLASTER, rise=1.6)],
         extras=[porch(-0.1, 1.6, 1.7, 0.95, 1.85, "#b95a45"), balcony(-1.75, 1.82, 1.74, 1.7), inn_sign(0.95, 1.75)],
@@ -611,6 +637,8 @@ def specs():
         V(w=1.6, d=2.0, at=(2.0, -0.2), floors=1, wall="#c49a72", material=PLANK, roof="#8c5a50", door=False,
           timber=False, rise=0.75, chimney=False, rounds=())],
         ivy=[((-0.9, 1.4), 0.0, 1.0, 2.7)], bloom="#fff0dc")
+    for name in ("h_bakery", "h_inn", "h_mill"):
+        out[name]["interior"] = True
     return out
 
 

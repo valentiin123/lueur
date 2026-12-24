@@ -41,6 +41,15 @@ VIEWS = {
     "horizon": ((-2.0, 6.5, 24.0), (-14.0, 2.0, -20.0), "day"),
     "champs": ((10.0, 2.2, 22.0), (40.0, 2.0, 40.0), "day"),
 }
+# inside the houses, in their own frame: house, camera, target, hour
+INSIDE = {
+    "boulangerie": ("h_bakery", (-0.3, 1.35, 1.08), (0.15, 0.45, -0.9), "day"),
+    "boulangerie_four": ("h_bakery", (0.45, 1.05, 0.95), (-0.95, 0.55, -0.9), "dusk"),
+    "auberge": ("h_inn", (0.95, 1.3, 1.15), (-1.2, 0.35, -0.8), "day"),
+    "auberge_bar": ("h_inn", (-0.55, 1.3, 0.75), (2.3, 0.45, -0.55), "dusk"),
+    "moulin": ("h_mill", (0.75, 1.5, 1.15), (-0.35, 0.6, -0.6), "day"),
+    "seuil": ("h_bakery", (1.2, 1.05, 3.0), (0.75, 0.55, 0.0), "day"),
+}
 # sun direction, sun colour, sky light, ground bounce, sky top, horizon, night amount
 HOURS = {
     "day": ((0.55, 0.62, 0.45), (2.1, 1.75, 1.3), (0.34, 0.44, 0.66), (0.26, 0.21, 0.17),
@@ -88,6 +97,7 @@ void main() {
 """
 OPAQUE_FS = "#version 330\n" + COMMON + LIGHT + """
 uniform sampler2DArray albedo_tex; uniform sampler2DArray normal_tex; uniform sampler2DArray orm_tex;
+uniform float indoor;
 in vec3 world, nrm, tan_; in vec2 uv, uv2; in vec4 col; out vec4 frag;
 void main() {
     float layer = floor(uv2.x + 0.5);
@@ -123,7 +133,8 @@ void main() {
         float nl = max(dot(bump, sun_dir), 0.0);
         float lit = step(-0.1, dot(n, sun_dir)) * shadow(world + n * 0.03);
         float sun = (nl * 0.9 + 0.1) * lit;
-        c = base * (1.0 - metal) * (sun_col * sun * mix(1.0, ao, 0.35) + ambient(bump) * ao * 1.15);
+        c = base * (1.0 - metal) * (sun_col * sun * mix(1.0, ao, 0.35) + mix(ambient(bump) * 1.15, vec3(0.36, 0.3, 0.25), indoor) * ao);
+        c += base * vec3(1.0, 0.66, 0.38) * uv2.y * mix(0.35, 1.0, ao) * 1.5 * indoor;
         // GGX sun highlight and a rough reflection of the sky
         vec3 h = normalize(v + sun_dir);
         float a2 = pow(rough, 4.0), nh = max(dot(bump, h), 0.0), nv = max(dot(bump, v), 0.05);
@@ -135,13 +146,13 @@ void main() {
         c += sun_col * f * min(d * g * 0.25 * nl, 6.0) * lit;
         vec3 fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
         c += fr * ambient(reflect(-v, bump)) * ao * (1.0 - rough * 0.6) * 1.4;
-        c += base * vec3(1.0, 0.52, 0.2) * lamp_at(world) * night * 1.15 * mix(0.3, 1.0, ao);
+        c += base * vec3(1.0, 0.52, 0.2) * lamp_at(world) * night * 1.15 * mix(0.3, 1.0, ao) * (1.0 - indoor);
     }
     frag = vec4(fog(c, world), 1.0);
 }
 """
 FOLIAGE_FS = "#version 330\n" + COMMON + LIGHT + """
-uniform sampler2D atlas;
+uniform sampler2D atlas; uniform float indoor;
 in vec3 world, nrm, tan_; in vec2 uv, uv2; in vec4 col; out vec4 frag;
 void main() {
     vec4 tex = texture(atlas, uv);
@@ -150,7 +161,7 @@ void main() {
     vec3 base = tex.rgb * col.rgb, n = normalize(nrm);
     float sun = (max(dot(n, sun_dir), 0.0) * 0.6 + 0.35) * mix(0.25, 1.0, shadow(world + sun_dir * 0.12));
     vec3 c = base * (sun_col * sun + ambient(n) * (0.35 + 0.65 * col.a) * 1.25);
-    c += base * vec3(1.0, 0.56, 0.24) * lamp_at(world) * night * 1.5;
+    c += base * mix(vec3(1.0, 0.56, 0.24) * lamp_at(world) * night * 1.5, vec3(1.0, 0.66, 0.38) * uv2.y * 1.5, indoor);
     frag = vec4(fog(c, world), clamp(a, 0.0, 1.0));
 }
 """
@@ -394,6 +405,23 @@ class Scene:
                 if not optimised and casts:
                     shadow.append((kind, lods[level][kind], list_))
 
+        # Rooms: only from inside, or close to their door (which then opens).
+        hidden, opened = set(), set()
+        for room in P.get("interiors", []):
+            cx, cy, cz = room["room"]["center"]
+            c, q = math.cos(room["room"]["yaw"]), math.sin(room["room"]["yaw"])
+            dx, dz = eye[0] - cx, eye[2] - cz
+            w, h, d = room["room"]["size"]
+            within = abs(c * dx - q * dz) < w / 2 and abs(q * dx + c * dz) < d / 2 and abs(eye[1] - cy) < h
+            near = min(math.dist(eye, o["center"]) for o in room["portals"]) < room["draw_distance"]
+            if not optimised or not (within or near):
+                continue
+            hidden.add(room["backs"]["module"])
+            if within or math.dist(eye, room["portals"][0]["center"]) < 3.5:
+                opened.add((room["door"]["module"], room["door"]["open_angle"]))
+            for kind, info in room["mesh"].items():
+                main.append((kind, info, [room["transform"] + [1.0]], 1.0))
+
         # A far cluster replaces all its members with one mesh per kind.
         merged = {}
         for cluster in P["clusters"] if optimised else []:
@@ -417,9 +445,14 @@ class Scene:
             near = sorted((math.dist((eye[0], eye[2]), (v[0], v[2])), name, i) for name, l in P["instances"].items()
                           if name.startswith("h_") for i, v in enumerate(l))
             allowed = {(name, i) for _, name, i in near[:tier["max_detailed_houses"]]}
+        swing = dict(opened)
         for name, module in P["kit"].items():
+            if name in hidden:
+                continue
             skip = merged.get(name, ())
             instances = [v for i, v in enumerate(P["instances"].get(name, [])) if i not in skip]
+            if name in swing:
+                instances = [[x, y, z, yaw + swing[name], k] for x, y, z, yaw, k in instances]
             if allowed is not None and name.startswith("h_"):
                 for i, v in enumerate(P["instances"][name]):
                     if i not in skip:
@@ -448,12 +481,20 @@ class Scene:
 
     def render(self, name, optimised=True, save=None):
         ctx = self.ctx
-        eye_t, target, hour = VIEWS[name]
+        fov = 52
+        if name in INSIDE:  # camera and target given in the frame of a house
+            house, a, b, hour = INSIDE[name]
+            x, y, z, yaw, _ = self.place["instances"][house][0]
+            c, q = math.cos(yaw), math.sin(yaw)
+            eye_t, target = [(x + c * p[0] + q * p[2], y + p[1], z - q * p[0] + c * p[2]) for p in (a, b)]
+            fov = 62
+        else:
+            eye_t, target, hour = VIEWS[name]
         eye = np.array(eye_t, float)
         sun_dir, sun_col, sky_col, ground_col, top, horizon, night = HOURS[hour]
         sun = np.array(sun_dir) / np.linalg.norm(sun_dir)
         view, right, up, forward = look_at(eye, target)
-        vp = perspective(52, W / H) @ view
+        vp = perspective(fov, W / H, 0.06) @ view
         main, shadow = self.draw_list(eye_t, vp, optimised)
         # Sun map centred a little ahead of the camera.
         centre = eye + forward * 12
@@ -505,7 +546,9 @@ class Scene:
                         program[k].write(v)
                     else:
                         program[k] = v
-        for kind, info, instances in sorted(main, key=lambda m: m[0] == "foliage"):
+        for kind, info, instances, *inside in sorted(main, key=lambda m: m[0] == "foliage"):
+            if "indoor" in self.programs[kind]:
+                self.programs[kind]["indoor"] = inside[0] if inside else 0.0
             if kind == "foliage":
                 ctx.enable_direct(0x809E)  # alpha to coverage
             counts["tris"] += self.draw(self.programs[kind], self.mesh(info), instances)
@@ -559,7 +602,7 @@ def main():
             TIER = arg.split("=")[1]
     out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    views = list(VIEWS)
+    views = list(VIEWS) + list(INSIDE)
     for arg in sys.argv[2:]:
         if arg.startswith("--views="):
             views = arg.split("=")[1].split(",")

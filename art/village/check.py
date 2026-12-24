@@ -2,6 +2,8 @@
 ground or the water.
 
     python3 art/village/check.py [--all]               (needs numpy and scipy)
+    It also walks from the street into every room with the collision shapes.
+
     python3 art/village/check.py --modules [name...]   each module alone, fast
 
 Reads out/. Near level of the village and the countryside. A piece is a set of
@@ -17,6 +19,7 @@ import pathlib
 import sys
 
 import numpy as np
+from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
@@ -49,6 +52,9 @@ def scene(place, far):
             for kind, info in sector["lods"][0].items():
                 add(name, info, (0, 0, 0, 0, 1), kind == "foliage")
     if not far:
+        for room in place.get("interiors", []):
+            for kind, info in room["mesh"].items():
+                add("in_" + room["name"], info, room["transform"] + [1.0], kind == "foliage")
         for name, module in place["kit"].items():
             for inst in place["instances"].get(name, []):
                 for kind, info in module["lods"][0].items():
@@ -171,13 +177,48 @@ def alone(place, names):
             print("  %-18s %4d solid  e.g. centre %s size %s" % (name, len(solid), worst["centre"], worst["size"]))
 
 
+def walkable(place, radius=0.28, cell=0.05):
+    """Flood fill from just outside each door to the middle of its room, with
+    the engine's collision shapes. Returns the rooms that cannot be reached."""
+    col, bad = place["collision"], []
+    for room in place.get("interiors", []):
+        door = room["portals"][0]
+        x0, z0 = door["center"][0], door["center"][2]
+        nx, nz = math.sin(door["yaw"]), math.cos(door["yaw"])
+        swapped = set(room["collision"]["replaces_boxes"])
+        boxes = [b for i, b in enumerate(col["boxes_x_z_hx_hz_yaw"]) if i not in swapped] + room["collision"]["boxes_x_z_hx_hz_yaw"]
+        axis = np.arange(-4, 4, cell)
+        gx, gz = np.meshgrid(x0 + axis, z0 + axis)
+        free = np.ones(gx.shape, bool)
+        for bx, bz, hx, hz, yaw in boxes:
+            c, s = math.cos(yaw), math.sin(yaw)
+            lx, lz = c * (gx - bx) - s * (gz - bz), s * (gx - bx) + c * (gz - bz)
+            free &= np.hypot(np.maximum(np.abs(lx) - hx, 0), np.maximum(np.abs(lz) - hz, 0)) >= radius
+        for bx, bz, r in col["circles_xz_r"]:
+            free &= np.hypot(gx - bx, gz - bz) >= r + radius
+        label, _ = ndimage.label(free)
+        at = lambda x, z: label[int(round((z - z0 - axis[0]) / cell)), int(round((x - x0 - axis[0]) / cell))]
+        start = at(x0 + nx * 0.75, z0 + nz * 0.75)
+        cx, cz = room["room"]["center"][0], room["room"]["center"][2]
+        inside = (np.hypot(gx - cx, gz - cz) < 0.7) & (label == start)
+        if not start or not inside.any():
+            bad.append(room["name"])
+        else:
+            print("walk: %s reached, %.1f m2 of floor" % (room["name"], (label == start)[
+                (np.abs(gx - cx) < 3) & (np.abs(gz - cz) < 3) & (np.hypot(gx - x0, gz - z0) < 3)].sum() * cell * cell))
+    return bad
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     place = json.loads((OUT / "placement.json").read_text())
     place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
     if "--modules" in sys.argv:
         return alone(place, [a for a in sys.argv[1:] if not a.startswith("-")])
-    bad = 0
+    blocked = walkable(place)
+    if blocked:
+        print("walk: blocked", blocked)
+    bad = len(blocked)
     for far in (False, True):
         found, total = floating(place, far)
         solid = [f for f in found if not f["leaf"]]

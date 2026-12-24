@@ -326,8 +326,9 @@ def window(p, rng, at, w=0.56, h=0.66, shutters=None, box=False, arched=False, l
         p.lamps.append((np.array([x, y + h / 2, z + 0.35]), 1.7, 0.45))
 
 
-def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True):
+def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True, leaf=None):
     """Arched plank door with a stone surround, standing on y = 0."""
+    frame, p = p, leaf or p
     col = linear(colour)
     spring = h - w / 2
     pts = arch_points(w, spring, 10 if lod == 0 else 4)
@@ -338,6 +339,7 @@ def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True):
         cx = -w / 2 + (i + 0.5) * w / boards
         p.o.box((w / boards - (0.012 if lod == 0 else 0), spring, 0.045), (x + cx, spring / 2, z + 0.022), PLANK,
                 col * rng.uniform(0.88, 1.12), 0.01 if lod == 0 else 0, skip=("-z",))
+    leaf_, p = p, frame
     stones = 11 if lod == 0 else 5
     ring = arch_points(w + 0.2, spring, stones)
     for a, b in zip(ring, ring[1:]):
@@ -349,6 +351,7 @@ def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True):
             jh = spring / jambs
             p.o.box((0.17 + (i % 2) * 0.04, jh - 0.012, 0.15), (x + s * (w / 2 + 0.1), jh * (i + 0.5), z + 0.06), STONE,
                     tint(rng.choice(STONES), rng), 0.02 if lod == 0 else 0)
+    p = leaf_
     if lod == 0:
         for dy in (0.22, spring - 0.08):
             p.o.box((w * 0.72, 0.045, 0.015), (x - w * 0.12, dy, z + 0.055), METAL, linear(IRON), 0.006)
@@ -358,6 +361,7 @@ def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True):
                   for a in np.linspace(0, math.tau, 13)], 0.014, METAL, linear(IRON), 4)
         p.o.box((0.014, 0.18, 0.012), (x, spring + 0.1, z + 0.056), METAL, linear(IRON))
         p.o.box((0.18, 0.014, 0.012), (x, spring + 0.1, z + 0.056), METAL, linear(IRON))
+    p = frame
     if step:
         p.o.box((w + 0.45, 0.09, 0.42), (x, 0.035, z + 0.2), STONE, linear("#d9cdb8"), 0.025 if lod == 0 else 0)
 
@@ -682,9 +686,9 @@ def bunch(p, rng, top, kind):
         q = top + [rng.uniform(-0.03, 0.03), -0.07 - k * 0.024, rng.uniform(-0.025, 0.025)]
         if kind == "herbs":
             p.o.tube([top - [0, 0.04, 0], q - [0, 0.07, 0]], [0.004, 0.017], FLAT,
-                     linear(rng.choice(["#7d9a58", "#a08fc0", "#9aa860"])), 4)
+                     linear(rng.choice(["#7d9a58", "#a08fc0", "#9aa860"])), 7)
         else:
-            p.o.ball(q, (0.028, 0.032, 0.028), FLAT, linear("#d9a050" if kind == "onion" else "#eee3d0"), 3, 6)
+            p.o.ball(q, (0.028, 0.032, 0.028), FLAT, linear("#d9a050" if kind == "onion" else "#eee3d0"), 5, 9)
 
 
 def stall_sign(p, rng, kind):
