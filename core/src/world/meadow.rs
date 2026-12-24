@@ -2,7 +2,10 @@
 //! selection and prop placement. Pure and deterministic, so any thread may
 //! call it and a cell that is dropped comes back identical.
 
-use super::noise::{hash2, noise, smoothstep};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+use super::noise::{hash2, noise, noise4, smoothstep};
 use super::scatter::{self, Kind, STRIDE};
 use super::terrain::{GREAT_TREE, World};
 
@@ -120,12 +123,16 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         }
         // Inside the village, grass grows from the ground it brought with it.
         let h = village.and_then(|v| v.surface(x, z)).unwrap_or(h);
-        let patch = noise(x / 4.3, z / 4.3, world.seed ^ 31);
-        let tuft = noise(x / 0.9, z / 0.9, world.seed ^ 33);
+        // The four noises of one blade at once (SIMD).
+        let [patch, tuft, dryness, stalk_zone] = noise4(
+            [x / 4.3, x / 0.9, x / 13.0, x / 9.0],
+            [z / 4.3, z / 0.9, z / 13.0, z / 9.0],
+            [world.seed ^ 31, world.seed ^ 33, world.seed ^ 32, world.seed ^ 34],
+        );
         if mid.forest * 0.45 > (r >> 16 & 255) as f32 / 255.0 {
             continue;
         }
-        let dry = (mid.dry * 0.8 + noise(x / 13.0, z / 13.0, world.seed ^ 32) * 0.55).clamp(0.0, 1.0);
+        let dry = (mid.dry * 0.8 + dryness * 0.55).clamp(0.0, 1.0);
         let shore = if lush { 0.75 + 0.6 * (1.0 - smoothstep(0.1, 0.9, h)) } else { smoothstep(0.3, 1.0, h) };
         let high = 1.0 - smoothstep(85.0, 118.0, h) * 0.6;
         // Height in units of 1 m: mostly 0.2 to 0.6, clumped.
@@ -134,7 +141,6 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let inner = village.map_or(0.0, |v| smoothstep(0.0, 9.0, v.depth(x, z) + noise(x / 6.0, z / 6.0, world.seed ^ 38) * 5.0));
         let tall = tall * (1.0 - 0.5 * inner);
         let pick = (s >> 8 & 1023) as f32 / 1023.0;
-        let stalk_zone = noise(x / 9.0, z / 9.0, world.seed ^ 34);
         let kind = if pick < 0.035 && stalk_zone > 0.05 {
             1
         } else if pick > 0.91 {
@@ -193,16 +199,21 @@ fn split(node: (f32, f32, f32), px: f32, pz: f32, out: &mut Vec<Node>) {
 /// coarser with distance.
 pub fn terrain_nodes(px: f32, pz: f32) -> Vec<Node> {
     let mut out = Vec::new();
+    terrain_nodes_into(px, pz, &mut out);
+    out
+}
+
+/// `terrain_nodes` into a list kept from one frame to the next.
+pub fn terrain_nodes_into(px: f32, pz: f32, out: &mut Vec<Node>) {
     let (cx, cz) = ((px / ROOT).floor() as i32, (pz / ROOT).floor() as i32);
     for j in -2..=1 {
         for i in -2..=1 {
             // Centre the 4 x 4 roots on the nearest root corner.
             let ox = if px / ROOT - cx as f32 > 0.5 { 1 } else { 0 };
             let oz = if pz / ROOT - cz as f32 > 0.5 { 1 } else { 0 };
-            split(((cx + i + ox) as f32 * ROOT, (cz + j + oz) as f32 * ROOT, ROOT), px, pz, &mut out);
+            split(((cx + i + ox) as f32 * ROOT, (cz + j + oz) as f32 * ROOT, ROOT), px, pz, out);
         }
     }
-    out
 }
 
 /// Terrain vertex, 20 bytes, read as is by the vertex shader.
@@ -251,6 +262,19 @@ fn edge_vertex(edge: usize, k: usize) -> usize {
     }
 }
 
+/// Lowest and highest ground of every node meshed so far, by corner, side and
+/// seed: the planner drops from the view the nodes whose real box is outside.
+static NODE_BOUNDS: LazyLock<Mutex<HashMap<[u32; 4], (f32, f32)>>> = LazyLock::new(Default::default);
+
+fn bounds_key(world: &World, x0: f32, z0: f32, size: f32) -> [u32; 4] {
+    [x0.to_bits(), z0.to_bits(), size.to_bits(), world.seed]
+}
+
+/// Lowest and highest ground of a node, once `node_mesh` has built it.
+pub fn node_bounds(world: &World, node: &Node) -> Option<(f32, f32)> {
+    NODE_BOUNDS.lock().ok()?.get(&bounds_key(world, node.x, node.z, node.size)).copied()
+}
+
 /// Vertices of one node in world coordinates, and its lowest and highest ground.
 pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f32, f32) {
     let step = size / NODE_QUADS as f32;
@@ -284,6 +308,9 @@ pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f3
             v.position[1] -= depth;
             out.push(v);
         }
+    }
+    if let Ok(mut all) = NODE_BOUNDS.lock() {
+        all.insert(bounds_key(world, x0, z0, size), (low, high));
     }
     (out, low, high)
 }

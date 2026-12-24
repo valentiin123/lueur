@@ -31,6 +31,8 @@ pub struct Visible {
     pub instances: Vec<Prop>,
     pub triangles: u32,
     pub shadow_triangles: u32,
+    /// Triangles in view by their sphere but not by their box: not drawn.
+    pub culled: u32,
     frame: u64,
     /// How far fades advance this frame (1 and more: at once).
     pub step: f32,
@@ -41,6 +43,7 @@ pub struct Visible {
     doors: Vec<RoomState>,
     /// Instances drawn by the rooms themselves, kept to avoid an allocation.
     special: Vec<bool>,
+    scratch: Scratch,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -77,12 +80,45 @@ struct Model {
     flags: u32,
 }
 
+#[derive(Clone, Copy)]
 struct Instance {
     model: usize,
     rows: [[f32; 4]; 3],
     cluster: i32,
     low: V3,
     high: V3,
+    /// Sphere around the box, with the wind margin: what casters are tested by.
+    sphere: (V3, f32),
+}
+
+fn sphere_of(low: V3, high: V3) -> (V3, f32) {
+    let centre: V3 = std::array::from_fn(|a| (low[a] + high[a]) * 0.5);
+    let radius = (0..3).map(|a| (high[a] - low[a]).powi(2)).sum::<f32>().sqrt() * 0.5;
+    // Wind moves leaves a little outside the box.
+    (centre, radius + 0.5)
+}
+
+/// An occluder as the eye of this frame sees it.
+struct Shade {
+    block: usize,
+    /// Distance of its centre from the eye, on the ground.
+    away: f32,
+    /// Half diagonal of its footprint.
+    reach: f32,
+    /// The eye in its frame.
+    from: V3,
+}
+
+/// Lists of one frame, kept for their capacity: no allocation once warm.
+#[derive(Default)]
+struct Scratch {
+    /// (mesh, fading) -> instances: view, near casters, far casters.
+    lists: [Vec<Vec<Prop>>; 3],
+    merged: Vec<f32>,
+    houses: Vec<(f32, usize)>,
+    forced_far: Vec<bool>,
+    swung: Vec<(usize, Instance)>,
+    shades: Vec<Shade>,
 }
 
 struct Cluster {
@@ -281,7 +317,7 @@ impl Site {
         })?;
         let instance = |model: usize, pos: V3, yaw: f32, scale: f32, cluster: i32| {
             let (rows, low, high) = place(&meshes, models.get(model)?, pos, yaw, scale);
-            Some(Instance { model, rows, cluster, low, high })
+            Some(Instance { model, rows, cluster, low, high, sphere: sphere_of(low, high) })
         };
         let (b_inst, ..) = r.section(b"INST")?;
         let instances = r.records(b"INST", 32, |a| {
@@ -305,6 +341,9 @@ impl Site {
                     c.instance.high[k] = c.instance.high[k].max(i.high[k]);
                 }
             }
+        }
+        for c in &mut clusters {
+            c.instance.sphere = sphere_of(c.instance.low, c.instance.high);
         }
         let full = Tier { lod: 1.0, houses: u32::MAX };
         let tiers = r
@@ -580,23 +619,39 @@ impl Site {
         })
     }
 
+    #[cfg(test)]
+    fn hides(&self, eye: V3, low: V3, high: V3) -> bool {
+        let mut shades = Vec::new();
+        self.shades(eye, &mut shades);
+        self.hidden(&shades, eye, low, high)
+    }
+
+    /// The buildings that can hide something from this eye. A house one can
+    /// enter is seen through: it hides nothing.
+    fn shades(&self, eye: V3, out: &mut Vec<Shade>) {
+        out.clear();
+        out.extend(self.occluders.iter().enumerate().filter_map(|(n, b)| {
+            if self.rooms.iter().any(|r| (r.replaces[0]..r.replaces[0] + r.replaces[1]).contains(&n)) {
+                return None;
+            }
+            let e = b.local(eye[0], eye[2]);
+            Some(Shade { block: n, away: (b.x - eye[0]).hypot(b.z - eye[2]), reach: b.half[0].hypot(b.half[1]), from: [e[0], eye[1], e[1]] })
+        }));
+    }
+
     /// Whether one building hides the whole box from `eye`. A box is convex
     /// and so is its shadow: all eight corners behind the same one is enough.
-    fn hidden(&self, eye: V3, low: V3, high: V3) -> bool {
+    fn hidden(&self, shades: &[Shade], eye: V3, low: V3, high: V3) -> bool {
         let near = distance_to(eye, low, high);
         if near < 3.0 {
             return false;
         }
-        self.occluders.iter().enumerate().any(|(n, b)| {
-            // A house one can enter is seen through: it hides nothing.
-            if self.rooms.iter().any(|r| (r.replaces[0]..r.replaces[0] + r.replaces[1]).contains(&n)) {
+        shades.iter().any(|shade| {
+            if shade.away > near + shade.reach {
                 return false;
             }
-            if (b.x - eye[0]).hypot(b.z - eye[2]) > near + b.half[0].hypot(b.half[1]) {
-                return false;
-            }
-            let e = b.local(eye[0], eye[2]);
-            let from = [e[0], eye[1], e[1]];
+            let b = &self.occluders[shade.block];
+            let from = shade.from;
             let (min, max) = ([-b.half[0], b.height[0], -b.half[1]], [b.half[0], b.height[1], b.half[1]]);
             (0..8).all(|corner| {
                 let p: V3 = std::array::from_fn(|k| if corner >> k & 1 == 0 { low[k] } else { high[k] });
@@ -633,21 +688,24 @@ impl Site {
             let model = &self.models[i.model];
             (0..2).filter_map(|m| usize::try_from(model.mesh[lod * 2 + m]).ok()).map(|m| self.meshes[m].triangles).sum::<u32>()
         };
-        let sphere = |i: &Instance| {
-            let centre: V3 = std::array::from_fn(|a| (i.low[a] + i.high[a]) * 0.5);
-            let radius = (0..3).map(|a| (i.high[a] - i.low[a]).powi(2)).sum::<f32>().sqrt() * 0.5;
-            // Wind moves leaves a little outside the box.
-            (centre, radius + 0.5)
-        };
-        let seen = |i: &Instance| {
-            let (c, r) = sphere(i);
-            frustum.sphere(c, r)
+        let seen = |i: &Instance| frustum.sphere(i.sphere.0, i.sphere.1);
+        // The sphere of a long wall or of a whole sector reaches far past it: the
+        // box, with the same 0.5 m of wind and a margin for the camera jitter,
+        // drops what cannot put a pixel on screen.
+        let mut culled = 0;
+        let boxed = |i: &Instance| {
+            let pad = 0.5 + distance_to(eye, i.low, i.high) * 0.004;
+            frustum.boxed([i.low[0] - pad, i.low[1] - pad, i.low[2] - pad], [i.high[0] + pad, i.high[1] + pad, i.high[2] + pad])
         };
         // (mesh, fading) -> instances, for the view and for the shadow.
         let slots = self.meshes.len() * 2;
-        let mut main: Vec<Vec<Prop>> = vec![Vec::new(); slots];
-        let mut shadow: Vec<Vec<Prop>> = vec![Vec::new(); slots];
-        let mut far_shadow: Vec<Vec<Prop>> = vec![Vec::new(); slots];
+        let mut scratch = std::mem::take(&mut out.scratch);
+        let Scratch { lists, merged, houses, forced_far, swung, shades } = &mut scratch;
+        let [main, shadow, far_shadow] = lists;
+        for list in [&mut *main, &mut *shadow, &mut *far_shadow] {
+            list.resize_with(slots, Vec::new);
+        }
+        self.shades(eye, shades);
         let prop = |i: &Instance, fade: f32| Prop { rows: i.rows, info: [0.0, fade, 0.0, 0.0] };
         let push = |list: &mut Vec<Vec<Prop>>, i: &Instance, lod: usize, fade: f32| {
             let model = &self.models[i.model];
@@ -659,12 +717,14 @@ impl Site {
             }
         };
         // Only the closest houses keep their detailed level.
-        let mut houses: Vec<(f32, usize)> = Vec::new();
+        houses.clear();
         if tier.houses != u32::MAX {
             houses.extend(self.instances.iter().enumerate().filter(|(_, i)| self.models[i.model].flags & 4 != 0).map(|(n, i)| (distance_to(eye, i.low, i.high), n)));
-            houses.sort_by(|a, b| a.0.total_cmp(&b.0));
+            houses.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         }
-        let forced_far: Vec<usize> = houses.iter().skip(tier.houses as usize).map(|h| h.1).collect();
+        forced_far.clear();
+        forced_far.resize(self.instances.len(), false);
+        houses.iter().skip(tier.houses as usize).for_each(|h| forced_far[h.1] = true);
         let merged_shadows = self.clusters.iter().any(|c| c.shadow.is_some());
         out.frame += 1;
         out.fades.resize(self.instances.len() + self.clusters.len(), Fade::default());
@@ -679,19 +739,24 @@ impl Site {
             *state = if fresh { f32::from(u8::from(*wanted)) } else { towards(*state, *wanted) };
         };
         // How far each cluster has gone from its members (0) to its merged mesh (1).
-        let merged: Vec<f32> = self.clusters.iter().enumerate().map(|(n, c)| {
+        merged.clear();
+        merged.extend(self.clusters.iter().enumerate().map(|(n, c)| {
             let fade = &mut out.fades[self.instances.len() + n];
             let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
             let d = distance_to(eye, c.instance.low, c.instance.high);
             settle(&mut fade.far, &mut fade.far_wanted, fresh, d, c.distance * k, false);
             fade.frame = frame;
             fade.far
-        }).collect();
-        for (c, &m) in self.clusters.iter().zip(&merged) {
+        }));
+        for (c, &m) in self.clusters.iter().zip(merged.iter()) {
             let i = &c.instance;
-            if m > 0.0 && seen(i) && !self.hidden(eye, i.low, i.high) {
+            if m > 0.0 && seen(i) && !self.hidden(shades, eye, i.low, i.high) {
                 // The complement of what the members keep.
-                push(&mut main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
+                if boxed(i) {
+                    push(main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
+                } else {
+                    culled += weight(i, 0);
+                }
             }
         }
         // Doors open before whoever comes near can look in, and the furnished
@@ -702,7 +767,7 @@ impl Site {
         special.resize(self.instances.len(), false);
         special.fill(false);
         // Swung leaves, so that their shadow opens with them.
-        let mut swung: Vec<(usize, Instance)> = Vec::new();
+        swung.clear();
         for (room, state) in self.rooms.iter().zip(&mut out.doors) {
             let inside = room.depth_in(hero[0], hero[1]) > 0.0;
             let near = (hero[0] - room.door_at[0]).hypot(hero[1] - room.door_at[1]);
@@ -722,7 +787,7 @@ impl Site {
             let t = state.shown;
             let room_box = &self.instances[room.room];
             if t > 0.0 && (seen(room_box) || seen(&self.instances[room.backs])) {
-                push(&mut main, room_box, 0, t);
+                push(main, room_box, 0, t);
                 // Marks the indoor lighting.
                 let model = &self.models[room_box.model];
                 for &mesh in model.mesh[..2].iter().filter(|&&m| m >= 0) {
@@ -734,7 +799,7 @@ impl Site {
             let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
             let backs = &self.instances[room.backs];
             if t < 1.0 && group(backs) < 1.0 && seen(backs) {
-                push(&mut main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
+                push(main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
             }
             // The leaf swings on its hinge, which is the origin of its mesh.
             if group(&self.instances[room.door]) < 1.0 && frustum.sphere([room.hinge[0] + ORIGIN.0, room.hinge[1] + LEVEL + 0.6, room.hinge[2] + ORIGIN.1], 1.6) {
@@ -745,8 +810,8 @@ impl Site {
                 if eased > 0.0 {
                     (rows[0][0], rows[0][2], rows[2][0], rows[2][2]) = (c, s, -s, c);
                 }
-                let turned = Instance { model: leaf.model, rows, cluster: -1, low: leaf.low, high: leaf.high };
-                push(&mut main, &turned, 0, 1.0);
+                let turned = Instance { model: leaf.model, rows, cluster: -1, ..*leaf };
+                push(main, &turned, 0, 1.0);
             }
             let eased = state.open * state.open * (3.0 - 2.0 * state.open);
             if eased > 0.0 {
@@ -754,7 +819,7 @@ impl Site {
                 let leaf = &self.instances[room.door];
                 let mut rows = leaf.rows;
                 (rows[0][0], rows[0][2], rows[2][0], rows[2][2]) = (c, s, -s, c);
-                swung.push((room.door, Instance { model: leaf.model, rows, cluster: -1, low: leaf.low, high: leaf.high }));
+                swung.push((room.door, Instance { model: leaf.model, rows, cluster: -1, ..*leaf }));
             }
         }
         for (index, i) in self.instances.iter().enumerate() {
@@ -762,14 +827,14 @@ impl Site {
             if special[index] {
                 let i = swung.iter().find(|(door, _)| *door == index).map_or(i, |(_, turned)| turned);
                 if model.shadow {
-                    let (c, r) = sphere(i);
+                    let (c, r) = i.sphere;
                     let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
                     if near_light.sphere(c, r) {
-                        push(&mut shadow, i, usize::from(has_far), 1.0);
+                        push(shadow, i, usize::from(has_far), 1.0);
                         counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                     }
                     if far_light.sphere(c, r) {
-                        push(&mut far_shadow, i, usize::from(has_far), 1.0);
+                        push(far_shadow, i, usize::from(has_far), 1.0);
                     }
                 }
                 continue;
@@ -784,7 +849,7 @@ impl Site {
             let fade = &mut out.fades[index];
             let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
             if has_far && switch > 0.0 {
-                settle(&mut fade.far, &mut fade.far_wanted, fresh, d, switch, forced_far.contains(&index));
+                settle(&mut fade.far, &mut fade.far_wanted, fresh, d, switch, forced_far[index]);
             } else {
                 (fade.far, fade.far_wanted) = (0.0, false);
             }
@@ -794,48 +859,55 @@ impl Site {
             // merged mesh of its cluster.
             if group >= 1.0 {
             } else if group > 0.0 {
-                if seen(i) && !self.hidden(eye, i.low, i.high) {
-                    push(&mut main, i, usize::from(t >= 0.5), (1.0 - group).max(0.02));
+                if seen(i) && !self.hidden(shades, eye, i.low, i.high) {
+                    if boxed(i) {
+                        push(main, i, usize::from(t >= 0.5), (1.0 - group).max(0.02));
+                    } else {
+                        culled += weight(i, usize::from(t >= 0.5));
+                    }
                 }
-            } else if seen(i) && !self.hidden(eye, i.low, i.high) {
+            } else if seen(i) && !self.hidden(shades, eye, i.low, i.high) {
                 // 0 near level only, 1 far level only.
-                if t <= 0.0 {
-                    push(&mut main, i, 0, 1.0);
+                if !boxed(i) {
+                    culled += if t < 1.0 { weight(i, 0) } else { 0 } + if t > 0.0 { weight(i, 1) } else { 0 };
+                } else if t <= 0.0 {
+                    push(main, i, 0, 1.0);
                 } else if t >= 1.0 {
-                    push(&mut main, i, 1, 1.0);
+                    push(main, i, 1, 1.0);
                 } else {
                     // Complementary dither patterns: negative keeps the rest.
-                    push(&mut main, i, 0, (1.0 - t).max(0.02));
-                    push(&mut main, i, 1, -(1.0 - t).max(0.02));
+                    push(main, i, 0, (1.0 - t).max(0.02));
+                    push(main, i, 1, -(1.0 - t).max(0.02));
                 }
             }
             // Casters do not depend on the view nor on the distance: what is
             // off screen still shades what is on screen.
             let merged_caster = merged_shadows && i.cluster >= 0 || model.flags & 1 != 0 && merged_shadows;
             if !merged_caster && model.shadow {
-                let (c, r) = sphere(i);
+                let (c, r) = i.sphere;
                 if near_light.sphere(c, r) {
-                    push(&mut shadow, i, usize::from(has_far), 1.0);
+                    push(shadow, i, usize::from(has_far), 1.0);
                     counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                 }
                 if far_light.sphere(c, r) {
-                    push(&mut far_shadow, i, usize::from(has_far), 1.0);
+                    push(far_shadow, i, usize::from(has_far), 1.0);
                 }
             }
         }
         for c in &self.clusters {
             if let Some(s) = &c.shadow {
-                let (c, r) = sphere(s);
+                let (c, r) = s.sphere;
                 if near_light.sphere(c, r) {
-                    push(&mut shadow, s, 0, 1.0);
+                    push(shadow, s, 0, 1.0);
                     counted += if inner.sphere(c, r) { weight(s, 0) } else { 0 };
                 }
                 if far_light.sphere(c, r) {
-                    push(&mut far_shadow, s, 0, 1.0);
+                    push(far_shadow, s, 0, 1.0);
                 }
             }
         }
         out.special = special;
+        out.culled = culled;
         out.draws.clear();
         out.shadow.clear();
         out.far_shadow.clear();
@@ -851,7 +923,7 @@ impl Site {
             (far_shadow, &mut out.far_shadow, &mut far_triangles),
         ];
         for (lists, draws, total) in passes {
-            for (slot, items) in lists.into_iter().enumerate() {
+            for (slot, items) in lists.iter_mut().enumerate() {
                 if items.is_empty() {
                     continue;
                 }
@@ -859,12 +931,13 @@ impl Site {
                 *total += mesh.triangles * items.len() as u32;
                 let flags = mesh.material | (slot as u32 & 1) << 2;
                 draws.push(Draw { mesh: (slot / 2) as u32, flags, first: out.instances.len() as u32, count: items.len() as u32 });
-                out.instances.extend(items);
+                out.instances.append(items);
             }
         }
         out.shadow_triangles += counted + far_triangles / 6;
         // Opaque first, then cut-outs, water last (it blends).
-        out.draws.sort_by_key(|d| (d.flags & 3, d.flags >> 2));
+        out.draws.sort_unstable_by_key(|d| (d.flags & 3, d.flags >> 2, d.mesh));
+        out.scratch = scratch;
         debug_assert!(self.models.iter().any(|m| m.flags == 2));
     }
 }
@@ -914,6 +987,15 @@ pub(crate) mod tests {
 
     fn at(x: f32, z: f32) -> (f32, f32) {
         (x + ORIGIN.0, z + ORIGIN.1)
+    }
+
+    /// A cluster box grows after it is made: its sphere must follow.
+    #[test]
+    fn spheres_hold_their_boxes() {
+        let s = Site::parse(&tiny()).unwrap();
+        for i in s.instances.iter().chain(s.clusters.iter().map(|c| &c.instance)) {
+            assert_eq!(i.sphere, sphere_of(i.low, i.high));
+        }
     }
 
     #[test]
@@ -987,7 +1069,7 @@ pub(crate) mod tests {
                 let c = crate::math::apply(m, p);
                 c[3] > 0.0 && c[0].abs() <= c[3] && c[1].abs() <= c[3] && c[2] >= 0.0 && c[2] <= c[3]
             });
-            if !on_screen || s.hidden(eye, i.low, i.high) || s.models[i.model].flags & 8 != 0 {
+            if !on_screen || s.hides(eye, i.low, i.high) || s.models[i.model].flags & 8 != 0 {
                 continue;
             }
             // The fake rooms give way to the furnished one, never to nothing.
@@ -1117,11 +1199,11 @@ pub(crate) mod tests {
             ([x + dx - half, LEVEL + 0.2, z - 4.0], [x + dx + half, LEVEL + 0.8, z - 3.5])
         };
         let (low, high) = box_at(0.0, 0.2);
-        assert!(s.hidden(eye, low, high));
+        assert!(s.hides(eye, low, high));
         let (low, high) = box_at(4.0, 0.2);
-        assert!(!s.hidden(eye, low, high));
+        assert!(!s.hides(eye, low, high));
         let (low, high) = box_at(0.0, 3.0);
-        assert!(!s.hidden(eye, low, high));
+        assert!(!s.hides(eye, low, high));
     }
 
     #[test]
