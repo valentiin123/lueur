@@ -60,3 +60,5 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Calcul 3D** : le calcul passe par Modal, avec interdiction de dépasser 30 $.. Tout calcul Modal passe par `~/.hermes/scripts/modal_gpu.py` (plafond 25 $ par mois), skill `modal-gpu`. Modal remplace Colab.
 - **Essai de la 0.8.0** : le réalisme manque encore nettement et la chauffe est trop forte ; malgré des progrès, les couleurs, les petits détails, les ombres et le ciel ne paraissent pas réels, et beaucoup de petites choses clochent. Démarrage : instantané, à ne pas dégrader.
 - **Couleurs, 0.8.0** : les couleurs paraissent un peu trop saturées et tirent un peu vers le gris.
+- **Couleurs** (précision) : il trouve les couleurs insatisfaisantes depuis le début, pas seulement depuis la 0.8.0.
+- **Moteur soigné**  : tout optimiser à fond, sans code écrit à la va-vite ; chaque traitement est à revoir et réanalysé, sans travail refait à chaque fois ni calculs inutiles qui font chauffer. Règles : `docs/tech/regles-moteur.md`.
