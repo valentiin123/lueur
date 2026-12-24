@@ -19,6 +19,14 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
     private var info = FrameInfo()
+    /// The launch image is gone: slow frames are now visible to the player.
+    private var onScreen = false
+    private var afterReset = false
+    /// MetalFX temporal has never run on the CI GPU. A marker file survives a
+    /// crash, and the next launch then stays on MSAA.
+    private var armed = false
+    private let marker = Journal.shared.folder.appendingPathComponent("image-en-cours.txt")
+    private let fallback = Journal.shared.folder.appendingPathComponent("temporel-echec.txt")
 
     private var stickTouch: UITouch?
     private var lookTouch: UITouch?
@@ -61,7 +69,16 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         do {
             guard let device = metalView.device, let library = device.makeDefaultLibrary()
             else { throw EngineError("Metal indisponible") }
-            let settings = (try? String(contentsOf: settingsURL, encoding: .utf8)) ?? ""
+            var settings = (try? String(contentsOf: settingsURL, encoding: .utf8)) ?? ""
+            if FileManager.default.fileExists(atPath: marker.path) {
+                Journal.shared.write("Le dernier lancement s'est arrêté avant la première image. "
+                    + "Effacer ce fichier pour réessayer MetalFX temporel.", to: fallback.lastPathComponent)
+            }
+            if FileManager.default.fileExists(atPath: fallback.path) {
+                settings += "\nmode = msaa"
+                Journal.shared.log("repli : MSAA (temporel-echec.txt)")
+            }
+            arm()
             let renderer = try Renderer(device: device, library: library, settings: settings)
             self.renderer = renderer
             for (name, ms) in renderer.setupPhases { Journal.shared.log(String(format: "préparation %@ : %.0f ms", name, ms)) }
@@ -95,7 +112,20 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
     }
 
+    private func arm() {
+        armed = true
+        try? "1".write(to: marker, atomically: true, encoding: .utf8)
+    }
+
+    private func disarm() {
+        guard armed else { return }
+        armed = false
+        try? FileManager.default.removeItem(at: marker)
+    }
+
     @objc private func interrupted() {
+        // Leaving the app is not a crash.
+        disarm()
         // A pause is not a slow frame, and a run that was left is not valid.
         lastDraw = 0
         releaseTouches()
@@ -115,7 +145,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private func act(_ action: Panel.Action) {
         guard let renderer else { return }
         switch action {
-        case .mode: noolume_cycle(renderer.game, 0)
+        case .mode:
+            arm()
+            noolume_cycle(renderer.game, 0)
         case .tier: noolume_cycle(renderer.game, 1)
         case .trial, .modes, .tiers:
             noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
@@ -221,7 +253,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             let error = done.error?.localizedDescription
             DispatchQueue.main.async {
                 self?.gpuMs = gpu
-                if let error { Journal.shared.log("erreur GPU : \(error)") }
+                if let error { Journal.shared.log("erreur GPU : \(error)") } else { self?.disarm() }
                 if first { self?.shown() }
             }
         }
@@ -235,7 +267,11 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             let sample = NoolumeSample(frame_ms: ms, gpu_ms: gpuMs, cpu_ms: cpu,
                                        thermal: UInt32(state.rawValue), triangles: UInt32(info.triangles))
             // At a lowered rate (long pause) a long interval is not a hitch.
-            let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: info.fps < 60 && ms < 40 ? 0 : ms,
+            // Not hitches: frames hidden by the launch image, the one that
+            // rebuilds targets after a button, and the lowered idle rate.
+            let hidden = !onScreen || afterReset || (info.fps < 60 && ms < 40)
+            afterReset = info.reset
+            let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: hidden ? 0 : ms,
                                      gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
             if noolume_sample(renderer.game, sample, hitch) != 0 { finishRun(renderer) }
         }
@@ -248,6 +284,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     /// The first 3D frame is done: drop the launch image.
     private func shown() {
         Journal.shared.phase("image")
+        onScreen = true
         cover.isHidden = true
         cover.image = nil
     }

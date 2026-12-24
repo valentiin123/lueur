@@ -78,6 +78,8 @@ final class Targets {
                 scaler.depthTexture = depth
                 scaler.motionTexture = motion
                 scaler.outputTexture = out
+                scaler.inputContentWidth = width
+                scaler.inputContentHeight = height
                 scaler.isDepthReversed = true
                 // Motion is stored as a difference in clip space (y up), in
                 // render pixels for MetalFX (y down).
@@ -104,6 +106,8 @@ final class Targets {
             inputs = { color, _, _ in
                 scaler.colorTexture = color
                 scaler.outputTexture = out
+                scaler.inputContentWidth = width
+                scaler.inputContentHeight = height
             }
             encode = { commands, _, _ in scaler.encode(commandBuffer: commands) }
         }

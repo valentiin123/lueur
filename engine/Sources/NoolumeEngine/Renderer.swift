@@ -27,6 +27,8 @@ public struct FrameInfo {
     public var fps = 60
     public var triangles = 0
     public var built: UInt32 = 0
+    /// Targets or history were rebuilt: the frame time is not representative.
+    public var reset = false
     public var jitter = SIMD2<Float>(0, 0)
 }
 
@@ -65,6 +67,7 @@ public final class Renderer {
     private var instanceBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
+    private var temporalBroken = false
     private var frameNumber = 0
     /// Names and durations of the slow steps of `init`, in milliseconds.
     public private(set) var setupPhases: [(String, Double)] = []
@@ -206,17 +209,25 @@ public final class Renderer {
         i.height = UInt32(height)
         i.thermal = input.thermal
         i.touched = input.touched ? 1 : 0
-        i.temporal_supported = Targets.supportsTemporal(device) || forceTemporalPath ? 1 : 0
+        i.temporal_supported = (Targets.supportsTemporal(device) && !temporalBroken) || forceTemporalPath ? 1 : 0
         i.spatial_supported = Targets.supportsSpatial(device) ? 1 : 0
         var f = noolume_frame(game, &i)
 
-        let mode = DisplayMode(rawValue: f.mode) ?? .msaa
-        let samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
+        var mode = DisplayMode(rawValue: f.mode) ?? .msaa
+        var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
         if targets?.mode != mode || targets?.width != rw || targets?.height != rh || targets?.samples != samples
             || targets?.outputWidth != width || targets?.outputHeight != height {
-            targets = try Targets(device: device, mode: mode, width: rw, height: rh,
-                                  outputWidth: width, outputHeight: height, samples: samples)
+            do {
+                targets = try Targets(device: device, mode: mode, width: rw, height: rh,
+                                      outputWidth: width, outputHeight: height, samples: samples)
+            } catch where mode == .temporal {
+                // The scaler was refused although the device claims it.
+                temporalBroken = true
+                (mode, samples) = (.msaa, min(Int(f.msaa), sampleCount))
+                targets = try Targets(device: device, mode: mode, width: rw, height: rh,
+                                      outputWidth: width, outputHeight: height, samples: samples)
+            }
         }
         let targets = self.targets!
         let set = try pipelines(samples: samples)
@@ -339,6 +350,7 @@ public final class Renderer {
         info.triangles = Int(f.triangles + f.shadow_triangles)
         info.built = f.cells_built + UInt32(grassCache.created + nodeCache.created)
         info.jitter = jitter
+        info.reset = f.reset_history != 0
         return info
     }
 
