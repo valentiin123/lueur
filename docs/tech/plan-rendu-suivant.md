@@ -10,6 +10,11 @@
 - **Aucune optimisation visible** : pas de saut de couleur, de forme, d'ombre ou d'animation avec la distance. Un niveau de détail garde la même couleur moyenne ; toute bascule est fondue ou sous le pixel. Les bogues de `bogues-0.9.0.md` se corrigent d'abord.
 - Dernière mesure sûre : 0.8.0, 24,8 à 26,3 ms GPU à chaud (`perf.md`). La 0.9.0 et la suite ne sont pas mesurées : **il n'y a aucune marge connue**.
 
+**Derniers retours du cahier des charges** (ajoutés pendant la rédaction) :
+- Triangles visibles (retour de Valentin) : pour l'eau, l'herbe, les habitants et les lampadaires livrés ici, juger la silhouette en gros plan (normales lissées, chanfreins, segments ajoutés près de la caméra, avec fondu). Le reste du décor demande un chantier d'art séparé, non traité ici.
+- Optimisation par des agents dédiés : une relecture de performance par lot, en plus de la mesure.
+- Village moins médiéval, matières cohérentes (saleté, usure) : travail d'art, hors de ce document.
+
 ## 1. Ciel et crépuscule
 
 **Technique.** Un instant fixe, juste après le coucher (soleil à −3°). Ciel = photo HDR CC0 « puresky » de Poly Haven (candidats listés par leur API : `qwantani_dusk_1_puresky`, `qwantani_dusk_2_puresky`, `qwantani_sunset_puresky`, `belfast_sunset_puresky` ; images pas encore regardées). Une photo donne les nuages et les dégradés réels qu'un bruit ne donne pas.
