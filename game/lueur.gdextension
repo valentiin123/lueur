@@ -1,0 +1,9 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.7
+reloadable = false
+
+[libraries]
+linux.arm64 = "res://bin/liblueur_bridge.so"
+macos.arm64 = "res://bin/macos/liblueur_bridge.dylib"
+ios.arm64 = "res://bin/ios/liblueur_bridge.dylib"

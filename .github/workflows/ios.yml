@@ -1,0 +1,172 @@
+name: ios-unsigned-ipa
+
+# Manual only: private repo, macOS minutes are scarce (billed 10x).
+on:
+  workflow_dispatch:
+    inputs:
+      simulator:
+        description: "Also launch the app in the iOS Simulator"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATES: "4.8.stable"
+  RUST_VERSION: "1.100.1"
+  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore Godot
+        id: godot-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/godot-cache
+          key: godot-${{ env.GODOT_VERSION }}-ios-v1
+
+      - name: Restore cargo
+        id: cargo-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            bridge/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('bridge/Cargo.lock') }}-${{ hashFiles('bridge/src/**', 'core/src/**') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      - name: Download Godot and iOS template
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot-cache/templates
+          curl -sfL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION/Godot_v${GODOT_VERSION}_macos.universal.zip"
+          unzip -q /tmp/godot.zip -d ~/godot-cache
+          python3 .github/workflows/fetch_ios_template.py "$GODOT_VERSION" ~/godot-cache/templates
+
+      - name: Save Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/godot-cache
+          key: godot-${{ env.GODOT_VERSION }}-ios-v1
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-apple-ios --target aarch64-apple-ios-sim
+
+      - name: Test core and build the extension
+        run: |
+          cargo "+$RUST_VERSION" test --manifest-path core/Cargo.toml
+          # Host build: the Godot editor needs it to load the classes during export.
+          MACOSX_DEPLOYMENT_TARGET=13.0 cargo "+$RUST_VERSION" build --release --locked --manifest-path bridge/Cargo.toml --target aarch64-apple-darwin
+          cargo "+$RUST_VERSION" build --release --locked --manifest-path bridge/Cargo.toml --target aarch64-apple-ios
+          if [ "${{ inputs.simulator }}" = "true" ]; then
+            cargo "+$RUST_VERSION" build --release --locked --manifest-path bridge/Cargo.toml --target aarch64-apple-ios-sim
+          fi
+          mkdir -p game/bin/macos game/bin/ios
+          cp bridge/target/aarch64-apple-darwin/release/liblueur_bridge.dylib game/bin/macos/
+          cp bridge/target/aarch64-apple-ios/release/liblueur_bridge.dylib game/bin/ios/
+
+      - name: Save cargo
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            bridge/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Smoke test and export the Xcode project
+        run: |
+          GODOT="$HOME/godot-cache/Godot.app/Contents/MacOS/Godot"
+          DEST="$HOME/Library/Application Support/Godot/export_templates/$GODOT_TEMPLATES"
+          mkdir -p "$DEST" build/ios
+          cp ~/godot-cache/templates/* "$DEST/"
+          "$GODOT" --headless --path game --import
+          "$GODOT" --headless --path game --quit-after 30 2>&1 | tee build/smoke.log
+          grep -q "LUEUR_PROOF rust=OK" build/smoke.log
+          "$GODOT" --headless --path game --export-release iOS ../build/ios/Lueur.ipa
+          test -d build/ios/Lueur.xcodeproj
+
+      - name: Build unsigned device app and IPA
+        run: |
+          xcodebuild -version
+          xcodebuild -project build/ios/Lueur.xcodeproj -scheme Lueur -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          APP=build/dd/Build/Products/Release-iphoneos/Lueur.app
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          # Leave nothing signed (Godot ad-hoc signs embedded libraries).
+          for fw in build/ipa/Payload/Lueur.app/Frameworks/*.framework; do
+            codesign --remove-signature "$fw" || true
+            rm -rf "$fw/_CodeSignature"
+          done
+          (cd build/ipa && zip -qry ../Lueur-unsigned.ipa Payload)
+          P=build/ipa/Payload/Lueur.app
+          {
+            file "$P/Lueur" "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge"
+            otool -D "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge"
+            otool -L "$P/Lueur" | grep lueur
+            nm -gU "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge" | grep gdext_rust_init
+            plutil -p "$P/Info.plist"
+          } 2>&1 | tee build/ipa-report.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lueur-ipa
+          path: |
+            build/Lueur-unsigned.ipa
+            build/ipa-report.txt
+          retention-days: 3
+          compression-level: 0
+
+      # Extra evidence only: the simulator has no Metal in the official templates,
+      # but it does load the Rust library through the same iOS code path.
+      - name: Launch in the iOS Simulator
+        if: inputs.simulator
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          xcodebuild -project build/ios/Lueur.xcodeproj -scheme Lueur -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd-sim -quiet \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+          APP=build/dd-sim/Build/Products/Release-iphonesimulator/Lueur.app
+          LIB="$APP/Frameworks/liblueur_bridge.framework/liblueur_bridge"
+          cp bridge/target/aarch64-apple-ios-sim/release/liblueur_bridge.dylib "$LIB"
+          install_name_tool -id @rpath/liblueur_bridge.framework/liblueur_bridge "$LIB"
+          codesign -f -s - "$APP/Frameworks/liblueur_bridge.framework"
+          codesign -f -s - "$APP"
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --stdout="$PWD/build/sim.log" --stderr="$PWD/build/sim.log" "$UDID" com.valentiin123.lueur
+          sleep 30
+          xcrun simctl io "$UDID" screenshot build/sim.png
+          cat build/sim.log
+          grep -q "LUEUR_PROOF rust=OK target=ios" build/sim.log
+
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.simulator
+        with:
+          name: lueur-simulator
+          path: |
+            build/sim.log
+            build/sim.png
+          retention-days: 3
+          if-no-files-found: ignore
