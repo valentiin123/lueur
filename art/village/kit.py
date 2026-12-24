@@ -1,0 +1,982 @@
+"""The village kit: every module is built in its own frame and stamped by the layout.
+
+A front faces +Z, the ground is y = 0. `lod` 0 is the close version, 1 the far one.
+"""
+
+import math
+import random
+
+import numpy as np
+
+from mesh import (BARK, BRICK, CLAY, COBBLE, FLAT, GLASS, GLOW, LINEN, METAL, PLANK, PLASTER, RUBBLE, SOIL, STONE,
+                  Mesh, linear, norm, rot_x, rot_y, rot_z)
+
+IRON = "#3a3440"
+WOOD = "#b98a62"
+BEAM = "#7d5640"
+TRIM = "#f2e8d6"
+STONES = ["#d9cdb8", "#c9bca9", "#e3d8c4", "#bfb4a8"]
+FRUITS = ["#e2574c", "#f2a93b", "#8cbf4a", "#f4d35e", "#a8577e"]
+FLOWERS = [4, 5, 6, 7]  # atlas cells: pink, white, yellow, lilac
+
+# Foliage atlas cells (4 x 4).
+IVY, LEAVES, BUSH, BLADES = 0, 1, 2, 3
+FERN, LILY, VINE, CLOTH, SHIRT, PANTS, SOCK, REEDS = 8, 9, 10, 11, 12, 13, 14, 15
+
+
+def cell(i):
+    x, y = i % 4, i // 4
+    m = 0.004
+    return (x / 4 + m, y / 4 + m, (x + 1) / 4 - m, (y + 1) / 4 - m)
+
+
+class Piece:
+    def __init__(self):
+        self.o = Mesh()
+        self.f = Mesh()
+        self.lamps = []   # (position, radius, power)
+        self.glows = []   # (position, size)
+        self.smoke = []   # position
+
+    def stamp(self, other, pos=(0, 0, 0), yaw=0.0, scale=1.0):
+        self.o.stamp(other.o, pos, yaw, scale)
+        self.f.stamp(other.f, pos, yaw, scale)
+        r, p = rot_y(yaw), np.asarray(pos, float)
+        self.lamps += [(r @ (np.asarray(q) * scale) + p, rad, pw) for q, rad, pw in other.lamps]
+        self.glows += [(r @ (np.asarray(q) * scale) + p, s) for q, s in other.glows]
+        self.smoke += [r @ (np.asarray(q) * scale) + p for q in other.smoke]
+
+
+def tint(colour, rng, amount=0.08):
+    return linear(colour) * (1.0 + rng.uniform(-amount, amount))
+
+
+# ---- foliage ----------------------------------------------------------------
+
+def card(m, at, w, h, yaw, tilt, index, colour, sway=0.0, normal=None, roll=0.0):
+    """A leaf card standing on `at` (its bottom middle)."""
+    r = rot_y(yaw) @ rot_x(tilt) @ rot_z(roll)
+    at = np.asarray(at, float)
+    a, b = r @ [-w / 2, 0, 0], r @ [w / 2, 0, 0]
+    c, d = r @ [w / 2, h, 0], r @ [-w / 2, h, 0]
+    m.quad(at + a, at + b, at + c, at + d, FLAT, colour, sway=(sway * 0.15, sway), uv=cell(index),
+           normal=norm(r @ [0, 0.35, 1.0]) if normal is None else normal)
+
+
+def flower_clump(p, rng, at, size, kinds=FLOWERS, lod=0):
+    index = rng.choice(kinds)
+    for k in range(3 if lod == 0 else 1):
+        card(p.f, at, size, size, rng.uniform(0, math.pi) + k * math.pi / 3, rng.uniform(-0.5, 0.5), index,
+             linear("#ffffff") * rng.uniform(0.85, 1.05), 0.25)
+
+
+def ivy(p, rng, at, yaw, width, height, lod=0):
+    """Leaves climbing a wall whose outward side is +Z after `yaw`."""
+    r = rot_y(yaw)
+    foot = np.asarray(at, float)
+    stems = []
+    for k in range(3):  # woody stems rooted in the ground, the leaves follow them
+        x0 = rng.uniform(-0.2, 0.2) * width
+        x1 = (k - 1) * width * 0.34 + rng.uniform(-0.1, 0.1)
+        top = height * rng.uniform(0.65, 1.0)
+        pts = [foot + r @ [x0 + (x1 - x0) * t ** 1.4 + math.sin(t * 7 + k) * 0.06, t * top, 0.02]
+               for t in np.linspace(0, 1, 9)]
+        stems.append(pts)
+        if lod == 0:
+            p.o.tube(pts, list(np.linspace(0.024, 0.006, 9)), BARK, linear("#8d7a5c"), 5)
+    for _ in range(int(width * height * (30 if lod == 0 else 8))):
+        pts = rng.choice(stems)
+        i = min(int(rng.random() ** 0.9 * 8), 7)
+        q = pts[i] + (pts[i + 1] - pts[i]) * rng.random()
+        s = rng.uniform(0.14, 0.27) * (1 if lod == 0 else 1.9)
+        q = q + r @ [rng.gauss(0, 0.09), rng.gauss(0, 0.07) - s / 2, rng.uniform(0.015, 0.06)]
+        card(p.f, q, s, s, yaw + rng.uniform(-0.35, 0.35), rng.uniform(-0.45, 0.1), IVY,
+             tint("#b7ceb0", rng, 0.18), 0.12, roll=rng.uniform(-1.4, 1.4))
+
+
+def vine(p, rng, at, yaw, length, lod=0):
+    card(p.f, np.asarray(at, float) - [0, length, 0], length * 0.5, length, yaw, 0.0, VINE,
+         tint("#e4f2cc", rng, 0.1), 0.0)
+
+
+def bush(p, rng, at, size, lod=0, blossom=False):
+    for k in range(9 if lod == 0 else 3):
+        a = rng.uniform(0, math.tau)
+        d = rng.uniform(0, size * 0.35)
+        q = np.asarray(at, float) + [math.cos(a) * d, rng.uniform(-0.05, size * 0.35), math.sin(a) * d]
+        s = size * rng.uniform(0.6, 0.9) * (1.0 if lod == 0 else 1.3)
+        card(p.f, q, s, s, rng.uniform(0, math.tau), rng.uniform(-0.7, 0.2), BUSH, tint("#b2c9a2", rng, 0.18), 0.3,
+             normal=norm(np.array([math.cos(a), 1.2, math.sin(a)])))
+    if blossom:
+        for _ in range(5 if lod == 0 else 2):
+            a = rng.uniform(0, math.tau)
+            flower_clump(p, rng, np.asarray(at) + [math.cos(a) * size * 0.35, size * rng.uniform(0.3, 0.6),
+                                                   math.sin(a) * size * 0.35], size * 0.35, lod=1)
+
+
+def tree(p, rng, at, height, radius, lod=0, leaf="#b0ca96", blossom=False, hang=False):
+    at = np.asarray(at, float)
+    trunk = [at + [0, -0.1, 0], at + [0.04, height * 0.2, 0.02], at + [-0.06, height * 0.45, 0.05],
+             at + [0.02, height * 0.65, -0.03]]
+    base = radius * 0.16
+    p.o.tube(trunk, [base * 1.45, base, base * 0.8, base * 0.55], BARK, linear("#b59a86"), 10 if lod == 0 else 5)
+    for k in range(5 if lod == 0 else 0):  # roots
+        a = k * math.tau / 5 + rng.uniform(-0.3, 0.3)
+        d = np.array([math.cos(a), 0, math.sin(a)])
+        p.o.tube([at + [0, base * 2.0, 0] + d * base * 0.5, at + d * base * 1.7 + [0, base * 0.5, 0],
+                  at + d * base * 3.0 - [0, 0.05, 0]], [base * 0.5, base * 0.35, 0.02], BARK, linear("#a98f7c"), 6)
+    crown = at + [0, height * 0.78, 0]
+    for k in range(6 if lod == 0 else 3):
+        a = k * math.tau / 6 + rng.uniform(-0.4, 0.4)
+        end = crown + [math.cos(a) * radius * 0.7, rng.uniform(-0.15, 0.35) * radius, math.sin(a) * radius * 0.7]
+        mid = (trunk[2] + end) / 2 + [0, radius * 0.18, 0]
+        p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.3, 0.02], BARK, linear("#a98f7c"), 5)
+    count = int(radius * radius * ((110 if radius < 2 else 82) if lod == 0 else 26))
+    for _ in range(count):
+        d = np.array([rng.gauss(0, 1) for _ in range(3)])
+        d = d / np.linalg.norm(d)
+        q = crown + d * [radius, radius * 0.68, radius] * rng.uniform(0.55, 1.0)
+        s = rng.uniform(0.38, 0.62) * min(1.0, radius / 1.4) * (1.0 if lod == 0 else 1.9)
+        col = tint(leaf, rng, 0.14) * (0.75 + 0.35 * (d[1] * 0.5 + 0.5))
+        card(p.f, q - [0, s / 2, 0], s, s, math.atan2(d[0], d[2]) + rng.uniform(-0.9, 0.9), -d[1] * 0.8, LEAVES,
+             col, 0.35, normal=norm(d + [0, 0.5, 0]), roll=rng.uniform(-1, 1))
+        if blossom and rng.random() < 0.18 and lod == 0:
+            card(p.f, q + d * 0.08, 0.24, 0.24, math.atan2(d[0], d[2]), -d[1], 4, linear("#fff0f4"), 0.35,
+                 normal=norm(d + [0, 0.5, 0]))
+    if hang:
+        for k in range(7):
+            a = k * math.tau / 7
+            q = crown + [math.cos(a) * radius * 0.72, -radius * 0.35, math.sin(a) * radius * 0.72]
+            paper_lantern(p, q - [0, 0.25 + 0.2 * (k % 3), 0], ["#ffd98a", "#ff9e7a", "#ffc3d0"][k % 3], 0.11,
+                          light=k % 2 == 0)
+            p.o.tube([q + [0, 0.1, 0], q - [0, 0.2 + 0.2 * (k % 3), 0]], 0.006, FLAT, linear("#6b5a4a"), 3)
+
+
+# ---- lights -----------------------------------------------------------------
+
+def paper_lantern(p, at, colour, size=0.1, light=True, lod=0):
+    at = np.asarray(at, float)
+    p.o.ball(at, (size, size * 1.15, size), GLOW, linear(colour), 6 if lod == 0 else 3, 10 if lod == 0 else 5)
+    if lod == 0:
+        for dy in (-1.15, 1.15):
+            p.o.lathe([(size * 0.45, -0.015), (size * 0.45, 0.015)], at + [0, dy * size, 0], METAL, linear(IRON), 8)
+    p.glows.append((at, size * 4.0))
+    if light:
+        p.lamps.append((at, 2.2, 0.55))
+
+
+def lantern(p, at, lod=0, light=True):
+    """Iron and glass lantern hanging from its top at `at`."""
+    at = np.asarray(at, float)
+    hang, p = p, Piece()  # built full size at the origin, then scaled down
+    c = np.array([0.0, -0.2, 0])
+    p.o.box((0.13, 0.17, 0.13), c, GLOW, linear("#ffd08a"), 0.015)
+    p.o.lathe([(0.02, 0.19), (0.05, 0.14), (0.13, 0.095), (0.115, 0.085)], c, METAL, linear(IRON), 4 if lod else 8,
+              rot=math.pi / 4)
+    p.o.lathe([(0.1, -0.085), (0.075, -0.125), (0.0, -0.15)], c, METAL, linear(IRON), 4 if lod else 8, rot=math.pi / 4)
+    if lod == 0:
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                p.o.box((0.018, 0.19, 0.018), c + [sx * 0.068, 0, sz * 0.068], METAL, linear(IRON))
+    hang.stamp(p, at, 0.0, 0.8)
+    hang.glows.append((at + c * 0.8, 0.65))
+    if light:
+        hang.lamps.append((at + c * 0.8, 3.4, 1.15))
+
+
+def lamp_post(rng, lod=0, height=1.75):
+    p = Piece()
+    p.o.lathe([(0.13, 0), (0.13, 0.1), (0.07, 0.16), (0.05, 0.3), (0.035, height - 0.1), (0.055, height - 0.06),
+               (0.0, height + 0.06)], (0, 0, 0), METAL, linear("#55485c"), 8 if lod == 0 else 4)
+    arm = [(0, height - 0.12, 0), (0.12, height + 0.02, 0), (0.28, height + 0.04, 0), (0.36, height - 0.06, 0)]
+    p.o.tube(arm, 0.018, METAL, linear("#55485c"), 5 if lod == 0 else 3)
+    if lod == 0:
+        p.o.tube([(0.02, height - 0.42, 0), (0.12, height - 0.22, 0), (0.24, height - 0.02, 0)], 0.01, METAL,
+                 linear("#55485c"), 4)
+    lantern(p, (0.36, height - 0.06, 0), lod)
+    return p
+
+
+# ---- roofs ------------------------------------------------------------------
+
+def slope(p, rng, origin, along, up, colour, lod=0, moss=0.12):
+    """One roof plane from the eave edge `origin`: `along` the ridge, `up` to it."""
+    origin, along, up = (np.asarray(v, float) for v in (origin, along, up))
+    length, rise = np.linalg.norm(along), np.linalg.norm(up)
+    u, v = along / length, up / rise
+    n = norm(np.cross(u, v))
+    if n[1] < 0:
+        origin, u, n = origin + along, -u, -n
+    # Underside: boards seen from the street.
+    o2 = origin - n * 0.07
+    p.o.quad(o2 + u * length, o2, o2 + v * rise, o2 + u * length + v * rise, PLANK, linear("#9c7456"),
+             0.6 if lod == 0 else 0, normal=-n)
+    if lod:
+        o1 = origin - n * 0.01
+        p.o.quad(o1, o1 + u * length, o1 + u * length + v * rise, o1 + v * rise, CLAY, linear(colour) * 0.92,
+                 0.9, normal=n)
+        return
+    rows = max(2, int(round(rise / 0.17)))
+    cols = max(2, int(round(length / 0.19)))
+    rh, tw = rise / rows, length / cols
+    base = linear(colour)
+    nrs = np.random.default_rng(rng.randrange(1 << 30))
+    pts, nrm, uvs, cols_, idx = [], [], [], [], []
+    for r in range(rows):
+        off = (r % 2) * 0.5
+        for c in range(cols + (r % 2)):
+            a = max(0.0, (c - off) * tw) + 0.004
+            b = min(length, (c - off + 1) * tw) - 0.004
+            if b - a < 0.03:
+                continue
+            shade = base * (1.0 + nrs.uniform(-0.16, 0.14))
+            clump = math.sin(c * 0.61 + moss * 40) * math.sin(r * 0.9 + moss * 17 + c * 0.13)
+            if clump > 0.55 and r < rows * 0.6 and nrs.random() < 0.35 + moss:
+                shade = shade * 0.4 + linear("#8fae55") * 0.6
+            s0 = r * rh + nrs.uniform(-0.012, 0.012)
+            s1 = min(rise, s0 + rh * 1.18)
+            mid = (a + b) / 2
+            k = len(pts)
+            quad = [(a, s1, 0.006, -0.5), (b, s1, 0.006, 0.5), (a, s0, 0.038, -0.6), (mid, s0 - 0.042, 0.05, 0.0),
+                    (b, s0, 0.038, 0.6), (a, s0, 0.004, -0.6), (mid, s0 - 0.042, 0.012, 0.0), (b, s0, 0.004, 0.6)]
+            for i, (x, s, h, side) in enumerate(quad):
+                pts.append(origin + u * x + v * s + n * h)
+                nrm.append(n + u * side * 0.55 if i < 5 else -v + n * 0.2)
+                uvs.append(((x + nrs.uniform(0, 1) * 0) / 0.9, s / 0.9))
+                cols_.append(shade * (1.08 if 2 <= i < 5 else (0.72 if i >= 5 else 0.86)))
+            idx += [(k, k + 1, k + 4), (k, k + 4, k + 3), (k, k + 3, k + 2),
+                    (k + 2, k + 3, k + 6), (k + 2, k + 6, k + 5), (k + 3, k + 4, k + 7), (k + 3, k + 7, k + 6)]
+    part = Mesh()
+    part.add(pts, nrm, u, uvs, (1, 1, 1), CLAY, idx)
+    q = part.parts[0]
+    q[4][:, :3] = np.array(cols_)
+    p.o.parts.append(q)
+
+
+def gable_roof(p, rng, width, depth, eave, rise, colour, lod=0, over=0.28, moss=0.12, finial=True):
+    """Ridge along Z: the gables look to the front and the back."""
+    half = width / 2 + over
+    zf, zb = depth / 2 + over * 0.9, -depth / 2 - over * 0.9
+    y0 = eave - over * rise / (width / 2)
+    ridge = eave + rise
+    slope(p, rng, (half, y0, zf), (0, 0, zb - zf), (-half, ridge - y0, 0), colour, lod, moss)
+    slope(p, rng, (-half, y0, zb), (0, 0, zf - zb), (half, ridge - y0, 0), colour, lod, moss)
+    cap = linear(colour) * 0.82
+    n = max(2, int((zf - zb) / 0.24))
+    if lod == 0:
+        for i in range(n):
+            z = zb + (i + 0.5) * (zf - zb) / n
+            p.o.lathe([(0.085, -0.125), (0.07, 0.125)], (0, ridge + 0.015, z), CLAY,
+                      cap * rng.uniform(0.85, 1.15), 8, rot=rot_x(math.pi / 2))
+    else:
+        p.o.box((0.14, 0.09, zf - zb), (0, ridge + 0.01, (zf + zb) / 2), CLAY, cap)
+    # Bargeboards on both gables, rafter ends under the eaves.
+    ang = math.atan2(ridge - y0, half)
+    length = math.hypot(half, ridge - y0)
+    for z in (zf - 0.03, zb + 0.03):
+        for s in (-1, 1):
+            p.o.box((length, 0.11, 0.06), (s * half / 2, (y0 + ridge) / 2 - 0.035, z), PLANK, linear(TRIM) * 0.9,
+                    0.012 if lod == 0 else 0, rot=rot_z(-s * ang))
+    if lod == 0:
+        for s in (-1, 1):
+            for i in range(int(depth / 0.34) + 1):
+                z = -depth / 2 + 0.06 + i * (depth - 0.12) / int(depth / 0.34)
+                p.o.box((0.3, 0.07, 0.07), (s * (width / 2 + 0.12), y0 + 0.14 * rise / (width / 2) - 0.02, z), PLANK,
+                        linear(BEAM), 0.01, rot=rot_z(-s * ang))
+        if finial:
+            for z in (zf - 0.03, zb + 0.03):
+                p.o.lathe([(0.035, 0), (0.03, 0.14), (0.065, 0.19), (0.03, 0.25), (0.0, 0.36)],
+                          (0, ridge - 0.02, z), METAL, linear("#c9a45a"), 8)
+
+
+def chimney(p, rng, at, height, lod=0):
+    at = np.asarray(at, float)
+    p.o.box((0.36, height, 0.36), at + [0, height / 2, 0], BRICK, linear("#e7b39a"), 0.015 if lod == 0 else 0)
+    p.o.box((0.46, 0.09, 0.46), at + [0, height + 0.04, 0], STONE, linear("#d9cdb8"), 0.02 if lod == 0 else 0)
+    for dx in (-0.09, 0.09) if lod == 0 else ():
+        p.o.lathe([(0.075, 0), (0.055, 0.2), (0.07, 0.2), (0.07, 0.24), (0.04, 0.24)], at + [dx, height + 0.08, 0],
+                  CLAY, linear("#b5654a"), 8)
+    p.smoke.append(at + [0, height + 0.38, 0])
+
+
+# ---- openings ---------------------------------------------------------------
+
+def arch_points(w, spring, n):
+    return [(math.cos(math.pi * (1 - i / n)) * w / 2, spring + math.sin(math.pi * i / n) * w / 2) for i in range(n + 1)]
+
+
+def window(p, rng, at, w=0.56, h=0.66, shutters=None, box=False, arched=False, lit=None, lod=0):
+    """Framed window; `at` is the middle of its sill on the wall plane z = at.z."""
+    x, y, z = at
+    if lit is None:
+        lit = rng.random() < 0.7
+    glass = linear("#ffc873") if lit else linear("#3d3140")
+    frame = tint(TRIM, rng, 0.05)
+    top = h - w / 2 if arched else h
+    p.o.quad((x - w / 2, y, z + 0.025), (x + w / 2, y, z + 0.025), (x + w / 2, y + top, z + 0.025),
+             (x - w / 2, y + top, z + 0.025), GLASS, glass, 0.3 if lod == 0 else 0)
+    if arched:
+        pts = arch_points(w, y + top, 8 if lod == 0 else 4)
+        for a, b in zip(pts, pts[1:]):
+            p.o.tri((x, y + top, z + 0.025), (x + b[0], b[1], z + 0.025), (x + a[0], a[1], z + 0.025), GLASS, glass)
+    if lod == 0:  # tied back curtains behind the mullions
+        cloth = tint(rng.choice(["#f4eee0", "#e9a79a", "#bcd8c4", "#f2d58a"]), rng)
+        for s in (-1, 1):
+            cx = x + s * w / 2
+            zc = z + 0.031
+            a, b, c = (cx, y + top, zc), (cx - s * w * 0.42, y + top, zc), (cx, y + top * 0.35, zc)
+            p.o.tri(a, b, c, LINEN, cloth) if s > 0 else p.o.tri(a, c, b, LINEN, cloth)
+            p.o.tri(c, (cx - s * w * 0.13, y, zc), (cx, y, zc), LINEN, cloth * 0.9)
+    if lod:
+        p.o.box((w + 0.14, 0.07, 0.1), (x, y - 0.03, z + 0.05), PLANK, frame)
+        p.o.box((w + 0.12, 0.07, 0.08), (x, y + h + 0.02, z + 0.04), PLANK, frame)
+    else:
+        for s in (-1, 1):
+            p.o.box((0.065, top + 0.04, 0.09), (x + s * (w / 2 + 0.02), y + top / 2, z + 0.045), PLANK, frame, 0.012)
+        p.o.box((0.028, h - 0.02, 0.035), (x, y + h / 2, z + 0.045), PLANK, frame, 0.006)
+        p.o.box((w, 0.028, 0.035), (x, y + h * 0.55, z + 0.045), PLANK, frame, 0.006)
+        p.o.box((w + 0.2, 0.06, 0.17), (x, y - 0.035, z + 0.085), STONE, linear("#e3d8c4"), 0.018)
+        for s in (-1, 1):
+            p.o.box((0.06, 0.07, 0.09), (x + s * w * 0.4, y - 0.09, z + 0.045), STONE, linear("#d9cdb8"), 0.015)
+        if arched:
+            pts = arch_points(w + 0.08, y + top, 9)
+            for a, b in zip(pts, pts[1:]):
+                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                p.o.box((math.dist(a, b) + 0.012, 0.075, 0.1), (x + mx, my, z + 0.05), PLANK, frame, 0.012,
+                        rot=rot_z(math.atan2(b[1] - a[1], b[0] - a[0])))
+        else:
+            # Moulded lintel: two stepped courses.
+            p.o.box((w + 0.16, 0.07, 0.11), (x, y + h + 0.035, z + 0.055), PLANK, frame, 0.012)
+            p.o.box((w + 0.24, 0.035, 0.14), (x, y + h + 0.088, z + 0.07), PLANK, frame * 0.9, 0.01)
+    if shutters:
+        col = linear(shutters)
+        sw = w / 2 + 0.01
+        for s in (-1, 1):
+            cx = x + s * (w / 2 + 0.07 + sw / 2)
+            open_yaw = -s * rng.uniform(0.05, 0.22)
+            if lod:
+                p.o.box((sw, top, 0.04), (cx, y + top / 2, z + 0.04), PLANK, col, rot=open_yaw)
+                continue
+            r = rot_y(open_yaw)
+            c = np.array([cx, y + top / 2, z + 0.06])
+            for k in range(3):
+                p.o.box((sw / 3 - 0.008, top, 0.032), c + r @ [(k - 1) * sw / 3, 0, 0], PLANK,
+                        col * rng.uniform(0.9, 1.1), 0.008, rot=r)
+            for dy in (-top * 0.3, top * 0.3):
+                p.o.box((sw - 0.02, 0.055, 0.02), c + r @ [0, dy, 0.025], PLANK, col * 0.75, 0.006, rot=r)
+                p.o.box((0.07, 0.018, 0.012), c + r @ [-s * (sw / 2 - 0.03), dy, 0.04], METAL, linear(IRON), rot=r)
+    if box:
+        p.o.box((w + 0.12, 0.13, 0.16), (x, y - 0.15, z + 0.15), PLANK, linear("#a8734f"), 0.015 if lod == 0 else 0)
+        for i in range(5 if lod == 0 else 2):
+            fx = x - w / 2 + 0.05 + i * (w - 0.1) / (4 if lod == 0 else 1)
+            flower_clump(p, rng, (fx, y - 0.11, z + 0.17 + rng.uniform(-0.04, 0.04)), 0.21, lod=lod)
+        if lod == 0:
+            for i in range(3):
+                vine(p, rng, (x + rng.uniform(-w / 2, w / 2), y - 0.14, z + 0.24), 0.0, rng.uniform(0.2, 0.4))
+    if lit:
+        p.lamps.append((np.array([x, y + h / 2, z + 0.35]), 1.7, 0.45))
+
+
+def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True):
+    """Arched plank door with a stone surround, standing on y = 0."""
+    col = linear(colour)
+    spring = h - w / 2
+    pts = arch_points(w, spring, 10 if lod == 0 else 4)
+    for a, b in zip(pts, pts[1:]):
+        p.o.tri((x, spring, z + 0.02), (x + b[0], b[1], z + 0.02), (x + a[0], a[1], z + 0.02), PLANK, col)
+    boards = 5 if lod == 0 else 1
+    for i in range(boards):
+        cx = -w / 2 + (i + 0.5) * w / boards
+        p.o.box((w / boards - (0.012 if lod == 0 else 0), spring, 0.045), (x + cx, spring / 2, z + 0.022), PLANK,
+                col * rng.uniform(0.88, 1.12), 0.01 if lod == 0 else 0, skip=("-z",))
+    stones = 11 if lod == 0 else 5
+    ring = arch_points(w + 0.2, spring, stones)
+    for a, b in zip(ring, ring[1:]):
+        p.o.box((math.dist(a, b) - 0.012, 0.17, 0.15), (x + (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z + 0.06), STONE,
+                tint(rng.choice(STONES), rng), 0.02 if lod == 0 else 0, rot=rot_z(math.atan2(b[1] - a[1], b[0] - a[0])))
+    jambs = 4 if lod == 0 else 1
+    for s in (-1, 1):
+        for i in range(jambs):
+            jh = spring / jambs
+            p.o.box((0.17 + (i % 2) * 0.04, jh - 0.012, 0.15), (x + s * (w / 2 + 0.1), jh * (i + 0.5), z + 0.06), STONE,
+                    tint(rng.choice(STONES), rng), 0.02 if lod == 0 else 0)
+    if lod == 0:
+        for dy in (0.22, spring - 0.08):
+            p.o.box((w * 0.72, 0.045, 0.015), (x - w * 0.12, dy, z + 0.055), METAL, linear(IRON), 0.006)
+        p.o.ball((x + w * 0.3, 0.56, z + 0.08), 0.022, METAL, linear("#d9ae55"), 4, 7)
+        p.o.ball((x, spring + 0.1, z + 0.035), (0.09, 0.09, 0.02), GLOW, linear("#ffc873"), 4, 10)
+    if step:
+        p.o.box((w + 0.45, 0.09, 0.42), (x, 0.035, z + 0.2), STONE, linear("#d9cdb8"), 0.025 if lod == 0 else 0)
+
+
+def round_window(p, rng, at, r=0.22, lod=0):
+    x, y, z = at
+    n = 12 if lod == 0 else 6
+    pts = [(math.cos(i * math.tau / n) * r, math.sin(i * math.tau / n) * r) for i in range(n + 1)]
+    for a, b in zip(pts, pts[1:]):
+        p.o.tri((x, y, z + 0.02), (x + a[0], y + a[1], z + 0.02), (x + b[0], y + b[1], z + 0.02), GLOW,
+                linear("#ffc873"))
+        if lod == 0:
+            p.o.box((math.dist(a, b) + 0.03, 0.075, 0.09), (x + (a[0] + b[0]) / 2, y + (a[1] + b[1]) / 2, z + 0.045),
+                    PLANK, linear(TRIM), 0.012, rot=rot_z(math.atan2(b[1] - a[1], b[0] - a[0])))
+    p.o.box((0.026, r * 2, 0.03), (x, y, z + 0.035), PLANK, linear(TRIM))
+    p.o.box((r * 2, 0.026, 0.03), (x, y, z + 0.035), PLANK, linear(TRIM))
+
+
+# ---- signs, awnings ---------------------------------------------------------
+
+def sign(p, rng, at, kind, lod=0):
+    """Hanging shop sign on an iron bracket sticking out of a wall (+Z)."""
+    x, y, z = at
+    iron = linear(IRON)
+    p.o.tube([(x, y, z), (x, y + 0.02, z + 0.3), (x, y, z + 0.56)], 0.016, METAL, iron, 5)
+    if lod == 0:
+        curl = [(x, y - 0.3 + 0.0, z + 0.01), (x, y - 0.17, z + 0.2), (x, y - 0.02, z + 0.3), (x, y - 0.06, z + 0.37),
+                (x, y - 0.11, z + 0.33)]
+        p.o.tube(curl, 0.01, METAL, iron, 4)
+        for dz in (0.2, 0.48):
+            p.o.tube([(x, y, z + dz), (x, y - 0.1, z + dz)], 0.006, METAL, iron, 3)
+    c = np.array([x, y - 0.27, z + 0.34])
+    p.o.box((0.055, 0.34, 0.42), c, PLANK, linear("#e2b987"), 0.025 if lod == 0 else 0)
+    if lod:
+        return
+    for s in (-1, 1):
+        f = c + [s * 0.035, 0, 0]
+        if kind == "bread":
+            p.o.ball(f, (0.02, 0.075, 0.14), FLAT, linear("#c5823f"))
+            for k in (-1, 0, 1):
+                p.o.ball(f + [s * 0.012, 0.02, k * 0.06], (0.012, 0.04, 0.012), FLAT, linear("#f0c27a"))
+        elif kind == "fish":
+            p.o.ball(f + [0, 0, 0.02], (0.02, 0.075, 0.12), FLAT, linear("#4f9fb0"))
+            p.o.ball(f + [0, 0, -0.12], (0.014, 0.07, 0.045), FLAT, linear("#3f8292"))
+            p.o.ball(f + [s * 0.018, 0.015, 0.08], (0.008, 0.013, 0.013), FLAT, linear("#20202c"))
+        elif kind == "cup":
+            p.o.box((0.02, 0.1, 0.13), f + [0, -0.03, 0], FLAT, linear("#c8574a"), 0.008)
+            p.o.tube([f + [0, 0.0, 0.065], f + [0, -0.02, 0.11], f + [0, -0.06, 0.065]], 0.01, FLAT, linear("#c8574a"), 4)
+            for k in (-0.03, 0.03):
+                p.o.tube([f + [0, 0.04, k], f + [0, 0.08, k + 0.02], f + [0, 0.12, k]], 0.007, FLAT, linear("#f4eee0"), 4)
+        elif kind == "flower":
+            for k in range(6):
+                a = k * math.tau / 6
+                p.o.ball(f + [0, math.sin(a) * 0.07, math.cos(a) * 0.07], (0.015, 0.045, 0.045), FLAT, linear("#e87ba0"))
+            p.o.ball(f + [s * 0.012, 0, 0], (0.015, 0.04, 0.04), FLAT, linear("#f4c542"))
+        else:  # moon
+            arc = [f + [0, math.sin(a) * 0.1, math.cos(a) * 0.1] for a in np.linspace(0.7, 5.4, 10)]
+            p.o.tube(arc, [0.006, 0.018, 0.026, 0.03, 0.032, 0.032, 0.03, 0.026, 0.018, 0.006], FLAT,
+                     linear("#f4c542"), 5)
+
+
+def awning(p, rng, at, width, depth, colours, lod=0):
+    """Striped cloth canopy; `at` is the middle of its top edge."""
+    x, y, z = at
+    n = max(3, int(width / 0.24))
+    w = width / n
+    low = y - depth * 0.42
+    for i in range(n):
+        col = linear(colours[i % 2])
+        a, b = x - width / 2 + i * w, x - width / 2 + (i + 1) * w
+        mid = z + depth * 0.55
+        my = y - depth * 0.15
+        p.f.quad((a, my, mid), (b, my, mid), (b, y, z), (a, y, z), FLAT, col, uv=cell(CLOTH))
+        p.f.quad((a, low, z + depth), (b, low, z + depth), (b, my, mid), (a, my, mid), FLAT, col, uv=cell(CLOTH),
+                 sway=(0.04, 0.0))
+        # Scalloped valance.
+        cx = (a + b) / 2
+        arc = [(a, low - 0.07), (a + w * 0.22, low - 0.125), (cx, low - 0.145), (b - w * 0.22, low - 0.125),
+               (b, low - 0.07)]
+        pts = [(a, low)] + arc + [(b, low)]
+        for q, r in zip(pts[1:], pts[2:]):
+            v = np.array([(pts[0][0], pts[0][1], z + depth), (q[0], q[1], z + depth), (r[0], r[1], z + depth)])
+            u = cell(CLOTH)
+            p.f.add(v, (0, 0.3, 1), (1, 0, 0), [((u[0] + u[2]) / 2, (u[1] + u[3]) / 2)] * 3, col, FLAT,
+                    [(0, 1, 2)], 0.03)
+    if lod == 0:
+        for s in (-1, 1):
+            p.o.tube([(x + s * width / 2, y - 0.5, z), (x + s * width / 2, low, z + depth)], 0.014, METAL,
+                     linear(IRON), 4)
+        p.o.tube([(x - width / 2, low, z + depth), (x + width / 2, low, z + depth)], 0.018, PLANK, linear(WOOD), 5)
+
+
+# ---- walls ------------------------------------------------------------------
+
+def stone_course(p, rng, a, b, height, rows, depth=0.14, lod=0, colours=STONES):
+    """Individual stones in running bond along the ground line a-b (outward = left
+    of a to b seen from above, i.e. +Z for a left to right line)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = b - a
+    length = np.linalg.norm(d)
+    u = d / length
+    yaw = math.atan2(-u[2], u[0])
+    rh = height / rows
+    if lod:
+        mid = (a + b) / 2 + [0, height / 2, 0]
+        p.o.box((length, height, depth * 0.8), mid, RUBBLE, linear("#d6cab6"), rot=yaw, seg=1.0, skip=("-y", "-z"))
+        return
+    for r in range(rows):
+        x = -rng.uniform(0.0, 0.2) if r % 2 else 0.0
+        while x < length - 0.04:
+            w = rng.uniform(0.24, 0.46)
+            lo, hi = max(0.0, x), min(length, x + w)
+            x += w
+            if hi - lo < 0.07:
+                continue
+            dep = depth * rng.uniform(0.8, 1.15)
+            c = a + u * (lo + hi) / 2 + [0, rh * (r + 0.5), 0]
+            p.o.box((hi - lo - 0.016, rh - 0.014, dep), c, STONE, tint(rng.choice(colours), rng), 0.028, rot=yaw,
+                    skip=("-z",))
+
+
+# ---- houses -----------------------------------------------------------------
+
+def house(seed, w=3.0, d=2.6, floors=2, wall="#f3e3c3", roof="#c8674a", shutters="#4f8f86", doorc="#8b5a43",
+          jetty=0.16, timber=True, shop=None, awn=None, vine_side=0, dormer=False, door_x=None, rise=None,
+          lod=0, **_):
+    rng = random.Random(seed)
+    p = Piece()
+    h1 = 1.55
+    h2 = 1.32 if floors > 1 else 0.0
+    eave = h1 + h2
+    upper_w = w + (jetty * 2 if floors > 1 else 0)
+    upper_d = d + (jetty * 2 if floors > 1 else 0)
+    rise = rise or upper_w * 0.56
+    wc = linear(wall)
+    seg = 0.45 if lod == 0 else 1.2
+    fz = d / 2
+
+    # Ground floor walls and stone plinth.
+    for yaw, width, depth in ((0, w, d), (math.pi, w, d), (math.pi / 2, d, w), (-math.pi / 2, d, w)):
+        r = rot_y(yaw)
+        p.o.quad(r @ [-width / 2, 0, depth / 2], r @ [width / 2, 0, depth / 2], r @ [width / 2, h1, depth / 2],
+                 r @ [-width / 2, h1, depth / 2], PLASTER, wc * 0.93, seg)
+    door_x = door_x if door_x is not None else rng.choice([-1, 1]) * (w / 2 - 0.68)
+    for yaw, width, depth in ((0, w, d), (math.pi / 2, d, w), (-math.pi / 2, d, w), (math.pi, w, d)):
+        r = rot_y(yaw)
+        left, right = -width / 2 - 0.04, width / 2 + 0.04
+        spans = [(left, right)]
+        if yaw == 0:
+            spans = [(left, door_x - 0.56), (door_x + 0.56, right)]
+        for a, b in spans:
+            if b - a > 0.1:
+                stone_course(p, rng, r @ [a, 0, depth / 2 + 0.02], r @ [b, 0, depth / 2 + 0.02], 0.45, 3, 0.11, lod)
+    door(p, rng, door_x, fz, doorc, lod=lod)
+    # Ground floor window or shop window on the other side of the door.
+    other = -door_x * 0.95 if abs(door_x) > 0.3 else w / 2 - 0.55
+    if shop:
+        window(p, rng, (other, 0.62, fz), min(1.1, w - 1.55), 0.66, lit=True, lod=lod)
+        p.o.box((min(1.1, w - 1.55) + 0.26, 0.07, 0.34), (other, 0.57, fz + 0.18), PLANK, linear(WOOD), 0.015)
+        if lod == 0:
+            goods(p, rng, shop, (other, 0.605, fz + 0.2), min(1.1, w - 1.55))
+        sign(p, rng, (door_x + (0.62 if door_x < 0 else -0.62), 1.78, fz), shop, lod)
+    else:
+        window(p, rng, (other, 0.66, fz), 0.56, 0.62, shutters, box=True, lod=lod)
+    for side in (-1, 1):
+        q = Piece()
+        window(q, rng, (rng.uniform(-0.3, 0.3), 0.7, 0), 0.46, 0.58, shutters, box=rng.random() < 0.4, lod=lod)
+        p.stamp(q, (side * w / 2, 0, 0), side * math.pi / 2)
+    q = Piece()
+    window(q, rng, (rng.uniform(-0.5, 0.5), 0.7, 0), 0.5, 0.6, shutters, lod=lod)
+    p.stamp(q, (0, 0, -d / 2), math.pi)
+
+    # Lantern by the door.
+    lx = door_x + (0.64 if door_x < 0 else -0.64) if not shop else door_x + (-0.6 if door_x < 0 else 0.6)
+    if lod == 0:
+        p.o.tube([(lx, 1.22, fz), (lx, 1.34, fz + 0.14), (lx, 1.27, fz + 0.21)], 0.012, METAL, linear(IRON), 4)
+    lantern(p, (lx, 1.28, fz + 0.2), lod)
+
+    # Upper floor.
+    zf = upper_d / 2
+    if floors > 1:
+        for yaw, width, depth in ((0, upper_w, upper_d), (math.pi, upper_w, upper_d),
+                                  (math.pi / 2, upper_d, upper_w), (-math.pi / 2, upper_d, upper_w)):
+            r = rot_y(yaw)
+            p.o.quad(r @ [-width / 2, h1, depth / 2], r @ [width / 2, h1, depth / 2], r @ [width / 2, eave, depth / 2],
+                     r @ [-width / 2, eave, depth / 2], PLASTER, wc, seg)
+            # Moulded band and joist ends between the floors.
+            p.o.box((width + 0.06, 0.12, 0.09), r @ [0, h1 + 0.02, depth / 2], PLANK, linear(BEAM),
+                    0.018 if lod == 0 else 0, rot=yaw)
+            if lod == 0:
+                p.o.box((width + 0.1, 0.035, 0.13), r @ [0, h1 + 0.095, depth / 2], PLANK, linear(BEAM) * 1.2, 0.008,
+                        rot=yaw)
+                n = max(2, int(width / 0.42))
+                for i in range(n + 1):
+                    p.o.box((0.09, 0.1, jetty + 0.06), r @ [-width / 2 + 0.07 + i * (width - 0.14) / n, h1 - 0.07,
+                                                           depth / 2 - jetty / 2], PLANK, linear(BEAM), 0.015, rot=yaw)
+            if timber:
+                posts = [-width / 2 + 0.05, width / 2 - 0.05]
+                if yaw == 0:
+                    posts += [-0.58 if upper_w > 2.9 else 0, 0.58 if upper_w > 2.9 else 0]
+                for px in set(posts):
+                    p.o.box((0.1, h2, 0.055), r @ [px, h1 + h2 / 2, depth / 2 + 0.012], PLANK, linear(BEAM),
+                            0.014 if lod == 0 else 0, rot=yaw)
+                if lod == 0:
+                    for s in (-1, 1):
+                        a = math.atan2(h2 - 0.25, 0.42)
+                        p.o.box((math.hypot(h2 - 0.25, 0.42), 0.075, 0.04), r @ [s * (width / 2 - 0.27), h1 + h2 / 2,
+                                                                                 depth / 2 + 0.014], PLANK, linear(BEAM),
+                                0.01, rot=r @ rot_z(-s * a))
+        xs = [-0.62, 0.62] if upper_w > 2.9 else [0.0]
+        for x in xs:
+            window(p, rng, (x * (1.45 if upper_w > 2.9 else 1), h1 + 0.42, zf), 0.52, 0.62,
+                   None if timber and upper_w > 2.9 else shutters, box=rng.random() < 0.65,
+                   arched=rng.random() < 0.35, lod=lod)
+        for side in (-1, 1):
+            q = Piece()
+            window(q, rng, (rng.uniform(-0.25, 0.25), 0, 0), 0.48, 0.58, shutters, lod=lod)
+            p.stamp(q, (side * upper_w / 2, h1 + 0.45, 0), side * math.pi / 2)
+
+    # Gables and roof.
+    top = eave + rise
+    for s in (1, -1):
+        z = s * upper_d / 2
+        p.o.tri((-s * upper_w / 2, eave, z), (s * upper_w / 2, eave, z), (0, top, z), PLASTER, wc, seg)
+        if timber:
+            p.o.box((upper_w, 0.1, 0.06), (0, eave, z), PLANK, linear(BEAM), 0.014 if lod == 0 else 0)
+            if lod == 0:
+                p.o.box((0.09, rise * 0.34, 0.045), (0, eave + rise * 0.78, z + s * 0.01), PLANK, linear(BEAM), 0.012)
+                p.o.box((upper_w * 0.42, 0.08, 0.045), (0, eave + rise * 0.6, z + s * 0.01), PLANK, linear(BEAM), 0.012)
+    round_window(p, rng, (0, eave + rise * 0.36, zf), 0.21, lod)
+    gable_roof(p, rng, upper_w, upper_d, eave, rise, roof, lod, moss=rng.uniform(0.04, 0.3))
+    chimney(p, rng, (rng.choice([-1, 1]) * upper_w * 0.27, eave + rise * 0.3, -upper_d * 0.2), rise * 0.75, lod)
+    if dormer:
+        for s in (-1, 1) if upper_d > 3.0 else (1,):
+            q = Piece()
+            q.o.box((0.7, 0.6, 0.6), (0, 0.3, -0.1), PLASTER, wc, 0.01, skip=("-y",))
+            window(q, rng, (0, 0.1, 0.21), 0.34, 0.4, box=lod == 0, lit=True, lod=lod)
+            q.o.tri((-0.35, 0.6, 0.2), (0.35, 0.6, 0.2), (0, 0.98, 0.2), PLASTER, wc)
+            gable_roof(q, rng, 0.7, 0.62, 0.6, 0.38, roof, lod, over=0.12, finial=False)
+            p.stamp(q, (s * upper_w * 0.3, eave + rise * 0.22, 0.15), s * math.pi / 2)
+    if awn:
+        awning(p, rng, (other, 1.52, fz + 0.02), min(1.5, w - 1.3), 0.55, awn, lod)
+    if vine_side:
+        ivy(p, rng, (vine_side * (w / 2 - 0.25), 0.05, fz + 0.1), 0.0, 0.8, rng.uniform(1.4, 2.5), lod)
+        ivy(p, rng, (vine_side * w / 2, 0.05, 0.4), vine_side * math.pi / 2, 1.6, rng.uniform(1.5, 2.3), lod)
+    # Life at the foot of the wall.
+    for _ in range(rng.randrange(3, 6)):
+        side = rng.choice([-1, 1])
+        x = side * rng.uniform(w / 2 - 0.3, w / 2 + 0.05)
+        if abs(x - door_x) > 0.75:
+            pot(p, rng, (x, 0, fz + rng.uniform(0.22, 0.34)), rng.uniform(0.7, 1.2), lod)
+    return p
+
+
+# ---- objects ----------------------------------------------------------------
+
+def pot(p, rng, at, s=1.0, lod=0, bloom=True):
+    at = np.asarray(at, float)
+    col = tint(rng.choice(["#c9704c", "#d68a5c", "#8fa9b8", "#e3cfae"]), rng)
+    p.o.lathe([(0.001, 0), (0.085 * s, 0), (0.125 * s, 0.19 * s), (0.14 * s, 0.19 * s), (0.14 * s, 0.225 * s),
+               (0.11 * s, 0.225 * s), (0.1 * s, 0.2 * s), (0.0, 0.2 * s)], at, CLAY, col, 10 if lod == 0 else 5)
+    top = at + [0, 0.19 * s, 0]
+    if bloom and rng.random() < 0.7:
+        flower_clump(p, rng, top, 0.3 * s, lod=lod)
+    else:
+        bush(p, rng, top, 0.3 * s, lod)
+
+
+def barrel(p, rng, at, s=1.0, lod=0):
+    at = np.asarray(at, float)
+    sides = 12 if lod == 0 else 6
+    prof = [(0.19, 0), (0.235, 0.15), (0.245, 0.27), (0.235, 0.39), (0.19, 0.54)]
+    p.o.lathe([(r * s, y * s) for r, y in prof], at, PLANK, tint("#c89466", rng), sides)
+    p.o.lathe([(0.19 * s, 0.515 * s), (0.001, 0.515 * s)], at, PLANK, tint("#d7a87a", rng), sides)
+    if lod == 0:
+        for y, r in ((0.07, 0.217), (0.19, 0.245), (0.45, 0.228)):
+            p.o.lathe([(r * s, (y - 0.018) * s), ((r + 0.008) * s, y * s), (r * s, (y + 0.018) * s)], at, METAL,
+                      linear(IRON), sides)
+
+
+def crate(p, rng, at, size=0.34, yaw=0.0, fill=None, lod=0):
+    at = np.asarray(at, float)
+    r = rot_y(yaw)
+    h = size * 0.62
+    col = tint("#d3a676", rng)
+    if fill is None:
+        p.o.box((size, h, size), at + [0, h / 2, 0], PLANK, col, 0.012 if lod == 0 else 0, rot=r)
+    else:
+        for sx, sz, dx, dz in ((0, 1, size, 0.035), (0, -1, size, 0.035), (1, 0, 0.035, size), (-1, 0, 0.035, size)):
+            p.o.box((dx, h, dz), at + r @ [sx * size / 2, h / 2, sz * size / 2], PLANK, col,
+                    0.008 if lod == 0 else 0, rot=r)
+        n = 3 if lod == 0 else 2
+        for i in range(n):
+            for j in range(n):
+                q = at + r @ [(i - (n - 1) / 2) * size / n * 0.9, h - 0.02 + rng.uniform(-0.015, 0.02),
+                              (j - (n - 1) / 2) * size / n * 0.9]
+                p.o.ball(q, size / n * 0.52, FLAT, tint(fill, rng, 0.14), 4 if lod == 0 else 2, 7 if lod == 0 else 4)
+    if lod == 0:
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                p.o.box((0.045, h + 0.012, 0.045), at + r @ [sx * size / 2, h / 2, sz * size / 2], PLANK, col * 0.72,
+                        0.008, rot=r)
+
+
+def sack(p, rng, at, lod=0):
+    at = np.asarray(at, float)
+    col = tint("#e0c99c", rng)
+    p.o.ball(at + [0, 0.17, 0], (0.17, 0.2, 0.15), LINEN, col, 6 if lod == 0 else 3, 10 if lod == 0 else 5)
+    p.o.lathe([(0.09, 0.32), (0.04, 0.37), (0.075, 0.44), (0.0, 0.42)], at, LINEN, col, 8)
+    if lod == 0:
+        p.o.lathe([(0.045, 0.355), (0.05, 0.385)], at, FLAT, linear("#a5533f"), 8)
+
+
+def goods(p, rng, kind, at, width):
+    """Small things on a counter."""
+    x, y, z = at
+    n = max(3, int(width / 0.19))
+    for i in range(n):
+        q = np.array([x - width / 2 + (i + 0.5) * width / n, y, z + rng.uniform(-0.04, 0.05)])
+        if kind == "bread":
+            p.o.ball(q + [0, 0.045, 0], (0.085, 0.05, 0.055), FLAT, tint("#d49a52", rng), 5, 9)
+        elif kind == "fish":
+            p.o.ball(q + [0, 0.025, 0], (0.04, 0.025, 0.11), FLAT, tint("#86b8c4", rng), 4, 8)
+        elif kind == "flower":
+            pot(p, rng, q, 0.55)
+        elif kind == "cup":
+            p.o.lathe([(0.001, 0), (0.035, 0), (0.048, 0.085), (0.04, 0.085), (0.03, 0.02)], q, CLAY,
+                      tint(rng.choice(["#f1ece2", "#8fc1c4", "#e89a8a"]), rng), 10)
+        else:  # jars with glowing potions
+            col = rng.choice(["#8fd6c9", "#f4a6c0", "#ffd27a", "#b9a0e8"])
+            p.o.lathe([(0.001, 0), (0.055, 0.01), (0.062, 0.07), (0.028, 0.115), (0.028, 0.15)], q, GLOW,
+                      linear(col) * 0.6, 9)
+            p.o.ball(q + [0, 0.165, 0], 0.028, PLANK, linear(WOOD), 3, 6)
+
+
+def stall(seed, colours, kind, lod=0):
+    rng = random.Random(seed)
+    p = Piece()
+    wood = linear(WOOD)
+    for sx in (-0.85, 0.85):
+        for sz, h in ((-0.45, 1.75), (0.42, 1.45)):
+            p.o.tube([(sx, 0, sz), (sx, h, sz)], 0.04, PLANK, wood, 7 if lod == 0 else 4)
+    p.o.box((1.82, 0.09, 0.78), (0, 0.6, 0.1), PLANK, wood * 1.15, 0.018 if lod == 0 else 0)
+    for i in range(9 if lod == 0 else 1):
+        n = 9 if lod == 0 else 1
+        p.o.box((1.7 / n - 0.014, 0.52, 0.04), (-0.85 + (i + 0.5) * 1.7 / n, 0.29, 0.44), PLANK,
+                wood * rng.uniform(0.8, 1.05), 0.008 if lod == 0 else 0)
+    q = Piece()
+    awning(q, rng, (0, 1.82, -0.5), 2.0, 1.05, colours, lod)
+    p.stamp(q)
+    fills = {"fruit": FRUITS, "bread": ["#d49a52"], "veg": ["#8cbf4a", "#e8833a", "#a8577e"], "potion": []}
+    for i in range(3):
+        x = -0.55 + i * 0.55
+        if kind == "potion":
+            goods(p, rng, "potion", (x, 0.645, 0.12), 0.45)
+        else:
+            crate(p, rng, (x, 0.645, 0.12), 0.42, rng.uniform(-0.1, 0.1), rng.choice(fills[kind]), lod)
+    crate(p, rng, (-1.15, 0, 0.25), 0.4, 0.3, rng.choice(FRUITS), lod)
+    barrel(p, rng, (1.17, 0, -0.1), 0.95, lod)
+    sack(p, rng, (1.12, 0, 0.42), lod)
+    lantern(p, (0, 1.5, 0.48), lod)
+    return p
+
+
+def bench(p, rng, at, yaw, lod=0):
+    r, at = rot_y(yaw), np.asarray(at, float)
+    wood = linear("#c08d63")
+    for i in range(3 if lod == 0 else 1):
+        d = 0.1 if lod == 0 else 0.32
+        p.o.box((1.0, 0.045, d - 0.008), at + r @ [0, 0.32, (i - 1) * 0.11 if lod == 0 else 0], PLANK,
+                wood * rng.uniform(0.9, 1.1), 0.01 if lod == 0 else 0, rot=r)
+    p.o.box((1.0, 0.14, 0.035), at + r @ [0, 0.56, -0.17], PLANK, wood, 0.012 if lod == 0 else 0, rot=r)
+    for s in (-1, 1):
+        p.o.box((0.06, 0.32, 0.3), at + r @ [s * 0.4, 0.16, 0], PLANK, wood * 0.7, 0.012 if lod == 0 else 0, rot=r)
+        p.o.box((0.05, 0.34, 0.04), at + r @ [s * 0.4, 0.48, -0.17], PLANK, wood * 0.7, rot=r)
+
+
+def tea_table(p, rng, at, lod=0):
+    at = np.asarray(at, float)
+    p.o.lathe([(0.16, 0), (0.03, 0.04), (0.03, 0.4), (0.34, 0.42), (0.34, 0.455), (0.001, 0.455)], at, PLANK,
+              linear("#c89a70"), 14 if lod == 0 else 7)
+    p.o.ball(at + [0.05, 0.53, 0], (0.085, 0.07, 0.085), CLAY, linear("#7fb7b0"), 6, 10)
+    p.o.tube([at + [0.12, 0.52, 0], at + [0.18, 0.54, 0], at + [0.2, 0.6, 0]], [0.022, 0.016, 0.01], CLAY,
+             linear("#7fb7b0"), 5)
+    p.o.ball(at + [0.05, 0.61, 0], 0.022, CLAY, linear("#e8c068"), 3, 6)
+    for dx, dz in ((-0.17, 0.08), (-0.06, -0.19)):
+        p.o.lathe([(0.001, 0), (0.028, 0), (0.042, 0.06), (0.034, 0.06), (0.025, 0.015)], at + [dx, 0.457, dz], CLAY,
+                  linear("#f1ece2"), 8)
+    for a in (0.6, 2.9, 4.7):
+        q = at + [math.cos(a) * 0.55, 0, math.sin(a) * 0.55]
+        p.o.lathe([(0.1, 0), (0.08, 0.2), (0.15, 0.22), (0.15, 0.26), (0.001, 0.27)], q, PLANK, linear("#b07f58"),
+                  10 if lod == 0 else 6)
+
+
+def clutter(p, rng, at, yaw, lod=0):
+    """A corner of everyday things."""
+    r, at = rot_y(yaw), np.asarray(at, float)
+    barrel(p, rng, at + r @ [-0.3, 0, 0], rng.uniform(0.9, 1.1), lod)
+    crate(p, rng, at + r @ [0.22, 0, -0.03], 0.36, yaw + rng.uniform(-0.3, 0.3), None, lod)
+    crate(p, rng, at + r @ [0.22, 0.225, -0.03], 0.28, yaw + rng.uniform(-0.5, 0.5), rng.choice(FRUITS), lod)
+    pot(p, rng, at + r @ [0.05, 0, 0.32], 0.9, lod)
+    if rng.random() < 0.6:
+        sack(p, rng, at + r @ [0.56, 0, 0.12], lod)
+    if lod == 0:  # broom leaning
+        a, b = at + r @ [-0.68, 0.02, 0.12], at + r @ [-0.62, 1.05, -0.1]
+        p.o.tube([a + (b - a) * 0.2, b], 0.016, PLANK, linear(WOOD), 5)
+        p.o.tube([a, a + (b - a) * 0.25], [0.09, 0.025], LINEN, linear("#e3b95e"), 9)
+
+
+def rope(p, a, b, sag, radius=0.009, n=12, colour="#8a7358"):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    pts = [a + (b - a) * t - [0, sag * 4 * t * (1 - t), 0] for t in np.linspace(0, 1, n)]
+    p.o.tube(pts, radius, FLAT, linear(colour), 3)
+    return lambda t: a + (b - a) * t - [0, sag * 4 * t * (1 - t), 0]
+
+
+def laundry(p, rng, a, b, lod=0):
+    at = rope(p, a, b, 0.18)
+    d = np.asarray(b, float) - np.asarray(a, float)
+    yaw = math.atan2(-d[2], d[0])
+    n = int(np.linalg.norm(d) / 0.5)
+    for i in range(1, n):
+        q = at(i / n)
+        kind = rng.choice([SHIRT, SHIRT, PANTS, SOCK, CLOTH])
+        s = {SHIRT: 0.46, PANTS: 0.44, SOCK: 0.22, CLOTH: 0.48}[kind]
+        col = linear(rng.choice(["#f4eee0", "#e58a7a", "#7fb0d0", "#f2cc6a", "#a8cf9a", "#c9a8dc"]))
+        r = rot_y(yaw)
+        w = r @ [s / 2, 0, 0]
+        low = q - [0, s if kind != CLOTH else 0.34, 0]
+        p.f.quad(low - w, low + w, q + w, q - w, FLAT, col, seg=0.25, uv=cell(kind), sway=(0.22, 0.0))
+        for s2 in (-0.6, 0.6):
+            p.o.box((0.022, 0.06, 0.03), q + w * s2, PLANK, linear(WOOD), rot=yaw)
+
+
+def bunting(p, rng, a, b, lod=0):
+    at = rope(p, a, b, 0.25)
+    d = np.asarray(b, float) - np.asarray(a, float)
+    u = d / np.linalg.norm(d)
+    n = int(np.linalg.norm(d) / 0.27)
+    cols = ["#e8705f", "#f4c653", "#5fb3a8", "#f1ece2", "#c98bc0"]
+    uv = cell(CLOTH)
+    mid = [((uv[0] + uv[2]) / 2, (uv[1] + uv[3]) / 2)] * 3
+    for i in range(n):
+        q0, q1 = at((i + 0.12) / n), at((i + 0.88) / n)
+        tip = (q0 + q1) / 2 - [0, 0.21, 0]
+        p.f.add([q0, q1, tip], np.cross(u, [0, 1, 0]), u, mid, linear(cols[i % 5]), FLAT, [(0, 1, 2)], 0.05)
+
+
+def lantern_string(p, rng, a, b, lod=0):
+    at = rope(p, a, b, 0.32, 0.008)
+    n = max(3, int(np.linalg.norm(np.asarray(b) - a) / 0.7))
+    for i in range(1, n):
+        q = at(i / n)
+        paper_lantern(p, q - [0, 0.14, 0], ["#ffd98a", "#ffab80", "#ffc0d2", "#bfe8d8"][i % 4], 0.085,
+                      light=i % 2 == 1, lod=lod)
+
+
+def fence(p, rng, a, b, lod=0):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = b - a
+    length = np.linalg.norm(d)
+    u = d / length
+    yaw = math.atan2(-u[2], u[0])
+    n = max(1, int(length / (0.15 if lod == 0 else 0.45)))
+    col = linear("#efe2c8")
+    for i in range(n + 1):
+        q = a + u * length * i / n
+        h = 0.46 + rng.uniform(-0.025, 0.025)
+        p.o.box((0.065, h, 0.028), q + [0, h / 2, 0], PLANK, col * rng.uniform(0.85, 1.05), 0.012 if lod == 0 else 0,
+                rot=yaw)
+    for y in (0.14, 0.33):
+        p.o.box((length, 0.04, 0.025), (a + b) / 2 + [0, y, 0] - np.cross(u, [0, 1, 0]) * 0.025, PLANK, col * 0.75,
+                rot=yaw)
+
+
+def well(seed, roof="#4f8f8a", lod=0):
+    rng = random.Random(seed)
+    p = Piece()
+    for row in range(3 if lod == 0 else 1):
+        n = 11 if lod == 0 else 8
+        rh = 0.17 if lod == 0 else 0.5
+        for i in range(n):
+            a = (i + 0.5 * (row % 2)) * math.tau / n
+            p.o.box((0.56 * math.tau / n, rh - 0.012, 0.18), (math.sin(a) * 0.56, rh * (row + 0.5), math.cos(a) * 0.56),
+                    STONE, tint(rng.choice(STONES), rng), 0.025 if lod == 0 else 0, rot=a)
+    p.o.lathe([(0.66, 0.52), (0.68, 0.57), (0.46, 0.57), (0.46, 0.3), (0.001, 0.28)], (0, 0, 0), STONE,
+              linear("#cabfae"), 14 if lod == 0 else 8)
+    for s in (-1, 1):
+        p.o.box((0.1, 1.2, 0.1), (s * 0.6, 1.1, 0), PLANK, linear(BEAM), 0.02 if lod == 0 else 0)
+    p.o.tube([(-0.62, 1.38, 0), (0.62, 1.38, 0)], 0.035, PLANK, linear(WOOD), 7)
+    p.o.tube([(0.12, 1.38, 0), (0.12, 0.85, 0)], 0.007, FLAT, linear("#8a7358"), 3)
+    p.o.lathe([(0.001, 0), (0.09, 0), (0.115, 0.17), (0.1, 0.17), (0.085, 0.03)], (0.12, 0.68, 0), PLANK,
+              linear("#b98a62"), 10)
+    q = Piece()
+    gable_roof(q, rng, 1.35, 0.8, 1.68, 0.48, roof, lod, over=0.16)
+    p.stamp(q, (0, 0, 0), math.pi / 2)
+    lantern(p, (-0.35, 1.34, 0.05), lod)
+    return p
+
+
+def bird(p, rng, at, yaw, colour="#8fb6d6"):
+    r, at = rot_y(yaw), np.asarray(at, float)
+    c = linear(colour)
+    p.o.ball(at + [0, 0.07, 0], (0.07, 0.07, 0.075), FLAT, c, 5, 8)
+    p.o.ball(at + r @ [0, 0.13, 0.05], 0.05, FLAT, c * 1.15, 5, 8)
+    p.o.ball(at + r @ [0, 0.125, 0.1], (0.013, 0.012, 0.028), FLAT, linear("#f2a93b"), 3, 6)
+    p.o.ball(at + r @ [0, 0.09, -0.09], (0.028, 0.012, 0.06), FLAT, c * 0.7, 3, 6)
+    for s in (-1, 1):
+        p.o.ball(at + r @ [s * 0.03, 0.145, 0.085], 0.009, FLAT, linear("#171326"), 3, 5)
+
+
+def mushroom(p, rng, at, s, lod=0):
+    at = np.asarray(at, float)
+    p.o.lathe([(0.035 * s, 0), (0.022 * s, 0.09 * s)], at, FLAT, linear("#f1e6d2"), 7)
+    p.o.lathe([(0.1 * s, 0.085 * s), (0.078 * s, 0.135 * s), (0.04 * s, 0.165 * s), (0.001, 0.175 * s)], at, FLAT,
+              linear(rng.choice(["#e2574c", "#e8833a", "#b86f9e"])), 9)
+    p.o.lathe([(0.001, 0.09 * s), (0.1 * s, 0.085 * s)], at, FLAT, linear("#e8d8bc"), 9)
+    if lod == 0:
+        for k in range(4):
+            a = k * 1.7
+            p.o.ball(at + [math.cos(a) * 0.055 * s, 0.145 * s, math.sin(a) * 0.055 * s],
+                     (0.015 * s, 0.008 * s, 0.015 * s), FLAT, linear("#fff6e4"), 2, 5)
+
+
+def cat(p, rng, at, yaw, colour):
+    """A loaf shaped cat, tail curled round, eyes shut."""
+    r, at = rot_y(yaw), np.asarray(at, float)
+    c = linear(colour)
+    for dz in (-0.06, 0.05):  # haunches and chest
+        p.o.ball(at + r @ [0, 0.085 if dz < 0 else 0.09, dz], (0.115, 0.095 if dz < 0 else 0.085, 0.11), FLAT, c, 7, 11)
+    head = at + r @ [0, 0.16, 0.15]
+    p.o.ball(head, (0.085, 0.072, 0.07), FLAT, c * 1.06, 7, 11)
+    for s in (-1, 1):
+        p.o.lathe([(0.03, 0), (0.0, 0.055)], head + r @ [s * 0.048, 0.05, 0], FLAT, c * 0.9, 6)
+        p.o.box((0.028, 0.006, 0.006), head + r @ [s * 0.03, 0.008, 0.069], FLAT, linear("#3a2a36"), rot=yaw)
+    p.o.ball(head + r @ [0, -0.02, 0.07], (0.011, 0.008, 0.008), FLAT, linear("#e89aa6"), 3, 6)
+    tail = [at + r @ v for v in ([0, 0.05, -0.16], [0.13, 0.035, -0.12], [0.16, 0.03, 0.04], [0.09, 0.03, 0.16])]
+    p.o.tube(tail, [0.033, 0.03, 0.027, 0.018], FLAT, c * 0.85, 7)
+
+
+def tower(seed, lod=0):
+    """The village landmark: a slim bell turret with a lit clock and a tall cone roof."""
+    rng = random.Random(seed)
+    p = Piece()
+    sides = 16 if lod == 0 else 8
+    p.o.lathe([(1.02, 0), (0.94, 0.5), (0.86, 0.55)], (0, 0, 0), RUBBLE, linear("#d6cab6"), sides)
+    p.o.lathe([(0.86, 0.5), (0.78, 4.3)], (0, 0, 0), PLASTER, linear("#f7ead2"), sides)
+    for y, rad in ((0.55, 0.9), (2.5, 0.86), (4.3, 0.92)):
+        p.o.lathe([(rad - 0.08, y - 0.09), (rad, y - 0.03), (rad, y + 0.05), (rad - 0.08, y + 0.1)], (0, 0, 0),
+                  PLANK, linear(BEAM), sides)
+    door(p, rng, 0, 0.9, "#4f7d8c", 0.66, 1.15, lod)
+    q = Piece()
+    round_window(q, rng, (0, 0, 0), 0.42, lod)
+    p.stamp(q, (0, 3.45, 0.81))
+    for a, b in (((0, 3.45), (0, 3.73)), ((0, 3.45), (0.2, 3.45))):  # clock hands
+        p.o.tube([(a[0], a[1], 0.87), (b[0], b[1], 0.87)], 0.022, METAL, linear(IRON), 5)
+    for yaw in (-1.1, 1.1, math.pi):
+        q = Piece()
+        window(q, rng, (0, 1.6, 0.83), 0.4, 0.62, None, box=lod == 0, arched=True, lit=True, lod=lod)
+        p.stamp(q, (0, 0, 0), yaw)
+    # Open belfry and bell.
+    for k in range(8):
+        a = (k + 0.5) * math.tau / 8
+        p.o.box((0.12, 1.0, 0.12), (math.sin(a) * 0.74, 4.9, math.cos(a) * 0.74), PLANK, linear(BEAM),
+                0.02 if lod == 0 else 0, rot=a)
+    p.o.lathe([(0.3, 4.65), (0.24, 4.72), (0.17, 4.95), (0.1, 5.05), (0.0, 5.08)], (0, 0, 0), METAL,
+              linear("#d9ae55"), sides)
+    paper_lantern(p, (0, 4.55, 0), "#ffd98a", 0.16, lod=lod)
+    p.o.lathe([(1.22, 5.3), (0.86, 5.62), (0.5, 6.4), (0.2, 7.35), (0.0, 7.75)], (0, 0, 0), CLAY,
+              linear("#3f7f96"), sides)
+    p.o.lathe([(0.8, 5.36), (1.22, 5.3)], (0, 0, 0), PLANK, linear("#9c7456"), sides)
+    p.o.lathe([(0.04, 7.7), (0.1, 7.85), (0.03, 7.98), (0.0, 8.25)], (0, 0, 0), METAL, linear("#e8c068"), 8)
+    if lod == 0:
+        ivy(p, rng, (-0.5, 0.0, 0.83), -0.45, 0.8, 2.6)
+    return p

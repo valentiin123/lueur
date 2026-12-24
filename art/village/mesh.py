@@ -1,0 +1,405 @@
+"""Mesh building for the village: primitives, baked light and a small glTF writer.
+
+Y is up, a house front faces +Z. Colours are given as sRGB hex and stored linear.
+UVs are in metres divided by the texture's repeat length.
+"""
+
+import json
+import math
+import struct
+
+import numpy as np
+
+# Layers of the texture array (order = slot in the 4x4 sheet).
+PLASTER, STONE, COBBLE, CLAY, PLANK, BRICK, LINEN, METAL, SOIL, FLAG, BARK, RUBBLE, FLAT = range(13)
+GLOW = 100  # self lit: lantern glass, jars
+GLASS = 101  # window panes: reflective by day, lit at night
+REPEAT = [1.6, 1.4, 1.7, 0.9, 1.1, 1.0, 0.6, 0.8, 2.2, 2.0, 0.9, 1.7, 1.0]
+
+
+def linear(colour):
+    if isinstance(colour, str):
+        c = np.array([int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)])
+        return np.where(c < 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return np.asarray(colour, float)
+
+
+def rot_y(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+
+
+def rot_x(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def rot_z(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def norm(v):
+    n = np.linalg.norm(v, axis=-1, keepdims=True)
+    return v / np.maximum(n, 1e-9)
+
+
+class Mesh:
+    """A bag of triangle soups; `extra` is (layer, sway) in UV2 for the shaders."""
+
+    def __init__(self):
+        self.parts = []  # (P, N, T, UV, C, UV2, I)
+
+    def add(self, p, n, t, uv, colour, layer, idx, sway=0.0):
+        p = np.asarray(p, float)
+        count = len(p)
+        if not count:
+            return
+        n = np.broadcast_to(np.asarray(n, float), (count, 3))
+        t = np.broadcast_to(np.asarray(t, float), (count, 3))
+        c = np.ones((count, 4))
+        c[:, :3] = colour
+        uv2 = np.zeros((count, 2))
+        uv2[:, 0] = layer
+        uv2[:, 1] = sway
+        self.parts.append((p, norm(n), norm(t), np.asarray(uv, float), c, uv2, np.asarray(idx, int)))
+
+    def stamp(self, other, pos=(0, 0, 0), rot=None, scale=1.0):
+        """Instance a kit module."""
+        r = np.eye(3) if rot is None else (rot_y(rot) if np.isscalar(rot) else rot)
+        pos = np.asarray(pos, float)
+        for p, n, t, uv, c, uv2, i in other.parts:
+            self.parts.append(((p * scale) @ r.T + pos, n @ r.T, t @ r.T, uv, c.copy(), uv2, i))
+
+    def arrays(self):
+        if not self.parts:
+            return None
+        out = [np.concatenate([part[k] for part in self.parts]) for k in range(6)]
+        offset = 0
+        idx = []
+        for part in self.parts:
+            idx.append(part[6] + offset)
+            offset += len(part[0])
+        out.append(np.concatenate(idx))
+        return out
+
+    def triangles(self):
+        return sum(len(p[6]) for p in self.parts)
+
+    # ---- primitives -----------------------------------------------------
+
+    def quad(self, a, b, c, d, layer, colour, seg=0.0, sway=0.0, uv=None, normal=None, uv_off=(0, 0)):
+        """Planar quad a-b (bottom) c-d (top), counter clockwise seen from the front.
+        `sway` may be a pair (bottom, top)."""
+        a, b, c, d = (np.asarray(v, float) for v in (a, b, c, d))
+        w = max(np.linalg.norm(b - a), np.linalg.norm(c - d))
+        h = max(np.linalg.norm(d - a), np.linalg.norm(c - b))
+        nu = max(1, int(math.ceil(w / seg))) if seg else 1
+        nv = max(1, int(math.ceil(h / seg))) if seg else 1
+        u = np.linspace(0, 1, nu + 1)[None, :, None]
+        v = np.linspace(0, 1, nv + 1)[:, None, None]
+        p = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + c * u) * v
+        if normal is None:
+            normal = np.cross(b - a, d - a)
+            if np.linalg.norm(normal) < 1e-9:
+                normal = np.cross(c - a, d - a)
+        tan = b - a
+        if uv is None:
+            rep = REPEAT[layer] if layer < len(REPEAT) else 1.0
+            tex = np.stack([u[0, :, 0] * w / rep + uv_off[0] + 0 * v[:, :, 0],
+                            (1 - v[:, :, 0]) * h / rep + uv_off[1] + 0 * u[:, :, 0]], -1)
+        else:  # uv = (u0, v0, u1, v1) rectangle in an atlas, v0 is the top
+            tex = np.stack([uv[0] + (uv[2] - uv[0]) * u[0, :, 0] + 0 * v[:, :, 0],
+                            uv[3] + (uv[1] - uv[3]) * v[:, :, 0] + 0 * u[:, :, 0]], -1)
+        base = np.arange(nv * (nu + 1) + nu + 1).reshape(nv + 1, nu + 1)
+        i00, i10, i11, i01 = base[:-1, :-1], base[:-1, 1:], base[1:, 1:], base[1:, :-1]
+        idx = np.concatenate([np.stack([i00, i10, i11], -1).reshape(-1, 3),
+                              np.stack([i00, i11, i01], -1).reshape(-1, 3)])
+        sw = sway
+        if isinstance(sway, tuple):
+            sw = (sway[0] + (sway[1] - sway[0]) * v[:, :, 0] + 0 * u[:, :, 0]).reshape(-1)
+        self.add(p.reshape(-1, 3), normal, tan, tex.reshape(-1, 2), colour, layer, idx, sw)
+
+    def tri(self, a, b, c, layer, colour, seg=0.0):
+        a, b, c = (np.asarray(v, float) for v in (a, b, c))
+        n = max(1, int(math.ceil(max(np.linalg.norm(b - a), np.linalg.norm(c - a)) / seg))) if seg else 1
+        pts, ids = [], {}
+        for j in range(n + 1):
+            for i in range(n + 1 - j):
+                ids[i, j] = len(pts)
+                pts.append(a + (b - a) * i / n + (c - a) * j / n)
+        idx = []
+        for j in range(n):
+            for i in range(n - j):
+                idx.append((ids[i, j], ids[i + 1, j], ids[i, j + 1]))
+                if i + j < n - 1:
+                    idx.append((ids[i + 1, j], ids[i + 1, j + 1], ids[i, j + 1]))
+        normal = np.cross(b - a, c - a)
+        tan = norm(b - a)
+        bit = norm(np.cross(normal, tan))
+        p = np.array(pts)
+        rep = REPEAT[layer] if layer < len(REPEAT) else 1.0
+        uv = np.stack([(p - a) @ tan / rep, -((p - a) @ bit) / rep], -1)
+        self.add(p, normal, tan, uv, colour, layer, idx)
+
+    def box(self, size, at, layer, colour, bevel=0.0, rot=None, seg=0.0, skip=()):
+        """Box centred on `at`; faces in `skip` ('-y', ...) are left open.
+        A bevel chamfers the edges so that they catch the light."""
+        sx, sy, sz = (s / 2 for s in size)
+        b = min(bevel, sx * 0.9, sy * 0.9, sz * 0.9)
+        half = np.array([sx, sy, sz])
+        r = np.eye(3) if rot is None else (rot_y(rot) if np.isscalar(rot) else rot)
+        at = np.asarray(at, float)
+        m = Mesh()
+        axes = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1), "+z": (2, 1), "-z": (2, -1)}
+        u_axis = {0: 2, 1: 0, 2: 0}
+        v_axis = {0: 1, 1: 2, 2: 1}
+        uv_off = (abs(at[0] * 0.37 + at[2] * 0.61) % 1, abs(at[1] * 0.53 + at[0] * 0.29) % 1)
+        for name, (ax, sign) in axes.items():
+            if name in skip:
+                continue
+            ua, va = u_axis[ax], v_axis[ax]
+            n = np.zeros(3)
+            n[ax] = sign
+            # Keep u x v = n.
+            us = 1.0
+            if np.cross(np.eye(3)[ua], np.eye(3)[va])[ax] * sign < 0:
+                us = -1.0
+
+            def corner(i, j):
+                p = np.zeros(3)
+                p[ax] = sign * half[ax]
+                p[ua] = i * us * (half[ua] - b)
+                p[va] = j * (half[va] - b)
+                return p
+
+            m.quad(corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1), layer, colour, seg, uv_off=uv_off, normal=n)
+        if b > 0:
+            for ax in range(3):  # edges parallel to ax
+                o1, o2 = [k for k in range(3) if k != ax]
+                for s1 in (-1, 1):
+                    for s2 in (-1, 1):
+                        def pt(t, first):
+                            p = np.zeros(3)
+                            p[ax] = t * (half[ax] - b)
+                            p[o1] = s1 * (half[o1] if first else half[o1] - b)
+                            p[o2] = s2 * (half[o2] - b if first else half[o2])
+                            return p
+
+                        n = np.zeros(3)
+                        n[o1], n[o2] = s1, s2
+                        m.quad(pt(-1, True), pt(1, True), pt(1, False), pt(-1, False), layer, colour, seg, uv_off=uv_off, normal=n)
+            for s in np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).T.reshape(-1, 3):
+                pts = []
+                for ax in range(3):
+                    p = s * (half - b)
+                    p[ax] = s[ax] * half[ax]
+                    pts.append(p)
+                m.add(pts, s, (1, 0, -1), [(0, 0), (0.05, 0), (0, 0.05)], colour, layer, [(0, 1, 2)])
+        self.stamp(m, at, r)
+
+    def lathe(self, profile, at, layer, colour, sides=10, rot=None, sway=0.0, uv_rect=None):
+        """Revolve [(radius, height), ...] around Y."""
+        prof = np.asarray(profile, float)
+        ang = np.linspace(0, math.tau, sides + 1)
+        ca, sa = np.cos(ang), np.sin(ang)
+        p, n, t, uv, idx = [], [], [], [], []
+        rep = REPEAT[layer] if layer < len(REPEAT) else 1.0
+        length = 0.0
+        row = sides + 1
+        # One band per profile segment keeps creases sharp.
+        for k in range(len(prof) - 1):
+            (r0, y0), (r1, y1) = prof[k], prof[k + 1]
+            dr, dy = r1 - r0, y1 - y0
+            step = math.hypot(dr, dy)
+            base = len(p)
+            for r, y, v in ((r0, y0, length), (r1, y1, length + step)):
+                for i in range(row):
+                    p.append((r * ca[i], y, r * sa[i]))
+                    n.append((dy * ca[i], -dr, dy * sa[i]))
+                    t.append((-sa[i], 0, ca[i]))
+                    uv.append((ang[i] * max(max(prof[:, 0]), 0.05) / rep, -v / rep))
+            length += step
+            for i in range(sides):
+                a, b, c, d = base + i, base + i + 1, base + row + i + 1, base + row + i
+                idx += [(a, b, c), (a, c, d)]
+        r = np.eye(3) if rot is None else (rot_y(rot) if np.isscalar(rot) else rot)
+        m = Mesh()
+        if uv_rect:
+            uv = [((uv_rect[0] + uv_rect[2]) / 2, (uv_rect[1] + uv_rect[3]) / 2)] * len(p)
+        m.add(p, n, t, uv, colour, layer, idx, sway)
+        self.stamp(m, at, r)
+
+    def tube(self, points, radius, layer, colour, sides=6, sway=0.0):
+        pts = np.asarray(points, float)
+        radii = np.broadcast_to(np.asarray(radius, float), (len(pts),))
+        d = np.gradient(pts, axis=0)
+        d = norm(d)
+        up = np.where(np.abs(d[:, 1:2]) > 0.93, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]]))
+        x = norm(np.cross(up, d))
+        y = np.cross(d, x)
+        ang = np.linspace(0, math.tau, sides + 1)
+        nrm = x[:, None, :] * np.cos(ang)[None, :, None] + y[:, None, :] * np.sin(ang)[None, :, None]
+        p = pts[:, None, :] + nrm * radii[:, None, None]
+        length = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+        rep = REPEAT[layer] if layer < len(REPEAT) else 1.0
+        uv = np.stack([np.tile(ang * radii.max() / rep, (len(pts), 1)), np.tile(length[:, None] / rep, (1, sides + 1))], -1)
+        base = np.arange(len(pts) * (sides + 1)).reshape(len(pts), sides + 1)
+        a, b, c, e = base[:-1, :-1], base[:-1, 1:], base[1:, 1:], base[1:, :-1]
+        idx = np.concatenate([np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, e], -1).reshape(-1, 3)])
+        tan = np.repeat(d[:, None, :], sides + 1, axis=1)
+        self.add(p.reshape(-1, 3), nrm.reshape(-1, 3), tan.reshape(-1, 3), uv.reshape(-1, 2), colour, layer, idx, sway)
+
+    def ball(self, at, radii, layer, colour, rings=5, sides=8, sway=0.0, uv_rect=None):
+        radii = np.broadcast_to(np.asarray(radii, float), (3,))
+        th = np.linspace(-math.pi / 2, math.pi / 2, rings + 1)
+        ph = np.linspace(0, math.tau, sides + 1)
+        n = np.stack([np.cos(th)[:, None] * np.cos(ph)[None], np.sin(th)[:, None] * np.ones((1, sides + 1)),
+                      np.cos(th)[:, None] * np.sin(ph)[None]], -1)
+        p = n * radii + np.asarray(at, float)
+        uv = np.stack([np.tile(ph / math.tau, (rings + 1, 1)), np.tile((th / math.pi)[:, None], (1, sides + 1))], -1)
+        if uv_rect:
+            uv = np.full(uv.shape, 0.0) + [(uv_rect[0] + uv_rect[2]) / 2, (uv_rect[1] + uv_rect[3]) / 2]
+        base = np.arange((rings + 1) * (sides + 1)).reshape(rings + 1, sides + 1)
+        a, b, c, d = base[:-1, :-1], base[:-1, 1:], base[1:, 1:], base[1:, :-1]
+        idx = np.concatenate([np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)])
+        self.add(p.reshape(-1, 3), (n / radii).reshape(-1, 3), np.cross([0, 1, 0.001], n).reshape(-1, 3),
+                 uv.reshape(-1, 2), colour, layer, idx, sway)
+
+
+# ---- baked light ------------------------------------------------------------
+
+class Occlusion:
+    """Coarse voxel copy of the opaque scene, for ambient occlusion per vertex."""
+
+    CELL = 0.16
+
+    def __init__(self, meshes, half=28.0, height=12.0):
+        self.origin = np.array([-half, -0.4, -half])
+        self.dims = np.ceil(np.array([2 * half, height, 2 * half]) / self.CELL).astype(int)
+        self.grid = np.zeros(self.dims, bool)
+        rng = np.random.default_rng(1)
+        for m in meshes:
+            a = m.arrays()
+            if a is None:
+                continue
+            p, idx = a[0], a[6]
+            t0, t1, t2 = p[idx[:, 0]], p[idx[:, 1]], p[idx[:, 2]]
+            area = np.linalg.norm(np.cross(t1 - t0, t2 - t0), axis=1) / 2
+            count = np.minimum((area / (self.CELL * self.CELL) * 3).astype(int) + 1, 400)
+            which = np.repeat(np.arange(len(idx)), count)
+            r = rng.random((len(which), 2))
+            flip = r.sum(1) > 1
+            r[flip] = 1 - r[flip]
+            s = t0[which] + (t1 - t0)[which] * r[:, :1] + (t2 - t0)[which] * r[:, 1:]
+            self.mark(s)
+
+    def mark(self, points):
+        c = ((points - self.origin) / self.CELL).astype(int)
+        ok = np.all((c >= 0) & (c < self.dims), axis=1)
+        self.grid[tuple(c[ok].T)] = True
+
+    def query(self, points):
+        c = ((points - self.origin) / self.CELL).astype(int)
+        ok = np.all((c >= 0) & (c < self.dims), axis=1)
+        out = np.zeros(len(points), bool)
+        out[ok] = self.grid[tuple(c[ok].T)]
+        return out
+
+    def ao(self, p, n):
+        t = norm(np.cross(n, np.where(np.abs(n[:, 1:2]) > 0.9, [[1.0, 0, 0]], [[0, 1.0, 0]])))
+        b = np.cross(n, t)
+        hit = np.zeros(len(p))
+        total = 0.0
+        dirs = [(0, 0, 1)] + [(math.cos(a) * 0.8, math.sin(a) * 0.8, 0.6) for a in np.arange(6) * math.tau / 6]
+        for dist, weight in ((0.24, 1.0), (0.48, 0.75), (0.95, 0.5)):
+            for dx, dy, dz in dirs:
+                s = p + n * 0.1 + (t * dx + b * dy + n * dz) * dist
+                hit += weight * (self.query(s) | (s[:, 1] < -0.02))
+                total += weight
+        return np.clip(1.0 - hit / total * 1.25, 0.28, 1.0)
+
+
+def lamp_light(p, n, lamps):
+    """Warm light received from lanterns and windows, baked into UV2.y."""
+    out = np.zeros(len(p))
+    for pos, radius, power in lamps:
+        d = np.asarray(pos) - p
+        dist = np.linalg.norm(d, axis=1)
+        near = np.nonzero(dist < radius)[0]
+        if not len(near):
+            continue
+        dn = dist[near]
+        facing = np.clip((np.sum(d[near] * n[near], axis=1) / np.maximum(dn, 1e-6)) * 0.75 + 0.35, 0, 1)
+        fall = (1 - dn / radius) ** 2
+        out[near] += power * fall * facing
+    return np.minimum(out, 1.6)
+
+
+# ---- glTF -------------------------------------------------------------------
+
+def bake(mesh, occlusion, lamps, foliage=False):
+    """Final arrays. Opaque: UV2 = (layer, lamp). Foliage: UV2 = (sway, lamp)."""
+    a = mesh.arrays()
+    if a is None:
+        return None
+    p, n, t, uv, c, uv2, idx = a
+    # Make every triangle wind with its normals (counter clockwise from front).
+    face = np.cross(p[idx[:, 1]] - p[idx[:, 0]], p[idx[:, 2]] - p[idx[:, 0]])
+    wrong = np.sum(face * (n[idx[:, 0]] + n[idx[:, 1]] + n[idx[:, 2]]), axis=1) < 0
+    idx = idx.copy()
+    idx[wrong] = idx[wrong][:, [0, 2, 1]]
+    light = lamp_light(p, n, lamps)
+    if occlusion is not None:
+        if foliage:
+            c[:, 3] = occlusion.ao(p, np.tile([0.0, 1.0, 0.0], (len(p), 1))) * 0.6 + 0.4
+        else:
+            c[:, 3] = occlusion.ao(p, n)
+    out2 = np.stack([uv2[:, 1] if foliage else uv2[:, 0], light], -1)
+    return p, n, t, uv, c, out2, idx
+
+
+def write_glb(path, baked):
+    p, n, t, uv, c, uv2, idx = baked
+    tan = np.ones((len(p), 4))
+    tan[:, :3] = t
+    attributes = [
+        ("POSITION", p.astype("<f4"), 5126, "VEC3", False),
+        ("NORMAL", n.astype("<f4"), 5126, "VEC3", False),
+        ("TANGENT", tan.astype("<f4"), 5126, "VEC4", False),
+        ("TEXCOORD_0", uv.astype("<f4"), 5126, "VEC2", False),
+        ("TEXCOORD_1", uv2.astype("<f4"), 5126, "VEC2", False),
+        ("COLOR_0", (np.clip(c, 0, 1) * 65535 + 0.5).astype("<u2"), 5123, "VEC4", True),
+    ]
+    blob = bytearray()
+    views, accessors, prim = [], [], {}
+
+    def put(data, ctype, kind, normalized, target):
+        raw = data.tobytes()
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": target})
+        acc = {"bufferView": len(views) - 1, "componentType": ctype, "count": len(data), "type": kind}
+        if normalized:
+            acc["normalized"] = True
+        blob.extend(raw)
+        blob.extend(b"\0" * (-len(blob) % 4))
+        accessors.append(acc)
+        return len(accessors) - 1
+
+    for name, data, ctype, kind, normalized in attributes:
+        prim[name] = put(data, ctype, kind, normalized, 34962)
+    accessors[prim["POSITION"]]["min"] = p.min(0).astype("<f4").tolist()
+    accessors[prim["POSITION"]]["max"] = p.max(0).astype("<f4").tolist()
+    flat = idx.astype("<u4").reshape(-1)
+    index = put(flat, 5125, "SCALAR", False, 34963)
+    doc = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": path.stem}],
+        "meshes": [{"primitives": [{"attributes": prim, "indices": index}]}],
+        "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accessors,
+    }
+    text = json.dumps(doc, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(blob)))
+        f.write(struct.pack("<I4s", len(text), b"JSON") + text)
+        f.write(struct.pack("<I4s", len(blob), b"BIN\0") + blob)
+    return len(idx), len(p), len(blob) + len(idx) * 0
