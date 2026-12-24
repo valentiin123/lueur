@@ -1,6 +1,27 @@
-# Passation 0.10.0 (en cours)
+# Passation 0.10.0
 
-À faire : [x] deux défauts moyens de la relecture 0.9.0 (déjà corrigés et testés sur main) · [x] tests Rust (52+2) · [x] CI record 51684906726, images regardées · [ ] CI de comparaison + IPA · [ ] IPA contrôlée et déposée sur Drive · [ ] passation finale.
+IPA `noolum-0.10.0-933777f-unsigned.ipa` (Drive `04-builds/`), run record 51684906726 vert (IPA comprise). Contrôlée : Noolum, `com.valentiin.noolum`, 0.10.0 (10), ni signature ni profil.
+Comparaison aux nouvelles références (run 51686253385, 3aaafae) : 9 tests de rendu sans échec ; run ensuite annulé à l'étape IPA par un autre run (`concurrency: engine`). **Simulateur non lancé pour la 0.10.0.** Rien n'est essayé sur appareil.
+
+## Fait
+- Nom Noolum, crépuscule, 197 lampes précalculées, lampadaires, fenêtres allumées.
+- Feuilles fixées à leur surface, mêmes couleurs de près et de loin, normales lissées, saletés des murs.
+- Nature photoscannée intégrée.
+- Défauts 1 et 2 de `relecture-0.9.0.md` corrigés, avec tests (52 + 2 tests Rust verts).
+
+## Reporté
+- Lancement au simulateur.
+- Personnage provisoire et habitants avec qui interagir : pas dans le moteur. Héros définitif.
+- Eau, physique, mouvement et caméra.
+- `relecture-0.9.0.md` n° 3, 4 et coûts inutiles : non revérifiés.
+- Relecture de la 0.10.0 par un autre agent : non faite.
+
+## CI
+- Quota Actions épuisé (24/12) : dépôt public le temps d'un run, puis privé.
+- `cancel-in-progress` : lancer un run annule celui d'une autre branche. Vérifier qu'aucun ne tourne.
+
+## À prouver sur iPhone 13
+Démarrage, 60 i/s, chauffe, mémoire (IPA 127 Mo), temps GPU par passe, MetalFX temporel, rendu au crépuscule, portes.
 
 # Passation 0.9.0 (moteur)
 
