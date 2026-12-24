@@ -63,7 +63,7 @@ public final class Renderer {
     private var pipelines: [Int: Pipelines] = [:]
     private let groundShadow, plantShadow, screen: MTLRenderPipelineState
     private let writeDepth, skyDepth, waterDepth, shadowDepth: MTLDepthStencilState
-    private let shadowNear, shadowFar, noise: MTLTexture
+    private let shadowNear, shadowFar, noise, sky: MTLTexture
     private let nodeIndices: MTLBuffer
     private let nodeIndexCount: Int
     private let plants: Plants
@@ -150,6 +150,7 @@ public final class Renderer {
         mips.endEncoding()
         commands.commit()
         self.noise = noise
+        sky = try Renderer.bakeSky(device, queue, library, noise: noise)
 
         nodeIndexCount = Int(noolume_node_indices(nil))
         var indices = [UInt16](repeating: 0, count: nodeIndexCount)
@@ -226,6 +227,38 @@ public final class Renderer {
         let scene: Pipelines
     }
 
+    /// Air and clouds, computed once: the sun of the game does not move.
+    private static func bakeSky(_ device: MTLDevice, _ queue: MTLCommandQueue, _ library: MTLLibrary,
+                                noise: MTLTexture) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 1536, height: 384, mipmapped: true)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        let p = MTLRenderPipelineDescriptor()
+        p.vertexFunction = library.makeFunction(name: "screen_vertex")
+        p.fragmentFunction = library.makeFunction(name: "sky_bake_fragment")
+        p.colorAttachments[0].pixelFormat = .rgba16Float
+        let pipeline = try device.makeRenderPipelineState(descriptor: p)
+        let pass = MTLRenderPassDescriptor()
+        guard let sky = device.makeTexture(descriptor: d), let commands = queue.makeCommandBuffer() else {
+            throw EngineError("no sky")
+        }
+        pass.colorAttachments[0].texture = sky
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let e = commands.makeRenderCommandEncoder(descriptor: pass) else { throw EngineError("no sky pass") }
+        var sun = SIMD4<Float>(-0.66, 0.42, 0.34, 0)   // core/src/game.rs
+        e.setRenderPipelineState(pipeline)
+        e.setFragmentBytes(&sun, length: 16, index: 0)
+        e.setFragmentTexture(noise, index: 2)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        e.endEncoding()
+        guard let mips = commands.makeBlitCommandEncoder() else { throw EngineError("no blit") }
+        mips.generateMipmaps(for: sky)
+        mips.endEncoding()
+        commands.commit()
+        return sky
+    }
+
     private static func compile(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Compiled {
         func function(_ name: String) throws -> MTLFunction {
             guard let f = library.makeFunction(name: name) else { throw EngineError("missing shader \(name)") }
@@ -249,6 +282,13 @@ public final class Renderer {
                         screen: try device.makeRenderPipelineState(descriptor: blit),
                         scene: try scenePipelines(device, library, samples: samples))
     }
+
+    private lazy var noLight: MTLTexture? = {
+        let d = MTLTextureDescriptor()
+        d.textureType = .type3D
+        d.pixelFormat = .rgba8Unorm
+        return device.makeTexture(descriptor: d)
+    }()
 
     public func makeCommandBuffer() -> MTLCommandBuffer? { queue.makeCommandBuffer() }
 
@@ -417,20 +457,24 @@ public final class Renderer {
         e.setVertexBytes(&rect, length: 16, index: 3)
         e.setFragmentBytes(&rect, length: 16, index: 2)
 
+        e.setFragmentTexture(sky, index: 7)
+        var area = village?.area ?? SIMD4<Float>(repeating: 0)
+        e.setFragmentBytes(&area, length: 16, index: 5)
         if let village {
-            var area = village.area
-            e.setFragmentBytes(&area, length: 16, index: 5)
             e.setFragmentTexture(village.albedo, index: 4)
             e.setFragmentTexture(village.normal, index: 5)
             e.setFragmentTexture(village.foliage, index: 6)
-            for d in villageDraws where d.flags & 3 != 2 {
-                e.setRenderPipelineState(d.flags & 3 == 1 ? set.villageLeaf : d.flags & 4 != 0 ? set.villageFade : set.village)
-                drawVillage(e, d)
-            }
+            e.setFragmentTexture(village.orm, index: 8)
+            e.setFragmentTexture(village.light, index: 9)
+        } else {
+            e.setFragmentTexture(noLight, index: 9)
         }
-
-        e.setRenderPipelineState(set.plant)
-        drawPlants(e, props)
+        // Opaque first, alpha tested after: the depth they leave spares the
+        // shading of hidden leaves.
+        for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
+            e.setRenderPipelineState(set.village)
+            drawVillage(e, d)
+        }
 
         e.setRenderPipelineState(set.grass)
         let reach: Float = 88 * [0.75, 0.9, 1.0][Int(min(f.tier, 2))]
@@ -444,6 +488,13 @@ public final class Renderer {
 
         e.setRenderPipelineState(set.ground)
         for node in nodes where node.flags & 1 != 0 { drawNode(e, node) }
+
+        e.setRenderPipelineState(set.plant)
+        drawPlants(e, props)
+        for d in villageDraws where d.flags & 3 != 2 && (d.flags & 3 == 1 || d.flags & 4 != 0) {
+            e.setRenderPipelineState(d.flags & 3 == 1 ? set.villageLeaf : set.villageFade)
+            drawVillage(e, d)
+        }
 
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)

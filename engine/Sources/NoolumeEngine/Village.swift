@@ -15,7 +15,9 @@ final class Village {
 
     let vertices, indices: MTLBuffer
     let meshes: [Mesh]
-    let albedo, normal, foliage: MTLTexture
+    let albedo, normal, foliage, orm: MTLTexture
+    /// Baked indirect light: bounced sun (rgb) and sky visibility (a).
+    let light: MTLTexture
     /// Chimneys in world space (xyz, unused).
     let smoke: MTLBuffer?
     let smokeCount: Int
@@ -94,16 +96,16 @@ final class Village {
         }
         // The copies are what takes time: one core each.
         var geometry: (Result<MTLBuffer, Error>, Result<MTLBuffer, Error>)?
-        var textures = [Result<MTLTexture, Error>?](repeating: nil, count: 3)
+        var textures = [Result<MTLTexture, Error>?](repeating: nil, count: 4)
         let lock = NSLock()
-        DispatchQueue.concurrentPerform(iterations: 4) { task in
-            if task == 3 {
+        DispatchQueue.concurrentPerform(iterations: 5) { task in
+            if task == 4 {
                 let made = (Result { try buffer("VERT") }, Result { try buffer("INDX") })
                 lock.lock()
                 geometry = made
                 lock.unlock()
             } else {
-                let made = Result { try texture(["TALB", "TNRM", "TFOL"][task]) }
+                let made = Result { try texture(["TALB", "TNRM", "TFOL", "TORM"][task]) }
                 lock.lock()
                 textures[task] = made
                 lock.unlock()
@@ -111,11 +113,26 @@ final class Village {
         }
         (vertices, indices) = (try geometry!.0.get(), try geometry!.1.get())
         (albedo, normal, foliage) = (try textures[0]!.get(), try textures[1]!.get(), try textures[2]!.get())
+        orm = try textures[3]!.get()
+        let volume = try section("GIVL").offset
+        let d = MTLTextureDescriptor()
+        d.textureType = .type3D
+        d.pixelFormat = .rgba8Unorm
+        (d.width, d.height, d.depth) = (u32(volume), u32(volume + 4), u32(volume + 8))
+        d.usage = .shaderRead
+        d.storageMode = .shared
+        guard let probes = device.makeTexture(descriptor: d) else { throw EngineError("village : lumière") }
+        data.withUnsafeBytes {
+            probes.replace(region: MTLRegionMake3D(0, 0, 0, d.width, d.height, d.depth), mipmapLevel: 0, slice: 0,
+                           withBytes: $0.baseAddress! + volume + 16, bytesPerRow: d.width * 4,
+                           bytesPerImage: d.width * d.height * 4)
+        }
+        light = probes
         lap("village : géométrie et textures")
         let chimneys = try section("SMOK")
         var anchor: [Float] = [0, 0, 0]
         anchor.withUnsafeMutableBufferPointer { noolume_village_anchor($0.baseAddress) }
-        area = SIMD4(anchor[0], anchor[2], Float(bitPattern: UInt32(u32(try section("META").offset))), 0)
+        area = SIMD4(anchor[0], anchor[2], Float(bitPattern: UInt32(u32(try section("META").offset))), anchor[1])
         let points: [SIMD4<Float>] = (0..<chimneys.count).map { i in
             let at = chimneys.offset + i * 12
             func f(_ k: Int) -> Float { Float(bitPattern: UInt32(u32(at + k * 4))) }

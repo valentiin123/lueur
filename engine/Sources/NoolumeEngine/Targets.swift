@@ -67,6 +67,7 @@ final class Targets {
             d.depthTextureFormat = .depth32Float
             d.motionTextureFormat = .rg16Float
             d.outputTextureFormat = Renderer.sceneFormat
+            d.isAutoExposureEnabled = true   // linear HDR, toned after the upscaler
             guard let scaler = d.makeTemporalScaler(device: device) else { throw EngineError("no temporal scaler") }
             colorUsage.formUnion(scaler.colorTextureUsage)
             depthUsage.formUnion(scaler.depthTextureUsage)

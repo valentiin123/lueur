@@ -26,6 +26,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from bake_light import bake
+
 ASTCENC = "5.7.1"
 # 28 bytes: position as fractions of the mesh box, uv as half floats.
 VERTEX = np.dtype([("position", "<u2", 4), ("uv", "<f2", 2), ("normal", "i1", 4), ("tangent", "i1", 4),
@@ -417,6 +419,8 @@ def main():
         (b"SMOK", b"".join(struct.pack("<3f", *s) for s in p["smoke"]), len(p["smoke"])),
         (b"TALB", texture(tool, layers("albedo.png"), 6, True, preset), 16),
         (b"TNRM", texture(tool, layers("normal.png"), 5, False, preset), 16),
+        (b"TORM", texture(tool, layers("orm.png"), 6, False, preset), 16),
+        (b"GIVL", bake(source, p, read_glb), 1),
         (b"TFOL", texture(tool, [Image.open(textures / "foliage.png").convert("RGBA")], 5, True, preset, True), 1),
     ]
     # Full then lean: distance factors and number of houses kept detailed.
