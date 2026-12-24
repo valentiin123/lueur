@@ -96,11 +96,17 @@ jobs:
           DEST="$HOME/Library/Application Support/Godot/export_templates/$GODOT_TEMPLATES"
           mkdir -p "$DEST" build/ios
           cp ~/godot-cache/templates/* "$DEST/"
-          "$GODOT" --headless --path game --import
+          # The 4.8 editor segfaults on exit here (macOS headless, seen in CI) after
+          # finishing its work: ignore the status and check what it produced.
+          "$GODOT" --headless --path game --import || echo "::warning::Godot --import exited with $?"
+          grep -q lueur.gdextension game/.godot/extension_list.cfg
           "$GODOT" --headless --path game --quit-after 30 2>&1 | tee build/smoke.log
           grep -q "LUEUR_PROOF rust=OK" build/smoke.log
-          "$GODOT" --headless --path game --export-release iOS ../build/ios/Lueur.ipa
-          test -d build/ios/Lueur.xcodeproj
+          "$GODOT" --headless --path game --export-release iOS ../build/ios/Lueur.ipa 2>&1 | tee build/export.log \
+            || echo "::warning::Godot export exited with an error"
+          test -s build/ios/Lueur.pck
+          test -s build/ios/Lueur/dylibs/bin/ios/liblueur_bridge.framework/liblueur_bridge
+          grep -q liblueur_bridge.framework build/ios/Lueur.xcodeproj/project.pbxproj
 
       - name: Build unsigned device app and IPA
         run: |
@@ -121,10 +127,12 @@ jobs:
           {
             file "$P/Lueur" "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge"
             otool -D "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge"
-            otool -L "$P/Lueur" | grep lueur
+            otool -L "$P/Lueur" | grep lueur || echo "not linked at build time (loaded by Godot at run time)"
             nm -gU "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge" | grep gdext_rust_init
             plutil -p "$P/Info.plist"
           } 2>&1 | tee build/ipa-report.txt
+          lipo "$P/Lueur" -verify_arch arm64
+          lipo "$P/Frameworks/liblueur_bridge.framework/liblueur_bridge" -verify_arch arm64
 
       - uses: actions/upload-artifact@v7
         with:
