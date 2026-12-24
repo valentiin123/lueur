@@ -106,6 +106,7 @@ def main():
             parts = {key: mesh(level[key], key == "foliage") if key in level else -1
                      for key in ("opaque", "foliage")}
             parts["triangles"] = sum(level[k]["triangles"] for k in ("opaque", "foliage") if k in level)
+            parts["vertices"] = sum(level[k]["vertices"] for k in ("opaque", "foliage") if k in level)
             lods.append(parts)
         kit = {"name": name, "class": role, "lods": lods,
                "distances": entry["lod_distances"], "far": entry["max_distance"] or 0,

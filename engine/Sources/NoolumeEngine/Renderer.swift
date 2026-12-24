@@ -106,7 +106,8 @@ public final class Renderer {
         didSet { resetPassTimes() }
     }
     public var natureSummary: String {
-        nature ? "nature nouvelle : \(noolume_nature_triangles(game) / 1000) k triangles à l'écran" : "nature ancienne"
+        nature ? "nature nouvelle : \(noolume_nature_triangles(game) / 1000) k triangles à l'écran, \(noolume_green_vertices(game) / 1000) k sommets de végétation"
+            : "nature ancienne, \(noolume_green_vertices(game) / 1000) k sommets de végétation"
     }
     /// Back faces of the closed scanned meshes are not rasterised (tests compare).
     var cullsBackFaces = true
