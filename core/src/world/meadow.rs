@@ -126,7 +126,7 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let stalk_zone = noise(x / 9.0, z / 9.0, world.seed ^ 34);
         let kind = if pick < 0.035 && stalk_zone > 0.05 {
             1
-        } else if pick > 0.93 {
+        } else if pick > 0.85 {
             2
         } else {
             0

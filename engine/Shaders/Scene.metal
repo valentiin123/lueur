@@ -49,9 +49,27 @@ static float3 apply_fog(float3 color, float3 world, constant Uniforms &u) {
     float distance = length(v);
     float3 d = v / max(distance, 1e-3);
     float low = exp(-max(world.y, 0.0) / 55.0);
-    float amount = 1.0 - exp(-max(distance - 25.0, 0.0) * (0.00035 + 0.0011 * low));
+    float amount = 1.0 - exp(-max(distance - 25.0, 0.0) * (0.00022 + 0.0008 * low));
     float3 haze = sky_base(normalize(float3(d.x, max(d.y, 0.0) * 0.3 + 0.03, d.z)), u.sun.xyz);
+    haze = mix(haze, float3(0.30, 0.45, 0.72), 0.38 * (1.0 - smoothstep(1200.0, 4000.0, distance)));
     return mix(color, haze * 0.95, saturate(amount));
+}
+
+// Colour of the grass seen from afar: the ground and the last blades share it,
+// so the end of the sown area does not show as a band.
+static float3 meadow_color(float2 p, float dry, float distance, texture2d<float> noise) {
+    float4 mid = noise.sample(tiled, p / 13.0);
+    float4 patch = noise.sample(tiled, p / 41.0 + 0.19);
+    float4 grain = noise.sample(tiled, p / 1.9);
+    float3 c = mix(float3(0.125, 0.245, 0.036), float3(0.350, 0.260, 0.072), dry);
+    c *= 0.68 + mid.r * 0.50 + (grain.g - 0.5) * 0.45;
+    c = mix(c, float3(0.075, 0.180, 0.040), smoothstep(0.55, 0.75, patch.r) * 0.75);
+    c = mix(c, float3(0.330, 0.360, 0.060), smoothstep(0.56, 0.72, patch.g) * 0.55);
+    // Drifts of small flowers, too far to be modelled.
+    float drift = smoothstep(0.62, 0.74, noise.sample(tiled, p / 67.0 + 0.53).g);
+    float dot_ = smoothstep(0.70, 0.80, noise.sample(tiled, p / 5.3).b) * drift * smoothstep(20.0, 40.0, distance);
+    float3 petal = patch.b > 0.5 ? float3(0.80, 0.78, 0.66) : float3(0.85, 0.60, 0.05);
+    return mix(c, petal, dot_ * 0.85);
 }
 
 static float cloud_shade(float3 world, constant Uniforms &u, texture2d<float> noise) {
@@ -138,12 +156,11 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float4 grain = noise.sample(tiled, p / 0.55);
 
     float dry = saturate(in.cover.y + (broad.g - 0.5) * 0.9);
-    float3 soil = mix(float3(0.050, 0.075, 0.018), float3(0.150, 0.105, 0.040), dry);
-    soil *= 0.65 + fine.b * 0.7;
+    float3 soil = mix(float3(0.070, 0.140, 0.022), float3(0.220, 0.160, 0.048), dry);
+    // Short growth between the tufts.
+    soil *= 0.55 + fine.b * 0.6 + grain.g * 0.45;
     // Far away the ground takes the colour of the grass that is no longer drawn.
-    float3 meadow = mix(float3(0.135, 0.250, 0.040), float3(0.360, 0.265, 0.075), dry);
-    meadow *= 0.70 + mid.r * 0.45 + (fine.g - 0.5) * 0.35;
-    float3 albedo = mix(soil, meadow, smoothstep(16.0, 70.0, distance));
+    float3 albedo = mix(soil, meadow_color(p, dry, distance, noise), smoothstep(10.0, 55.0, distance));
     float3 forest = mix(float3(0.060, 0.050, 0.022), float3(0.075, 0.125, 0.030), smoothstep(0.4, 0.65, mid.g));
     forest = mix(forest, float3(0.170, 0.085, 0.030), smoothstep(0.66, 0.80, fine.r));
     albedo = mix(albedo, forest, in.cover.x * 0.85);
@@ -211,7 +228,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 
     float distance = length(root.xz - u.eye.xz);
     float height = shape.y * 1.2;
-    height *= 1.0 - smoothstep(g.reach * 0.72, g.reach, distance);
+    height *= 1.0 - smoothstep(g.reach * 0.55, g.reach, distance) * 0.85;
     // The last blades of the drawn prefix grow in instead of popping.
     height *= 0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0));
 
@@ -256,13 +273,13 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     if (dot(screen_across, across) < 0) { screen_across = -screen_across; }
     across = normalize(mix(across, screen_across, edge * 0.7));
 
-    float half_width = 0.0052 + shape.z * 0.0038;
+    float half_width = 0.0068 + shape.z * 0.0048;
     float profile = 1.0 - t * t * 0.82;
     if (kind == 1) {
         half_width = 0.0026;
         profile = t > 0.66 ? 1.0 + 2.6 * sin((t - 0.66) / 0.34 * 2.6) : 1.0;
     } else if (kind == 2) {
-        half_width = 0.012 + shape.z * 0.008;
+        half_width = 0.016 + shape.z * 0.010;
         profile = sin(0.35 + t * 2.6);
     }
     half_width *= g.width * profile;
@@ -275,7 +292,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float3 base = mix(float3(0.035, 0.095, 0.012), float3(0.150, 0.100, 0.022), dry);
     float3 top = mix(float3(0.245, 0.450, 0.060), float3(0.700, 0.500, 0.140), dry);
     float3 color = mix(base, top, pow(t, 1.15)) * (0.72 + tone.z * 0.45);
-    if (kind == 1 && t > 0.66) { color = mix(float3(0.62, 0.47, 0.22), float3(0.44, 0.24, 0.20), fract(phase * 3.7)); }
+    if (kind == 1 && t > 0.66) { color = mix(float3(0.46, 0.34, 0.13), float3(0.34, 0.17, 0.13), fract(phase * 3.7)); }
     if (kind == 2) { color *= float3(0.85, 1.05, 0.9); }
     color = mix(color, color * float3(0.6, 0.75, 0.7), tone.y);
 
@@ -284,7 +301,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     o.world = world;
     o.normal = normalize(mix(normalize(face + across * side * 0.55), float3(0, 1, 0), 0.42));
     o.color = color;
-    o.shade = float2(t, mix(0.28, 1.0, saturate(t * 1.5)));
+    o.shade = float2(t, mix(0.48, 1.0, saturate(t * 1.5)));
     o.position = u.viewProjection * float4(world, 1);
     o.current = u.current * float4(world, 1);
     o.previous = u.previous * float4(points[1] + offset, 1);
@@ -298,12 +315,16 @@ fragment Surface grass_fragment(GrassOut in [[stage_in]], constant Uniforms &u [
     float lit = shadow_at(in.world, float3(0, 1, 0), u, near, far) * cloud_shade(in.world, u, noise);
     // Deep in the tuft less sun gets through.
     float direct = lit * mix(0.35, 1.0, saturate(in.shade.x * 1.7));
-    float3 color = light(in.color, n, direct, in.shade.y, u);
+    float distance = length(in.world - u.eye.xyz);
+    float far_blend = smoothstep(22.0, 62.0, distance);
+    float3 albedo = mix(in.color, meadow_color(in.world.xz, 0.3, distance, noise) * (0.8 + 0.45 * in.shade.x), far_blend * 0.75);
+    n = normalize(mix(n, float3(0, 1, 0), far_blend * 0.7));
+    float3 color = light(albedo, n, direct, in.shade.y, u);
     float3 view = normalize(u.eye.xyz - in.world);
     float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 4.0);
     color += in.color * float3(1.7, 1.9, 0.6) * back * in.shade.x * lit;
     float gloss = pow(saturate(dot(n, normalize(view + u.sun.xyz))), 40.0);
-    color += float3(0.55, 0.55, 0.38) * gloss * in.shade.x * lit;
+    color += float3(0.28, 0.30, 0.18) * gloss * in.shade.x * lit * (1.0 - far_blend);
 
     Surface s;
     s.color = finish(color, in.world, u);
@@ -320,6 +341,7 @@ struct PlantOut {
     float3 color;
     float3 extra;    // wind weight, translucency, occlusion
     float species [[flat]];
+    float above;     // metres above the foot of the object
     float4 current;
     float4 previous;
 };
@@ -362,6 +384,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     }
     o.extra = extra;
     o.species = p.info.x;
+    o.above = base.y - p.r1.w;
     o.position = u.viewProjection * float4(world, 1);
     o.current = u.current * float4(world, 1);
     o.previous = u.previous * float4(before, 1);
@@ -392,6 +415,13 @@ fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [
     }
     float lit = shadow_at(q, n, u, near, far) * cloud_shade(q, u, noise);
     float ao = in.extra.z;
+    if (in.extra.y < 0.5) {
+        // Contact with the ground: darker, with moss climbing the foot.
+        float foot = smoothstep(0.0, 0.7, in.above);
+        float moss = 1.0 - smoothstep(0.2, 1.6, in.above + (noise.sample(tiled, q.xz / 0.7 + q.y).g - 0.5) * 2.0);
+        albedo = mix(albedo, float3(0.070, 0.135, 0.022), moss * 0.6);
+        ao *= 0.40 + 0.60 * foot;
+    }
     float3 color = light(albedo, n, lit * (0.35 + 0.65 * ao), ao, u);
     float3 view = normalize(u.eye.xyz - q);
     float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0);
@@ -435,7 +465,8 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     float2 a = noise.sample(tiled, p / 9.0 + t * float2(0.021, 0.013)).rg;
     float2 b = noise.sample(tiled, p / 3.1 - t * float2(0.017, 0.031)).gb;
     float2 c = noise.sample(tiled, p / 0.9 + t * float2(-0.04, 0.05)).bg;
-    float2 slope = (a - 0.5) * 0.22 + (b - 0.5) * 0.14 + (c - 0.5) * 0.07;
+    float calm = 1.0 / (1.0 + length(in.world - u.eye.xyz) * 0.05);
+    float2 slope = ((a - 0.5) * 0.10 + (b - 0.5) * 0.08 + (c - 0.5) * 0.05) * calm;
     float3 n = normalize(float3(slope.x, 1, slope.y));
     float3 view = normalize(u.eye.xyz - in.world);
     float3 r = reflect(-view, n);
@@ -443,7 +474,12 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(n, view)), 5.0);
     float3 reflection = sky_base(r, u.sun.xyz);
     // Banks and woods darken the lower reflections.
-    reflection = mix(float3(0.06, 0.11, 0.05), reflection, smoothstep(0.02, 0.16, r.y));
+    // A line of trees and banks mirrored above the far shore.
+    float2 heading = normalize(r.xz);
+    float skyline = 0.035 + noise.sample(tiled, heading * 1.7, level(0)).g * 0.09
+        + noise.sample(tiled, heading * 9.0, level(0)).b * 0.035;
+    float3 bank = mix(float3(0.030, 0.075, 0.040), float3(0.11, 0.20, 0.13), smoothstep(0.0, skyline, r.y));
+    reflection = mix(bank, reflection, smoothstep(skyline - 0.012, skyline + 0.012, r.y));
     float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
     float3 body = mix(float3(0.11, 0.30, 0.22), float3(0.008, 0.060, 0.085), saturate(depth / 1.8));
     float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);

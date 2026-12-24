@@ -202,8 +202,18 @@ fn broadleaf(species: u32, lod: u32) -> Mesh {
     let fork = [rng.signed() * 0.25, height * 0.48, rng.signed() * 0.25];
     if lod < 3 {
         m.limb([0.0, 0.0, 0.0], fork, trunk, trunk * 0.62, sides, bark, (0.0, 0.08));
-        // Flared foot.
-        m.limb([0.0, -0.3, 0.0], [0.0, trunk * 2.0, 0.0], trunk * 1.8, trunk * 0.95, sides, bark, (0.0, 0.0));
+        // Flared foot and roots running into the ground.
+        m.limb([0.0, -0.3, 0.0], [0.0, trunk * 1.6, 0.0], trunk * 1.45, trunk * 0.78, sides, bark, (0.0, 0.0));
+        let roots = if great { 9 } else { 4 };
+        for k in 0..roots {
+            let a = k as f32 / roots as f32 * std::f32::consts::TAU + rng.signed() * 0.35;
+            let reach = trunk * (2.2 + rng.next() * 1.3);
+            let start = [a.cos() * trunk * 0.6, trunk * 0.9, a.sin() * trunk * 0.6];
+            let knee = [a.cos() * reach * 0.6, trunk * 0.2, a.sin() * reach * 0.6];
+            let end = [a.cos() * reach, -trunk * 0.35, a.sin() * reach];
+            m.limb(start, knee, trunk * 0.48, trunk * 0.26, 6, bark, (0.0, 0.0));
+            m.limb(knee, end, trunk * 0.26, trunk * 0.05, 5, bark, (0.0, 0.0));
+        }
     } else {
         m.limb([0.0, 0.0, 0.0], fork, trunk, trunk * 0.6, 3, bark, (0.0, 0.0));
     }
