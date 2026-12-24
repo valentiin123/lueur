@@ -2,7 +2,7 @@
 """Twilight preview of the built GLB files: our own loader, CPU skinning, OpenGL raster (no engine).
 
     xvfb-run -a python preview.py OUT.png hero.glb:idle:0:0 [more.glb:clip:time:yaw] ...
-    xvfb-run -a python preview.py --sheet OUT.png hero.glb:walk:30
+    xvfb-run -a python preview.py --sheet OUT.png hero.glb::30     (every clip, camera azimuth 30)
 """
 import io
 import os
@@ -252,12 +252,13 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     stage = Stage()
     if args[0] == "--sheet":
-        path, clip, az = (args[2].split(":") + ["", "30"])[:3]
+        path, _, az = (args[2].split(":") + ["", "30"])[:3]
         sheet(stage, load(path), float(az or 30)).save(args[1])
     else:
         actors, x = [], 0.0
         for spec in args[1:]:
-            path, clip, time, yaw = (spec.split(":") + ["idle", "0", "0"])[:4]
+            parts = spec.split(":")
+            path, clip, time, yaw = parts + ["idle", "0", "0"][len(parts) - 1:]
             actors.append(dict(model=load(path), clip=clip, time=float(time), yaw=float(yaw)))
         for i, a in enumerate(actors):
             width = np.ptp(np.concatenate([p["v"] for p in a["model"].prims]), axis=0)[0]

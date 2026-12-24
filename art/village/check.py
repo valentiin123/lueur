@@ -25,6 +25,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 import build
+import lodcolour
 from mesh import MOSS
 from render import read_glb
 
@@ -231,10 +232,54 @@ def lifted_moss():
     return bad
 
 
+COLOUR_TOLERANCE = 0.06  # relative gap of any linear channel between two levels
+
+
+def colour_levels(place):
+    """Same mean colour from near to far: every module and ground sector with two
+    levels, and every cluster against the far levels it replaces.
+    Returns [(name, gap)] above the tolerance."""
+    layers = lodcolour.layer_colours(OUT / "textures" / "albedo.png")
+    bad, gaps, cache = [], [], {}
+
+    def mean(entry, level):
+        key = (entry, level)
+        if key not in cache:
+            item = place["kit"].get(entry) or place["sectors"][entry]
+            cache[key] = lodcolour.mean(OUT, item["lods"][min(level, len(item["lods"]) - 1)], layers)
+        return cache[key]
+
+    def compare(name, a, b):
+        gap = float(np.max(np.abs(b - a) / np.maximum(a, 0.02)))
+        gaps.append(gap)
+        if gap > COLOUR_TOLERANCE:
+            bad.append((name, round(gap, 3)))
+
+    for name, item in [*place["kit"].items(), *place["sectors"].items()]:
+        if len(item["lods"]) > 1 and item["lods"][1]:
+            compare(name, mean(name, 0)[0], mean(name, 1)[0])
+    for cluster in place["clusters"]:
+        total, area = 0, 0
+        for name, members in cluster["members"].items():
+            if name.startswith("backs_"):
+                continue
+            colour, a = mean(name, 1)
+            for i in members:
+                s = place["instances"][name][i][4] ** 2
+                total, area = total + colour * a * s, area + a * s
+        compare(cluster["name"], total / area, lodcolour.mean(OUT, cluster["mesh"], layers)[0])
+    print("colour: %d pairs, median gap %.2f %%, worst %.2f %%, over %.0f %%: %s" % (
+        len(gaps), np.median(gaps) * 100, max(gaps) * 100, COLOUR_TOLERANCE * 100, bad or "none"))
+    return bad
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     place = json.loads((OUT / "placement.json").read_text())
     place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
+    colours = colour_levels(json.loads((OUT / "placement.json").read_text()))
+    if "--colour" in sys.argv:
+        return 1 if colours else 0
     if "--modules" in sys.argv:
         return alone(place, [a for a in sys.argv[1:] if not a.startswith("-")])
     lifted = lifted_moss()
@@ -242,7 +287,7 @@ def main():
     blocked = walkable(place)
     if blocked:
         print("walk: blocked", blocked)
-    bad = len(blocked) + len(lifted)
+    bad = len(blocked) + len(lifted) + len(colours)
     for far in (False, True):
         found, total = floating(place, far)
         solid = [f for f in found if not f["leaf"]]
