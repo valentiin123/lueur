@@ -48,3 +48,5 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Optimisation** : chercher puis implémenter les méthodes existantes, par exemple charger en version simplifiée ce qui est loin ou sur les côtés, là où la différence ne se voit pas.
 - **Langages et techniques** : Rust n'était qu'un exemple. Prendre, pour chaque besoin, ce qui est le plus performant et le plus adapté.
 - **Décision moteur (remplace Godot)** : le jeu utilise son propre moteur Metal optimisé ; il accepte que ce soit plus long, avec beaucoup de tests et de travail, pour un meilleur résultat sans transition ensuite.
+- **Héros, les 14 versions v3 sont toutes refusées** : il veut à peu près le même héros qu'avant, avec beaucoup de poils assez longs tout autour et deux pattes : un petit personnage qui se tient debout, assez large, au pelage très stylé. Les petits yeux mignons demandés au départ restent valables.
+- **Village v1** : début encourageant, mais le niveau de détail est très insuffisant.
