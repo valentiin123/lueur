@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::math::{Frustum, V3};
 use crate::village;
 use crate::world::flora;
+use crate::world::nature::{self, Kit};
 use crate::world::meadow::{self, CELL, GRASS_RADIUS, Node, Prop, PROP_CELL, SPECIES};
 use crate::world::terrain::World;
 
@@ -106,6 +107,17 @@ const CELLS_PER_FRAME: usize = 2;
 
 type Cells = Vec<((i32, i32), Vec<Prop>)>;
 
+/// Layers of prop cells: trees and rocks, small plants, scanned details.
+const DETAIL_LAYER: u32 = 2;
+/// Scanned nature triangles in view above which its distances shorten, and
+/// below which they grow back. The kit was budgeted for 450 000.
+const NATURE_HIGH: u32 = 420_000;
+const NATURE_LOW: u32 = 340_000;
+
+fn cell_size(layer: u32) -> f32 {
+    if layer == DETAIL_LAYER { nature::DETAIL_CELL } else { PROP_CELL[layer as usize] }
+}
+
 /// The plants of one square of ground and a sphere that holds all of theirs:
 /// a square outside the view and both light boxes is skipped whole.
 struct Cell {
@@ -115,18 +127,57 @@ struct Cell {
     radius: f32,
 }
 
-fn generate(world: &World, layer: u32, keys: &[(f32, i32, i32)]) -> Cells {
-    let one = |&(_, i, j): &(f32, i32, i32)| ((i, j), meadow::props(world, layer, i, j));
+fn generate(keys: &[(f32, i32, i32)], one: impl Fn(i32, i32) -> Vec<Prop> + Sync) -> Cells {
+    let one = |&(_, i, j): &(f32, i32, i32)| ((i, j), one(i, j));
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(6);
     if keys.len() <= CELLS_PER_FRAME || threads < 2 {
         return keys.iter().map(one).collect();
     }
     std::thread::scope(|scope| {
         let parts: Vec<_> = (0..threads)
-            .map(|t| scope.spawn(move || keys.iter().skip(t).step_by(threads).map(one).collect::<Cells>()))
+            .map(|t| {
+                let one = &one;
+                scope.spawn(move || keys.iter().skip(t).step_by(threads).map(one).collect::<Cells>())
+            })
             .collect();
         parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
     })
+}
+
+/// Size of the scanned kit over the size of the plant it replaces.
+fn fit(species: &[SpeciesInfo], old: u32, new: u32) -> f32 {
+    let (a, b) = (&species[old as usize], &species[new as usize]);
+    if old == meadow::ROCK { a.radius / b.radius.max(0.01) } else { a.height / b.height.max(0.01) }
+}
+
+fn scaled(mut p: Prop, factor: f32) -> Prop {
+    for row in &mut p.rows {
+        row[..3].iter_mut().for_each(|v| *v *= factor);
+    }
+    p
+}
+
+/// What may grow at (x, z) for the scanned details.
+fn spot(world: &World, x: f32, z: f32) -> Option<nature::Spot> {
+    let village = village::site();
+    let natural = world.height(x, z);
+    let on_path = crate::contact::on_path(x, z);
+    let inside = village.filter(|v| v.outside(x, z) <= 0.0);
+    if inside.is_some_and(|v| v.bare(x, z) && !on_path) {
+        return None;
+    }
+    let height = inside.and_then(|v| v.surface(x, z)).unwrap_or(natural);
+    if !(0.12..=110.0).contains(&height) {
+        return None;
+    }
+    if inside.is_none() {
+        let slope = (world.height(x + 1.0, z) - natural).abs().max((world.height(x, z + 1.0) - natural).abs());
+        if slope > 0.9 {
+            return None;
+        }
+    }
+    let forest = world.cover(x, z, natural).forest;
+    Some(nature::Spot { height, forest, village: inside.is_some(), path: on_path })
 }
 
 struct SpeciesInfo {
@@ -136,7 +187,16 @@ struct SpeciesInfo {
 }
 
 pub struct Planner {
+    /// The procedural species first, then one entry per scanned kit.
     species: Vec<SpeciesInfo>,
+    kits: Vec<Kit>,
+    pools: [Vec<u32>; nature::CLASSES],
+    /// Draw the scanned nature instead of the procedural plants.
+    nature: bool,
+    /// Shortens the scanned distances when their triangles exceed the budget.
+    nature_k: f32,
+    /// Scanned triangles in view in the last plan.
+    pub nature_triangles: u32,
     cells: HashMap<(u32, i32, i32), Cell>,
     /// Instance lists by (species, lod), kept from one frame to the next.
     lists: [Vec<Vec<Prop>>; 3],
@@ -185,10 +245,41 @@ impl Planner {
                 info
             })
             .collect();
-        Self { species, lists: Default::default(), far_triangles: 0,
+        Self { species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
+            lists: Default::default(), far_triangles: 0,
             #[cfg(test)]
             every_cell: false,
             cells: HashMap::new(), sown: HashMap::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false }
+    }
+
+    /// Registers the scanned kits and draws them from the next plan on.
+    pub fn set_kits(&mut self, kits: &[Kit]) {
+        self.species.truncate(SPECIES as usize);
+        for k in kits {
+            let mut triangles = [2; 4];
+            for (lod, t) in k.triangles.iter().enumerate().take(k.meshes as usize) {
+                triangles[lod] = *t;
+            }
+            self.species.push(SpeciesInfo { triangles, height: k.height, radius: k.radius });
+        }
+        self.kits = kits.to_vec();
+        self.pools = nature::pools(kits);
+        self.set_nature(!kits.is_empty());
+        self.cells.clear();
+    }
+
+    /// Scanned or procedural nature (to compare them on the device).
+    pub fn set_nature(&mut self, on: bool) {
+        let on = on && !self.kits.is_empty();
+        if on != self.nature {
+            self.nature = on;
+            self.cells.clear();
+            self.reload();
+        }
+    }
+
+    pub fn nature(&self) -> bool {
+        self.nature
     }
 
     /// The next plan loads everything around the camera (teleport, tests).
@@ -201,24 +292,57 @@ impl Planner {
         self.sown.insert((cx, cz, level), count);
     }
 
-    /// Levels of detail of a plant at `d` metres with the share of pixels of
-    /// each (the dither value of the shader: positive keeps the low part,
-    /// negative the rest). Two levels share the pixels around a limit, and the
-    /// last one thins out before the cells end. `k` scales with the tier.
-    fn levels(species: u32, d: f32, k: f32) -> [Option<(u32, f32)>; 2] {
-        let limits: &[f32] = match species {
+    /// Distances where each level of a species ends, the last being where it
+    /// is gone. `k` scales with the tier, `scan` with the nature budget.
+    fn limits(&self, species: u32, k: f32, scan: f32) -> ([f32; 4], usize) {
+        let flora: &[f32] = match species {
             0..=2 => &[24.0, 60.0, 150.0, TREE_END],
             3 => &[65.0, 130.0, 300.0, TREE_END],
             4 => &[30.0, 140.0, TREE_END],
             5..=8 => &[SMALL_END * 0.7],
             9 => &[26.0, SMALL_END],
-            _ => &[SMALL_END * 0.7],
+            10 => &[SMALL_END * 0.7],
+            _ => &[],
         };
-        for (i, &limit) in limits.iter().enumerate() {
-            let at = limit * k;
-            let last = i + 1 == limits.len();
+        let mut out = [0.0; 4];
+        if species < SPECIES {
+            for (o, l) in out.iter_mut().zip(flora) {
+                *o = l * k;
+            }
+            return (out, flora.len());
+        }
+        let kit = &self.kits[(species - SPECIES) as usize];
+        let detail = kit.class >= nature::TUFT;
+        let end = if detail {
+            let far = if kit.far > 0.0 { kit.far.min(nature::DETAIL_RADIUS - 4.0) } else { nature::DETAIL_RADIUS - 4.0 };
+            far * scan
+        } else if kit.class == nature::SHRUB {
+            SMALL_END
+        } else {
+            TREE_END
+        };
+        // Past 140 m a scanned rock is a few pixels: the procedural one, five
+        // times lighter, takes over.
+        if kit.class == nature::ROCK {
+            return ([kit.distances[0] * scan * k, kit.distances[1] * scan * k, 140.0 * k, end * k], 4);
+        }
+        let levels = (kit.meshes + kit.impostor).clamp(1, 4) as usize;
+        for i in 0..levels - 1 {
+            out[i] = (kit.distances[i.min(1)] * scan).min(end * 0.9) * k;
+        }
+        out[levels - 1] = end * k;
+        (out, levels)
+    }
+
+    /// Levels of detail at `d` metres with the share of pixels of each (the
+    /// dither value of the shader: positive keeps the low part, negative the
+    /// rest). Two levels share the pixels around a limit, and the last one
+    /// thins out before it ends.
+    fn levels(limits: ([f32; 4], usize), d: f32, soft: f32) -> [Option<(u32, f32)>; 2] {
+        for (i, &at) in limits.0[..limits.1].iter().enumerate() {
+            let last = i + 1 == limits.1;
             // Narrow bands: standing inside one leaves a dither on screen.
-            let (from, to) = if last { (at * 0.85, at) } else { (at * 0.95, at * 1.05) };
+            let (from, to) = if last { (at * soft, at) } else { (at * 0.95, at * 1.05) };
             if d < from {
                 return [Some((i as u32, 1.0)), None];
             }
@@ -231,7 +355,7 @@ impl Planner {
     }
 
     fn cells(&mut self, world: &World, layer: u32, x: f32, z: f32, radius: f32) -> Vec<(i32, i32)> {
-        let size = PROP_CELL[layer as usize];
+        let size = cell_size(layer);
         let n = (radius / size).ceil() as i32;
         let (cx, cz) = ((x / size).floor() as i32, (z / size).floor() as i32);
         let mut keys = Vec::new();
@@ -256,7 +380,26 @@ impl Planner {
         if !self.complete {
             missing.truncate(CELLS_PER_FRAME);
         }
-        for (key, props) in generate(world, layer, &missing) {
+        let (species, kits, pools, scanned) = (&self.species, &self.kits, &self.pools, self.nature);
+        let made = generate(&missing, |i, j| {
+            if layer == DETAIL_LAYER {
+                return nature::details(world, kits, pools, SPECIES, i, j, |x, z| spot(world, x, z));
+            }
+            let mut props = meadow::props(world, layer, i, j);
+            if scanned {
+                for p in &mut props {
+                    let old = p.info[0] as u32;
+                    if let Some(kit) = nature::substitute(pools, old, p.rows[0][3], p.rows[2][3]) {
+                        let new = SPECIES + kit;
+                        *p = scaled(*p, fit(species, old, new));
+                        // Kept for the far shadow, drawn with the cheap old mesh.
+                        (p.info[0], p.info[3]) = (new as f32, (old + 1) as f32);
+                    }
+                }
+            }
+            props
+        });
+        for (key, props) in made {
             keys.push(key);
             let cell = self.bounded(props);
             self.cells.insert((layer, key.0, key.1), cell);
@@ -336,15 +479,23 @@ impl Planner {
         let before = self.cells.len();
         let trees = self.cells(world, 0, eye[0], eye[2], (TREE_END + 30.0) * k);
         let small = self.cells(world, 1, eye[0], eye[2], (SMALL_END + 8.0) * k);
-        self.built = (self.cells.len() - before) as u32;
+        let detail = if self.nature {
+            self.cells(world, DETAIL_LAYER, eye[0], eye[2], nature::DETAIL_RADIUS * k)
+        } else {
+            Vec::new()
+        };
+        self.built = (self.cells.len().saturating_sub(before)) as u32;
+        let fresh = self.complete;
         self.complete = false;
-        let buckets = SPECIES as usize * flora::LODS as usize;
+        let buckets = self.species.len() * flora::LODS as usize;
+        let scan = self.nature_k;
+        let mut scanned = 0;
         let [mut main, mut near, mut far] = std::mem::take(&mut self.lists);
         for list in [&mut main, &mut near, &mut far] {
             list.resize_with(buckets, Vec::new);
         }
         let mut far_only = 0;
-        for (layer, keys) in [(0u32, &trees), (1, &small)] {
+        for (layer, keys) in [(0u32, &trees), (1, &small), (DETAIL_LAYER, &detail)] {
             for &(i, j) in keys {
                 let cell = &self.cells[&(layer, i, j)];
                 let out = !frustum.sphere(cell.centre, cell.radius)
@@ -366,39 +517,80 @@ impl Planner {
                     let pos = [p.rows[0][3], p.rows[1][3], p.rows[2][3]];
                     let (centre, radius, size) = self.sphere(p);
                     let d = (pos[0] - eye[0]).hypot(pos[2] - eye[2]);
-                    let slot = |lod: u32| (s * flora::LODS + lod) as usize;
+                    let slot = |s: u32, lod: u32| (s * flora::LODS + lod) as usize;
+                    // The plant it is for shadows: itself, or the one a scanned
+                    // kit replaces (none for the details).
+                    let kit = (s >= SPECIES).then(|| &self.kits[(s - SPECIES) as usize]);
+                    let old = match kit {
+                        None => Some(s),
+                        Some(_) => (p.info[3] >= 1.0).then(|| p.info[3] as u32 - 1),
+                    };
+                    let rock = old == Some(meadow::ROCK);
                     // A stone under a pixel and a half across cannot be seen:
                     // it thins out there instead of costing triangles.
                     let tiny = info.radius * size * 750.0;
-                    let speck = s == meadow::ROCK && d > tiny;
+                    let speck = rock && d > tiny;
                     let seen_at = if speck { d.max(TREE_END * k * (0.85 + (d - tiny) / tiny * 0.75)) } else { d };
                     if frustum.sphere(centre, radius) {
-                        for (lod, share) in Self::levels(s, seen_at, k).into_iter().flatten() {
+                        // Scanned details leave over a wider band.
+                        let soft = if kit.is_some_and(|k| k.class >= nature::TUFT) { 0.7 } else { 0.85 };
+                        for (lod, share) in Self::levels(self.limits(s, k, scan), seen_at, soft).into_iter().flatten() {
                             let mut drawn = *p;
                             drawn.info[2] = share;
-                            main[slot(lod)].push(drawn);
+                            match old.filter(|_| rock && kit.is_some() && lod == 3) {
+                                Some(old) => {
+                                    let mut far = scaled(drawn, 1.0 / fit(&self.species, old, s));
+                                    far.info[0] = old as f32;
+                                    main[slot(old, 2)].push(far);
+                                }
+                                None => main[slot(s, lod)].push(drawn),
+                            }
+                        }
+                    }
+                    // Scanned casters of the near cascade: their second level.
+                    let near_kit = kit.map(|k| match k.class {
+                        nature::BROAD | nature::CONIFER | nature::SMALL_TREE | nature::SHRUB | nature::ROCK | nature::LOG =>
+                            Some(k.meshes.saturating_sub(1).min(1)),
+                        _ => None,
+                    });
+                    if let Some(None) = near_kit {
+                        if old.is_none() {
+                            continue;
                         }
                     }
                     // Flowers, reeds and pebbles cast no shadow.
-                    if (5..=8).contains(&s) || s == 10 || (s == 4 && size < 0.4) {
+                    if old.is_some_and(|o| (5..=8).contains(&o) || o == 10 || (o == 4 && size < 0.4)) {
                         continue;
                     }
                     // Both cascades hold every caster of their box, seen or
                     // not: the shader blends one into the other.
-                    let low = s == 4 || s == 9;
+                    let low = old == Some(4) || old == Some(9);
                     let close = if low || d <= 45.0 * k { 1 } else { 2 };
+                    let near_lod = near_kit.flatten().unwrap_or(close);
                     if near_box.sphere(centre, radius) {
-                        near[slot(close)].push(*p);
+                        near[slot(s, near_lod)].push(*p);
                     }
                     if inner_box.sphere(centre, radius) {
-                        near_triangles += info.triangles[close as usize];
-                        if update_far {
-                            far[slot(close)].push(*p);
+                        near_triangles += info.triangles[near_lod as usize];
+                    }
+                    let Some(old) = old else { continue };
+                    if !update_far {
+                        continue;
+                    }
+                    let inner = inner_box.sphere(centre, radius);
+                    if inner || (!(speck && d > tiny * 1.2) && far_box.sphere(centre, radius)) {
+                        let lod = if inner { close } else if old == 4 { 2 } else if low { 1 } else { 3 };
+                        let cast = if kit.is_some() {
+                            let mut c = scaled(*p, 1.0 / fit(&self.species, old, s));
+                            c.info[0] = old as f32;
+                            c
+                        } else {
+                            *p
+                        };
+                        if !inner {
+                            far_only += self.species[old as usize].triangles[lod as usize];
                         }
-                    } else if update_far && !(speck && d > tiny * 1.2) && far_box.sphere(centre, radius) {
-                        let lod = if s == 4 { 2 } else if low { 1 } else { 3 };
-                        far_only += info.triangles[lod as usize];
-                        far[slot(lod)].push(*p);
+                        far[slot(old, lod)].push(cast);
                     }
                 }
             }
@@ -413,12 +605,26 @@ impl Planner {
                 }
                 let (species, lod) = (slot as u32 / flora::LODS, slot as u32 % flora::LODS);
                 if pass == 0 {
-                    plan.triangles += self.species[species as usize].triangles[lod as usize] * items.len() as u32;
+                    let drawn = self.species[species as usize].triangles[lod as usize] * items.len() as u32;
+                    plan.triangles += drawn;
+                    scanned += if species >= SPECIES { drawn } else { 0 };
                 }
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.append(items);
             }
         }
+        // The scanned distances move slowly, so that no level changes at once;
+        // a fresh load jumps straight to about the right value.
+        self.nature_triangles = scanned;
+        self.nature_k = if fresh && scanned > NATURE_HIGH {
+            (self.nature_k * (NATURE_HIGH as f32 / scanned as f32).sqrt()).max(0.6)
+        } else if scanned > NATURE_HIGH {
+            (self.nature_k - 0.002).max(0.6)
+        } else if scanned < NATURE_LOW {
+            (self.nature_k + 0.001).min(1.0)
+        } else {
+            self.nature_k
+        };
         // The far cascade is redrawn one frame in six.
         if update_far {
             self.far_triangles = far_only / 6;
@@ -650,5 +856,74 @@ mod tests {
         assert_eq!(total as usize, out.instances.len());
         assert!(out.props.iter().any(|d| d.species == meadow::GREAT));
         assert!(!out.near_shadow.is_empty() && !out.grass.is_empty());
+    }
+
+    /// One kit per class with the triangle counts of the real ones.
+    fn kits() -> Vec<Kit> {
+        let row = |class, meshes, impostor, triangles, distances: [f32; 2], far, height, radius| Kit {
+            class, meshes, impostor, triangles, distances, far, height, radius };
+        use crate::world::nature::*;
+        vec![
+            row(BROAD, 2, 1, [13_500, 3_300, 0], [18.0, 55.0], 0.0, 10.0, 4.9),
+            row(CONIFER, 2, 1, [11_000, 3_200, 0], [18.0, 55.0], 0.0, 8.0, 2.4),
+            row(SMALL_TREE, 2, 1, [12_000, 3_200, 0], [18.0, 55.0], 0.0, 4.5, 2.1),
+            row(SHRUB, 2, 1, [3_200, 800, 0], [10.0, 30.0], 0.0, 1.5, 0.8),
+            row(FLOWERS, 2, 0, [1_500, 300, 0], [10.0, 10.0], 45.0, 0.15, 0.1),
+            row(ROCK, 3, 0, [3_500, 800, 160], [15.0, 45.0], 260.0, 1.2, 1.3),
+            row(TUFT, 2, 0, [600, 200, 0], [9.0, 9.0], 40.0, 0.2, 0.15),
+            row(PLANT, 2, 0, [1_200, 300, 0], [10.0, 10.0], 45.0, 0.3, 0.25),
+            row(MOSS, 2, 0, [900, 200, 0], [5.0, 5.0], 16.0, 0.05, 0.07),
+            row(PEBBLE, 2, 0, [220, 48, 0], [7.0, 7.0], 30.0, 0.05, 0.07),
+            row(LOG, 3, 0, [4_000, 900, 200], [14.0, 40.0], 180.0, 0.5, 1.2),
+            row(TWIGS, 3, 0, [3_500, 900, 160], [14.0, 40.0], 180.0, 0.2, 0.6),
+            row(LITTER, 2, 0, [330, 55, 0], [8.0, 8.0], 28.0, 0.05, 0.5),
+            row(SEEDLING, 2, 1, [2_500, 650, 0], [10.0, 30.0], 0.0, 0.5, 0.25),
+        ]
+    }
+
+    #[test]
+    fn scanned_nature_replaces_the_plants_within_its_budget() {
+        let mut planner = Planner::new();
+        planner.set_kits(&kits());
+        let mut out = Plan::default();
+        let eye = [-12.0, 4.0, -24.0];
+        let vp = crate::math::mul(
+            &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
+            &crate::math::look_at(eye, [-12.0, 3.0, -60.0]),
+        );
+        let light = |half: f32| {
+            let sun = crate::game::sun();
+            let at = [sun[0] * 400.0 - 12.0, sun[1] * 400.0, sun[2] * 400.0 - 24.0];
+            crate::math::mul(&crate::math::orthographic(half, 1.0, 900.0), &crate::math::look_at(at, [-12.0, 0.0, -24.0]))
+        };
+        let near = light(30.0);
+        for _ in 0..900 {
+            planner.plan(&W, &mut out, 1, eye, &vp, &near, &light(180.0), &near, true);
+        }
+        let scanned = |d: &PropDraw| d.species >= SPECIES;
+        assert!(out.props.iter().any(scanned));
+        assert!(out.props.iter().any(|d| d.species >= SPECIES + nature::TUFT), "details near the walker");
+        // The far cascade keeps the cheap procedural meshes.
+        assert!(out.far_shadow.iter().all(|d| d.species < SPECIES));
+        // Every level drawn exists for its kit (the impostor after the meshes).
+        for d in out.props.iter().filter(|d| scanned(d)) {
+            let kit = kits()[(d.species - SPECIES) as usize];
+            assert!(kit.class != nature::ROCK || d.lod < 3, "far rocks take the light mesh");
+            assert!(d.lod < kit.meshes + kit.impostor);
+        }
+        assert!(planner.nature_triangles <= NATURE_HIGH || planner.nature_k <= 0.6,
+            "{} at {}", planner.nature_triangles, planner.nature_k);
+        println!("scanned triangles {} at distance factor {}", planner.nature_triangles, planner.nature_k);
+        let mut by_class = std::collections::BTreeMap::new();
+        for d in out.props.iter().filter(|d| scanned(d)) {
+            let class = kits()[(d.species - SPECIES) as usize].class;
+            let t = by_class.entry((class, d.lod)).or_insert((0, 0));
+            t.0 += d.count;
+            t.1 += planner.species[d.species as usize].triangles[d.lod as usize] * d.count;
+        }
+        println!("scanned by (class, lod): (instances, triangles) {by_class:?}");
+        planner.set_nature(false);
+        planner.plan(&W, &mut out, 1, eye, &vp, &near, &light(180.0), &near, true);
+        assert!(out.props.iter().all(|d| d.species < SPECIES));
     }
 }

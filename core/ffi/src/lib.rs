@@ -227,6 +227,41 @@ pub unsafe extern "C" fn noolume_place(h: *mut Handle, x: f32, z: f32, yaw: f32,
     unsafe { &mut *h }.game.place(x, z, yaw, pitch);
 }
 
+/// Registers the scanned kits: kit `i` is drawn as species 11 + `i`.
+///
+/// # Safety
+/// `h` is live and `kits` holds `count` entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_set_kits(h: *mut Handle, kits: *const lueur_core::world::nature::Kit, count: u32) {
+    let kits = unsafe { std::slice::from_raw_parts(kits, count as usize) };
+    unsafe { &mut *h }.game.set_kits(kits);
+}
+
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_set_nature(h: *mut Handle, on: u32) {
+    unsafe { &mut *h }.game.set_nature(on != 0);
+}
+
+/// Scanned triangles in view in the last frame.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_nature_triangles(h: *const Handle) -> u32 {
+    unsafe { &*h }.game.planner.nature_triangles
+}
+
+/// The last frame was dropped or rejected: draw both shadow maps again.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_forget_shadows(h: *mut Handle) {
+    unsafe { &mut *h }.game.forget_shadows();
+}
+
 /// 0 next display mode, 1 next triangle tier.
 ///
 /// # Safety

@@ -264,6 +264,24 @@ impl Game {
         self.reset = true;
     }
 
+    /// The scanned kits of the app; the game draws them from then on.
+    pub fn set_kits(&mut self, kits: &[crate::world::nature::Kit]) {
+        self.planner.set_kits(kits);
+        self.reset = true;
+    }
+
+    /// Scanned or procedural nature, to compare them on the device.
+    pub fn set_nature(&mut self, on: bool) {
+        self.planner.set_nature(on);
+        self.reset = true;
+    }
+
+    /// The last frame never reached the screen (no drawable, encoding or GPU
+    /// error): what it should have drawn in the shadow maps is not there.
+    pub fn forget_shadows(&mut self) {
+        (self.near_key, self.far_key) = (0, 0);
+    }
+
     pub fn frame(&mut self, input: &Input) -> Settled {
         let dt = input.dt.clamp(0.0, 0.1);
         self.time += dt;
@@ -487,6 +505,9 @@ mod tests {
         assert!(run(&mut g, &input, 1).0 == 1, "the first frame draws");
         run(&mut g, &input, 120);
         assert_eq!(run(&mut g, &input, 120), (0, 0), "standing still draws nothing");
+        g.forget_shadows();
+        let again = run(&mut g, &input, 6);
+        assert_eq!(again, (1, 1), "a dropped frame is drawn again, once");
         input.stick = [0.0, 1.0];
         let (near, _) = run(&mut g, &input, 240);
         println!("near cascade drawn {near} frames out of 240 while walking");

@@ -72,6 +72,14 @@ void noolume_record_sown(NoolumeGame *game, int32_t cx, int32_t cz, uint32_t lev
 uint32_t noolume_sample(NoolumeGame *game, NoolumeSample sample, NoolumeHitch hitch);
 // 0 ten-minute trial, 1 mode comparison, 2 tier comparison, other: stop.
 void noolume_run(NoolumeGame *game, uint32_t kind);
+typedef struct {
+    uint32_t cls, meshes, impostor, triangles[3];
+    float distances[2], far_end, height, radius;
+} NoolumeKit;
+void noolume_set_kits(NoolumeGame *game, const NoolumeKit *kits, uint32_t count);
+void noolume_set_nature(NoolumeGame *game, uint32_t on);
+uint32_t noolume_nature_triangles(const NoolumeGame *game);
+void noolume_forget_shadows(NoolumeGame *game);
 void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
 // 0 next display mode, 1 next triangle tier, 2 village full or lean.
 void noolume_cycle(NoolumeGame *game, uint32_t what);

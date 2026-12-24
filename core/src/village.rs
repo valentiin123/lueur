@@ -697,18 +697,23 @@ impl Site {
         out.doors.resize(self.rooms.len(), RoomState::default());
         let at_once = step >= 1.0;
         let mut special: Vec<usize> = Vec::new();
+        // Swung leaves, so that their shadow opens with them.
+        let mut swung: Vec<(usize, Instance)> = Vec::new();
         for (room, state) in self.rooms.iter().zip(&mut out.doors) {
             let inside = room.depth_in(hero[0], hero[1]) > 0.0;
             let near = (hero[0] - room.door_at[0]).hypot(hero[1] - room.door_at[1]);
-            state.wanted_open = inside || near < if state.wanted_open { 3.1 } else { 2.5 };
+            state.wanted_open = inside || near < if state.wanted_open { 3.8 } else { 3.2 };
             let box_ = &self.instances[room.room];
             let far = distance_to(eye, box_.low, box_.high);
             // The art side asks for 6 m: nearer, the fake room behind the
             // windows gives way; farther, it costs nothing and reads the same.
-            state.wanted_shown = inside || far < if state.wanted_shown { 7.0 } else { 6.0 };
+            // The camera trails well behind: a door that opens, or is still ajar,
+            // always has its room.
+            state.wanted_shown = inside || state.wanted_open || state.open > 0.0 || far < if state.wanted_shown { 7.0 } else { 6.0 };
             let go = |v: f32, wanted: bool, s: f32| if at_once { f32::from(u8::from(wanted)) } else if wanted { (v + s).min(1.0) } else { (v - s).max(0.0) };
-            state.open = go(state.open, state.wanted_open, step * 0.55);
             state.shown = go(state.shown, state.wanted_shown, step);
+            // The leaf stays shut until the room has faded in behind it.
+            state.open = go(state.open, state.wanted_open && state.shown >= 1.0, step * 0.55);
             special.extend([room.room, room.door, room.backs]);
             let t = state.shown;
             let room_box = &self.instances[room.room];
@@ -736,12 +741,22 @@ impl Site {
                 if eased > 0.0 {
                     (rows[0][0], rows[0][2], rows[2][0], rows[2][2]) = (c, s, -s, c);
                 }
-                push(&mut main, &Instance { model: leaf.model, rows, cluster: -1, low: leaf.low, high: leaf.high }, 0, 1.0);
+                let turned = Instance { model: leaf.model, rows, cluster: -1, low: leaf.low, high: leaf.high };
+                push(&mut main, &turned, 0, 1.0);
+            }
+            let eased = state.open * state.open * (3.0 - 2.0 * state.open);
+            if eased > 0.0 {
+                let (s, c) = (room.hinge_yaw + room.open_angle * eased).sin_cos();
+                let leaf = &self.instances[room.door];
+                let mut rows = leaf.rows;
+                (rows[0][0], rows[0][2], rows[2][0], rows[2][2]) = (c, s, -s, c);
+                swung.push((room.door, Instance { model: leaf.model, rows, cluster: -1, low: leaf.low, high: leaf.high }));
             }
         }
         for (index, i) in self.instances.iter().enumerate() {
             let model = &self.models[i.model];
             if special.contains(&index) {
+                let i = swung.iter().find(|(door, _)| *door == index).map_or(i, |(_, turned)| turned);
                 if model.shadow {
                     let (c, r) = sphere(i);
                     let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
@@ -1047,6 +1062,44 @@ pub(crate) mod tests {
             }
             println!("room {n}: depth {deepest:.2}, {:.2} m from the centre", (x - cx).hypot(z - cz));
             assert!(deepest > 0.8, "room {n} is not reached ({deepest})");
+        }
+    }
+
+    /// In front of every door with the trailing camera: the leaf only moves
+    /// once the room behind is fully there, and its shadow turns with it.
+    #[test]
+    fn a_door_never_opens_on_an_empty_house() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        for (n, room) in s.rooms.iter().enumerate() {
+            let p = room.inside.local(room.door_at[0], room.door_at[1]);
+            let out = if p[0].abs() - room.inside.half[0] > p[1].abs() - room.inside.half[1] { [p[0].signum(), 0.0] } else { [0.0, p[1].signum()] };
+            let out = [room.inside.cos * out[0] + room.inside.sin * out[1], -room.inside.sin * out[0] + room.inside.cos * out[1]];
+            let mut seen = Visible { step: 1.0, ..Default::default() };
+            let run = |seen: &mut Visible, gap: f32| {
+                let hero = [room.door_at[0] + out[0] * gap, room.door_at[1] + out[1] * gap];
+                let eye = [hero[0] + out[0] * 5.2, LEVEL + 2.4, hero[1] + out[1] * 5.2];
+                let m = crate::math::mul(
+                    &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
+                    &crate::math::look_at(eye, [hero[0], LEVEL + 1.25, hero[1]]),
+                );
+                s.visible(eye, &m, [&m, &m], &m, hero, 1.0, false, seen);
+            };
+            run(&mut seen, 8.0);
+            seen.step = 1.0 / 60.0 / 0.35;
+            for _ in 0..180 {
+                run(&mut seen, 2.4);
+                let door = seen.doors[n];
+                assert!(door.open == 0.0 || door.shown >= 1.0, "room {n}: open {} shown {}", door.open, door.shown);
+            }
+            assert_eq!(seen.doors[n].open, 1.0, "room {n}");
+            let leaf = &s.instances[room.door];
+            let turned = seen.shadow.iter().any(|d| {
+                seen.instances[d.first as usize..(d.first + d.count) as usize]
+                    .iter()
+                    .any(|i| i.rows[0][3] == leaf.rows[0][3] && i.rows[2][3] == leaf.rows[2][3] && i.rows[0][0] != leaf.rows[0][0])
+            });
+            assert!(turned || !s.models[leaf.model].shadow, "room {n}: shadow of a shut door");
         }
     }
 

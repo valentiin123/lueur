@@ -1,5 +1,6 @@
 pub mod flora;
 pub mod meadow;
+pub mod nature;
 pub mod noise;
 pub mod scatter;
 pub mod terrain;
