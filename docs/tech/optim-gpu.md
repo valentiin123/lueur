@@ -31,7 +31,13 @@ Premier poste : les sommets de la scène.
 MetalFX est encadré par deux petits blits ordonnés par `MTLFence` : « attente avant MetalFX », « MetalFX », « attente avant finale ». Une ligne donne les triangles de la scène par famille (sol, herbe, village, plantes, nature) et les sommets d'herbe. Rien de cela n'a tourné sur un appareil : sur le runner le chronomètre est absent.
 
 ## Vérification
-`testSameAsBaselineShaders` : 14 vues, MSAA et chemin temporel, shaders de la base de fusion contre ceux de la branche, même GPU, même Swift.
+`testSameAsBaselineShaders` : 14 vues, MSAA et chemin temporel (28 comparaisons), shaders de la base de fusion contre ceux de la branche, même GPU du runner, même Swift. Run 51682743854 (`eef9387`) : les 28 passent. Écart moyen ≤ 0,047/255 ; pixels différant de plus de 8 niveaux ≤ 0,018 % ; des pixels isolés vont jusqu'à 141/255. Invisibilité jugée sur ces chiffres, pas à l'œil sur iPhone.
+
+Limites : la comparaison ne couvre que les shaders (les changements Swift valent pour les deux images), à l'arrêt, sans MetalFX. `testReferenceImages` échoue : les références datent de la 0.9.0 et `main` a changé l'image depuis sans les réenregistrer.
+
+Run 51683670099 (`eef9387`, mode `record`, donc sans comparaison aux références) : 10 tests sans échec, IPA non signée construite, simulateurs iPhone et iPad passés (herbe visible sur la capture iPhone).
+
+Relecture par un autre agent (règle 4) : non faite.
 
 ## Écarté ou reporté (sommets)
 - Faces arrière du village : ne réduit pas l'exécution du shader de sommets, et rien ne garantit que les maillages opaques sont fermés. Il faut un drapeau posé à la cuisson.
