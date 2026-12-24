@@ -1,13 +1,34 @@
 # Moteur : peut-on tenir un grand monde détaillé sur iPhone 13 ?
 
-Recherche du 24/12/2026. Pages ouvertes ce jour, URL citées. « Estimation » = jugement non mesuré. Rien ici n'a été mesuré sur appareil.
+Recherche du 24/12/2026. Pages ouvertes ce jour, URL citées. « Estimation » = jugement non mesuré. Une seule mesure sur appareil, ci-dessous ; le reste n'est pas mesuré.
 
 ## Verdict
-**Garder Godot 4.8 Mobile, sous condition d'une preuve.** Il faut écrire nous-mêmes la couche « monde ouvert » (streaming, lointain, végétation GPU). Repli si la preuve échoue : **rendu maison en Rust sur wgpu**. D2 reste « provisoire ».
+**Garder Godot 4.8 Mobile, sous condition d'une preuve.** Il faut écrire nous-mêmes la couche « monde ouvert » (streaming, lointain, végétation GPU). Repli si la preuve échoue : **rendu maison en Rust sur wgpu**. D2 reste « provisoire ». La mesure sur iPhone 13 ne change pas ce choix : elle lève un doute (Godot et Rust tournent correctement sur l'appareil), pas le principal (le monde en streaming).
+
+## Mesure sur iPhone 13 (24/12)
+Captures de Valentin : scène de charge, IPA 0.2.0, Godot 4.8 Mobile/Metal, palier **Max** (3D native 2532×1170 ; MSAA 4×, ombres 4 splits 4096 jusqu'à 50 m d'après `game/main.gd` au commit `3583725`).
+
+| Mesure | Valeur |
+|---|---|
+| FPS moyen / 1 % bas | 59,6 / 48 |
+| Pire image | **153,4 ms**, cause inconnue |
+| GPU / CPU | 13,9–14,4 ms / 1,2–1,5 ms |
+| Appels de dessin / triangles | 68 / 398 000 |
+| Mémoire / chaleur | 940 Mo / nominale |
+| Durée | interrompu à 3 min 24 sur 10 |
+
+L'extension Rust se charge sur l'appareil.
+
+**Ce qu'on en tire**
+- Pas de verdict au sens de `perf.md` : seul le palier Réf en donne un, et l'essai est interrompu. La chauffe longue et la batterie restent inconnues.
+- Le CPU n'est pas la limite **à cette charge** (68 appels, rien ne se charge en jeu). Cela ne dit rien du streaming.
+- Au réglage le plus lourd, le GPU tient à peu près 60 i/s. À Réf (3D 0,70, MSAA 2×) il devrait avoir de la marge : estimation, à mesurer. Les millisecondes GPU ne s'extrapolent pas en règle de trois (fréquence variable ; non vérifié).
+- La pire image dépasse le seuil d'échec de `perf.md` (100 ms). Hypothèse non vérifiée : l'interruption elle-même, car `meter.gd` continue de compter quand l'app perd le focus. Le tableau par minute ou le CSV dirait à quelle minute elle tombe.
+- 940 Mo pour une scène pauvre (au-dessus des 700 Mo suivis par `perf.md`, à un palier plus lourd) : la mémoire est à surveiller dès maintenant. La part des tampons en 3D native n'est pas mesurée.
 
 À dire à Valentin : « immense + très détaillé + 60 i/s + peu de batterie » ne s'obtient avec aucun moteur sans compromis. Le détail se concentre près du joueur, le lointain est simplifié, l'image 3D est calculée sous la résolution de l'écran.
 
-Son jugement d'un niveau de détail très insuffisant porte sur la scène de charge : géométrie et textures procédurales, 220 à 250 000 triangles (`perf.md`). C'est d'abord un manque de **contenu**. Cela ne prouve rien contre Godot, ni pour lui. Ses chiffres (FPS, chauffe) ne sont pas consignés.
+Valentin juge le niveau de détail **très insuffisant**, et la scène est visuellement pauvre : géométrie et textures procédurales. C'est d'abord un manque de **contenu** et de travail de rendu (estimation). Les FPS obtenus ne valent donc pas réussite : ils sont mesurés sur une image qu'il refuse.
 
 ## Ce que permet l'A15 (iPhone 13, 4 Go)
 Puce : famille Metal Apple8 sur iOS. Mesh shaders (Apple7+), command buffers indirects et MetalFX temporel (Apple7+) oui ; arguments de *mesh draw* indirects seulement Apple9+ ([tables Apple](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)). iOS tue l'app sous pression mémoire, sans seuil publié ([doc Unity](https://docs.unity.com/en-us/engine/6000.7/manual/platform-specific/iphone/ios-developing/performance/mobile-optimize-ios)).
@@ -95,7 +116,8 @@ Une **tranche de monde** dans Godot, installée sur l'iPhone 13 :
 - 2 × 2 km en streaming, caméra automatique rapide qui traverse les tuiles ;
 - détail proche au niveau visé avec de **vrais assets** (roches, arbres, herbe, textures), tri d'occlusion actif ;
 - paliers de 0,5, 1 puis 1,5 M de triangles par image ; MetalFX spatial comparé au natif ;
-- essai de 30 min, dans les conditions de `perf.md`.
+- essai de 30 min sans interruption, dans les conditions de `perf.md`, au palier Réf d'abord ;
+- journal de chaque image > 33,4 ms (instant, tuile chargée) pour expliquer les pics.
 
 **Godot confirmé** si, au palier que Valentin juge assez détaillé : seuils de `perf.md` tenus (≥ 59 i/s par minute, GPU ≤ 10 ms), aucune image > 33,4 ms au passage des tuiles, mémoire ≤ 1,5 Go, batterie ≤ 12 %. Les deux derniers chiffres sont des cibles, à relever dans le bilan.
 
