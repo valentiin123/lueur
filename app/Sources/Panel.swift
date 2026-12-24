@@ -46,7 +46,7 @@ final class Panel: UIView {
         label(progress, 12)
         label(reportText, 13)
         let buttons = UIStackView(arrangedSubviews: [
-            button("Mode", .mode), button("Palier", .tier), button("Village", .village), button("30 / 60 i/s", .rate), button("Essai 10 min", .trial),
+            button("Mode", .mode), button("Palier", .tier), button("Village", .village), button("Auto / 30 / 60", .rate), button("Essai 10 min", .trial),
             button("Comparer modes", .modes), button("Comparer paliers", .tiers),
         ])
         buttons.spacing = 6

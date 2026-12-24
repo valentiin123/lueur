@@ -316,33 +316,61 @@ impl Run {
     }
 }
 
-/// Steps the quality down when the device heats, back up after a calm minute.
-#[derive(Default, Debug)]
+/// Frames longer than this missed their 60 Hz refresh, seconds.
+const SLOW_S: f32 = 0.020;
+/// Stutter is judged over windows of this length; two bad ones in a row count.
+const WINDOW_S: f32 = 10.0;
+
+/// Why the automatic cadence is at 30 frames a second.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cause {
+    /// The device reports a serious (or critical) thermal state.
+    Serious,
+    /// Fair thermal state and 60 frames a second no longer held.
+    Stutter,
+}
+
+/// Heat lowers the cadence only: never the resolution, the effects nor the
+/// content (docs/tech/perf.md).
+#[derive(Default)]
 pub struct Governor {
-    /// 0 full, 1 fewer pixels, 2 and cheaper filters, 3 and 30 frames a second.
-    pub level: u32,
-    calm_s: f32,
+    slowed: Option<Cause>,
+    window_s: f32,
+    frames: u32,
+    slow: u32,
+    bad_windows: u32,
+    nominal_s: f32,
+    cool_s: f32,
 }
 
 impl Governor {
-    pub fn update(&mut self, thermal: u32, dt: f32) -> u32 {
-        let wanted = match thermal {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            _ => 3,
-        };
-        if wanted >= self.level {
-            self.level = wanted;
-            self.calm_s = 0.0;
-        } else {
-            self.calm_s += dt;
-            if self.calm_s >= 60.0 {
-                self.level -= 1;
-                self.calm_s = 0.0;
+    /// `interval` is the time since the previous frame; `at_60` tells whether
+    /// that frame was aiming at 60 a second.
+    pub fn update(&mut self, thermal: u32, interval: f32, at_60: bool) -> Option<Cause> {
+        if thermal >= 2 {
+            *self = Self { slowed: Some(Cause::Serious), ..Self::default() };
+        } else if self.slowed.is_some() {
+            // Back to 60 after a minute nominal, or three minutes below serious.
+            self.nominal_s = if thermal == 0 { self.nominal_s + interval } else { 0.0 };
+            self.cool_s += interval;
+            if self.nominal_s >= 60.0 || self.cool_s >= 180.0 {
+                *self = Self::default();
             }
+        } else if thermal == 1 && at_60 && interval > 0.0 {
+            self.window_s += interval;
+            self.frames += 1;
+            self.slow += u32::from(interval > SLOW_S);
+            if self.window_s >= WINDOW_S {
+                self.bad_windows = if self.slow * 20 > self.frames { self.bad_windows + 1 } else { 0 };
+                (self.window_s, self.frames, self.slow) = (0.0, 0, 0);
+                if self.bad_windows >= 2 {
+                    self.slowed = Some(Cause::Stutter);
+                }
+            }
+        } else if thermal == 0 {
+            *self = Self::default();
         }
-        self.level
+        self.slowed
     }
 }
 
@@ -405,14 +433,25 @@ mod tests {
     }
 
     #[test]
-    fn governor_steps_down_at_once_and_up_after_a_minute() {
+    fn cadence_drops_on_serious_heat_or_lasting_stutter_and_comes_back() {
+        let run = |g: &mut Governor, thermal, interval: f32, seconds: f32| {
+            let mut last = None;
+            for _ in 0..(seconds / interval).round() as u32 {
+                last = g.update(thermal, interval, true);
+            }
+            last
+        };
         let mut g = Governor::default();
-        assert_eq!(g.update(0, 1.0), 0);
-        assert_eq!(g.update(1, 1.0), 1);
-        assert_eq!(g.update(3, 1.0), 3);
-        for _ in 0..59 {
-            assert_eq!(g.update(0, 1.0), 3);
-        }
-        assert_eq!(g.update(0, 1.0), 2);
+        // Fair and smooth, or stuttering while nominal: stays at 60.
+        assert_eq!(run(&mut g, 1, 1.0 / 60.0, 300.0), None);
+        assert_eq!(run(&mut g, 0, 0.025, 60.0), None);
+        // A short stutter is not enough, a lasting one is.
+        assert_eq!(run(&mut g, 1, 0.025, 12.0), None);
+        assert_eq!(run(&mut g, 1, 0.025, 12.0), Some(Cause::Stutter));
+        assert_eq!(run(&mut g, 0, 1.0 / 30.0, 50.0), Some(Cause::Stutter));
+        assert_eq!(run(&mut g, 0, 1.0 / 30.0, 11.0), None);
+        assert_eq!(g.update(2, 0.016, true), Some(Cause::Serious));
+        assert_eq!(run(&mut g, 1, 1.0 / 30.0, 170.0), Some(Cause::Serious));
+        assert_eq!(run(&mut g, 1, 1.0 / 30.0, 11.0), None);
     }
 }

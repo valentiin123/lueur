@@ -161,7 +161,7 @@ impl Settings {
          village = full       # full ou lean (sobre)\n\
          render_scale = 0.67  # résolution 3D, 0.5 à 1\n\
          msaa_samples = 4     # 2 ou 4 (modes msaa et spatial)\n\
-         adaptive = 1         # baisse la qualité si le téléphone chauffe\n\
+         adaptive = 1         # passe à 30 i/s si le téléphone chauffe trop\n\
          fps = 60             # 30 à 60\n\
          idle_fps = 30        # cadence à l'arrêt prolongé\n\
          idle_after_s = 30\n\

@@ -100,6 +100,19 @@ Temporel, palier 1 M, 3D 67 % (1696×782), 451 Mo. Chiffres relevés sur sa capt
 
 Démarrage : 3 447 ms, jugé assez rapide par Valentin. Une « pire image » de 274 926 ms à 390 s ressemble à une mise en veille (hypothèse) : depuis la 0.7.0, rien n'est dessiné ni mesuré en arrière-plan et un intervalle d'une seconde ou plus est ignoré.
 
+## Cadence et chaleur (0.7.0, décision de Valentin du 24/12/2026, écrite avant mesure)
+
+Toujours la qualité « beau » : la chaleur ne baisse que la cadence, jamais la résolution, les effets ni le contenu. Ceci remplace, sur ce point, le §2 de `rendu-realiste.md`.
+
+| | Règle (`Governor`, `core/src/trial.rs`) |
+|---|---|
+| Par défaut | 60 i/s |
+| Passage à 30 | état « élevé » ou « critique » : aussitôt. État « modéré » : seulement si plus de 5 % des images dépassent 20 ms sur deux fenêtres de 10 s de suite |
+| Retour à 60 | 60 s d'affilée en « nominal », ou 180 s sans repasser en « élevé » |
+| Panneau | cadence active et raison ; le bouton « Auto / 30 / 60 » force la cadence pour comparer (60 forcé ignore la chaleur) |
+
+L'essai de 10 minutes en automatique est jugé aux seuils 60 i/s et indique quand il est passé à 30. En 30 forcé, il est jugé aux seuils ci-dessous.
+
 ## Seuils du mode 30 i/s (écrits avant toute mesure de la 0.7.0)
 
 Ceux du tableau principal restent ceux de 60 i/s. Le bilan de l'essai applique ceux de la cadence choisie (`core/src/trial.rs`).

@@ -5,7 +5,7 @@ use crate::math::{M4, V3, add, dot, invert, look_at, mul, norm, orthographic, pe
 use crate::planner::{Plan, Planner};
 use crate::player::{Player, path};
 use crate::settings::{Mode, Settings};
-use crate::trial::{Governor, Hitch, Hitches, Live, Run, Sample};
+use crate::trial::{Cause, Governor, Hitch, Hitches, Live, Run, Sample};
 use crate::world::terrain::World;
 
 pub const SEED: u32 = 7;
@@ -87,6 +87,13 @@ pub struct Game {
     pub live: Live,
     pub hitches: Hitches,
     governor: Governor,
+    /// Cadence forced from the panel (30 or 60), 0 for automatic.
+    forced: u32,
+    /// Cadence of the last frame and why.
+    fps: u32,
+    why: &'static str,
+    /// When heat slowed the running measurement, seconds into it, and why.
+    slowed_at: Option<(f32, &'static str)>,
     run: Option<(RunKind, Run)>,
     pub report: String,
     pub csv: String,
@@ -143,6 +150,10 @@ impl Game {
             live: Live::default(),
             hitches: Hitches::default(),
             governor: Governor::default(),
+            forced: 0,
+            fps: 60,
+            why: "auto",
+            slowed_at: None,
             run: None,
             report: String::new(),
             csv: String::new(),
@@ -163,11 +174,12 @@ impl Game {
 
     pub fn start(&mut self, kind: RunKind) {
         let run = match kind {
-            RunKind::Trial => Run::trial().at(self.settings.fps),
+            RunKind::Trial => Run::trial().at(self.wanted_fps()),
             RunKind::Modes => Run::comparison(&["tempor.", "MSAA", "spatial"]),
             RunKind::Tiers => Run::comparison(&["0,5 M", "1 M", "1,5 M"]),
         };
         self.run = Some((kind, run));
+        self.slowed_at = None;
         self.report.clear();
         self.csv.clear();
         self.reset = true;
@@ -179,7 +191,7 @@ impl Game {
         match what {
             0 => self.settings.mode = Mode::from_index((self.settings.mode as u32 + 1) % 3),
             2 => self.settings.lean_village = !self.settings.lean_village,
-            3 => self.settings.fps = if self.settings.fps > 30 { 30 } else { 60 },
+            3 => self.forced = match self.forced { 0 => 30, 30 => 60, _ => 0 },
             _ => self.settings.tier = (self.settings.tier + 1) % 3,
         }
         self.reset = true;
@@ -187,12 +199,13 @@ impl Game {
 
     pub fn describe(&self) -> String {
         format!(
-            "{} · {} i/s · palier {} · village {} · 3D {:.0} %",
+            "{} · {} i/s ({}) · palier {} · village {} · 3D {:.0} %",
             self.settings.mode.label(),
-            self.settings.fps,
+            self.fps,
+            self.why,
             ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
             if self.settings.lean_village { "lean" } else { "full" },
-            self.settings.render_scale * if self.settings.fps > 30 { 0.88 } else { 1.0 } * 100.0
+            self.settings.render_scale * 100.0
         )
     }
 
@@ -203,6 +216,10 @@ impl Game {
             run.push(Sample { frame_ms: 1000.0 / 60.0, gpu_ms: 8.9, cpu_ms: 2.1, thermal: 0, triangles: 1_000_000 });
         }
         self.report = run.report("EXEMPLE (chiffres fictifs, mise en page seulement)");
+    }
+
+    fn wanted_fps(&self) -> u32 {
+        if self.forced != 0 { self.forced } else { self.settings.fps }
     }
 
     pub fn stop(&mut self) {
@@ -221,7 +238,7 @@ impl Game {
         let dt = input.dt.clamp(0.0, 0.1);
         self.time += dt;
         self.frame += 1;
-        let level = if self.settings.adaptive { self.governor.update(input.thermal, dt) } else { 0 };
+        let heat = if self.settings.adaptive { self.governor.update(input.thermal, dt, self.fps > 30) } else { None };
 
         let mut mode = self.settings.mode;
         let mut tier = self.settings.tier;
@@ -250,9 +267,7 @@ impl Game {
         if mode == Mode::Spatial && input.spatial_supported == 0 {
             mode = Mode::Msaa;
         }
-        // 60 i/s leaves half the time per frame: fewer pixels, same content.
-        let pace = if self.settings.fps > 30 { 0.88 } else { 1.0 };
-        let render = self.settings.render_scale * pace * [1.0, 0.88, 0.78, 0.72][level.min(3) as usize];
+        let render = self.settings.render_scale;
         let size = |v: u32| (((v as f32 * render) as u32) & !1).max(64);
         let (w, h) = (size(input.width), size(input.height));
 
@@ -282,7 +297,7 @@ impl Game {
         let near_focus = add(view.eye, scale(forward, SHADOW_NEAR * 0.7));
         // Centred on the eye: turning does not move the far shadows.
         let far_focus = view.eye;
-        let update_far = self.reset || self.frame.is_multiple_of(if level >= 2 { 16 } else { 6 });
+        let update_far = self.reset || self.frame.is_multiple_of(6);
         if update_far {
             self.shadow_far = cascade(far_focus, SHADOW_FAR);
         }
@@ -308,9 +323,20 @@ impl Game {
         );
 
         let idle = self.run.is_none() && self.idle > self.settings.idle_after_s;
-        let mut fps = if idle { self.settings.idle_fps } else { self.settings.fps };
-        if level >= 3 {
-            fps = fps.min(30);
+        let wanted = self.wanted_fps();
+        let (fps, why) = match heat {
+            _ if idle => (self.settings.idle_fps.min(wanted), "à l'arrêt"),
+            _ if self.forced != 0 => (wanted, "forcée au toucher"),
+            Some(Cause::Serious) => (wanted.min(30), "auto : chaleur élevée"),
+            Some(Cause::Stutter) => (wanted.min(30), "auto : chaleur modérée et saccades"),
+            None => (wanted, "auto"),
+        };
+        (self.fps, self.why) = (fps, why);
+        if let Some((_, run)) = &self.run
+            && self.slowed_at.is_none()
+            && fps < wanted
+        {
+            self.slowed_at = Some((run.elapsed(), why));
         }
         let s = sun();
         Settled {
@@ -338,7 +364,7 @@ impl Game {
             fps,
             update_far_shadow: update_far,
             reset_history: reset,
-            level,
+            level: u32::from(heat.is_some()),
         }
     }
 
@@ -354,15 +380,20 @@ impl Game {
         }
         let title = match kind {
             RunKind::Trial => format!(
-                "Essai 10 min : {}  ({}, palier {}, 3D {:.0} %)",
+                "Essai 10 min : {}  ({}, {} i/s visés, palier {}, 3D {:.0} %)",
                 run.verdict().label(),
                 self.settings.mode.label(),
+                if self.forced != 0 { self.forced } else { self.settings.fps },
                 ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
                 self.settings.render_scale * 100.0
             ),
             RunKind::Modes => "Comparaison des modes (30 s chacun)".to_string(),
             RunKind::Tiers => "Comparaison des paliers (30 s chacun)".to_string(),
         };
+        let mut title = title;
+        if let Some((at, why)) = self.slowed_at {
+            title += &format!("\n30 i/s à partir de {at:.0} s ({why})");
+        }
         self.report = run.report(&title);
         self.csv = run.csv();
         self.stop();
@@ -407,7 +438,7 @@ mod tests {
             let dx = (b[0] / b[3] - a[0] / a[3]) * 0.5 * u.screen[2];
             let dy = -(b[1] / b[3] - a[1] / a[3]) * 0.5 * u.screen[3];
             assert!((dx - u.screen[0]).abs() < 0.01 && (dy - u.screen[1]).abs() < 0.01, "{dx} {dy} {:?}", u.screen);
-            assert_eq!((f.render_width, f.render_height), (1492, 688));
+            assert_eq!((f.render_width, f.render_height), (1696, 782));
         }
     }
 
@@ -428,8 +459,14 @@ mod tests {
         let mut hot = input();
         hot.thermal = 3;
         let f = g.frame(&hot);
-        assert_eq!((cool.tier, f.tier, f.fps), (2, 2, 30));
-        assert!(f.render_width < cool.render_width);
+        assert_eq!((cool.tier, f.tier, cool.fps, f.fps), (2, 2, 60, 30));
+        assert_eq!((f.render_width, f.render_height), (cool.render_width, cool.render_height));
+        // Forced from the panel: 30, then 60 whatever the heat, then automatic.
+        for (wanted, thermal) in [(30, 0), (60, 3), (30, 3)] {
+            g.cycle(3);
+            hot.thermal = thermal;
+            assert_eq!(g.frame(&hot).fps, wanted);
+        }
         let mut g = Game::new("idle_after_s = 5");
         let mut slow = input();
         slow.dt = 0.1;
