@@ -17,6 +17,8 @@ with open(Path(sys.argv[2]) / "kits.txt", "w") as out:
     for k in header["kits"]:
         triangles = ([level["triangles"] for level in k["lods"]] + [0, 0, 0])[:3]
         near = k["distances"]
+        # Kits cooked before the vertex count was written: a typical ratio.
+        vertices = ([level.get("vertices", level["triangles"] * 17 // 10) for level in k["lods"]] + [0, 0, 0])[:3]
         row = [k.get("class", k.get("category")), len(k["lods"]), int("impostor" in k), *triangles,
-               near[0], near[min(1, len(near) - 1)], k["far"], k["height"], k["radius"]]
+               near[0], near[min(1, len(near) - 1)], k["far"], k["height"], k["radius"], *vertices]
         out.write(" ".join(map(str, row)) + "\n")

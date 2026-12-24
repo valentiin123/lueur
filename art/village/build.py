@@ -24,8 +24,11 @@ import folk
 import houses
 import interiors
 import kit
+import lodcolour
+import mesh as meshlib
+import weather
 from kit import Piece
-from mesh import (COBBLE, FLAT, GRASS, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
+from mesh import (COBBLE, FLAT, GLOW, GRASS, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
                   write_glb)
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
@@ -919,7 +922,10 @@ def furnished(name):
     content apart (`backs`), and the room."""
     if name not in FURNISHED:
         spec = SPECS[name]
-        near, far = houses.build(spec, 0), houses.build(spec, 1)
+        near = houses.build(spec, 0)
+        meshlib.SMOOTH = False
+        far = houses.build(spec, 1)
+        meshlib.SMOOTH = True
         own = [interiors.build(name, spec, near, k) for k in range(sum(p[0] == name for p in PLACES))]
         room = own[0]
         backs = Piece()
@@ -1556,6 +1562,27 @@ def water():
     return m
 
 
+# (radius, power) as the modules declare them -> kind of source, default colour
+LIGHT_KINDS = {(3.8, 1.2): ("street_lamp", "#ffc979"), (3.4, 1.15): ("lantern", "#ffd08a"),
+               (2.2, 0.55): ("paper_lantern", "#ffb98a"), (1.3, 0.5): ("sign_lamp", "#ffd9a0"),
+               (1.7, 0.45): ("window", "#ffc873"), (1.6, 0.4): ("window", "#ffc873")}
+
+
+def light_source(piece, q, rad, pw, world, scale, module, index):
+    """One entry of `light_sources`: the colour is that of the glowing glass
+    next to the light, when there is one."""
+    kind, colour = LIGHT_KINDS.get((round(rad, 2), round(pw, 2)), ("other", "#ffc873"))
+    rgb = linear(colour)
+    if kind != "window":
+        glow = [p[4][np.linalg.norm(p[0] - np.asarray(q), axis=1) < 0.2, :3] for p in piece.o.parts
+                if p[5][0, 0] == GLOW]
+        glow = np.concatenate(glow) if glow else np.empty((0, 3))
+        if len(glow):
+            rgb = glow.mean(axis=0)
+    return {"position": [round(float(v), 3) for v in world], "color": [round(float(v), 4) for v in rgb],
+            "intensity": pw, "range": round(float(rad * scale), 3), "type": kind, "module": module, "instance": index}
+
+
 def light_map(lamps):
     """Lamp light seen from above, two height bands: red near the ground,
     green around the upper floors. Added to the emission at dusk."""
@@ -1580,25 +1607,55 @@ def main():
     instances = scatter()
     missing = set(instances) - set(mods)
     assert not missing, missing
-    built = {name: [spec[0](0), spec[0](1) if spec[1] else None] for name, spec in mods.items() if name in instances}
+    def level(spec, lod):
+        if lod:
+            meshlib.SMOOTH = False
+        piece = spec[0](lod)
+        meshlib.SMOOTH = True
+        return piece
 
-    lamps, glows, smoke = [], [], []
+    built = {name: [level(spec, 0), level(spec, 1) if spec[1] else None]
+             for name, spec in mods.items() if name in instances}
 
-    def gather(piece, x, y, z, yaw, s):
+    for name, levels in built.items():
+        if name.startswith("h_") or name == "tower":
+            weather.apply(levels[0])
+    # Occlusion goes into the colours now, so that a far level and a cluster show
+    # what the near level shows.
+    layers = lodcolour.layer_colours(OUT / "textures" / "albedo.png")
+    for name, levels in built.items():
+        for kind in ("o", "f"):
+            pieces = [piece for piece in levels if piece is not None]
+            meshes = [getattr(piece, kind) for piece in pieces]
+            for piece, mesh in zip(pieces, meshes):
+                occ = Occlusion([piece.o], 4.0, 10.0)
+                mesh.parts = [lodcolour.shade(part, occ, kind == "f") for part in mesh.parts]
+            if len(meshes) == 2:
+                lodcolour.match(meshes[0], meshes[1], kind == "f")
+        if len([p for p in levels if p is not None]) == 2:
+            lodcolour.balance(levels[0], levels[1], layers)
+
+    lamps, glows, smoke, sources = [], [], [], []
+
+    def gather(piece, x, y, z, yaw, s, module="dressing", index=0):
         r, pos = rot_y(yaw), np.array([x, y, z])
         for q, rad, pw in piece.lamps:
             lamps.append((r @ (np.asarray(q) * s) + pos, rad * s, pw))
+            sources.append(light_source(piece, q, rad, pw, r @ (np.asarray(q) * s) + pos, s, module, index))
         for q, size in piece.glows:
             glows.append([*(r @ (np.asarray(q) * s) + pos), size * s])
         for q in piece.smoke:
             smoke.append([*(r @ (np.asarray(q) * s) + pos)])
 
     for name, list_ in instances.items():
-        for inst in list_:
-            gather(built[name][0], *inst)
+        for i, inst in enumerate(list_):
+            gather(built[name][0], *inst, module=name, index=i)
     dress = dressing()
     gather(dress, 0, 0, 0, 0, 1)
-    near, far = ground(0), ground(1)
+    near = ground(0)
+    meshlib.SMOOTH = False
+    far = ground(1)
+    meshlib.SMOOTH = True
     clear_floors(near)
 
     scene = Mesh()
@@ -1617,7 +1674,7 @@ def main():
         entry = {"lods": [], "cast_shadow": shadows, "max_distance": sight or None, "lod_distance": lod_distance}
         for lod, piece in enumerate(built[name]):
             if piece is not None:
-                entry["lods"].append(emit(name, lod, piece, Occlusion([piece.o], 4.0, 10.0)))
+                entry["lods"].append(emit(name, lod, piece, None))
         kit_out[name] = entry
 
     # Clusters: the far level of everything that never moves, merged per sector.
@@ -1670,11 +1727,19 @@ def main():
             tiles[key].o.parts += piece.o.parts
             tiles[key].f.parts += piece.f.parts
     for key in sorted(near):
-        sector("ground_%d_%d" % key, "ground", (near[key], far[key]), occlusion, 5.0)
-    for i, mesh in enumerate(horizon()):
+        for kind in ("o", "f"):
+            meshes = [getattr(near[key], kind), getattr(far[key], kind)]
+            for mesh in meshes:
+                mesh.parts = [lodcolour.shade(part, occlusion, kind == "f") for part in mesh.parts]
+            lodcolour.match(*meshes, kind == "f")
+        lodcolour.balance(near[key], far[key], layers)
+        sector("ground_%d_%d" % key, "ground", (near[key], far[key]), None, 5.0)
+    meshlib.SMOOTH = False
+    for i, part in enumerate(horizon()):
         q = Piece()
-        q.o = mesh
+        q.o = part
         sector("horizon_%d" % i, "horizon", (q,), None)
+    meshlib.SMOOTH = True
     wat = save("water", water(), None)
 
     occluders = [{"center": [round(float(cx), 3), round(float(y + (eave - 0.2) / 2), 3), round(float(cz), 3)],
@@ -1730,6 +1795,7 @@ def main():
                      "lamp_map_extent": HALF},
         "lights": [{"position": [round(float(v), 3) for v in q], "radius": round(float(rad), 3), "power": pw}
                    for q, rad, pw in lamps],
+        "light_sources": sources,
         "halos": r3(glows), "smoke": r3(smoke), "occluders": occluders,
         "walks": {"mimo_wave": [[0.85, 17.3], [0.3, 12.5], [0, 9.4], [0.4, 5], [1.2, 1.5]],
                   "mimo_child": [[-0.55, 5.35], [-1, 2.2], [0.8, 0.6], [1.4, 3.4]],

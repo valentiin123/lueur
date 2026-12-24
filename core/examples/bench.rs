@@ -77,6 +77,7 @@ fn read_kits(dir: &str) -> Vec<Kit> {
                 far: v[8],
                 height: v[9],
                 radius: v[10],
+                vertices: [v[11] as u32, v[12] as u32, v[13] as u32],
             }
         })
         .collect()
@@ -93,6 +94,7 @@ fn frame(g: &mut Game, i: &Input, h: &mut u64) {
     hash(h, &[s.tier, s.fps, u32::from(s.update_far_shadow), u32::from(s.update_near_shadow), p.triangles, p.shadow_triangles, g.planner.built]);
     hash(h, &p.nodes);
     hash(h, &p.grass);
+    hash(h, &[p.green_vertices]);
     hash(h, &p.instances);
     hash(h, &p.props);
     hash(h, &p.near_shadow);
@@ -192,7 +194,7 @@ fn main() {
                 mean[3] += p.nodes.iter().filter(|n| n.quads & 1 != 0).count() as u64;
                 mean[4] += u64::from(p.village.triangles);
                 hash(&mut h, std::slice::from_ref(&s.uniforms));
-                hash(&mut h, &[p.triangles, p.shadow_triangles, u32::from(s.update_far_shadow), u32::from(s.update_near_shadow)]);
+                hash(&mut h, &[p.triangles, p.shadow_triangles, p.green_vertices, u32::from(s.update_far_shadow), u32::from(s.update_near_shadow)]);
                 // Hashing everything costs more than a frame: once in the
                 // first repetition of one frame in seven.
                 if rep == 0 && n % 7 == 0 {

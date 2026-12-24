@@ -111,8 +111,12 @@ final class RenderTests: XCTestCase {
             XCTAssertLessThan(d.changed, 0.01, view)
             XCTAssertLessThan(noolume_nature_triangles(renderer.game), 460_000, view)
             XCTAssertGreaterThan(noolume_nature_triangles(renderer.game), 20_000, view)
+            let with = noolume_green_vertices(renderer.game)
             renderer.nature = false
             let old = try renderer.still(width: 844, height: 390, at: at).0
+            let without = noolume_green_vertices(renderer.game)
+            print("VERTICES \(view) scanned=\(with) procedural=\(without)")
+            XCTAssertLessThanOrEqual(with, without + without / 20, view)
             renderer.nature = true
             XCTAssertFalse(matches(old, culled), view)
         }

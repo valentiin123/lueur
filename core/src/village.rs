@@ -989,6 +989,15 @@ pub(crate) mod tests {
         (x + ORIGIN.0, z + ORIGIN.1)
     }
 
+    /// A cluster box grows after it is made: its sphere must follow.
+    #[test]
+    fn spheres_hold_their_boxes() {
+        let s = Site::parse(&tiny()).unwrap();
+        for i in s.instances.iter().chain(s.clusters.iter().map(|c| &c.instance)) {
+            assert_eq!(i.sphere, sphere_of(i.low, i.high));
+        }
+    }
+
     #[test]
     fn walls_and_water_stop_the_player_but_not_the_bridge() {
         let s = Site::parse(&tiny()).unwrap();
