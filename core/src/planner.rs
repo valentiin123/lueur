@@ -67,7 +67,7 @@ pub const SMALL_END: f32 = 92.0;
 
 /// Grass triangles kept whatever the rest costs: the meadow must not thin out
 /// because trees and houses are no longer cut by distance.
-const GRASS_FLOOR: [u32; 3] = [60_000, 160_000, 300_000];
+const GRASS_FLOOR: [u32; 3] = [60_000, 230_000, 340_000];
 
 /// Prop cells built per frame and per layer once the surroundings are loaded.
 const CELLS_PER_FRAME: usize = 2;
