@@ -19,6 +19,7 @@ func _ready() -> void:
 	_build_hud()
 	if _core:
 		print("LUEUR_PROOF rust=OK target=%s r(3,3)=%.4f" % [_core.build_target(), _core.retrievability(3.0, 3.0)])
+		print("LUEUR_SCREEN window=%s safe=%s" % [DisplayServer.window_get_size(), DisplayServer.get_display_safe_area()])
 	else:
 		print("LUEUR_PROOF rust=MISSING")
 
