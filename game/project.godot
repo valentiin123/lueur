@@ -2,11 +2,14 @@ config_version=5
 
 [application]
 
-config/name="Lueur"
+config/name="Noolume"
 run/main_scene="res://main.tscn"
 run/flush_stdout_on_print=true
 config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://icon.svg"
+boot_splash/bg_color=Color(0.090196, 0.078431, 0.188235, 1)
+boot_splash/show_image=false
+boot_splash/image="res://boot.png"
 
 [display]
 

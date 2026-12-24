@@ -38,3 +38,5 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Compilation sans quota** : quand le quota GitHub Actions est épuisé, passer le dépôt en public le temps de chaque compilation, puis le remettre en privé aussitôt, même si le build échoue. Avant : vérifier que l'historique ne contient ni secret ni fichier sous licence non redistribuable (sons ElevenLabs ou Sonniss).
 - **Noms** (jeu et héros) : doux, mignons et lumineux, dans l'esprit de l'effet de « Lueur » mais pas en français ; rien qui sonne combat ou fantasy guerrière. Choix laissé à l'agent.
 - **ElevenLabs** : dépense des crédits autorisée.
+- **Démarrage** : aucun logo ni nom de moteur à l'écran.
+- **Moteur** : la performance prime ; Godot est à remettre en cause s'il ne tient pas sur iPhone 13.

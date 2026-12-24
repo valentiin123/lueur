@@ -5,7 +5,7 @@ Statut : **provisoire** = à confirmer par une preuve ou une recherche ; **acté
 | # | Décision | Statut | Raison |
 |---|---|---|---|
 | D1 | Jeu **Noolume**, héros **Pompli**. « lueur » reste le nom du dépôt et du dossier Drive | acté (choix délégué par Valentin) | Noms doux, inventés. Aucun résultat exact vu sur l'App Store US/FR ni dans une recherche web le 24/12 ; marques non vérifiées |
-| D2 | Moteur **Godot 4.8**, renderer Mobile (Metal) | provisoire | Éditeur et scènes en texte, animation et éclairage matures, léger ; Bevy (0.20) reste moins mûr sur mobile |
+| D2 | Moteur **Godot 4.8**, renderer Mobile (Metal) | provisoire, à trancher par mesure | Éditeur et scènes en texte, tourne sur le VPS arm64, léger. Pas le plus performant par principe (Unity est plus mûr sur mobile). Valider avec une scène de charge (herbe, arbres, lumières, fourrure) sur iPhone 13 avant de produire du contenu ; `core/` en Rust reste réutilisable si on change |
 | D3 | Cœur en **Rust** (`core/`, sans dépendance à Godot), branché par `gdext` | provisoire | Testable sur le VPS ; `gdext` iOS est « très précoce » : à prouver par un prototype avant tout |
 | D4 | IPA **non signée** via GitHub Actions macOS | acté (build) | IPA produite le 24/12 (`docs/tech/build-ios.md`) ; pas encore lancée sur appareil. Quota macOS restant estimé à 90 min, non vérifié : builds rares |
 | D5 | Git pour code et petits assets ; `~/drive-lueur` pour .blend, rendus, audio brut, IPA | acté | Un dépôt git sur un montage Drive se corrompt |
