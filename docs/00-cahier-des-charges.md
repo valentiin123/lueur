@@ -54,3 +54,4 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
   - **Réalisme** : nettement insuffisant ; très grand niveau de détail, lumière, ciel et effets très poussés, au plus près d'un jeu AAA. Le héros reste mignon.
   - **Aucune disparition visible** : des éléments et des ombres apparaissent et disparaissent sur les côtés et au loin. Le très lointain peut être moins calculé, mais rien ne doit disparaître ni changer à vue.
   - **Intérieurs** : chaque maison a son intérieur, avec ses éléments propres, et on peut y entrer.
+- **Qualité et cadence** (remplace les modes « Beau » 30 i/s et « Fluide » 60 i/s proposés dans `tech/rendu-realiste.md`) : toujours la qualité « beau », à 60 i/s ; les images par seconde ne baissent que si le téléphone commence à trop chauffer. Ni la résolution, ni les effets, ni le contenu ne baissent. Pendant son essai, il a jugé la chauffe modérée.
