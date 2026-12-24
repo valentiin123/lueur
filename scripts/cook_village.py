@@ -78,6 +78,74 @@ def unit_bytes(v, width):
     return out
 
 
+def dress_ground(position, color, uv2, indices):
+    """Breaks up the regular paving (one stone = 11 or 13 vertices, see `cobble` in
+    art/village/build.py) and calms the violet dots lying on the ground."""
+    parent = list(range(len(position)))
+
+    def root(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for a, b, c in indices.reshape(-1, 3).tolist():
+        a, b, c = root(a), root(b), root(c)
+        parent[b] = a
+        parent[root(c)] = a
+    parts = {}
+    for i in range(len(position)):
+        parts.setdefault(root(i), []).append(i)
+    rng = np.random.default_rng(7)
+    layer = np.round(uv2[:, 0]).astype(int)
+    stones = 0
+    for members in parts.values():
+        m = np.array(members)
+        if len(m) not in (11, 13) or layer[m[0]] not in (1, 2):
+            continue
+        p = position[m]
+        size = p.max(0) - p.min(0)
+        if size[1] > 0.08 or max(size[0], size[2]) > 0.6:
+            continue
+        centre = p[1:].mean(0)
+        angle = rng.uniform(-0.55, 0.55)
+        cos, sin = math.cos(angle), math.sin(angle)
+        x, z = p[:, 0] - centre[0], p[:, 2] - centre[2]
+        grow = rng.choice([0.72, 0.9, 1.0, 1.08, 1.2], p=[0.12, 0.2, 0.3, 0.26, 0.12])
+        sx, sz = grow * rng.uniform(0.88, 1.12), grow * rng.uniform(0.88, 1.12)
+        position[m, 0] = centre[0] + (x * cos - z * sin) * sx + rng.uniform(-0.02, 0.02)
+        position[m, 2] = centre[2] + (x * sin + z * cos) * sz + rng.uniform(-0.02, 0.02)
+        tone = rng.uniform(0.62, 1.18)
+        hue = np.array([1.0, 1.0, 1.0])
+        if rng.random() < 0.14:
+            hue = np.array([0.72, 0.96, 0.55])  # mossy
+        elif rng.random() < 0.2:
+            hue = np.array([1.12, 0.88, 0.76])  # warm
+        color[m, :3] = np.clip(color[m, :3] * tone * hue, 0, 1)
+        stones += 1
+    r, g, b = color[:, 0], color[:, 1], color[:, 2]
+    violet = (layer == 12) & (b > g * 1.15) & (r > g * 1.02) & (position[:, 1] < 0.45)
+    color[violet, :3] = color[violet, :3] * np.array([1.05, 1.0, 0.55])
+    print("ground: %d stones varied, %d violet vertices calmed" % (stones, violet.sum()))
+    return position, color
+
+
+def thicken_tufts(name, list_):
+    """Lone pointed tufts become small soft clumps: (x, y, z, yaw, scale) of
+    the extra plants around each one."""
+    if not name.startswith("tuft_"):
+        return []
+    rng = np.random.default_rng(len(name) + len(list_))
+    out = []
+    for i, (x, y, z, yaw, scale) in enumerate(list_):
+        for k in range(2):
+            a = rng.uniform(0, math.tau)
+            d = rng.uniform(0.13, 0.27)
+            out.append((i, [x + math.cos(a) * d, y, z + math.sin(a) * d, rng.uniform(0, math.tau),
+                            scale * rng.uniform(0.45, 0.75)]))
+    return out
+
+
 class Cooker:
     def __init__(self, source):
         self.source = source
@@ -110,6 +178,8 @@ class Cooker:
         if key not in self.cache:
             g = read_glb(self.source / info["file"])
             c = g["COLOR_0"] / 65535.0
+            if material == OPAQUE and Path(info["file"]).name.startswith("ground_"):
+                g["POSITION"], c = dress_ground(g["POSITION"].copy(), c.copy(), g["TEXCOORD_1"], g["indices"])
             color = np.zeros((len(c), 4), "u1")
             # Square root coding keeps the dark linear tints.
             color[:, :3] = np.round(np.sqrt(c[:, :3]) * 255)
@@ -302,6 +372,10 @@ def main():
             inst[6] = len(clusters)
         clusters.append((len(models), p["far_lod_distance"], -1))
         models.append(model([{OPAQUE: cooker.mesh(p["far"], OPAQUE)}], 0, 0, False, 1))
+
+    for name, list_ in p["instances"].items():
+        for i, extra in thicken_tufts(name, list_):
+            instances.append([ids[name], *extra, instances[index[name, i]][6]])
 
     water_mesh, water_points, water_tris = cooker.water(p["water"], half)
     instances.append([len(models), 0, 0, 0, 0, 1, -1])

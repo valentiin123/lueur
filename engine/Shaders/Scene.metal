@@ -51,7 +51,7 @@ static float3 apply_fog(float3 color, float3 world, constant Uniforms &u) {
     float distance = length(v);
     float3 d = v / max(distance, 1e-3);
     float low = exp(-max(world.y, 0.0) / 55.0);
-    float amount = 1.0 - exp(-max(distance - 25.0, 0.0) * (0.00022 + 0.0008 * low));
+    float amount = 1.0 - exp(-max(distance - 60.0, 0.0) * (0.00016 + 0.00055 * low));
     float3 haze = sky_base(normalize(float3(d.x, max(d.y, 0.0) * 0.3 + 0.03, d.z)), u.sun.xyz);
     haze = mix(haze, float3(0.30, 0.45, 0.72), 0.38 * (1.0 - smoothstep(1200.0, 4000.0, distance)));
     return mix(color, haze * 0.95, saturate(amount));
@@ -217,6 +217,17 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     albedo = mix(albedo, rock, steep);
     float snow = smoothstep(0.35, 0.65, in.cover.w + (mid.r - 0.5) * 0.5) * (1.0 - steep * 0.7);
     albedo = mix(albedo, float3(0.66, 0.70, 0.84), snow);
+
+    // Far away: a patchwork of fields and woods, so that the hills do not
+    // read as one pale sheet.
+    float far_land = smoothstep(55.0, 130.0, distance) * (1.0 - steep) * (1.0 - snow) * (1.0 - beach);
+    if (far_land > 0.0) {
+        float2 field = noise.sample(tiled, p / 310.0 + 0.17).rg;
+        albedo *= mix(float3(1.0), mix(float3(0.78, 0.96, 0.80), float3(1.35, 1.10, 0.66), smoothstep(0.38, 0.62, field.x)), far_land);
+        float wood = smoothstep(0.50, 0.58, noise.sample(tiled, p / 173.0 + 0.43).b + (field.y - 0.5) * 0.3);
+        float crowns = noise.sample(tiled, p / 21.0).a;
+        albedo = mix(albedo, float3(0.030, 0.075, 0.032) * (0.45 + crowns * 1.5), wood * far_land * 0.9);
+    }
 
     // Trodden earth with flat stones, and a ragged grassy edge.
     float path = smoothstep(0.12, 0.62, contact.y + (fine.r - 0.5) * 0.45);
@@ -735,13 +746,33 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         float3 nm = normals.sample(aniso, in.uv, slice).rgb * 2.0 - 1.0;
         float3 bump = normalize(t * nm.x - cross(n, t) * nm.y + n * max(nm.z, 0.2));
         float ao = in.color.a * in.color.a * 0.6 + in.color.a * 0.4;
+        // Stone (posts, walls, paving): veins, speckle, grime at the foot and
+        // moss, drawn in the world so that no two blocks look alike.
+        if ((layer > 0.5 && layer < 2.5) || (layer > 8.5 && layer < 9.5) || (layer > 10.5 && layer < 11.5)) {
+            float3 w = in.world;
+            float2 q = float2(w.x + w.y * 0.83, w.z - w.y * 0.71);
+            float4 big = noise.sample(tiled, q / 1.9);
+            float4 small = noise.sample(tiled, q / 0.47 + 0.19);
+            float speck = noise.sample(tiled, q / 0.13 + 0.53).a;
+            base = min(base, float3(0.62));
+            base *= (0.62 + big.r * 0.76) * (0.80 + small.g * 0.40) * (0.86 + speck * 0.28);
+            base *= mix(float3(1.08, 1.0, 0.88), float3(0.90, 0.95, 1.08), smoothstep(0.35, 0.65, big.b));
+            base *= 1.0 - 0.45 * smoothstep(0.60, 0.72, small.r);
+            float moss = smoothstep(0.54, 0.68, big.g + (small.b - 0.5) * 0.5) * saturate(0.35 + n.y * 0.5);
+            base = mix(base, float3(0.090, 0.160, 0.030) * (0.6 + speck), moss * 0.75);
+            if (abs(n.y) < 0.6) {
+                base *= mix(float3(0.58, 0.55, 0.46), float3(1.0), smoothstep(0.02, 0.45, in.height + small.r * 0.2));
+            }
+            bump = normalize(bump + (float3(small.r, big.a, small.a) - 0.5) * 0.9);
+        }
         float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise)
             * smoothstep(-0.2, 0.05, dot(n, sun));
         // Soft contact under whatever stands on the flat ground.
-        if (in.height < 0.14 && n.y > 0.7) {
+        if (n.y > 0.7 && (in.height < 0.14 || (in.height > 1.0 && in.height < 1.3 && layer < 12.5))) {
             float held = contact_at(in.world.xz, rect, contacts).x;
-            ao *= 1.0 - held * 0.62;
-            lit *= 1.0 - held * 0.40;
+            held = smoothstep(0.0, 0.85, held);
+            ao *= 1.0 - held * 0.70;
+            lit *= 1.0 - held * 0.55;
         }
         if (layer < 12.5 && in.height < 0.45 && tint.g > tint.r * 1.15 && tint.g > tint.b * 1.15) {
             base = mix(base, float3(0.200, 0.370, 0.065), 0.55);
@@ -793,8 +824,18 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
     float ao = 0.35 + 0.65 * in.color.a;
     float3 facing = normalize(n + float3(0, 0.6, 0));
-    float low = (1.0 - smoothstep(0.12, 0.40, in.height)) * step(base.r, base.g) * step(base.b, base.g);
-    base = mix(base, float3(0.230, 0.430, 0.070), low * 0.8);
+    float green = step(base.r, base.g) * step(base.b, base.g);
+    float low = (1.0 - smoothstep(0.12, 0.40, in.height)) * green;
+    // Clumps of light and shade, young and old leaves: ivy and bushes must
+    // not read as flat patches.
+    float2 q = float2(in.world.x + in.world.z, in.world.y * 1.3 + (in.world.x - in.world.z) * 0.4);
+    float clump = noise.sample(tiled, q / 1.1).r;
+    float4 single = noise.sample(tiled, q / 0.21 + 0.37);
+    float vary = green * (1.0 - low);
+    base *= mix(float3(1.0), (0.45 + clump * 1.1) * mix(float3(0.70, 0.92, 1.05), float3(1.40, 1.12, 0.62), smoothstep(0.34, 0.68, single.g)), vary);
+    // Low growth takes the colour of the ground at its foot, lighter at the tip.
+    float3 meadow = meadow_color(in.world.xz, 0.25, length(in.world - u.eye.xyz), noise);
+    base = mix(base, meadow * (0.45 + saturate(in.height / 0.26) * 0.75), low * 0.85);
     lit = mix(lit, max(lit, 0.75), low);
     facing = normalize(mix(facing, float3(0, 1, 0), low));
     ao = mix(ao, max(ao, 0.85), low);
