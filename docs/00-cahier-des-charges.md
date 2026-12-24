@@ -79,3 +79,4 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Village** : un peu trop médiéval, mais son style est intéressant (le garder, moins médiéval).
 - **Cohérence des matières** : pas de murs tout propres avec des pierres posées dessus ; petites saletés, usure logique.
 - **Triangles visibles** : les triangles se voient un peu, le rendu n'est pas celui d'une photo. Tous les détails comptent.
+- **Après la 0.9.0** : il veut un rendu photographique sur toute l'image ; il juge que c’est réalisable, que la chauffe de l’iPhone 13 reste modérée et que de très bons jeux 3D y tournent bien.
