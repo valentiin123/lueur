@@ -58,7 +58,7 @@ jobs:
       - name: Cook the village
         run: |
           python3 -m venv build/venv
-          build/venv/bin/pip install -q numpy==2.3.4 pillow==12.0.0
+          build/venv/bin/pip install -q numpy==2.5.5 pillow==13.0.0
           build/venv/bin/python art/village/fetch_assets.py | tail -3
           mkdir -p app/Generated
           build/venv/bin/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tee build/out/village.txt
