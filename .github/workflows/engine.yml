@@ -112,6 +112,11 @@ jobs:
       - name: Shaders and engine (macOS host)
         run: |
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
+          # Shaders of main, to check that an optimisation does not show.
+          if git fetch -q --depth=1 origin main; then
+            git show FETCH_HEAD:engine/Shaders/Scene.metal > build/base.metal
+            xcrun -sdk macosx metal -o build/base.metallib build/base.metal
+          fi
           swift build --package-path engine --build-tests
 
       - name: GPU capabilities
@@ -130,6 +135,9 @@ jobs:
           NOOLUME_RECORD: ${{ inputs.record && '1' || '0' }}
           MTL_DEBUG_LAYER: "1"
         run: |
+          if [ -f build/base.metallib ] && [ "$GITHUB_REF_NAME" != main ]; then
+            export NOOLUME_BASE_METALLIB="$PWD/build/base.metallib"
+          fi
           NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
             swift test --package-path engine 2>&1 | tee build/out/test.log
