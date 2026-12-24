@@ -35,3 +35,6 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Héros** : petit être mignon, très agréable à jouer, **fourrure blanche**, petits yeux mignons, façon de se mouvoir propre à lui et travaillée. « Nounours » n'était qu'une image : **pas l'air d'un doudou ni d'une peluche**.
 - **Appareils** : iPhone 13 (référence de performance), iPad sous iPadOS 26, adaptation à différents écrans. Appareils plus anciens seulement si possible.
 - **Signature** : livrer l'IPA **non signée** ; Valentin signe avec sa clé développeur.
+- **Compilation sans quota** : quand le quota GitHub Actions est épuisé, passer le dépôt en public le temps de chaque compilation, puis le remettre en privé aussitôt, même si le build échoue. Avant : vérifier que l'historique ne contient ni secret ni fichier sous licence non redistribuable (sons ElevenLabs ou Sonniss).
+- **Noms** (jeu et héros) : doux, mignons et lumineux, dans l'esprit de l'effet de « Lueur » mais pas en français ; rien qui sonne combat ou fantasy guerrière. Choix laissé à l'agent.
+- **ElevenLabs** : dépense des crédits autorisée.
