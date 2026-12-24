@@ -361,96 +361,6 @@ def texture(tool, images, block, srgb, preset, coverage=False):
     return struct.pack("<6I", size, size, len(images), len(chains[0]), block, int(srgb)) + body
 
 
-# Village space: the walk of the camera tour (core/src/player.rs) follows the
-# streets; lamp posts stand beside it.
-STREET = [(-1.0, 22.0), (-1.5, 10.0), (1.0, 2.0), (2.0, -8.0), (-6.0, -14.0),
-          (-12.0, -4.0), (-10.0, 8.0), (-2.0, 14.0), (10.0, 12.0), (14.0, 0.0), (8.0, -10.0)]
-HEAD = 2.42   # height of the flame above the foot
-
-
-def lamp_post():
-    """One lamp post: foot, shaft, a glazed head (layer 60, it glows) and its
-    iron cap and corners. About 150 triangles."""
-    position, normal, color, extra, indices = [], [], [], [], []
-
-    def ring(sides, y0, y1, r0, r1, tint, layer, turn=0.0):
-        base = len(position)
-        for k in range(sides + 1):
-            a = 2 * math.pi * k / sides + turn
-            for y, r in ((y0, r0), (y1, r1)):
-                position.append((math.cos(a) * r, y, math.sin(a) * r))
-                slope = (r0 - r1) / max(y1 - y0, 1e-3)
-                n = np.array([math.cos(a), slope, math.sin(a)])
-                normal.append(n / np.linalg.norm(n))
-                color.append((*np.sqrt(tint), 1.0))
-                extra.append(layer)
-        for k in range(sides):
-            a, b, c, d = base + 2 * k, base + 2 * k + 1, base + 2 * k + 2, base + 2 * k + 3
-            indices.extend((a, b, c, c, b, d))
-
-    iron, glass = np.array([0.045, 0.042, 0.040]), np.array([1.0, 0.62, 0.24])
-    ring(8, 0.0, 0.10, 0.16, 0.14, iron, 7)
-    ring(8, 0.10, 0.36, 0.085, 0.065, iron, 7)
-    ring(8, 0.36, 2.18, 0.045, 0.032, iron, 7)
-    ring(8, 2.18, 2.26, 0.032, 0.10, iron, 7)
-    ring(4, 2.26, 2.58, 0.10, 0.15, glass, 60, math.pi / 4)
-    ring(4, 2.58, 2.74, 0.21, 0.04, iron, 7, math.pi / 4)
-    ring(8, 2.74, 2.84, 0.02, 0.008, iron, 7)
-    for corner in range(4):
-        a = math.pi / 4 + corner * math.pi / 2
-        start = len(position)
-        ring(3, 2.26, 2.58, 0.012, 0.012, iron, 7)
-        for i in range(start, len(position)):
-            x, y, z = position[i]
-            r = 0.10 + (y - 2.26) / 0.32 * 0.05
-            position[i] = (x + math.cos(a) * r, y, z + math.sin(a) * r)
-    position = np.array(position, "f4")
-    normal = np.array(normal, "f4")
-    tangent = np.cross(normal, (0.0, 1.0, 0.0))
-    tangent /= np.maximum(np.linalg.norm(tangent, axis=1), 1e-6)[:, None]
-    uv = np.stack([position[:, 0] + position[:, 2], position[:, 1]], 1)
-    extras = np.zeros((len(position), 4), "u1")
-    extras[:, 0] = extra
-    return (position, uv, normal, tangent, np.round(np.array(color) * 255).astype("u1"), extras,
-            np.array(indices))
-
-
-def lamp_places(p, ground):
-    """Feet of the posts: every 7 m along the street, on alternate sides, clear
-    of walls and of each other."""
-    half = p["half_extent"]
-    col = p["collision"]
-
-    def free(x, z):
-        if max(abs(x), abs(z)) > half - 2:
-            return False
-        for cx, cz, r in col["circles_xz_r"]:
-            if math.hypot(x - cx, z - cz) < r + 0.45:
-                return False
-        for bx, bz, hx, hz, yaw in col["boxes_x_z_hx_hz_yaw"]:
-            dx, dz = x - bx, z - bz
-            lx, lz = math.cos(yaw) * dx - math.sin(yaw) * dz, math.sin(yaw) * dx + math.cos(yaw) * dz
-            if abs(lx) < hx + 0.45 and abs(lz) < hz + 0.45:
-                return False
-        return True
-
-    found, walked, side = [], 3.5, 1
-    for (ax, az), (bx, bz) in zip(STREET, STREET[1:] + STREET[:1]):
-        length = math.hypot(bx - ax, bz - az)
-        ux, uz = (bx - ax) / length, (bz - az) / length
-        while walked < length:
-            x, z = ax + ux * walked, az + uz * walked
-            for offset in (1.7 * side, -1.7 * side, 2.4 * side, -2.4 * side):
-                lx, lz = x - uz * offset, z + ux * offset
-                if free(lx, lz) and all(math.hypot(lx - a, lz - c) > 4.5 for a, _, c in found):
-                    found.append((lx, ground(lx, lz), lz))
-                    break
-            walked += 7.0
-            side = -side
-        walked -= length
-    return found
-
-
 def main():
     source, result = Path(sys.argv[1]), Path(sys.argv[2])
     preset = "-fastest" if "--fast" in sys.argv else "-medium"
@@ -500,25 +410,11 @@ def main():
         clusters.append((len(models), p["far_lod_distance"], -1))
         models.append(model([{OPAQUE: cooker.mesh(p["far"], OPAQUE)}], 0, 0, False, 1))
 
-    heights = p["collision"].get("ground_height")
-
-    def ground(x, z):
-        if not heights:
-            return 0.0
-        rows = heights["rows_z_then_x"]
-        i = int(np.clip(round((x - heights["origin"][0]) / heights["cell"]), 0, len(rows[0]) - 1))
-        j = int(np.clip(round((z - heights["origin"][1]) / heights["cell"]), 0, len(rows) - 1))
-        return float(rows[j][i])
-
-    posts = lamp_places(p, ground)
-    mesh = cooker.add(*lamp_post(), OPAQUE)
-    for x, y, z in posts:
-        instances.append([len(models), x, y, z, 0.0, 1.0, -1])
-    models.append(model([{OPAQUE: mesh}], 0, 0, True))
-    lights = p["lights"] + [{"position": [x, y + HEAD, z], "radius": 4.6, "power": 2.6} for x, y, z in posts]
-    halos = [tuple(h) for h in p["halos"]] + [(x, y + HEAD, z, 0.9) for x, y, z in posts]
-    circles = p["collision"]["circles_xz_r"] + [[x, z, 0.12] for x, _, z in posts]
-    print("lamp posts: %d" % len(posts))
+    # The street lamps of the art (reach 3.8 m, power 1.2) are the main light of
+    # the street at dusk: given more here than their neighbours.
+    lights = [dict(x, power=x["power"] * 2.4, radius=x["radius"] * 1.25) if round(x["radius"], 2) == 3.8 else x
+              for x in p["lights"]]
+    print("street lamps: %d" % sum(round(x["radius"], 2) == 3.8 for x in p["lights"]))
 
     water_mesh, water_points, water_tris = cooker.water(p["water"], half)
     instances.append([len(models), 0, 0, 0, 0, 1, -1])
@@ -577,7 +473,7 @@ def main():
         (b"MODL", b"".join(models), len(models)),
         (b"INST", b"".join(struct.pack("<I5fiI", *i, 0) for i in instances), len(instances)),
         (b"CLUS", b"".join(struct.pack("<Ifi", *c) for c in clusters), len(clusters)),
-        (b"CIRC", b"".join(struct.pack("<3f", *c) for c in circles), len(circles)),
+        (b"CIRC", b"".join(struct.pack("<3f", *c) for c in col["circles_xz_r"]), len(col["circles_xz_r"])),
         (b"BOXS", b"".join(struct.pack("<5f", *b) for b in boxes), len(boxes)),
         (b"OCCL", b"".join(struct.pack("<7f", *o["center"], o["yaw"], *o["size"]) for o in p["occluders"]),
          len(p["occluders"])),
@@ -591,7 +487,7 @@ def main():
         (b"TORM", texture(tool, layers("orm.png"), 6, False, preset), 16),
         (b"GIVL", indirect, 1),
         (b"LAMP", lamps(density, lights, half), 1),
-        (b"HALO", b"".join(struct.pack("<4f", *h) for h in halos), len(halos)),
+        (b"HALO", b"".join(struct.pack("<4f", *h) for h in p["halos"]), len(p["halos"])),
         (b"TFOL", texture(tool, [Image.open(textures / "foliage.png").convert("RGBA")], 5, True, preset, True), 1),
     ]
     # Full then lean: distance factors and number of houses kept detailed.
