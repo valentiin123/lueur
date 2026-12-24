@@ -44,6 +44,8 @@ CLUSTER_DISTANCE = 8.0
 S, E, W, N = 0.0, math.pi / 2, -math.pi / 2, math.pi  # way a front looks
 
 SPECS = houses.specs()
+PAVERS = ["#d3bd99", "#bba58b", "#e2cca6", "#a99c99", "#cda789", "#d9c29c"]
+ROSE = 2.66
 
 # name, x, y, z, yaw
 PLACES = [
@@ -288,12 +290,9 @@ def paving(p, rng, lod):
             sd = float(paved_distance(jx, jz))
             if sd > 0.35 or on_terrace(jx, jz) or inside_house(jx, jz, -0.05) or stream_distance(jx, jz) < 0.25:
                 continue
-            if math.dist((jx, jz), TREE) < 1.05 or (STAIRS[0] < jx < STAIRS[1] and jz < -7.2):
+            if math.dist((jx, jz), TREE) < ROSE + 0.1 or (STAIRS[0] < jx < STAIRS[1] and jz < -7.2):
                 continue
-            tone = 0.5 + 0.5 * float(noise(jx * 0.55, jz * 0.6))
-            col = linear("#ceb28c") * (1 - tone) + linear("#e4cba0") * tone
-            if noise(jx * 0.31 + 4, jz * 0.29) > 0.45:
-                col = col * 0.5 + linear("#b49a8e") * 0.5
+            col = linear(rng.choice(PAVERS)) * (1.0 + 0.13 * float(noise(jx * 0.45, jz * 0.45)))
             if lod:
                 if sd < 0.0:
                     p.o.quad((jx - 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz - 0.51),
@@ -324,16 +323,65 @@ def paving(p, rng, lod):
                              width=0.012, sway=0.15)
         z += step_z
         row += 1
+    rose_window(p, rng, lod)
     if lod:
         return
-    # setts round the old tree
-    for k, r in enumerate((1.12, 1.45)):
-        n = int(math.tau * r / 0.3)
+    kerbs(p, rng)
+    beds(p, rng)
+
+
+def rose_window(p, rng, lod):
+    """Six rings of set stones round the old tree, two of them terracotta."""
+    for k, r in enumerate((0.95, 1.28, 1.62, 1.95, 2.3, ROSE - 0.05)):
+        n = int(math.tau * r / ((0.34 if k != 5 else 0.24) if lod == 0 else 1.1))
         for i in range(n):
             a = i * math.tau / n + k * 0.2
-            p.o.box((math.tau * r / n - 0.03, 0.05, 0.28), (TREE[0] + math.cos(a) * r, 0.012, TREE[1] + math.sin(a) * r),
-                    STONE, linear(rng.choice(["#dfd0b6", "#cdb8a6", "#e8dac0"])) * rng.uniform(0.9, 1.08), 0.018,
-                    rot=-a + math.pi / 2, skip=("-y",))
+            x, z = TREE[0] + math.cos(a) * r, TREE[1] + math.sin(a) * r
+            if inside_house(x, z, 0.0):
+                continue
+            col = linear("#bd8474" if k in (2, 5) else rng.choice(["#e6d5b4", "#d2c2aa", "#eddcbc"]))
+            p.o.box((math.tau * r / n - 0.028, 0.05, 0.3 if k != 5 else 0.2), (x, 0.014, z), STONE,
+                    col * rng.uniform(0.9, 1.08), 0.016 if lod == 0 else 0, rot=-a + math.pi / 2, skip=("-y",))
+
+
+def kerbs(p, rng):
+    """Dressed stones edging the way in."""
+    for s in (-1, 1):
+        z = 3.2
+        while z < 21.8:
+            w = rng.uniform(0.3, 0.55)
+            x = s * 1.55 + rng.uniform(-0.025, 0.025)
+            door = any(math.dist((x, z + w / 2), d) < 0.7 for d in DOORS)
+            if not (BRIDGE_Z[0] - 0.4 < z + w / 2 < BRIDGE_Z[1] + 0.4) and not door and rng.random() < 0.9:
+                p.o.box((0.15, 0.1, w - 0.03), (x, 0.022, z + w / 2), STONE,
+                        linear(rng.choice(["#d9ccb2", "#b9ab9b", "#cfc0a2"])), 0.03, rot=rng.uniform(-0.06, 0.06),
+                        skip=("-y",))
+            z += w
+
+
+BEDS = [(-5.2, -5.6, 0.62), (0.9, -5.9, 0.55), (-5.6, -0.9, 0.5), (3.6, 1.9, 0.5), (1.95, 3.6, 0.38),
+        (-1.95, 17.9, 0.34), (1.95, 13.0, 0.34), (-2.0, 9.0 - 3.4, 0.36)]
+
+
+def beds(p, rng):
+    """Planted beds: a ring of stones, earth, and three heights of flowers."""
+    for x, z, r in BEDS:
+        if inside_house(x, z, r * 0.6):
+            continue
+        n = int(math.tau * r / 0.2)
+        for i in range(n):
+            a = i * math.tau / n
+            p.o.box((math.tau * r / n - 0.015, 0.13, 0.12), (x + math.cos(a) * r, 0.05, z + math.sin(a) * r), STONE,
+                    linear(rng.choice(["#d9ccb4", "#bcae9d", "#cdbfa6"])), 0.03, rot=-a + math.pi / 2, skip=("-y",))
+        flora.moss_cushion(p.o, rng, (x, 0.04, z), r * 0.95, r * 0.95, 0.08, 12, "#6a5a3a")
+        colours = rng.sample(["#f29ab5", "#ffd45e", "#b9a2ec", "#fff0dc", "#ff7f66"], 3)
+        for k in range(int(r * r * 75)):
+            a, d = rng.uniform(0, math.tau), math.sqrt(rng.random()) * r * 0.82
+            q = (x + math.cos(a) * d, 0.08, z + math.sin(a) * d)
+            inner = 1 - d / r
+            flora.flower_patch(p.f, rng, q, 0.07, 3, 0.1 + 0.3 * inner, colours[int(d / r * 2.99)])
+            if k % 3 == 0:
+                flora.broad_leaves(p.f, rng, q, 0.1, 5)
 
 
 # ---- terrace, bridge, banks ---------------------------------------------------
@@ -531,22 +579,48 @@ def ground(lod):
 
 # ---- the horizon --------------------------------------------------------------
 
+def far_cell(x0, z0):
+    """Mesh step of the countryside sector whose corner is (x0, z0)."""
+    cx, cz = x0 + SECTOR / 2, z0 + SECTOR / 2
+    r = math.hypot(cx, cz)
+    cell = 2.0 if r < 44 else 4.0 if r < 100 else 8.0
+    xs = np.linspace(x0, x0 + SECTOR, 9)
+    if x0 > SPRING - 12 and np.any(np.abs(stream_z(xs) - cz) < SECTOR / 2 + 3):
+        cell = min(cell, 4.0)
+    return cell
+
+
+def land(x, z):
+    """Height of the countryside as drawn: the triangles of its coarse mesh."""
+    x0, z0 = math.floor(x / SECTOR) * SECTOR, math.floor(z / SECTOR) * SECTOR
+    if -HALF <= x0 < HALF and -HALF <= z0 < HALF:
+        return float(height(x, z))
+    c = far_cell(x0, z0)
+    i, j = math.floor((x - x0) / c), math.floor((z - z0) / c)
+    u, v = (x - x0) / c - i, (z - z0) / c - j
+    ax, az = x0 + i * c, z0 + j * c
+    h = height(np.array([ax, ax + c, ax + c, ax]), np.array([az, az, az + c, az + c])) - 0.004
+    a, b, cc, d = (float(q) for q in h)
+    return a + (b - a) * u + (cc - b) * v if u > v else a + (cc - d) * u + (d - a) * v
+
+
 def far_tree(m, rng, x, z, s=1.0, pine=False):
-    y = float(height(x, z))
+    y = land(x, z)
     col = linear(rng.choice(["#6f9a52", "#86ab57", "#5c8a55", "#98b55c", "#7aa060"]))
     if rng.random() < 0.05:
         col = linear(rng.choice(["#eeb5c4", "#e8c768"]))
-    if math.hypot(x, z) < 90:
-        m.box((0.28 * s, 1.0 * s, 0.28 * s), (x, y + 0.5 * s, z), FLAT, linear("#8a6a58"), skip=("-y", "+y", "-z", "+z"))
+    trunk = math.hypot(x, z) < 90
+    if trunk:
+        m.box((0.28 * s, 1.35 * s, 0.28 * s), (x, y + 0.33 * s, z), FLAT, linear("#8a6a58"), skip=("-y", "+y", "-z", "+z"))
     if pine:
-        m.lathe([(1.0 * s, 0.6 * s), (0.45 * s, 2.0 * s), (0.62 * s, 1.95 * s), (0.0, 3.6 * s)], (x, y, z), FLAT,
+        m.lathe([(0.0, 0.75 * s), (1.0 * s, 0.6 * s), (0.45 * s, 2.0 * s), (0.62 * s, 1.95 * s), (0.0, 3.6 * s)], (x, y - (0 if trunk else 0.65 * s), z), FLAT,
                 col * 0.8, 6)
     else:
-        m.ball((x, y + 1.8 * s, z), (1.25 * s * rng.uniform(0.8, 1.2), 1.2 * s, 1.25 * s), FLAT, col, *((3, 7) if math.hypot(x, z) < 85 else (2, 5)))
+        m.ball((x, y + (1.75 if trunk else 1.1) * s, z), (1.25 * s * rng.uniform(0.8, 1.2), 1.2 * s, 1.25 * s), FLAT, col, *((3, 7) if math.hypot(x, z) < 85 else (2, 5)))
 
 
 def far_house(m, rng, x, z, yaw):
-    y = float(height(x, z)) - 0.15
+    y = land(x, z) - 0.15
     w, d, h = rng.uniform(2.6, 4.2), rng.uniform(2.4, 3.4), rng.uniform(1.6, 2.8)
     wc = linear(rng.choice(["#f6e2bd", "#f4cfc6", "#dfe8cf", "#f7ead2", "#c6dcea"]))
     rc = linear(rng.choice(["#cc6b4c", "#a65d6e", "#6c7fa6", "#d9b877", "#5f9088"]))
@@ -566,7 +640,7 @@ def far_house(m, rng, x, z, yaw):
 
 
 def windmill(m, x, z, yaw):
-    y = float(height(x, z))
+    y = land(x, z)
     q = Mesh()
     q.lathe([(1.9, 0), (1.3, 5.2)], (0, 0, 0), RUBBLE, linear("#eadfc6"), 10)
     q.lathe([(1.55, 5.2), (0.9, 6.3), (0.0, 7.0)], (0, 0, 0), FLAT, linear("#b95a45"), 10)
@@ -581,6 +655,162 @@ def windmill(m, x, z, yaw):
 
 HAMLETS = [(-46, 22, 4), (38, -52, 5), (-30, -62, 5), (52, 34, 4), (-70, 66, 6), (20, 92, 5), (96, -24, 5),
            (-104, -30, 4), (8, -112, 6), (120, 92, 4)]
+
+
+def ribbon(wedge, line, width, colour, lift=0.07):
+    """A path laid on the coarse countryside, sample by sample."""
+    for (ax, az), (bx, bz) in zip(line, line[1:]):
+        length = math.hypot(bx - ax, bz - az)
+        n = max(1, int(length / 1.2))
+        px, pz = -(bz - az) / length * width / 2, (bx - ax) / length * width / 2
+        for i in range(n):
+            x0, z0 = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+            x1, z1 = ax + (bx - ax) * (i + 1) / n, az + (bz - az) * (i + 1) / n
+            if max(abs(x0), abs(z0), abs(x1), abs(z1)) < HALF - 1 or stream_distance((x0 + x1) / 2, (z0 + z1) / 2) < 0.5:
+                continue
+            c = [(x0 + px, z0 + pz), (x1 + px, z1 + pz), (x1 - px, z1 - pz), (x0 - px, z0 - pz)]
+            pts = [(x, land(x, z) + lift, z) for x, z in c]
+            wedge((x0 + x1) / 2, (z0 + z1) / 2).quad(*pts, FLAT, colour, normal=(0, 1, 0))
+
+
+def furrowed_field(wedge, rng, cx, cz, w, d, yaw, crop):
+    """Ridges and furrows, some carrying a young or ripe crop."""
+    soil, top = {"plough": ("#8a6248", "#a87c58"), "wheat": ("#c9a04e", "#efcf72"), "green": ("#7a6a44", "#8fbc52"),
+                 "lavender": ("#8a7a5a", "#a48ad0"), "squash": ("#8a6a48", "#6f9d4c")}[crop]
+    c, s = math.cos(yaw), math.sin(yaw)
+    at = lambda u, v: (cx + c * u + s * v, cz - s * u + c * v)
+    nu, nv = max(1, int(w / 2.0)), max(1, int(d / 2.0))
+    for i in range(nu):  # trodden headland under the whole parcel
+        for k in range(nv):
+            q = [at(-w / 2 - 0.7 + (w + 1.4) * (i + a) / nu, -d / 2 - 0.7 + (d + 1.4) * (k + b) / nv)
+                 for a, b in ((0, 1), (1, 1), (1, 0), (0, 0))]
+            wedge(*at(0, 0)).quad(*[(x, land(x, z) + 0.025, z) for x, z in q], FLAT, linear("#a8935c"), normal=(0, 1, 0))
+    rows, seg = int(d / 0.85), int(w / 1.6)
+    high = {"plough": 0.2, "wheat": 0.42, "green": 0.3, "lavender": 0.34, "squash": 0.2}[crop]
+    for k in range(rows):
+        v = -d / 2 + (k + 0.5) * d / rows
+        tone = rng.uniform(0.9, 1.1)
+        for i in range(seg):
+            u0, u1 = -w / 2 + i * w / seg, -w / 2 + (i + 1) * w / seg
+            m = wedge(*at(u0, v))
+            pts = []
+            for u in (u0, u1):
+                for dv, dy in ((-0.34, 0.03), (0.0, high), (0.34, 0.03)):
+                    x, z = at(u, v + dv)
+                    pts.append((x, land(x, z) + dy, z))
+            a0, b0, c0, a1, b1, c1 = pts
+            m.quad(c0, c1, b1, b0, FLAT, linear(top) * tone)
+            m.quad(b0, b1, a1, a0, FLAT, linear(soil) * tone)
+        if crop == "squash":
+            for i in range(seg):
+                x, z = at(-w / 2 + (i + rng.random()) * w / seg, v)
+                wedge(x, z).ball((x, land(x, z) + 0.28, z), (0.24, 0.19, 0.24), FLAT, linear("#e8902e"), 2, 5)
+
+
+def hedge(wedge, rng, a, b):
+    length = math.dist(a, b)
+    for i in range(int(length / 0.85) + 1):
+        t = i * 0.85 / length
+        x, z = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        if stream_distance(x, z) < 0.8 or road_distance(x, z) < 1.4:
+            continue
+        r = rng.uniform(0.48, 0.72)
+        col = linear(rng.choice(["#5c8a4e", "#6f9d4c", "#4f7d48"]))
+        flora.lumps(wedge(x, z), rng, (x, land(x, z) + r * 0.5, z), (r, r * 0.85, r), col, 3, 6, 0.3)
+
+
+def orchard(wedge, rng, cx, cz, nx, nz, yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    fruit = linear(rng.choice(["#e2574c", "#f2a93b", "#f29ab5"]))
+    for i in range(nx):
+        for k in range(nz):
+            u, v = (i - (nx - 1) / 2) * 2.7, (k - (nz - 1) / 2) * 2.7
+            x, z = cx + c * u + s * v, cz - s * u + c * v
+            if stream_distance(x, z) < 1.5 or road_distance(x, z) < 1.8:
+                continue
+            m, y = wedge(x, z), land(x, z)
+            m.tube([(x, y - 0.1, z), (x, y + 0.9, z)], [0.11, 0.07], FLAT, linear("#8a6a58"), 4)
+            flora.lumps(m, rng, (x, y + 1.35, z), (0.85, 0.7, 0.85), "#7aa449", 3, 7)
+            for _ in range(6):
+                a, h = rng.uniform(0, math.tau), rng.uniform(-0.3, 0.35)
+                m.ball((x + math.cos(a) * 0.8, y + 1.35 + h, z + math.sin(a) * 0.8), 0.09, FLAT, fruit, 2, 4)
+
+
+# x, z of the farms of the near ring; each gets fields, a hedge and a path
+FARMS = [(-44, 2), (-36, 34), (-14, 46), (24, 44), (46, 12), (42, -22), (18, -44), (-20, -42), (-46, -26)]
+
+
+def ring(wedge, rng, busy):
+    """Farms, furrowed fields, hedges and orchards between 33 and 70 m."""
+    taken = []
+
+    def fits(x, z, r):
+        return (max(abs(x), abs(z)) - r > HALF and stream_distance(x, z) > r * 0.8 and road_distance(x, z) > r * 0.75
+                and all(math.hypot(x - a, z - b) > r + q for a, b, q in taken))
+
+    crops = ["plough", "wheat", "green", "lavender", "squash"]
+    for n, (fx, fz) in enumerate(FARMS):
+        for k in range(24):  # nudge the farm until it stands clear
+            x, z = fx + (rng.uniform(-7, 7) if k else 0), fz + (rng.uniform(-7, 7) if k else 0)
+            if fits(x, z, 4.5):
+                break
+        else:
+            continue
+        taken.append((x, z, 4.5))
+        busy.append((x, z))
+        yaw = math.atan2(-x, -z)
+        far_house(wedge(x, z), rng, x, z, yaw)
+        bx, bz = x + math.cos(yaw) * 5.0, z - math.sin(yaw) * 5.0
+        if stream_distance(bx, bz) > 3 and road_distance(bx, bz) > 2.5:
+            far_house(wedge(bx, bz), rng, bx, bz, yaw + 1.57)
+            busy.append((bx, bz))
+        for _ in range(5):  # haystacks and beasts in the yard
+            hx, hz = x + rng.uniform(-4, 4), z + rng.uniform(-4, 4)
+            if math.hypot(hx - x, hz - z) > 2.6 and stream_distance(hx, hz) > 1:
+                y = land(hx, hz)
+                if rng.random() < 0.4:
+                    wedge(hx, hz).lathe([(0.8, -0.1), (0.75, 0.5), (0.0, 1.3)], (hx, y, hz), FLAT, linear("#e0bf6c"), 8)
+                else:
+                    wedge(hx, hz).ball((hx, y + 0.32, hz), (0.3, 0.34, 0.42), FLAT, linear("#efe6d2"), 3, 6)
+                    wedge(hx, hz).ball((hx, y + 0.5, hz + 0.4), 0.17, FLAT, linear("#6d5663"), 3, 5)
+        # the path home, to the closest way out of the village
+        ends = [r[0] for r in ROADS] + [(-31, -8), (30, -26), (34, 30), (-9, 58)]
+        ex, ez = min(ends, key=lambda e: math.dist(e, (x, z)))
+        mid = ((x + ex) / 2 + rng.uniform(-4, 4), (z + ez) / 2 + rng.uniform(-4, 4))
+        ribbon(wedge, [(x, z), mid, (ex, ez)], 2.6, linear("#9d9a5c"), 0.05)
+        ribbon(wedge, [(x, z), mid, (ex, ez)], 1.6, linear("#d2ae7c"), 0.1)
+        placed, orchard_done = 0, False
+        for k in range(60):
+            if placed >= 3:
+                break
+            a, r = rng.uniform(0, math.tau), rng.uniform(8, 20)
+            px, pz = x + math.cos(a) * r, z + math.sin(a) * r
+            w, d = rng.uniform(8, 13), rng.uniform(6, 9)
+            radius = max(w, d) / 2
+            if not fits(px, pz, radius):
+                continue
+            taken.append((px, pz, radius * 0.9))
+            busy.append((px, pz))
+            turn = rng.uniform(-0.5, 0.5) + math.atan2(px, pz)
+            if not orchard_done and placed == 1:
+                orchard(wedge, rng, px, pz, 4, 3, turn)
+                orchard_done = True
+            else:
+                furrowed_field(wedge, rng, px, pz, w, d, turn, crops[(n + placed) % len(crops)])
+            c, s = math.cos(turn), math.sin(turn)
+            corner = lambda u, v: (px + c * u + s * v, pz - s * u + c * v)
+            hw, hd = w / 2 + 0.8, d / 2 + 0.8
+            hedge(wedge, rng, corner(-hw, -hd), corner(hw, -hd))
+            hedge(wedge, rng, corner(-hw, -hd), corner(-hw, hd))
+            placed += 1
+    for hx, hz, _ in HAMLETS:  # every hamlet is reached by a way
+        if math.hypot(hx, hz) < 120:
+            points = [p for r in ROADS for p in r]
+            ex, ez = min(points, key=lambda e: math.dist(e, (hx, hz)))
+            ribbon(wedge, [(hx, hz), ((hx + ex) / 2 + 3, (hz + ez) / 2 - 3), (ex, ez)], 1.3, linear("#c9a878"))
+    for road in ROADS:
+        ribbon(wedge, road, 1.7, linear("#cfae7e"), 0.09)
+    return taken
 
 
 def horizon():
@@ -598,12 +828,7 @@ def horizon():
             if -HALF <= x0 < HALF and -HALF <= z0 < HALF:
                 continue
             cx, cz = x0 + SECTOR / 2, z0 + SECTOR / 2
-            r = math.hypot(cx, cz)
-            cell = 2.0 if r < 44 else 4.0 if r < 100 else 8.0
-            xs = np.linspace(x0, x0 + SECTOR, 9)
-            if x0 > SPRING - 12 and np.any(np.abs(stream_z(xs) - cz) < SECTOR / 2 + 3):
-                cell = min(cell, 4.0)
-            terrain_tile(wedge(cx, cz), x0, z0, SECTOR, cell, 1.2)
+            terrain_tile(wedge(cx, cz), x0, z0, SECTOR, far_cell(x0, z0), 1.2)
     busy = []
     for hx, hz, count in HAMLETS:
         for _ in range(count):
@@ -616,7 +841,11 @@ def horizon():
     for x, z, yaw in ((-52, -40, 0.7), (78, -46, -0.9), (-18, 118, math.pi)):
         windmill(wedge(x, z), x, z, yaw)
 
+    taken = ring(wedge, rng, busy)
+
     def clear(x, z):
+        if any(math.hypot(x - a, z - b) < q + 1 for a, b, q in taken):
+            return False
         return (stream_distance(x, z) > 1.5 and road_distance(x, z) > 2.2 and math.hypot(x, z) > 25
                 and all(math.dist((x, z), b) > 4.5 for b in busy))
 
@@ -639,13 +868,13 @@ def horizon():
     # the spring: rocks the water comes out of
     for _ in range(26):
         x, z = SPRING - rng.uniform(-1.5, 5), float(stream_z(SPRING)) + rng.uniform(-6, 6)
-        flora.rock(wedge(x, z), rng, (x, float(height(x, z)), z), (rng.uniform(1, 2.6), rng.uniform(0.8, 3.2),
+        flora.rock(wedge(x, z), rng, (x, land(x, z), z), (rng.uniform(1, 2.6), rng.uniform(0.8, 3.2),
                                                                     rng.uniform(1, 2.6)), moss=0.6)
     # hay bales and field fences nearer by
     for _ in range(90):
         x, z = rng.uniform(-60, 60), rng.uniform(-60, 60)
         if clear(x, z) and max(abs(x), abs(z)) > 33:
-            y = float(height(x, z))
+            y = land(x, z)
             wedge(x, z).tube([(x - 0.4, y + 0.4, z), (x + 0.4, y + 0.4, z)], 0.42, FLAT, linear("#e0bf6c"), 8)
             for s in (-0.4, 0.4):
                 wedge(x, z).lathe([(0.001, 0), (0.42, 0.001)], (x + s, y + 0.4, z), FLAT, linear("#cfa95a"), 8,
@@ -657,7 +886,7 @@ def horizon():
             for t in np.arange(0, length, 2.2):
                 x, z = a[0] + ux * t - uz * 1.9, a[1] + uz * t + ux * 1.9
                 if 28 < math.hypot(x, z) < 110 and stream_distance(x, z) > 1:
-                    y = float(height(x, z))
+                    y = land(x, z)
                     wedge(x, z).box((0.12, 0.7, 0.12), (x, y + 0.3, z), PLANK, linear("#b59a7a"), skip=("-y",))
     return wedges
 
@@ -685,7 +914,14 @@ def modules():
     for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
                                       ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
                                       ("stall_potion", 8, ("#8a78b8", "#f0dff0"), "potion")):
-        add(name, lambda lod, a=(seed, colours, kind): kit.stall(*a, lod=lod), sight=45)
+
+        def build(lod, a=(seed, colours, kind), who={"fruit": "mimo_seller", "veg": "mimo_baker", "potion": "mimo_cap"}[kind]):
+            # the keeper stands on a step behind the counter and is part of the stall: no extra draw
+            p = kit.stall(*a, lod=lod)
+            p.o.box((0.62, 0.36, 0.34), (-0.12, 0.18, -0.34), PLANK, linear(kit.WOOD) * 0.85, 0.015 if lod == 0 else 0)
+            p.stamp(folk.mimo(*folk.MIMOS[who], lod=lod), (-0.12, 0.36, -0.34), 0.12, 1.3)
+            return p
+        add(name, build, sight=45)
     add("lamp", lambda lod: kit.lamp_post(random.Random(3), lod), shadow=False, sight=45)
     add("well", lambda lod: kit.well(5, lod=lod), sight=45)
     add("bench", single(lambda p, lod: kit.bench(p, random.Random(1), (0, 0, 0), 0, lod)), shadow=False, sight=32)
@@ -725,7 +961,7 @@ def modules():
                     drop = 0.12 + 0.1 * (k % 3)
                     kit.paper_lantern(p, q - [0, drop + 0.09, 0], ["#ffd98a", "#ff9e7a", "#ffc3d0"][k % 3], 0.08,
                                       light=k % 2 == 0, lod=lod)
-                    p.o.tube([q + [0, 0.15, 0], q - [0, drop, 0]], 0.005, FLAT, linear("#6b5a4a"), 3)
+                    p.o.tube([crown + (q - crown) * 0.2 + [0, 0.5, 0], q + [0, 0.05, 0], q - [0, drop, 0]], 0.005, FLAT, linear("#6b5a4a"), 3)
         return single(f)
 
     add("tree_square", tree(31, 5.0, 2.35, ["#8fb955", "#a6c862", "#78a552"], None, None, True), near=13.0)
@@ -1010,8 +1246,8 @@ def scatter():
     for name, x, z, yaw, s, y in (
             ("mimo_wave", 0.85, 17.3, 0.15, 1.0, 0.0), ("mimo_baker", -1.75, 14.3, E - 0.5, 1.0, 0.0),
             ("mimo_child", -0.55, 5.35, 0.5, 0.74, 0.0), ("mimo_sit", -1.95, 6.6, E, 0.95, 0.28),
-            ("mimo_gardener", 7.7, 17.0, 0.9, 1.0, None), ("mimo_seller", 6.55, -4.0, W, 1.0, 0.0),
-            ("mimo_cap", 4.6, -3.6, E + 0.3, 0.95, 0.0), ("mimo_seller", 6.9, -1.55, W, 0.92, 0.0),
+            ("mimo_gardener", 7.7, 17.0, 0.9, 1.0, None), ("mimo_child", 4.55, -2.0, E + 0.15, 0.72, 0.0),
+            ("mimo_cap", 4.6, -3.6, E + 0.3, 0.95, 0.0), ("mimo_wave", 4.45, -5.0, E - 0.2, 0.9, 0.0),
             ("mimo_wave", -4.0, -0.1, E - 0.9, 0.9, 0.0), ("mimo_sit", -2.6 + math.sin(0.35) * 1.85, -2.6 + math.cos(0.35) * 1.85, 0.35, 1.0, 0.28),
             ("mimo_cap", -9.6, 16.4, 1.2, 0.9, None), ("mimo_child", -8.6, 16.9, -1.4, 0.7, None),
             ("mimo_gardener", -12.4, -3.6, 0.2, 0.95, None), ("mimo_child", 1.6, -5.2, -0.6, 0.72, 0.0),
@@ -1037,7 +1273,8 @@ def dressing():
     rng = random.Random(8)
     p = Piece()
 
-    def pole(x, y, z, base=0.0):
+    def pole(x, y, z, base=None):
+        base = float(height(x, z)) - 0.08 if base is None else base
         p.o.tube([(x, base, z), (x, y + 0.14, z)], 0.045, PLANK, linear(kit.BEAM), 7)
         p.o.ball((x, y + 0.18, z), 0.065, PLANK, linear(kit.WOOD), 4, 8)
 
@@ -1051,17 +1288,22 @@ def dressing():
     for a, b in (((-2.3, 4.0, 14.2), (2.2, 3.9, 13.6)), ((5.3, 3.8, -7.0), (-2.2, 4.6, -3.4)),
                  ((-6.6, 3.9, -4.6), (-3.0, 4.6, -2.6))):
         kit.bunting(p, rng, a, b)
-    for x, y, z in ((5.3, 3.8, -7.0), (-6.6, 3.9, -4.6), (-2.3, 4.0, 14.2), (2.2, 3.9, 13.6)):
+    top = (TREE[0], 3.55, TREE[1])
+    for a, b in (((-6.6, 3.9, -4.6), top), ((5.3, 3.8, -7.0), top), ((4.4, 3.5, 3.4), top), ((-5.8, 3.4, 1.9), top),
+                 ((-1.9, 3.1, 5.0), (1.9, 3.1, 4.6))):
+        kit.lantern_string(p, rng, a, b)
+    kit.bunting(p, rng, (-1.9, 3.0, 18.6), (2.1, 3.1, 17.8))
+    kit.bunting(p, rng, (4.4, 3.5, 3.4), (5.3, 3.8, -7.0))
+    for x, y, z in ((5.3, 3.8, -7.0), (-6.6, 3.9, -4.6), (-2.3, 4.0, 14.2), (2.2, 3.9, 13.6), (4.4, 3.5, 3.4),
+                    (-5.8, 3.4, 1.9), (-1.9, 3.1, 5.0), (1.9, 3.1, 4.6), (-1.9, 3.0, 18.6), (2.1, 3.1, 17.8)):
         pole(x, y, z)
-    for x, y, z, a, col in ((1.35, 0.95, 11.3, 2.4, "#e89a52"), (-2.35, 0.34, 6.25, 0.7, "#8d8794"),
+    for x, y, z, a, col in ((1.35, bridge_height(10.3) + 0.31, 10.3, 2.4, "#e89a52"), (-2.35, 0.34, 6.25, 0.7, "#8d8794"),
                             (-3.0, TERRACE_H + 0.5, -9.52, 1.5, "#f0d9b4"), (6.4, 0.5, 7.3, 1.4, "#5d5362")):
         kit.cat(p, rng, (x, y, z), a, col)
-    for x, y, z, a in ((-1.35, 0.92, 7.6, 0.4), (-4.1, 0.6, 1.3, 1.0), (2.6, 1.69, -9.52, 0.0),
+    for x, y, z, a in ((-1.35, bridge_height(8.6) + 0.31, 8.6, 0.4), (-3.96, 0.56, 1.44, 1.0), (2.6, 1.69, -9.52, 0.0),
                        (-4.4, 1.69, -9.52, 5.6), (1.1, 0.04, 0.2, 3.6), (1.5, 0.04, 0.55, 2.2), (0.75, 0.04, 0.7, 0.4),
-                       (-0.9, 0.04, 15.8, 4.0), (3.0, 0.47, 11.4, 0.0), (-6.9, 0.47, 11.5, 2.0)):
+                       (-0.9, 0.04, 15.8, 4.0), (-6.9, 0.47, 11.5, 2.0)):
         kit.bird(p, rng, (x, y, z), a, rng.choice(["#8fb6d6", "#f2b8a0", "#c9b6e4"]))
-    for at in ((-5.0, 0, 7.0), (4.5, 0, 12.5), (-2.6, 0, -2.0), (-9, 0, 17), (9, 0, 18), (6, TERRACE_H, -11)):
-        folk.butterflies(p, rng, at, 3, 1.4)
     # fallen petals under the blossom trees
     for cx, cz in ((-7.2, 13.0), (7.4, 12.2), (-7.0, 8.0)):
         n = 160
@@ -1105,10 +1347,23 @@ def split(piece):
     return out
 
 
+def weld_positions(b):
+    """A shadow caster is only drawn in depth: one vertex per position."""
+    p, n, t, uv, c, uv2, idx = b
+    _, first, inverse = np.unique(np.round(p * 500).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    idx = inverse.reshape(-1)[idx]
+    idx = idx[(idx[:, 0] != idx[:, 1]) & (idx[:, 1] != idx[:, 2]) & (idx[:, 0] != idx[:, 2])]
+    k = len(first)
+    return (p[first], np.tile([0.0, 1.0, 0.0], (k, 1)), np.tile([1.0, 0.0, 0.0], (k, 1)), np.zeros((k, 2)),
+            np.ones((k, 4)), np.zeros((k, 2)), idx)
+
+
 def save(name, mesh, occlusion, foliage=False):
     b = bake(mesh, occlusion, [], foliage)
     if b is None:
         return None
+    if name.startswith("shadow"):
+        b = weld_positions(b)
     write_glb(OUT / "mesh" / f"{name}.glb", b)
     p, idx = b[0], b[6]
     return {"file": f"mesh/{name}.glb", "triangles": len(idx), "vertices": len(p),
@@ -1304,7 +1559,7 @@ def main():
         "kit": kit_out,
         "instances": {name: r3(list_) for name, list_ in instances.items()},
         "clusters": clusters, "sectors": sectors, "water": wat, "water_level": WATER_Y,
-        "textures": {"albedo_array": "textures/albedo.png", "normal_array": "textures/normal.png",
+        "textures": {"albedo_array": "textures/albedo.png", "normal_array": "textures/normal.png", "orm_array": "textures/orm.png",
                      "array_grid": [4, 4], "foliage_atlas": "textures/foliage.png", "lamp_map": "textures/lightmap.png",
                      "lamp_map_extent": HALF},
         "lights": [{"position": [round(float(v), 3) for v in q], "radius": round(float(rad), 3), "power": pw}

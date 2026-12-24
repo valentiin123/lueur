@@ -1,0 +1,196 @@
+"""Finds detached pieces: everything built must hang, by contact, from the
+ground or the water.
+
+    python3 art/village/check.py [--all]               (needs numpy and scipy)
+    python3 art/village/check.py --modules [name...]   each module alone, fast
+
+Reads out/. Near level of the village and the countryside. A piece is a set of
+triangles sharing corners; two pieces touch when their surfaces fall in the same
+small voxel. Leaves get a wider reach (their twigs are not modelled). Exit code
+1 when something solid floats.
+"""
+
+import collections
+import json
+import math
+import pathlib
+import sys
+
+import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+
+import build
+from render import read_glb
+
+OUT = pathlib.Path(__file__).resolve().parent / "out"
+AIRBORNE = ("#butterflies",)
+SOLID_REACH, LEAF_REACH = 0.05, 0.13
+FAR_REACH = 0.35
+
+
+def scene(place, far):
+    """Triangles (n,3,3), owner tag index and foliage flag."""
+    tris, owner, leaf, tags = [], [], [], []
+
+    def add(tag, info, inst, foliage):
+        v, i = read_glb(OUT / info["file"])
+        x, y, z, yaw, s = inst
+        c, q = math.cos(yaw), math.sin(yaw)
+        m = np.array([[c, 0, q], [0, 1, 0], [-q, 0, c]])
+        t = ((v[:, :3] * s) @ m.T + [x, y, z])[i.reshape(-1, 3)]
+        tris.append(t)
+        owner.append(np.full(len(t), len(tags)))
+        leaf.append(np.full(len(t), foliage))
+        tags.append((tag, [round(float(a), 2) for a in (x, y, z)]))
+
+    for name, sector in place["sectors"].items():
+        if (sector["kind"] == "horizon") == far:
+            for kind, info in sector["lods"][0].items():
+                add(name, info, (0, 0, 0, 0, 1), kind == "foliage")
+    if not far:
+        for name, module in place["kit"].items():
+            for inst in place["instances"].get(name, []):
+                for kind, info in module["lods"][0].items():
+                    add(name, info, inst, kind == "foliage")
+    return np.concatenate(tris), np.concatenate(owner), np.concatenate(leaf), tags
+
+
+def pieces(tris):
+    """Connected component of every triangle (shared corners)."""
+    key = np.round(tris.reshape(-1, 3) * 1000).astype(np.int64)
+    _, ids = np.unique(key, axis=0, return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    n = ids.max() + 1
+    a, b = ids[:, [0, 0]].ravel(), ids[:, [1, 2]].ravel()
+    _, label = connected_components(coo_matrix((np.ones(len(a)), (a, b)), (n, n)), directed=False)
+    _, out = np.unique(label[ids[:, 0]], return_inverse=True)
+    return out
+
+
+def samples(tris, spacing):
+    """Points covering the surfaces, with the triangle each comes from."""
+    e = np.stack([tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0], tris[:, 2] - tris[:, 1]], 1)
+    n = np.clip(np.ceil(np.linalg.norm(e, axis=2).max(1) / spacing), 1, 400).astype(int)
+    points, which = [], []
+    for k in np.unique(n):
+        sel = np.nonzero(n == k)[0]
+        i, j = np.meshgrid(np.arange(k + 1), np.arange(k + 1))
+        ok = i + j <= k
+        u, v = i[ok] / k, j[ok] / k
+        t = tris[sel]
+        p = t[:, None, 0] + u[None, :, None] * (t[:, None, 1] - t[:, None, 0]) + v[None, :, None] * (t[:, None, 2] - t[:, None, 0])
+        points.append(p.reshape(-1, 3).astype(np.float32))
+        which.append(np.repeat(sel, len(u)))
+    if not points:
+        return np.zeros((0, 3), np.float32), np.zeros(0, int)
+    return np.concatenate(points), np.concatenate(which)
+
+
+def link(points, comp, ncomp, reach):
+    """Group of every component: same voxel in one of eight shifted grids."""
+    rows, cols, base = [], [], ncomp
+    for shift in np.array(np.meshgrid([0, 0.5], [0, 0.5], [0, 0.5])).T.reshape(-1, 3):
+        cell = np.floor(points / reach + shift).astype(np.int64) + 20000
+        uniq, inverse = np.unique((cell[:, 0] * 40000 + cell[:, 1]) * 40000 + cell[:, 2], return_inverse=True)
+        pair = np.unique(inverse.reshape(-1) * ncomp + comp)
+        rows.append(pair % ncomp)
+        cols.append(pair // ncomp + base)
+        base += len(uniq)
+    r, c = np.concatenate(rows), np.concatenate(cols)
+    _, label = connected_components(coo_matrix((np.ones(len(r), bool), (r, c)), (base, base)), directed=False)
+    return label[:ncomp]
+
+
+def floating(place, far=False):
+    tris, owner, leaf, tags = scene(place, far)
+    comp = pieces(tris)
+    ncomp = comp.max() + 1
+    reach = FAR_REACH if far else SOLID_REACH
+
+    # contact with the land or the water
+    v = tris.reshape(-1, 3)
+    if far:
+        ground = np.array([build.land(x, z) for x, z in v[:, [0, 2]]])
+    else:
+        ground = build.height(v[:, 0], v[:, 2])
+    wet = (v[:, 1] < build.WATER_Y + 0.05) & (build.stream_distance(v[:, 0], v[:, 2]) < 0.2)
+    touching = (v[:, 1] - ground < (0.12 if far else 0.05)) | wet
+    grounded = np.zeros(ncomp, bool)
+    np.logical_or.at(grounded, np.repeat(comp, 3), touching)
+    # what lies flat on the ground holds nothing that does not touch the ground itself
+    lying = (np.abs(v[:, 1] - ground) < 0.03).reshape(-1, 3).all(1)
+    keep = np.nonzero(~lying)[0]
+    points, which = samples(tris[keep], reach * (0.9 if far else 1.1))
+    which = keep[which]
+    solid = ~leaf[which]
+    label = link(points[solid], comp[which[solid]], ncomp, reach)
+    held = np.zeros(label.max() + 1, bool)
+    np.logical_or.at(held, label, grounded)
+    supported = held[label]
+    if not far:  # leaves: a wider reach, hanging from anything already held
+        label = link(points, comp[which], ncomp, LEAF_REACH)
+        held = np.zeros(label.max() + 1, bool)
+        np.logical_or.at(held, label, supported | grounded)
+        leafy = np.ones(ncomp, bool)
+        np.logical_and.at(leafy, comp, leaf)
+        supported = np.where(leafy, held[label], supported)
+
+    lo, hi = np.full((ncomp, 3), 1e9), np.full((ncomp, 3), -1e9)
+    np.minimum.at(lo, np.repeat(comp, 3), v)
+    np.maximum.at(hi, np.repeat(comp, 3), v)
+    first = np.zeros(ncomp, int)
+    first[comp] = np.arange(len(comp))
+    area = np.zeros(ncomp)
+    np.add.at(area, comp, np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1) / 2)
+    out = []
+    for c in np.nonzero(~supported)[0]:
+        t = first[c]
+        tag, at = tags[owner[t]]
+        if area[c] < (0.05 if far else 0.0004):
+            continue
+        centre = (lo[c] + hi[c]) / 2
+        out.append({"module": tag, "at": at, "centre": [round(float(a), 2) for a in centre],
+                    "size": [round(float(a), 2) for a in hi[c] - lo[c]], "leaf": bool(leaf[t]),
+                    "height": round(float(lo[c, 1] - build.height(centre[0], centre[2])), 2), "area": float(area[c])})
+    return out, ncomp
+
+
+def alone(place, names):
+    """Each module by itself on flat ground: the fast loop while modelling."""
+    for name in names or sorted(place["kit"]):
+        if name not in place["instances"] or name in AIRBORNE:
+            continue
+        one = {"sectors": {}, "kit": {name: place["kit"][name]}, "instances": {name: [[0, 0, 0, 0, 1]]}}
+        flat, build.height = build.height, lambda x, z: np.zeros(np.shape(x))
+        found, _ = floating(one)
+        build.height = flat
+        solid = [f for f in found if not f["leaf"]]
+        if solid:
+            worst = max(solid, key=lambda f: f["area"])
+            print("  %-18s %4d solid  e.g. centre %s size %s" % (name, len(solid), worst["centre"], worst["size"]))
+
+
+def main():
+    sys.stdout.reconfigure(line_buffering=True)
+    place = json.loads((OUT / "placement.json").read_text())
+    place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
+    if "--modules" in sys.argv:
+        return alone(place, [a for a in sys.argv[1:] if not a.startswith("-")])
+    bad = 0
+    for far in (False, True):
+        found, total = floating(place, far)
+        solid = [f for f in found if not f["leaf"]]
+        bad += len(solid)
+        print("%s: %d pieces, %d solid and %d leaf pieces float" % (
+            "countryside" if far else "village", total, len(solid), len(found) - len(solid)))
+        count = collections.Counter((f["module"], f["leaf"]) for f in found)
+        for (module, leaf), n in count.most_common(None if "--all" in sys.argv else 14):
+            worst = max((f for f in found if f["module"] == module and f["leaf"] == leaf), key=lambda f: f["area"])
+            print("  %-18s %5d %s  e.g. centre %s size %s" % (module, n, "leaf " if leaf else "solid", worst["centre"],
+                                                           worst["size"]))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

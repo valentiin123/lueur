@@ -156,6 +156,9 @@ class Mesh:
         u_axis = {0: 2, 1: 0, 2: 0}
         v_axis = {0: 1, 1: 2, 2: 1}
         uv_off = (abs(at[0] * 0.37 + at[2] * 0.61) % 1, abs(at[1] * 0.53 + at[0] * 0.29) % 1)
+        if b > 0 and not seg:
+            self._chamfered(half, b, at, r, layer, colour, uv_off, skip)
+            return
         for name, (ax, sign) in axes.items():
             if name in skip:
                 continue
@@ -203,6 +206,54 @@ class Mesh:
                     pts.append(p)
                 m.add(pts, s, (1, 0, -1), [(0, 0), (0.05, 0), (0, 0.05)], colour, layer, [(0, 1, 2)])
         self.stamp(m, at, r)
+
+    def _chamfered(self, half, b, at, r, layer, colour, uv_off, skip):
+        """Bevelled box with 24 vertices: the chamfers borrow the vertices of
+        the faces, so normals roll over the edge (four times lighter than
+        separate strips, and softer)."""
+        rep = REPEAT[layer] if layer < len(REPEAT) else 1.0
+        pts, nrm, uvs, ids = [], [], [], {}
+        for ax in range(3):
+            for sign in (-1, 1):
+                ua, va = (2, 1) if ax == 0 else (0, 2) if ax == 1 else (0, 1)
+                for i in (-1, 1):
+                    for j in (-1, 1):
+                        s = [0, 0, 0]
+                        s[ax], s[ua], s[va] = sign, i, j
+                        q = [s[k] * (half[k] - b) for k in range(3)]
+                        q[ax] = sign * half[ax]
+                        ids[ax, tuple(s)] = len(pts)
+                        pts.append(q)
+                        nrm.append([sign if k == ax else 0 for k in range(3)])
+                        uvs.append(((q[ua] + half[ua]) / rep + uv_off[0], (half[va] - q[va]) / rep + uv_off[1]))
+        closed = {(("xyz".index(n[1])), 1 if n[0] == "+" else -1) for n in skip}
+        idx = []
+        for ax in range(3):  # faces
+            for sign in (-1, 1):
+                if (ax, sign) not in closed:
+                    k = ids[ax, tuple(sign if a == ax else -1 for a in range(3))]
+                    idx += [(k, k + 1, k + 3), (k, k + 3, k + 2)]
+        for ax in range(3):  # edges parallel to ax
+            o1, o2 = [k for k in range(3) if k != ax]
+            for s1 in (-1, 1):
+                for s2 in (-1, 1):
+                    if (o1, s1) in closed or (o2, s2) in closed:
+                        continue
+                    a, c = [0, 0, 0], [0, 0, 0]
+                    a[ax], a[o1], a[o2] = -1, s1, s2
+                    c[ax], c[o1], c[o2] = 1, s1, s2
+                    a, c = tuple(a), tuple(c)
+                    idx += [(ids[o1, a], ids[o1, c], ids[o2, c]), (ids[o1, a], ids[o2, c], ids[o2, a])]
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                for sz in (-1, 1):
+                    s = (sx, sy, sz)
+                    if not any((k, s[k]) in closed for k in range(3)):
+                        idx.append((ids[0, s], ids[1, s], ids[2, s]))
+        pts, nrm = np.array(pts) @ r.T + at, np.array(nrm, float) @ r.T
+        # only the vertices some triangle uses
+        used, remap = np.unique(np.array(idx), return_inverse=True)
+        self.add(pts[used], nrm[used], r @ [1.0, 0, 0], np.array(uvs)[used], colour, layer, remap.reshape(-1, 3))
 
     def lathe(self, profile, at, layer, colour, sides=10, rot=None, sway=0.0, uv_rect=None):
         """Revolve [(radius, height), ...] around Y."""
@@ -357,6 +408,8 @@ def bake(mesh, occlusion, lamps, foliage=False):
     idx = idx.copy()
     idx[wrong] = idx[wrong][:, [0, 2, 1]]
     light = lamp_light(p, n, lamps)
+    if not foliage:  # flat and self lit layers ignore uv: drop it so that seams weld
+        uv = np.where(np.isin(uv2[:, 0], (FLAT, GLOW, INTERIOR))[:, None], 0.0, uv)
     if occlusion is not None:
         if foliage:
             c[:, 3] = occlusion.ao(p, np.tile([0.0, 1.0, 0.0], (len(p), 1))) * 0.6 + 0.4

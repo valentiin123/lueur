@@ -39,7 +39,11 @@ def wall(m, x0, x1, y0, y1, holes, layer, colour, lod=0, damp=True):
             k = 0.95 + 0.07 * math.sin(mx * 2.9 + my * 1.3) * math.sin(my * 3.7 - mx)
             if damp and my < 0.7:
                 k *= 0.84 + 0.2 * my
-            m.quad((xa, ya, 0), (xb, ya, 0), (xb, yb, 0), (xa, yb, 0), layer, colour * k, uv_off=(xa / 1.6, -ya / 1.6))
+            tone = colour * k
+            if layer == BRICK:
+                h = math.sin(mx * 7.3 + my * 3.1) * math.sin(my * 8.9 - mx * 2.2)
+                tone = tone * (1.0 + 0.22 * h) * np.array([1.0, 1.0 - 0.06 * h, 1.0 - 0.1 * h])
+            m.quad((xa, ya, 0), (xb, ya, 0), (xb, yb, 0), (xa, yb, 0), layer, tone, uv_off=(xa / 1.6, -ya / 1.6))
 
 
 def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arch=False, lod=0):
@@ -228,7 +232,7 @@ def thatch_roof(p, rng, width, depth, eave, rise, lod=0, colour="#d9b877"):
                 flora.flower_patch(p.f, rng, q, 0.09, 3, 0.11)
 
 
-def gutters(p, rng, width, depth, eave, rise, wall_half):
+def gutters(p, rng, width, depth, eave, rise, wall_half, jetty=0.0, floor=GROUND):
     half, over = width / 2 + 0.28, depth / 2 + 0.25
     y0 = eave - 0.28 * rise / (width / 2)
     copper, dark = linear("#7fa08f"), linear("#55705f")
@@ -242,9 +246,13 @@ def gutters(p, rng, width, depth, eave, rise, wall_half):
     s = rng.choice([-1, 1])
     z = over - 0.34
     foot = s * (wall_half + 0.07)
-    p.o.tube([(s * (half + 0.025), y0 - 0.05, z), (s * (half - 0.02), y0 - 0.17, z), (foot, y0 - 0.36, z),
-              (foot, 0.22, z), (foot + s * 0.12, 0.07, z)], 0.028, kit.METAL, copper, 6)
-    for y in (0.55, 1.3, eave - 0.6):
+    upper = s * (wall_half + jetty + 0.1)
+    path = [(s * (half + 0.025), y0 - 0.03, z), (s * (half - 0.02), y0 - 0.15, z), (upper, y0 - 0.32, z)]
+    if jetty and floor < y0 - 0.45:
+        path += [(upper, floor - 0.14, z), (foot, floor - 0.42, z)]
+    path += [(foot, 0.22, z), (foot + s * 0.12, 0.04, z)]
+    p.o.tube(path, 0.028, kit.METAL, copper, 6)
+    for y in (0.55, 1.2):
         if y < y0 - 0.45:
             p.o.lathe([(0.034, -0.018), (0.034, 0.018)], (foot, y, z), kit.METAL, dark, 8)
 
@@ -270,6 +278,28 @@ def bare_bricks(p, rng, x, y, z):
         for i in range(max(1, n)):
             p.o.box((0.125, 0.05, 0.016), (x + (i - (n - 1) / 2) * 0.135 + (row % 2) * 0.03, y + row * 0.062, z - 0.004), BRICK,
                     kit.tint(rng.choice(["#d9886a", "#c9725a", "#e39a78"]), rng, 0.12), 0.01)
+
+
+def brick_wall_life(q, rng, width, top):
+    """Breaks up a bare brick face: proud and burnt bricks, a niche shelf with
+    pots, a hung wreath or tools, a climbing plant."""
+    for _ in range(int(width * 22)):
+        x, y = rng.uniform(-width / 2 + 0.1, width / 2 - 0.1), rng.uniform(0.5, top - 0.06)
+        q.o.box((0.12, 0.05, 0.018), (x, round(y / 0.0625) * 0.0625, 0.004), BRICK,
+                kit.tint(rng.choice(["#cf8a72", "#dca088", "#bd8272", "#d29276", "#e0ae92"]), rng, 0.1),
+                0.008, skip=("-z",))
+    y = 0.95 + rng.uniform(-0.05, 0.1)
+    q.o.box((width * 0.55, 0.045, 0.17), (0, y, 0.085), PLANK, linear(kit.WOOD), 0.012, skip=("-z",))
+    for s in (-1, 1):
+        q.o.box((0.035, 0.12, 0.12), (s * width * 0.2, y - 0.08, 0.06), PLANK, linear(kit.BEAM), 0.008)
+    for k in range(3):
+        kit.pot(q, rng, ((k - 1) * width * 0.17, y + 0.022, 0.09), 0.62, 0)
+    ring = [(math.cos(a) * 0.15, top - 0.22 + math.sin(a) * 0.15, 0.035) for a in np.linspace(0, math.tau, 13)]
+    q.o.tube(ring, 0.022, PLANK, linear("#8d6a4c"), 5)
+    for k in range(10):
+        a = k * math.tau / 10
+        flora.blob(q.f, rng, (math.cos(a) * 0.15, top - 0.22 + math.sin(a) * 0.15, 0.05), (0.05, 0.05, 0.03), 9, 0.055)
+    flora.ivy(q, rng, (rng.choice([-1, 1]) * (width / 2 - 0.2), 0.02, 0.0), 0.0, 0.55, top * 0.95, 0, "#ffd45e")
 
 
 def volume(p, rng, spec, lod=0):
@@ -321,6 +351,8 @@ def volume(p, rng, spec, lod=0):
         wall(q.o, -width / 2, width / 2, 0, g, holes if lod == 0 else [], material, wc * 0.93, lod)
         for hole, kw in zip(holes, extra):
             opening(q, rng, *hole, wc * 0.93, lod=lod, **kw)
+        if material == BRICK and lod == 0:
+            brick_wall_life(q, rng, width, g)
         # stone plinth
         spans = [(-width / 2 - 0.05, width / 2 + 0.05)]
         if dx is not None:
@@ -413,7 +445,7 @@ def volume(p, rng, spec, lod=0):
         if material == PLASTER:
             quoins(p, rng, w, d, g - 0.12 if floors > 1 else eave - 0.1)
         if not spec.get("thatch"):
-            gutters(p, rng, uw, ud, eave, rise, w / 2)
+            gutters(p, rng, uw, ud, eave, rise, w / 2, jetty, g)
     if spec.get("thatch"):
         thatch_roof(p, rng, uw, ud, eave, rise, lod)
     else:

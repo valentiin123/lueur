@@ -53,7 +53,7 @@ def source_list():
         if asset is None:
             continue
         data = json.loads(fetch(f"https://api.polyhaven.com/files/{asset}"))
-        for key in ("Diffuse", "nor_gl"):
+        for key in ("Diffuse", "nor_gl", "arm"):  # arm: occlusion, roughness, metal
             entry = data.get(key) or data["diff" if key == "Diffuse" else key]
             files[f"{asset}/{key}.jpg"] = entry["1k"]["jpg"]["url"]
     for asset in ATLASES:
@@ -133,6 +133,7 @@ def texture_sheets():
 
     albedo = Image.new("RGB", (TILE * 4, TILE * 4), (186, 186, 186))
     normal = Image.new("RGB", (TILE * 4, TILE * 4), (128, 128, 255))
+    orm = Image.new("RGB", (TILE * 4, TILE * 4), (255, 200, 0))
     for i, asset in enumerate(LAYERS):
         if asset is None:
             continue
@@ -141,9 +142,10 @@ def texture_sheets():
                        float)
         lum = a @ [0.3, 0.59, 0.11]
         a = a * 0.45 + lum[:, :, None] * 0.55
-        a = 186 + (a - a.reshape(-1, 3).mean(0).mean()) * (186 / max(lum.mean(), 1)) * 0.75
+        a = 186 + (a - a.reshape(-1, 3).mean(0).mean()) * (186 / max(lum.mean(), 1)) * 0.95
         albedo.paste(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)), at)
         normal.paste(Image.open(CACHE / asset / "nor_gl.jpg").convert("RGB").resize((TILE, TILE), Image.LANCZOS), at)
+        orm.paste(Image.open(CACHE / asset / "arm.jpg").convert("RGB").resize((TILE, TILE), Image.LANCZOS), at)
     for i, (name, height) in enumerate((("grass", painted(1)), ("thatch", painted(2)), ("moss", painted(3))), 13):
         at = (i % 4 * TILE, i // 4 * TILE)
         a = np.clip(186 + (height - height.mean()) / max(height.std(), 1e-6) * (13 if name == "grass" else 30), 0, 255)
@@ -152,6 +154,12 @@ def texture_sheets():
         n = np.dstack([-gx * 0.35, gy * 0.35, np.ones_like(gx)])
         n /= np.linalg.norm(n, axis=2, keepdims=True)
         normal.paste(Image.fromarray(((n * 0.5 + 0.5) * 255).astype(np.uint8)), at)
+    for i, (height, rough) in enumerate(((painted(1), 0.86), (painted(2), 0.8), (painted(3), 0.93)), 13):
+        d = (height - height.mean()) / max(height.std(), 1e-6)
+        ao = np.clip(232 + d * 26, 120, 255)
+        r = np.clip(rough * 255 - d * 9, 0, 255)
+        orm.paste(Image.fromarray(np.dstack([ao, r, np.zeros_like(r)]).astype(np.uint8)), (i % 4 * TILE, i // 4 * TILE))
+    orm.save(OUT / "orm.png")
     albedo.save(OUT / "albedo.png")
     normal.save(OUT / "normal.png")
 

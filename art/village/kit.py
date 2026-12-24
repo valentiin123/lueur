@@ -185,14 +185,14 @@ def slope(p, rng, origin, along, up, colour, lod=0, moss=0.12):
             mid = (a + b) / 2
             k = len(pts)
             quad = [(a, s1, 0.006, -0.5), (b, s1, 0.006, 0.5), (a, s0, 0.038, -0.6), (mid, s0 - 0.042, 0.05, 0.0),
-                    (b, s0, 0.038, 0.6), (a, s0, 0.004, -0.6), (mid, s0 - 0.042, 0.012, 0.0), (b, s0, 0.004, 0.6)]
+                    (b, s0, 0.038, 0.6), (mid, s0 - 0.03, 0.008, 0.0)]
             for i, (x, s, h, side) in enumerate(quad):
                 pts.append(origin + u * x + v * s + n * h)
                 nrm.append(n + u * side * 0.55 if i < 5 else -v + n * 0.2)
                 uvs.append(((x + nrs.uniform(0, 1) * 0) / 0.9, s / 0.9))
                 cols_.append(shade * (1.08 if 2 <= i < 5 else (0.72 if i >= 5 else 0.86)))
             idx += [(k, k + 1, k + 4), (k, k + 4, k + 3), (k, k + 3, k + 2),
-                    (k + 2, k + 3, k + 6), (k + 2, k + 6, k + 5), (k + 3, k + 4, k + 7), (k + 3, k + 7, k + 6)]
+                    (k + 2, k + 3, k + 5), (k + 3, k + 4, k + 5)]
     for x, t in pads[::3]:
         flora.blades(p.f, rng, origin + u * x + v * t + n * 0.03, 7, 0.045, 0.06, ["#8a9f4c", "#a3ad5a"], 0.1, 0.014)
     part = Mesh()
@@ -354,6 +354,10 @@ def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True):
             p.o.box((w * 0.72, 0.045, 0.015), (x - w * 0.12, dy, z + 0.055), METAL, linear(IRON), 0.006)
         p.o.ball((x + w * 0.3, 0.56, z + 0.08), 0.022, METAL, linear("#d9ae55"), 4, 7)
         p.o.ball((x, spring + 0.1, z + 0.035), (0.09, 0.09, 0.02), GLOW, linear("#ffc873"), 4, 10)
+        p.o.tube([(x + math.cos(a) * 0.095, spring + 0.1 + math.sin(a) * 0.095, z + 0.05)
+                  for a in np.linspace(0, math.tau, 13)], 0.014, METAL, linear(IRON), 4)
+        p.o.box((0.014, 0.18, 0.012), (x, spring + 0.1, z + 0.056), METAL, linear(IRON))
+        p.o.box((0.18, 0.014, 0.012), (x, spring + 0.1, z + 0.056), METAL, linear(IRON))
     if step:
         p.o.box((w + 0.45, 0.09, 0.42), (x, 0.035, z + 0.2), STONE, linear("#d9cdb8"), 0.025 if lod == 0 else 0)
 
@@ -563,12 +567,152 @@ def goods(p, rng, kind, at, width):
             p.o.ball(q + [0, 0.165, 0], 0.028, PLANK, linear(WOOD), 3, 6)
 
 
+def produce(p, rng, what, q, s=1.0):
+    """One fruit or vegetable resting on `q`, with its stalk or leaves."""
+    q = np.asarray(q, float)
+    a = rng.uniform(0, math.tau)
+    d = np.array([math.cos(a), 0.0, math.sin(a)])
+    stalk_ = linear("#6b5a3c")
+    if what in ("apple", "tomato", "plum"):
+        r = {"apple": 0.043, "tomato": 0.038, "plum": 0.03}[what] * s
+        col = rng.choice({"apple": ["#e2574c", "#c9423c", "#e8a23c", "#b8cc4a"], "tomato": ["#e8483a", "#f06a3a"],
+                          "plum": ["#7a4a8a", "#5f4a86"]}[what])
+        p.o.ball(q + [0, r * 0.9, 0], (r, r * 0.92, r), FLAT, tint(col, rng, 0.1), 4, 7)
+        p.o.tube([q + [0, r * 1.7, 0], q + d * 0.012 + [0, r * 2.25, 0]], 0.0045, FLAT, stalk_, 3)
+    elif what == "pear":
+        p.o.lathe([(0.001, 0), (0.036, 0.012), (0.041, 0.035), (0.022, 0.068), (0.016, 0.085), (0.001, 0.092)], q, FLAT,
+                  tint("#c9cc4f", rng, 0.12), 7)
+        p.o.tube([q + [0, 0.088, 0], q + d * 0.014 + [0, 0.112, 0]], 0.0045, FLAT, stalk_, 3)
+    elif what == "carrot":
+        tip, head = q + d * 0.085 + [0, 0.018, 0], q - d * 0.06 + [0, 0.028, 0]
+        p.o.tube([head, (head + tip) / 2, tip], [0.027, 0.018, 0.003], FLAT, tint("#e8833a", rng, 0.1), 6)
+        for k in (-1, 0, 1):
+            e = head - d * 0.075 + np.array([-d[2], 0, d[0]]) * k * 0.028 + [0, 0.028, 0]
+            p.o.tube([head, e], [0.007, 0.002], FLAT, linear("#6f9d4c"), 3)
+    elif what == "leek":
+        b = q + [0, 0.02, 0]
+        p.o.tube([b - d * 0.11, b + d * 0.02], 0.019, FLAT, linear("#e9ecd0"), 6)
+        p.o.tube([b + d * 0.02, b + d * 0.14 + [0, 0.03, 0]], [0.019, 0.006], FLAT, linear("#5f8a44"), 5)
+    elif what == "cabbage":
+        r = 0.062 * s
+        p.o.ball(q + [0, r * 0.85, 0], (r, r * 0.88, r), FLAT, tint("#a9cf8a", rng), 5, 9)
+        for k in range(5):
+            b = a + k * math.tau / 5
+            p.o.ball(q + [math.cos(b) * r * 0.72, r * 0.6, math.sin(b) * r * 0.72], (r * 0.55, r * 0.62, r * 0.55),
+                     FLAT, tint("#7fae62", rng), 3, 6)
+    elif what in ("pumpkin", "melon"):
+        r = (0.085 if what == "pumpkin" else 0.072) * s
+        ribs = 8
+        for k in range(ribs):
+            b = k * math.tau / ribs
+            col = ("#e88a2e", "#f0a040") if what == "pumpkin" else ("#8fae4a", "#d9d070")
+            p.o.ball(q + [math.cos(b) * r * 0.3, r * 0.72, math.sin(b) * r * 0.3], (r * 0.7, r * 0.72, r * 0.7), FLAT,
+                     linear(col[k % 2]), 4, 6)
+        p.o.tube([q + [0, r * 1.35, 0], q + d * 0.015 + [0, r * 1.75, 0]], [0.012, 0.007], FLAT, stalk_, 4)
+    elif what == "grapes":
+        col = rng.choice(["#6d4a8c", "#a9c25a"])
+        for k in range(16):
+            row = k // 5
+            off = d * (row * 0.026 - 0.04) + np.array([-d[2], 0, d[0]]) * ((k % 5) - 2) * 0.021 * (1 - row * 0.22)
+            p.o.ball(q + off + [0, 0.018 + (0.016 if k % 2 else 0), 0], 0.017, FLAT, tint(col, rng, 0.15), 3, 5)
+        p.o.tube([q - d * 0.045 + [0, 0.02, 0], q - d * 0.085 + [0, 0.05, 0]], 0.004, FLAT, stalk_, 3)
+
+
+def tray(p, rng, at, w, depth, what, lod=0):
+    """A shallow crate of one kind of produce, heaped."""
+    x, y, z = at
+    col = tint("#c89a6c", rng)
+    for dx, dz, sx, sz in ((0, 1, w, 0.025), (0, -1, w, 0.025), (1, 0, 0.025, depth), (-1, 0, 0.025, depth)):
+        p.o.box((sx, 0.075, sz), (x + dx * w / 2, y + 0.037, z + dz * depth / 2), PLANK, col, 0.006 if lod == 0 else 0)
+    if lod:
+        c = {"apple": "#d9533f", "pear": "#c9cc4f", "grapes": "#7a5a8c", "carrot": "#e8833a", "cabbage": "#8fbf6a",
+             "pumpkin": "#e8902e", "tomato": "#e8483a", "leek": "#9cbb7e", "plum": "#6f4a86", "melon": "#a9be55"}[what]
+        p.o.ball((x, y + 0.05, z), (w * 0.45, 0.07, depth * 0.45), FLAT, linear(c), 2, 6)
+        return
+    p.o.box((w, 0.02, depth), (x, y + 0.012, z), PLANK, col * 0.7)
+    big = {"cabbage": 0.125, "pumpkin": 0.15, "melon": 0.14, "grapes": 0.13, "carrot": 0.085, "leek": 0.09}.get(what, 0.083)
+    for level in range(2):
+        nx = max(1, int((w - 0.05) / big) - level)
+        nz = max(1, int((depth - 0.05) / big) - level)
+        for i in range(nx):
+            for k in range(nz):
+                q = (x + (i - (nx - 1) / 2) * (w - 0.06) / max(nx, 1) + rng.uniform(-0.012, 0.012),
+                     y + 0.022 + level * big * 0.55,
+                     z + (k - (nz - 1) / 2) * (depth - 0.06) / max(nz, 1) + rng.uniform(-0.012, 0.012))
+                produce(p, rng, what, q, rng.uniform(0.9, 1.08))
+
+
+def vial(p, rng, at, shape, lod=0):
+    """A corked glass bottle: coloured liquor under a clear shoulder."""
+    at = np.asarray(at, float)
+    col = linear(rng.choice(["#8fd6c9", "#f4a6c0", "#ffd27a", "#b9a0e8", "#9fdc8a", "#8fc4f0"]))
+    r, h = [(0.058, 0.13), (0.036, 0.19), (0.072, 0.11), (0.044, 0.15)][shape]
+    sides = 9 if lod == 0 else 5
+    p.o.lathe([(0.001, 0), (r * 0.85, 0.006), (r, h * 0.3), (r * 0.93, h * 0.52)], at, GLOW, col * 0.55, sides)
+    p.o.lathe([(r * 0.93, h * 0.52), (r * 0.3, h * 0.76), (r * 0.27, h), (r * 0.36, h * 1.03)], at, GLASS,
+              np.minimum(col * 0.5 + 0.25, 1.0), sides)
+    p.o.lathe([(r * 0.3, h), (r * 0.34, h + 0.032), (0.001, h + 0.036)], at, PLANK, linear("#a9825c"), 6)
+    if lod == 0:
+        p.o.tube([at + [r * 0.28, h * 0.8, 0], at + [r * 0.7, h * 0.55, r * 0.5]], 0.003, FLAT, linear("#8a7358"), 3)
+        p.o.box((0.034, 0.024, 0.004), at + [r * 0.72, h * 0.5, r * 0.56], LINEN, linear("#f1e2c0"))
+
+
+def open_sack(p, rng, at, what, lod=0):
+    """Burlap bag standing open, its rim rolled down, heaped with goods."""
+    at = np.asarray(at, float)
+    col = tint("#b89a68", rng)
+    p.o.lathe([(0.001, 0), (0.13, 0.012), (0.165, 0.08), (0.15, 0.19), (0.125, 0.25), (0.14, 0.27)], at, LINEN, col,
+              11 if lod == 0 else 6)
+    p.o.lathe([(0.14, 0.27), (0.158, 0.285), (0.143, 0.303), (0.122, 0.29), (0.11, 0.25)], at, LINEN, col * 1.18,
+              11 if lod == 0 else 6)
+    fill = {"potato": "#c29a62", "onion": "#d9a050", "flour": "#efe6d0", "nut": "#8d5f3c"}[what]
+    p.o.lathe([(0.122, 0.255), (0.07, 0.29), (0.001, 0.3)], at, FLAT, linear(fill), 9)
+    if lod == 0 and what != "flour":
+        for _ in range(11):
+            a, r = rng.uniform(0, math.tau), math.sqrt(rng.random()) * 0.095
+            p.o.ball(at + [math.cos(a) * r, 0.295 - r * 0.25, math.sin(a) * r], (0.034, 0.027, 0.03), FLAT,
+                     tint(fill, rng, 0.18), 3, 6)
+
+
+def bunch(p, rng, top, kind):
+    """Onions, garlic or herbs hanging by their string from `top`."""
+    top = np.asarray(top, float)
+    p.o.tube([top + [0, 0.03, 0], top - [0, 0.2, 0]], 0.005, FLAT, linear("#8a7358"), 3)
+    for k in range(7):
+        q = top + [rng.uniform(-0.03, 0.03), -0.07 - k * 0.024, rng.uniform(-0.025, 0.025)]
+        if kind == "herbs":
+            p.o.tube([top - [0, 0.04, 0], q - [0, 0.07, 0]], [0.004, 0.017], FLAT,
+                     linear(rng.choice(["#7d9a58", "#a08fc0", "#9aa860"])), 4)
+        else:
+            p.o.ball(q, (0.028, 0.032, 0.028), FLAT, linear("#d9a050" if kind == "onion" else "#eee3d0"), 3, 6)
+
+
+def stall_sign(p, rng, kind):
+    """A painted board on two cords under the awning rod, with its emblem."""
+    c = np.array([0.56, 1.46, 0.57])
+    for dx in (-0.14, 0.14):
+        p.o.tube([(c[0] + dx, 1.68, 0.55), (c[0] + dx, c[1] + 0.07, c[2])], 0.005, FLAT, linear("#8a7358"), 3)
+    p.o.box((0.38, 0.17, 0.035), c, PLANK, linear("#e2b987"), 0.02)
+    f = c + [0, 0, 0.028]
+    if kind == "fruit":
+        for dx, col in ((-0.07, "#d9453c"), (0.07, "#e8a23c")):
+            p.o.ball(f + [dx, -0.008, 0], (0.045, 0.043, 0.012), FLAT, linear(col), 4, 9)
+        p.o.ball(f + [0.01, 0.042, 0], (0.035, 0.014, 0.008), FLAT, linear("#6f9d4c"), 3, 6)
+    elif kind == "veg":
+        p.o.tube([f + [-0.11, -0.02, 0], f + [0.06, 0.012, 0]], [0.004, 0.034], FLAT, linear("#e8833a"), 6)
+        for dy in (-0.01, 0.025, 0.055):
+            p.o.tube([f + [0.06, 0.012, 0], f + [0.13, dy, 0]], [0.012, 0.003], FLAT, linear("#5f8a44"), 3)
+    else:
+        p.o.ball(f + [0, -0.018, 0], (0.05, 0.048, 0.012), FLAT, linear("#8a78b8"), 4, 9)
+        p.o.box((0.028, 0.045, 0.014), f + [0, 0.04, 0], FLAT, linear("#8fd6c9"), 0.005)
+
+
 def stall(seed, colours, kind, lod=0):
     rng = random.Random(seed)
     p = Piece()
     wood = linear(WOOD)
     for sx in (-0.85, 0.85):
-        for sz, h in ((-0.45, 1.75), (0.42, 1.45)):
+        for sz, h in ((-0.45, 2.04), (0.42, 1.72)):
             p.o.tube([(sx, 0, sz), (sx, h, sz)], 0.04, PLANK, wood, 7 if lod == 0 else 4)
     p.o.box((1.82, 0.09, 0.78), (0, 0.6, 0.1), PLANK, wood * 1.15, 0.018 if lod == 0 else 0)
     for i in range(9 if lod == 0 else 1):
@@ -576,19 +720,58 @@ def stall(seed, colours, kind, lod=0):
         p.o.box((1.7 / n - 0.014, 0.52, 0.04), (-0.85 + (i + 0.5) * 1.7 / n, 0.29, 0.44), PLANK,
                 wood * rng.uniform(0.8, 1.05), 0.008 if lod == 0 else 0)
     q = Piece()
-    awning(q, rng, (0, 1.82, -0.5), 2.0, 1.05, colours, lod)
+    awning(q, rng, (0, 2.12, -0.5), 2.0, 1.05, colours, lod)
     p.stamp(q)
-    fills = {"fruit": FRUITS, "bread": ["#d49a52"], "veg": ["#8cbf4a", "#e8833a", "#a8577e"], "potion": []}
-    for i in range(3):
-        x = -0.55 + i * 0.55
-        if kind == "potion":
-            goods(p, rng, "potion", (x, 0.645, 0.12), 0.45)
-        else:
-            crate(p, rng, (x, 0.645, 0.12), 0.42, rng.uniform(-0.1, 0.1), rng.choice(fills[kind]), lod)
-    crate(p, rng, (-1.15, 0, 0.25), 0.4, 0.3, rng.choice(FRUITS), lod)
-    barrel(p, rng, (1.17, 0, -0.1), 0.95, lod)
-    sack(p, rng, (1.12, 0, 0.42), lod)
-    lantern(p, (0, 1.34, 0.5), lod)
+    for sx in (-0.85, 0.85):
+        p.o.tube([(sx, 1.69, 0.42), (sx * 1.14, 1.68, 0.55)], 0.022, PLANK, wood, 4)
+    top = 0.645
+    if kind == "potion":
+        for i in range(9 if lod == 0 else 5):
+            x = -0.8 + i * (0.2 if lod == 0 else 0.4)
+            vial(p, rng, (x, top, 0.3 + rng.uniform(-0.04, 0.05)), rng.randrange(4), lod)
+        p.o.box((1.1, 0.12, 0.2), (-0.25, top + 0.06, 0.02), PLANK, wood * 0.9, 0.012 if lod == 0 else 0)
+        for i in range(6 if lod == 0 else 3):
+            vial(p, rng, (-0.72 + i * (0.19 if lod == 0 else 0.38), top + 0.12, 0.02), rng.randrange(4), lod)
+        tray(p, rng, (0.62, top, 0.03), 0.42, 0.34, "plum", lod)
+        heap = [("nut", "#8d5f3c"), ("flour", "#efe6d0")]
+    else:
+        kinds = ["apple", "pear", "grapes"] if kind == "fruit" else ["carrot", "cabbage", "tomato"]
+        for i, what in enumerate(kinds):
+            tray(p, rng, (-0.59 + i * 0.59, top, 0.2), 0.54, 0.48, what, lod)
+        heap = [("nut", ""), ("potato", "")] if kind == "fruit" else [("potato", ""), ("onion", "")]
+    # spare stock: around the stall, never in a tidy row
+    open_sack(p, rng, (1.12, 0, 0.44), heap[0][0], lod)
+    open_sack(p, rng, (-1.2, 0, -0.12), heap[1][0], lod)
+    barrel(p, rng, (1.17, 0, -0.12), 0.95, lod)
+    crate(p, rng, (-1.15, 0, 0.36), 0.4, 0.45, None, lod)
+    tray(p, rng, (-1.17, 0.25, 0.36), 0.34, 0.3, {"fruit": "melon", "veg": "pumpkin", "potion": "grapes"}[kind], lod)
+    if kind == "potion":
+        for i in range(3):
+            vial(p, rng, (1.1 + 0.07 * i, 0.515, -0.18 + 0.08 * (i % 2)), rng.randrange(4), lod)
+    else:
+        big = "pumpkin" if kind == "veg" else "melon"
+        produce(p, rng, big, (-0.62, 0, 0.62), 1.2)
+        produce(p, rng, big, (-0.43, 0, 0.66), 0.85)
+    stall_sign(p, rng, kind)
+    if lod == 0:
+        for k, x in enumerate((-0.62, -0.46, -0.28)):
+            bunch(p, rng, (x - 0.14, 1.66, 0.54), {"fruit": "garlic", "veg": "onion", "potion": "herbs"}[kind])
+        for dx, dz in ((-0.3, 0.74), (0.14, 0.66), (0.24, 0.8), (0.82, 0.78)):  # fallen off the counter
+            produce(p, rng, {"fruit": "apple", "veg": "tomato", "potion": "plum"}[kind], (dx, 0, dz))
+        # balance with its two pans, a price slate, coins
+        p.o.tube([(0.86, top, -0.1), (0.86, top + 0.2, -0.1)], 0.012, METAL, linear("#c9a45a"), 6)
+        p.o.tube([(0.73, top + 0.2, -0.1), (0.99, top + 0.19, -0.1)], 0.008, METAL, linear("#c9a45a"), 4)
+        for x, yy in ((0.73, 0.13), (0.99, 0.12)):
+            p.o.tube([(x, top + 0.2, -0.1), (x, top + yy, -0.1)], 0.003, METAL, linear(IRON), 3)
+            p.o.lathe([(0.001, 0), (0.06, 0.005), (0.07, 0.022)], (x, top + yy - 0.004, -0.1), METAL, linear("#c9a45a"), 10)
+        p.o.box((0.16, 0.11, 0.015), (-0.86, top + 0.056, 0.45), PLANK, linear("#453b4a"), 0.004, rot=0.15)
+        for k in range(3):
+            p.o.box((0.09 - k * 0.015, 0.007, 0.003), (-0.86, top + 0.082 - k * 0.024, 0.461), FLAT, linear("#f1ece2"),
+                    rot=0.15)
+        for k in range(5):
+            p.o.lathe([(0.001, 0.0), (0.017, 0.002), (0.001, 0.006)], (0.3 + k * 0.024, top + 0.001 * k, 0.46), METAL,
+                      linear("#e8c068"), 7)
+    lantern(p, (0.87, 1.66, 0.55), lod)
     return p
 
 
@@ -721,6 +904,10 @@ def well(seed, roof="#4f8f8a", lod=0):
     p.o.tube([(0.12, 1.38, 0), (0.12, 0.85, 0)], 0.007, FLAT, linear("#8a7358"), 3)
     p.o.lathe([(0.001, 0), (0.09, 0), (0.115, 0.17), (0.1, 0.17), (0.085, 0.03)], (0.12, 0.68, 0), PLANK,
               linear("#b98a62"), 10)
+    for s in (-1, 1):
+        p.o.box((0.1, 0.34, 0.1), (s * 0.6, 1.8, 0), PLANK, linear(BEAM))
+        p.o.box((0.09, 0.08, 1.2), (s * 0.6, 1.7, 0), PLANK, linear(BEAM))
+    p.o.tube([(0.03, 0.84, 0), (0.12, 0.93, 0), (0.21, 0.84, 0)], 0.008, METAL, linear(IRON), 4)
     q = Piece()
     gable_roof(q, rng, 1.35, 0.8, 1.68, 0.48, roof, lod, over=0.16)
     p.stamp(q, (0, 0, 0), math.pi / 2)
@@ -791,14 +978,17 @@ def tower(seed, lod=0):
     # Open belfry and bell.
     for k in range(8):
         a = (k + 0.5) * math.tau / 8
-        p.o.box((0.12, 1.0, 0.12), (math.sin(a) * 0.74, 4.9, math.cos(a) * 0.74), PLANK, linear(BEAM),
+        p.o.box((0.12, 1.12, 0.12), (math.sin(a) * 0.74, 4.84, math.cos(a) * 0.74), PLANK, linear(BEAM),
                 0.02 if lod == 0 else 0, rot=a)
     p.o.lathe([(0.3, 4.65), (0.24, 4.72), (0.17, 4.95), (0.1, 5.05), (0.0, 5.08)], (0, 0, 0), METAL,
               linear("#d9ae55"), sides)
+    for yaw in (math.pi / 8, -math.pi / 8):  # yoke carrying the bell and the lamp below it
+        p.o.box((1.44, 0.08, 0.08), (0, 5.12, 0), PLANK, linear(BEAM), rot=yaw)
+    p.o.tube([(0, 5.14, 0), (0, 4.6, 0)], 0.018, METAL, linear(IRON), 4)
     paper_lantern(p, (0, 4.55, 0), "#ffd98a", 0.16, lod=lod)
     p.o.lathe([(1.22, 5.3), (0.86, 5.62), (0.5, 6.4), (0.2, 7.35), (0.0, 7.75)], (0, 0, 0), CLAY,
               linear("#3f7f96"), sides)
-    p.o.lathe([(0.8, 5.36), (1.22, 5.3)], (0, 0, 0), PLANK, linear("#9c7456"), sides)
+    p.o.lathe([(0.68, 5.37), (1.22, 5.3)], (0, 0, 0), PLANK, linear("#9c7456"), sides)
     p.o.lathe([(0.04, 7.7), (0.1, 7.85), (0.03, 7.98), (0.0, 8.25)], (0, 0, 0), METAL, linear("#e8c068"), 8)
     if lod == 0:
         ivy(p, rng, (-0.5, 0.0, 0.83), -0.45, 0.8, 2.6)
