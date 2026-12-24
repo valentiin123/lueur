@@ -8,7 +8,8 @@ import random
 
 import numpy as np
 
-from mesh import (BARK, BRICK, CLAY, COBBLE, FLAT, GLASS, GLOW, LINEN, METAL, PLANK, PLASTER, RUBBLE, SOIL, STONE,
+import flora
+from mesh import (BARK, BRICK, CLAY, COBBLE, FLAT, GLASS, GLOW, LINEN, METAL, MOSS, PLANK, PLASTER, RUBBLE, SOIL, STONE,
                   Mesh, linear, norm, rot_x, rot_y, rot_z)
 
 IRON = "#3a3440"
@@ -64,92 +65,32 @@ def card(m, at, w, h, yaw, tilt, index, colour, sway=0.0, normal=None, roll=0.0)
 
 
 def flower_clump(p, rng, at, size, kinds=FLOWERS, lod=0):
-    index = rng.choice(kinds)
-    for k in range(3 if lod == 0 else 1):
-        card(p.f, at, size, size, rng.uniform(0, math.pi) + k * math.pi / 3, rng.uniform(-0.5, 0.5), index,
-             linear("#ffffff") * rng.uniform(0.85, 1.05), 0.25)
+    colour = flora.PETALS[rng.choice(kinds) % len(flora.PETALS)]
+    if lod:
+        flora.blob(p.f, rng, np.asarray(at, float) + [0, size * 0.3, 0], (size * 0.3,) * 3, 7, size * 0.3,
+                   [colour, "#7ea653"], 0.2, False)
+    else:
+        flora.flower_patch(p.f, rng, at, size * 0.36, 5, size * 0.55, colour)
 
 
-def ivy(p, rng, at, yaw, width, height, lod=0):
-    """Leaves climbing a wall whose outward side is +Z after `yaw`."""
-    r = rot_y(yaw)
-    foot = np.asarray(at, float)
-    stems = []
-    for k in range(3):  # woody stems rooted in the ground, the leaves follow them
-        x0 = rng.uniform(-0.2, 0.2) * width
-        x1 = (k - 1) * width * 0.34 + rng.uniform(-0.1, 0.1)
-        top = height * rng.uniform(0.65, 1.0)
-        pts = [foot + r @ [x0 + (x1 - x0) * t ** 1.4 + math.sin(t * 7 + k) * 0.06, t * top, 0.02]
-               for t in np.linspace(0, 1, 9)]
-        stems.append(pts)
-        if lod == 0:
-            p.o.tube(pts, list(np.linspace(0.024, 0.006, 9)), BARK, linear("#8d7a5c"), 5)
-    for _ in range(int(width * height * (30 if lod == 0 else 8))):
-        pts = rng.choice(stems)
-        i = min(int(rng.random() ** 0.9 * 8), 7)
-        q = pts[i] + (pts[i + 1] - pts[i]) * rng.random()
-        s = rng.uniform(0.14, 0.27) * (1 if lod == 0 else 1.9)
-        q = q + r @ [rng.gauss(0, 0.09), rng.gauss(0, 0.07) - s / 2, rng.uniform(0.015, 0.06)]
-        card(p.f, q, s, s, yaw + rng.uniform(-0.35, 0.35), rng.uniform(-0.45, 0.1), IVY,
-             tint("#b7ceb0", rng, 0.18), 0.12, roll=rng.uniform(-1.4, 1.4))
+def ivy(p, rng, at, yaw, width, height, lod=0, bloom=None):
+    flora.ivy(p, rng, at, yaw, width, height, lod, bloom)
 
 
 def vine(p, rng, at, yaw, length, lod=0):
-    card(p.f, np.asarray(at, float) - [0, length, 0], length * 0.5, length, yaw, 0.0, VINE,
-         tint("#e4f2cc", rng, 0.1), 0.0)
+    flora.hanging(p.f, rng, at, length, 2)
 
 
 def bush(p, rng, at, size, lod=0, blossom=False):
-    for k in range(9 if lod == 0 else 3):
-        a = rng.uniform(0, math.tau)
-        d = rng.uniform(0, size * 0.35)
-        q = np.asarray(at, float) + [math.cos(a) * d, rng.uniform(-0.05, size * 0.35), math.sin(a) * d]
-        s = size * rng.uniform(0.6, 0.9) * (1.0 if lod == 0 else 1.3)
-        card(p.f, q, s, s, rng.uniform(0, math.tau), rng.uniform(-0.7, 0.2), BUSH, tint("#b2c9a2", rng, 0.18), 0.3,
-             normal=norm(np.array([math.cos(a), 1.2, math.sin(a)])))
-    if blossom:
-        for _ in range(5 if lod == 0 else 2):
-            a = rng.uniform(0, math.tau)
-            flower_clump(p, rng, np.asarray(at) + [math.cos(a) * size * 0.35, size * rng.uniform(0.3, 0.6),
-                                                   math.sin(a) * size * 0.35], size * 0.35, lod=1)
-
-
-def tree(p, rng, at, height, radius, lod=0, leaf="#b0ca96", blossom=False, hang=False):
     at = np.asarray(at, float)
-    trunk = [at + [0, -0.1, 0], at + [0.04, height * 0.2, 0.02], at + [-0.06, height * 0.45, 0.05],
-             at + [0.02, height * 0.65, -0.03]]
-    base = radius * 0.16
-    p.o.tube(trunk, [base * 1.45, base, base * 0.8, base * 0.55], BARK, linear("#b59a86"), 10 if lod == 0 else 5)
-    for k in range(5 if lod == 0 else 0):  # roots
-        a = k * math.tau / 5 + rng.uniform(-0.3, 0.3)
-        d = np.array([math.cos(a), 0, math.sin(a)])
-        p.o.tube([at + [0, base * 2.0, 0] + d * base * 0.5, at + d * base * 1.7 + [0, base * 0.5, 0],
-                  at + d * base * 3.0 - [0, 0.05, 0]], [base * 0.5, base * 0.35, 0.02], BARK, linear("#a98f7c"), 6)
-    crown = at + [0, height * 0.78, 0]
-    for k in range(6 if lod == 0 else 3):
-        a = k * math.tau / 6 + rng.uniform(-0.4, 0.4)
-        end = crown + [math.cos(a) * radius * 0.7, rng.uniform(-0.15, 0.35) * radius, math.sin(a) * radius * 0.7]
-        mid = (trunk[2] + end) / 2 + [0, radius * 0.18, 0]
-        p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.3, 0.02], BARK, linear("#a98f7c"), 5)
-    count = int(radius * radius * ((110 if radius < 2 else 82) if lod == 0 else 26))
-    for _ in range(count):
-        d = np.array([rng.gauss(0, 1) for _ in range(3)])
-        d = d / np.linalg.norm(d)
-        q = crown + d * [radius, radius * 0.68, radius] * rng.uniform(0.55, 1.0)
-        s = rng.uniform(0.38, 0.62) * min(1.0, radius / 1.4) * (1.0 if lod == 0 else 1.9)
-        col = tint(leaf, rng, 0.14) * (0.75 + 0.35 * (d[1] * 0.5 + 0.5))
-        card(p.f, q - [0, s / 2, 0], s, s, math.atan2(d[0], d[2]) + rng.uniform(-0.9, 0.9), -d[1] * 0.8, LEAVES,
-             col, 0.35, normal=norm(d + [0, 0.5, 0]), roll=rng.uniform(-1, 1))
-        if blossom and rng.random() < 0.18 and lod == 0:
-            card(p.f, q + d * 0.08, 0.24, 0.24, math.atan2(d[0], d[2]), -d[1], 4, linear("#fff0f4"), 0.35,
-                 normal=norm(d + [0, 0.5, 0]))
-    if hang:
-        for k in range(7):
-            a = k * math.tau / 7
-            q = crown + [math.cos(a) * radius * 0.72, -radius * 0.35, math.sin(a) * radius * 0.72]
-            paper_lantern(p, q - [0, 0.25 + 0.2 * (k % 3), 0], ["#ffd98a", "#ff9e7a", "#ffc3d0"][k % 3], 0.11,
-                          light=k % 2 == 0)
-            p.o.tube([q + [0, 0.1, 0], q - [0, 0.2 + 0.2 * (k % 3), 0]], 0.006, FLAT, linear("#6b5a4a"), 3)
+    centre = at + [0, size * 0.34, 0]
+    flora.blob(p.f, rng, centre, (size * 0.55, size * 0.45, size * 0.55), int(size * size * (300 if lod == 0 else 45)) + 8,
+               min(0.12, size * 0.3) * (1 if lod == 0 else 2.4))
+    if blossom and lod == 0:
+        col = rng.choice(flora.PETALS)
+        for _ in range(int(size * 24)):
+            d = norm(np.array([rng.gauss(0, 1), abs(rng.gauss(0, 1)), rng.gauss(0, 1)]))
+            flora.flower(p.f, rng, centre + d * [size * 0.55, size * 0.45, size * 0.55], 0.035, col, stem=False)
 
 
 # ---- lights -----------------------------------------------------------------
@@ -222,6 +163,8 @@ def slope(p, rng, origin, along, up, colour, lod=0, moss=0.12):
     base = linear(colour)
     nrs = np.random.default_rng(rng.randrange(1 << 30))
     pts, nrm, uvs, cols_, idx = [], [], [], [], []
+    green = linear("#7d9a48")
+    pads = []
     for r in range(rows):
         off = (r % 2) * 0.5
         for c in range(cols + (r % 2)):
@@ -230,9 +173,13 @@ def slope(p, rng, origin, along, up, colour, lod=0, moss=0.12):
             if b - a < 0.03:
                 continue
             shade = base * (1.0 + nrs.uniform(-0.16, 0.14))
-            clump = math.sin(c * 0.61 + moss * 40) * math.sin(r * 0.9 + moss * 17 + c * 0.13)
-            if clump > 0.55 and r < rows * 0.6 and nrs.random() < 0.35 + moss:
-                shade = shade * 0.4 + linear("#8fae55") * 0.6
+            # Moss creeps up from the eave in soft patches, denser low down.
+            px, py = (a + b) / 2 + moss * 31, r * rh + moss * 17
+            wet = (math.sin(px * 2.3 + math.sin(py * 3.1)) * math.sin(py * 2.7 + px * 0.8) * 0.5 + 0.5)
+            amount = max(0.0, min(1.0, (wet - 0.62 + moss) * 2.4)) * max(0.0, 1.0 - r / (rows * 0.75))
+            shade = shade * (1 - amount * 0.7) + green * nrs.uniform(0.85, 1.15) * amount * 0.7
+            if amount > 0.55 and nrs.random() < 0.13:
+                pads.append(((a + b) / 2, r * rh))
             s0 = r * rh + nrs.uniform(-0.012, 0.012)
             s1 = min(rise, s0 + rh * 1.18)
             mid = (a + b) / 2
@@ -246,6 +193,8 @@ def slope(p, rng, origin, along, up, colour, lod=0, moss=0.12):
                 cols_.append(shade * (1.08 if 2 <= i < 5 else (0.72 if i >= 5 else 0.86)))
             idx += [(k, k + 1, k + 4), (k, k + 4, k + 3), (k, k + 3, k + 2),
                     (k + 2, k + 3, k + 6), (k + 2, k + 6, k + 5), (k + 3, k + 4, k + 7), (k + 3, k + 7, k + 6)]
+    for x, t in pads[::3]:
+        flora.blades(p.f, rng, origin + u * x + v * t + n * 0.03, 7, 0.045, 0.06, ["#8a9f4c", "#a3ad5a"], 0.1, 0.014)
     part = Mesh()
     part.add(pts, nrm, u, uvs, (1, 1, 1), CLAY, idx)
     q = part.parts[0]
@@ -526,139 +475,6 @@ def stone_course(p, rng, a, b, height, rows, depth=0.14, lod=0, colours=STONES):
                     skip=("-z",))
 
 
-# ---- houses -----------------------------------------------------------------
-
-def house(seed, w=3.0, d=2.6, floors=2, wall="#f3e3c3", roof="#c8674a", shutters="#4f8f86", doorc="#8b5a43",
-          jetty=0.16, timber=True, shop=None, awn=None, vine_side=0, dormer=False, door_x=None, rise=None,
-          lod=0, **_):
-    rng = random.Random(seed)
-    p = Piece()
-    h1 = 1.55
-    h2 = 1.32 if floors > 1 else 0.0
-    eave = h1 + h2
-    upper_w = w + (jetty * 2 if floors > 1 else 0)
-    upper_d = d + (jetty * 2 if floors > 1 else 0)
-    rise = rise or upper_w * 0.56
-    wc = linear(wall)
-    seg = 0.45 if lod == 0 else 1.2
-    fz = d / 2
-
-    # Ground floor walls and stone plinth.
-    for yaw, width, depth in ((0, w, d), (math.pi, w, d), (math.pi / 2, d, w), (-math.pi / 2, d, w)):
-        r = rot_y(yaw)
-        p.o.quad(r @ [-width / 2, 0, depth / 2], r @ [width / 2, 0, depth / 2], r @ [width / 2, h1, depth / 2],
-                 r @ [-width / 2, h1, depth / 2], PLASTER, wc * 0.93, seg)
-    door_x = door_x if door_x is not None else rng.choice([-1, 1]) * (w / 2 - 0.68)
-    for yaw, width, depth in ((0, w, d), (math.pi / 2, d, w), (-math.pi / 2, d, w), (math.pi, w, d)):
-        r = rot_y(yaw)
-        left, right = -width / 2 - 0.04, width / 2 + 0.04
-        spans = [(left, right)]
-        if yaw == 0:
-            spans = [(left, door_x - 0.56), (door_x + 0.56, right)]
-        for a, b in spans:
-            if b - a > 0.1:
-                stone_course(p, rng, r @ [a, 0, depth / 2 + 0.02], r @ [b, 0, depth / 2 + 0.02], 0.45, 3, 0.11, lod)
-    door(p, rng, door_x, fz, doorc, lod=lod)
-    # Ground floor window or shop window on the other side of the door.
-    other = -door_x * 0.95 if abs(door_x) > 0.3 else w / 2 - 0.55
-    if shop:
-        window(p, rng, (other, 0.62, fz), min(1.1, w - 1.55), 0.66, lit=True, lod=lod)
-        p.o.box((min(1.1, w - 1.55) + 0.26, 0.07, 0.34), (other, 0.57, fz + 0.18), PLANK, linear(WOOD), 0.015)
-        if lod == 0:
-            goods(p, rng, shop, (other, 0.605, fz + 0.2), min(1.1, w - 1.55))
-        sign(p, rng, (door_x + (0.62 if door_x < 0 else -0.62), 1.78, fz), shop, lod)
-    else:
-        window(p, rng, (other, 0.66, fz), 0.56, 0.62, shutters, box=True, lod=lod)
-    for side in (-1, 1):
-        q = Piece()
-        window(q, rng, (rng.uniform(-0.3, 0.3), 0.7, 0), 0.46, 0.58, shutters, box=rng.random() < 0.4, lod=lod)
-        p.stamp(q, (side * w / 2, 0, 0), side * math.pi / 2)
-    q = Piece()
-    window(q, rng, (rng.uniform(-0.5, 0.5), 0.7, 0), 0.5, 0.6, shutters, lod=lod)
-    p.stamp(q, (0, 0, -d / 2), math.pi)
-
-    # Lantern by the door.
-    lx = door_x + (0.64 if door_x < 0 else -0.64) if not shop else door_x + (-0.6 if door_x < 0 else 0.6)
-    if lod == 0:
-        p.o.tube([(lx, 1.22, fz), (lx, 1.34, fz + 0.14), (lx, 1.27, fz + 0.21)], 0.012, METAL, linear(IRON), 4)
-    lantern(p, (lx, 1.28, fz + 0.2), lod)
-
-    # Upper floor.
-    zf = upper_d / 2
-    if floors > 1:
-        for yaw, width, depth in ((0, upper_w, upper_d), (math.pi, upper_w, upper_d),
-                                  (math.pi / 2, upper_d, upper_w), (-math.pi / 2, upper_d, upper_w)):
-            r = rot_y(yaw)
-            p.o.quad(r @ [-width / 2, h1, depth / 2], r @ [width / 2, h1, depth / 2], r @ [width / 2, eave, depth / 2],
-                     r @ [-width / 2, eave, depth / 2], PLASTER, wc, seg)
-            # Moulded band and joist ends between the floors.
-            p.o.box((width + 0.06, 0.12, 0.09), r @ [0, h1 + 0.02, depth / 2], PLANK, linear(BEAM),
-                    0.018 if lod == 0 else 0, rot=yaw)
-            if lod == 0:
-                p.o.box((width + 0.1, 0.035, 0.13), r @ [0, h1 + 0.095, depth / 2], PLANK, linear(BEAM) * 1.2, 0.008,
-                        rot=yaw)
-                n = max(2, int(width / 0.42))
-                for i in range(n + 1):
-                    p.o.box((0.09, 0.1, jetty + 0.06), r @ [-width / 2 + 0.07 + i * (width - 0.14) / n, h1 - 0.07,
-                                                           depth / 2 - jetty / 2], PLANK, linear(BEAM), 0.015, rot=yaw)
-            if timber:
-                posts = [-width / 2 + 0.05, width / 2 - 0.05]
-                if yaw == 0:
-                    posts += [-0.58 if upper_w > 2.9 else 0, 0.58 if upper_w > 2.9 else 0]
-                for px in set(posts):
-                    p.o.box((0.1, h2, 0.055), r @ [px, h1 + h2 / 2, depth / 2 + 0.012], PLANK, linear(BEAM),
-                            0.014 if lod == 0 else 0, rot=yaw)
-                if lod == 0:
-                    for s in (-1, 1):
-                        a = math.atan2(h2 - 0.25, 0.42)
-                        p.o.box((math.hypot(h2 - 0.25, 0.42), 0.075, 0.04), r @ [s * (width / 2 - 0.27), h1 + h2 / 2,
-                                                                                 depth / 2 + 0.014], PLANK, linear(BEAM),
-                                0.01, rot=r @ rot_z(-s * a))
-        xs = [-0.62, 0.62] if upper_w > 2.9 else [0.0]
-        for x in xs:
-            window(p, rng, (x * (1.45 if upper_w > 2.9 else 1), h1 + 0.42, zf), 0.52, 0.62,
-                   None if timber and upper_w > 2.9 else shutters, box=rng.random() < 0.65,
-                   arched=rng.random() < 0.35, lod=lod)
-        for side in (-1, 1):
-            q = Piece()
-            window(q, rng, (rng.uniform(-0.25, 0.25), 0, 0), 0.48, 0.58, shutters, lod=lod)
-            p.stamp(q, (side * upper_w / 2, h1 + 0.45, 0), side * math.pi / 2)
-
-    # Gables and roof.
-    top = eave + rise
-    for s in (1, -1):
-        z = s * upper_d / 2
-        p.o.tri((-s * upper_w / 2, eave, z), (s * upper_w / 2, eave, z), (0, top, z), PLASTER, wc, seg)
-        if timber:
-            p.o.box((upper_w, 0.1, 0.06), (0, eave, z), PLANK, linear(BEAM), 0.014 if lod == 0 else 0)
-            if lod == 0:
-                p.o.box((0.09, rise * 0.34, 0.045), (0, eave + rise * 0.78, z + s * 0.01), PLANK, linear(BEAM), 0.012)
-                p.o.box((upper_w * 0.42, 0.08, 0.045), (0, eave + rise * 0.6, z + s * 0.01), PLANK, linear(BEAM), 0.012)
-    round_window(p, rng, (0, eave + rise * 0.36, zf), 0.21, lod)
-    gable_roof(p, rng, upper_w, upper_d, eave, rise, roof, lod, moss=rng.uniform(0.04, 0.3))
-    chimney(p, rng, (rng.choice([-1, 1]) * upper_w * 0.27, eave + rise * 0.3, -upper_d * 0.2), rise * 0.75, lod)
-    if dormer:
-        for s in (-1, 1) if upper_d > 3.0 else (1,):
-            q = Piece()
-            q.o.box((0.7, 0.6, 0.6), (0, 0.3, -0.1), PLASTER, wc, 0.01, skip=("-y",))
-            window(q, rng, (0, 0.1, 0.21), 0.34, 0.4, box=lod == 0, lit=True, lod=lod)
-            q.o.tri((-0.35, 0.6, 0.2), (0.35, 0.6, 0.2), (0, 0.98, 0.2), PLASTER, wc)
-            gable_roof(q, rng, 0.7, 0.62, 0.6, 0.38, roof, lod, over=0.12, finial=False)
-            p.stamp(q, (s * upper_w * 0.3, eave + rise * 0.22, 0.15), s * math.pi / 2)
-    if awn:
-        awning(p, rng, (other, 1.52, fz + 0.02), min(1.5, w - 1.3), 0.55, awn, lod)
-    if vine_side:
-        ivy(p, rng, (vine_side * (w / 2 - 0.25), 0.05, fz + 0.1), 0.0, 0.8, rng.uniform(1.4, 2.5), lod)
-        ivy(p, rng, (vine_side * w / 2, 0.05, 0.4), vine_side * math.pi / 2, 1.6, rng.uniform(1.5, 2.3), lod)
-    # Life at the foot of the wall.
-    for _ in range(rng.randrange(3, 6)):
-        side = rng.choice([-1, 1])
-        x = side * rng.uniform(w / 2 - 0.3, w / 2 + 0.05)
-        if abs(x - door_x) > 0.75:
-            pot(p, rng, (x, 0, fz + rng.uniform(0.22, 0.34)), rng.uniform(0.7, 1.2), lod)
-    return p
-
-
 # ---- objects ----------------------------------------------------------------
 
 def pot(p, rng, at, s=1.0, lod=0, bloom=True):
@@ -725,7 +541,14 @@ def goods(p, rng, kind, at, width):
     for i in range(n):
         q = np.array([x - width / 2 + (i + 0.5) * width / n, y, z + rng.uniform(-0.04, 0.05)])
         if kind == "bread":
-            p.o.ball(q + [0, 0.045, 0], (0.085, 0.05, 0.055), FLAT, tint("#d49a52", rng), 5, 9)
+            shape = i % 3
+            radii = [(0.085, 0.052, 0.06), (0.042, 0.035, 0.12), (0.07, 0.065, 0.07)][shape]
+            p.o.ball(q + [0, radii[1] * 0.9, 0], radii, FLAT, tint(["#c98a42", "#d9a256", "#b87838"][shape], rng), 7, 12)
+            for k in (-1, 0, 1):
+                off = [k * 0.038, 0, 0] if shape != 1 else [0, 0, k * 0.055]
+                top = q + off + [0, radii[1] * (1.93 if k == 0 else 1.8), 0]
+                p.o.box((0.013, 0.008, 0.055) if shape != 1 else (0.05, 0.008, 0.013), top, FLAT, linear("#f4d49a"),
+                        rot=0.5)
         elif kind == "fish":
             p.o.ball(q + [0, 0.025, 0], (0.04, 0.025, 0.11), FLAT, tint("#86b8c4", rng), 4, 8)
         elif kind == "flower":
@@ -765,7 +588,7 @@ def stall(seed, colours, kind, lod=0):
     crate(p, rng, (-1.15, 0, 0.25), 0.4, 0.3, rng.choice(FRUITS), lod)
     barrel(p, rng, (1.17, 0, -0.1), 0.95, lod)
     sack(p, rng, (1.12, 0, 0.42), lod)
-    lantern(p, (0, 1.5, 0.48), lod)
+    lantern(p, (0, 1.34, 0.5), lod)
     return p
 
 
@@ -868,7 +691,7 @@ def fence(p, rng, a, b, lod=0):
     length = np.linalg.norm(d)
     u = d / length
     yaw = math.atan2(-u[2], u[0])
-    n = max(1, int(length / (0.15 if lod == 0 else 0.45)))
+    n = max(1, int(length / (0.15 if lod == 0 else 0.3)))
     col = linear("#efe2c8")
     for i in range(n + 1):
         q = a + u * length * i / n

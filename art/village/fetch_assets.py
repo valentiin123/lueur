@@ -31,6 +31,7 @@ LAYERS = [
     "weathered_brown_planks", "red_brick_03", "rough_linen", "rusty_metal_02",
     "brown_mud_leaves_01", "stone_tiles_02", "bark_brown_02", "stone_wall", None,
 ]
+# Layers 13 to 15 are painted by script: meadow grass, thatch, moss.
 ATLASES = ["LeafSet014", "LeafSet023", "LeafSet024"]
 TILE = 512
 
@@ -80,6 +81,50 @@ def download(update):
         LOCK.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
 
 
+def painted(kind):
+    """A tileable height picture: short grass strokes, straw, or moss cushions."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    rng = random.Random(kind * 31)
+    image = Image.new("L", (TILE * 2, TILE * 2), 90)
+    draw = ImageDraw.Draw(image)
+    count, length, width = {1: (5200, (10, 34), 4), 2: (4200, (50, 130), 5), 3: (7000, (2, 7), 7)}[kind]
+    for i in range(count):
+        x, y = rng.uniform(0, TILE), rng.uniform(0, TILE)
+        a = rng.uniform(-1.1, 1.1) if kind == 1 else rng.gauss(0, 0.13) if kind == 2 else rng.uniform(0, math.tau)
+        n = rng.uniform(*length)
+        dx, dy = math.sin(a) * n, math.cos(a) * n
+        shade = int(rng.uniform(50, 210) * 0.5 + 100 * i / count + 30)
+        for ox in (0, TILE):  # drawn four times so that the picture tiles
+            for oy in (0, TILE):
+                draw.line([(x + ox, y + oy), (x + ox + dx, y + oy + dy)], fill=shade, width=width)
+    return np.asarray(image.crop((TILE // 2, TILE // 2, TILE * 3 // 2, TILE * 3 // 2)), float)
+
+
+def single_leaf():
+    """One white leaf with a midrib and side veins, stem at the bottom: the
+    shape of every modelled leaf and petal, tinted by vertex colour."""
+    from PIL import Image, ImageDraw
+
+    card = Image.new("RGBA", (TILE * 2, TILE * 2))
+    draw = ImageDraw.Draw(card)
+    right, left = [], []
+    for k in range(41):
+        t = k / 40
+        half = 430 * math.sin(math.pi * t ** 0.75) ** 0.8 * (1 - 0.25 * t)
+        y = 1000 - 980 * t
+        right.append((512 + half, y))
+        left.append((512 - half, y))
+    draw.polygon(right + left[::-1], fill=(232, 232, 232, 255))
+    draw.polygon(right + [(512, 20), (512, 1000)], fill=(252, 252, 252, 255))
+    draw.line([(512, 1022), (512, 90)], fill=(178, 178, 178, 255), width=30)
+    for y in (800, 610, 430, 270):
+        for s in (-1, 1):
+            draw.line([(512, y), (512 + s * 270, y - 170)], fill=(198, 198, 198, 255), width=18)
+    return card.resize((TILE, TILE), Image.LANCZOS)
+
+
 def texture_sheets():
     """Two 4x4 sheets that the engine slices into texture arrays. Albedos are brought
     to the same mean brightness and partly greyed: vertex colours give the hue."""
@@ -99,6 +144,14 @@ def texture_sheets():
         a = 186 + (a - a.reshape(-1, 3).mean(0).mean()) * (186 / max(lum.mean(), 1)) * 0.75
         albedo.paste(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)), at)
         normal.paste(Image.open(CACHE / asset / "nor_gl.jpg").convert("RGB").resize((TILE, TILE), Image.LANCZOS), at)
+    for i, (name, height) in enumerate((("grass", painted(1)), ("thatch", painted(2)), ("moss", painted(3))), 13):
+        at = (i % 4 * TILE, i // 4 * TILE)
+        a = np.clip(186 + (height - height.mean()) / max(height.std(), 1e-6) * (13 if name == "grass" else 30), 0, 255)
+        albedo.paste(Image.fromarray(a.astype(np.uint8)).convert("RGB"), at)
+        gy, gx = np.gradient(height / max(height.std(), 1e-6))
+        n = np.dstack([-gx * 0.35, gy * 0.35, np.ones_like(gx)])
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        normal.paste(Image.fromarray(((n * 0.5 + 0.5) * 255).astype(np.uint8)), at)
     albedo.save(OUT / "albedo.png")
     normal.save(OUT / "normal.png")
 
@@ -279,6 +332,8 @@ def foliage_atlas():
         5: flowers(6, (252, 246, 232), (245, 184, 62), small),
         6: flowers(7, (250, 208, 76), (222, 122, 52), small),
         7: flowers(8, (182, 156, 232), (250, 224, 130), small),
+        8: single_leaf(),
+        9: Image.new("RGBA", (TILE, TILE), (255, 255, 255, 255)),  # solid: modelled leaves and petals
         10: hanging(birch, 9),
         11: cloth(None),
         12: cloth([[(150, 8), (362, 8), (500, 130), (440, 210), (380, 165), (390, 470), (122, 470), (132, 165),

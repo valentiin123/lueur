@@ -11,10 +11,11 @@ import struct
 import numpy as np
 
 # Layers of the texture array (order = slot in the 4x4 sheet).
-PLASTER, STONE, COBBLE, CLAY, PLANK, BRICK, LINEN, METAL, SOIL, FLAG, BARK, RUBBLE, FLAT = range(13)
+PLASTER, STONE, COBBLE, CLAY, PLANK, BRICK, LINEN, METAL, SOIL, FLAG, BARK, RUBBLE, FLAT, GRASS, THATCH, MOSS = range(16)
 GLOW = 100  # self lit: lantern glass, jars
 GLASS = 101  # window panes: reflective by day, lit at night
-REPEAT = [1.6, 1.4, 1.7, 0.9, 1.1, 1.0, 0.6, 0.8, 2.2, 2.0, 0.9, 1.7, 1.0]
+INTERIOR = 102  # room behind a recessed window: dim by day, warm at night if bright
+REPEAT = [1.6, 1.4, 1.7, 0.9, 1.1, 1.0, 0.6, 0.8, 2.2, 2.0, 0.9, 1.7, 1.0, 2.6, 0.8, 0.7]
 
 
 def linear(colour):
@@ -179,6 +180,9 @@ class Mesh:
                 o1, o2 = [k for k in range(3) if k != ax]
                 for s1 in (-1, 1):
                     for s2 in (-1, 1):
+                        if "-+"[s1 > 0] + "xyz"[o1] in skip or "-+"[s2 > 0] + "xyz"[o2] in skip:
+                            continue
+
                         def pt(t, first):
                             p = np.zeros(3)
                             p[ax] = t * (half[ax] - b)
@@ -190,6 +194,8 @@ class Mesh:
                         n[o1], n[o2] = s1, s2
                         m.quad(pt(-1, True), pt(1, True), pt(1, False), pt(-1, False), layer, colour, seg, uv_off=uv_off, normal=n)
             for s in np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).T.reshape(-1, 3):
+                if any("-+"[int(s[k] > 0)] + "xyz"[k] in skip for k in range(3)):
+                    continue
                 pts = []
                 for ax in range(3):
                     p = s * (half - b)
@@ -273,6 +279,7 @@ class Occlusion:
     """Coarse voxel copy of the opaque scene, for ambient occlusion per vertex."""
 
     CELL = 0.16
+    floor = -0.02  # below this height everything counts as ground
 
     def __init__(self, meshes, half=28.0, height=12.0):
         self.origin = np.array([-half, -0.4, -half])
@@ -315,7 +322,7 @@ class Occlusion:
         for dist, weight in ((0.24, 1.0), (0.48, 0.75), (0.95, 0.5)):
             for dx, dy, dz in dirs:
                 s = p + n * 0.1 + (t * dx + b * dy + n * dz) * dist
-                hit += weight * (self.query(s) | (s[:, 1] < -0.02))
+                hit += weight * (self.query(s) | (s[:, 1] < self.floor))
                 total += weight
         return np.clip(1.0 - hit / total * 1.25, 0.28, 1.0)
 
@@ -356,7 +363,15 @@ def bake(mesh, occlusion, lamps, foliage=False):
         else:
             c[:, 3] = occlusion.ao(p, n)
     out2 = np.stack([uv2[:, 1] if foliage else uv2[:, 0], light], -1)
-    return p, n, t, uv, c, out2, idx
+    # Weld identical vertices: smooth surfaces built from separate quads share them again.
+    key = np.round(np.concatenate([p * 2000, n * 120, uv * 2000, c * 255, out2 * 100], 1)).astype(np.int64)
+    _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    rank = np.empty_like(order)
+    rank[order] = np.arange(len(order))
+    keep = first[order]
+    idx = rank[inverse.reshape(-1)][idx]
+    return p[keep], n[keep], t[keep], uv[keep], c[keep], out2[keep], idx
 
 
 def write_glb(path, baked):

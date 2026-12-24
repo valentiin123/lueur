@@ -1,10 +1,12 @@
-"""Composes the village from the kit and writes meshes, light map and layout.
+"""Composes the village and its surroundings from the kit and writes meshes,
+light map and layout.
 
     python3 art/village/build.py        (needs numpy and Pillow)
 
 Output goes to art/village/out/ (not versioned): glTF modules with their levels
-of detail and placement.json. Village space: +Z is south (the way in), the
-square is around (0, -2), the terrace is north.
+of detail, merged clusters, ground sectors, horizon wedges and placement.json.
+Village space: +Z is south (the way in), the square is around (0, -2), the
+terrace is north, the stream crosses at z = 9.45.
 """
 
 import json
@@ -17,221 +19,375 @@ import time
 import numpy as np
 from PIL import Image
 
+import flora
+import folk
+import houses
 import kit
 from kit import Piece
-from mesh import (COBBLE, FLAG, FLAT, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
+from mesh import (COBBLE, FLAT, GRASS, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
                   write_glb)
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
-HALF = 24.0
+HALF = 32.0           # detailed ground
 SECTOR = 16.0
+WORLD = 224.0         # the horizon
 TERRACE_H = 1.2
 TERRACE = (-10.6, 10.6, -17.0, -9.4)  # x0, x1, z0, z1
 STAIRS = (-1.2, 1.2, -9.4, -7.2)
-STREAM = (8.2, 10.7)
 TREE = (-2.6, -2.6)
 BRIDGE_X = 1.25
-BRIDGE_Z = (7.0, 11.9)
-BRIDGE_H = 0.82
+BRIDGE_Z = (7.6, 11.3)
+BRIDGE_H = 0.62
+WATER_Y = -0.1
+SPRING = -74.0
+CLUSTER_DISTANCE = 8.0
+S, E, W, N = 0.0, math.pi / 2, -math.pi / 2, math.pi  # way a front looks
 
-HOUSES = {
-    "h_bakery": dict(seed=11, w=3.2, wall="#f6e2bd", roof="#cc6b4c", shutters="#4f8f86", shop="bread",
-                     awn=("#e8705f", "#fbf0dc"), vine_side=-1),
-    "h_potion": dict(seed=27, w=2.8, wall="#cfe3cf", roof="#6c7fa6", shutters="#c9704c", shop="moon", vine_side=1,
-                     door_x=-0.65),
-    "h_tea": dict(seed=35, w=3.0, wall="#f4cfc6", roof="#a65d6e", shutters="#5d86a8", shop="cup",
-                  awn=("#5fb3a8", "#fbf0dc"), dormer=True),
-    "h_flower": dict(seed=48, w=2.6, wall="#f7e8a8", roof="#8a6a9c", shutters="#6f9a58", vine_side=1,
-                     doorc="#4f7d8c"),
-    "h_tall": dict(seed=52, w=3.4, d=2.8, wall="#c6dcea", roof="#c2754a", shutters="#e0a043", dormer=True,
-                   vine_side=-1, doorc="#8f4f5a"),
-    "h_cottage": dict(seed=63, w=2.6, floors=1, wall="#f8ead8", roof="#5f9088", shutters="#d9776a",
-                      timber=False, vine_side=-1, dormer=False, rise=1.75),
-}
+SPECS = houses.specs()
 
 # name, x, y, z, yaw
-S, E, W, N = 0.0, math.pi / 2, -math.pi / 2, math.pi  # way the front looks
 PLACES = [
-    ("h_bakery", -3.35, 0, 14.0, E), ("h_potion", 3.35, 0, 14.6, W), ("h_tea", -3.4, 0, 5.4, E),
-    ("h_flower", 3.25, 0, 5.6, W), ("h_cottage", -3.6, 0, 18.2, E), ("h_tea", 9.3, 0, -5.4, W),
-    ("h_cottage", 9.0, 0, -0.9, W), ("h_bakery", 8.2, 0, 3.6, W - 0.35), ("h_tall", -8.3, 0, 2.6, N),
-    ("h_potion", -12.6, 0, 2.5, N), ("h_flower", -8.0, 0, -5.9, S), ("h_cottage", -12.0, 0, -5.6, S + 0.15),
-    ("h_potion", -6.7, TERRACE_H, -13.0, S + 0.12), ("h_tall", -1.7, TERRACE_H, -14.6, S),
-    ("h_flower", 6.4, TERRACE_H, -12.8, S - 0.14), ("h_cottage", -14.6, 0, -1.9, E),
+    ("h_bakery", -3.7, 0, 14.0, E), ("h_potion", 3.6, 0, 14.4, W - 0.06), ("h_narrow", -3.5, 0, 19.6, E + 0.12),
+    ("h_thatch_a", 4.3, 0, 19.4, W - 0.25), ("h_tea", -4.0, 0, 4.7, E), ("h_flower", 3.5, 0, 5.2, W),
+    ("h_inn", 10.6, 0, -3.2, W), ("h_stone", 9.6, 0, 3.6, W - 0.3), ("h_tall", -8.0, 0, 2.7, N),
+    ("h_long", -12.9, 0, 2.9, N + 0.08), ("h_thatch_b", -8.3, 0, -5.9, S), ("h_ell", -13.4, 0, -6.2, S + 0.12),
+    ("h_thatch_a", -19.0, 0, -1.4, E + 0.1), ("h_thatch_b", -6.9, TERRACE_H, -13.4, S + 0.14),
+    ("h_narrow", -1.9, TERRACE_H, -14.8, S), ("h_flower", 6.6, TERRACE_H, -13.0, S - 0.14),
+    ("h_mill", -13.2, 0, 12.7, S + 0.05), ("h_barn", 12.4, 0, 15.6, W + 0.12),
 ]
 
 
-def house_size(name):
-    h = HOUSES[name]
-    floors = h.get("floors", 2)
-    w, d = h.get("w", 3.0), h.get("d", 2.6)
-    return w, d, 1.55 + (1.32 if floors > 1 else 0), 0.16 if floors > 1 else 0.0
-
-
-def paved(x, z):
-    """Inside the lanes and squares?"""
-    if abs(x) < 1.55 and 2.0 < z < 22.0:
-        return True
-    if (x / 6.6) ** 2 + ((z + 2.0) / 5.9) ** 2 < 1.0:
-        return True
-    if -17.5 < x < -4.0 and -3.6 < z < 0.4:
-        return True
-    if -1.3 < x < 1.3 and -7.6 < z < -2:
-        return True
-    if 3.0 < x < 7.4 and -6.5 < z < 3.0:
-        return True
-    return False
-
-
-def terrace_paved(x, z):
-    return TERRACE[0] + 0.3 < x < TERRACE[1] - 0.3 and -12.3 < z < TERRACE[3] - 0.25
-
-
-def bridge_height(z):
-    t = (z - BRIDGE_Z[0]) / (BRIDGE_Z[1] - BRIDGE_Z[0])
-    return BRIDGE_H * math.sin(math.pi * min(max(t, 0.0), 1.0)) + 0.03
+def smooth(x, a, b):
+    t = np.clip((np.asarray(x, float) - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
 
 
 def noise(x, z):
-    return math.sin(x * 1.7 + math.sin(z * 0.9) * 2) * math.sin(z * 2.1 + x * 0.6)
+    return np.sin(x * 1.7 + np.sin(z * 0.9) * 2) * np.sin(z * 2.1 + x * 0.6)
 
 
-# ---- ground -----------------------------------------------------------------
+def fbm(x, z):
+    return (np.sin(x * 0.047 + np.sin(z * 0.031) * 2) * np.cos(z * 0.053 - x * 0.017) * 0.62
+            + np.sin(x * 0.11 + z * 0.07 + 2) * np.sin(z * 0.13 - x * 0.05) * 0.26
+            + noise(x * 0.16, z * 0.16) * 0.12)
 
-def cobble(m, x, y, z, rx, rz, turn, colour, h=0.032):
-    """One rounded paving stone: a low six sided dome."""
+
+# ---- the lie of the land ------------------------------------------------------
+
+def stream_z(x):
+    x = np.asarray(x, float)
+    near = smooth(np.abs(x), 3.0, 8.0) * (0.55 * np.sin(x * 0.33 + 1.2) + 0.2 * np.sin(x * 0.9))
+    return 9.45 + near + smooth(np.abs(x), 22, 70) * 11 * np.sin(x * 0.042 + 0.6)
+
+
+def stream_w(x):
+    """Half width: irregular, wider away from the village, a pond at the spring."""
+    x = np.asarray(x, float)
+    w = 1.18 + smooth(np.abs(x), 2.0, 6.0) * (0.2 * np.sin(x * 0.85) + 0.13 * np.sin(x * 2.3 + 1))
+    w = w + smooth(np.abs(x), 30, 80) * 1.6 + 6.0 * np.exp(-((x - SPRING - 5) / 6.0) ** 2)
+    return w * smooth(x, SPRING - 4, SPRING + 3)
+
+
+def stream_distance(x, z):
+    """Signed distance to the water's edge, negative in the water."""
+    w = stream_w(x)
+    return np.where(w > 0.05, np.abs(z - stream_z(x)) - w, 99.0)
+
+
+ROADS = [
+    [(0, 22.5), (0.6, 30), (-2.5, 42), (-9, 58), (-6, 80), (6, 108), (2, 150), (14, 230)],
+    [(-17, -1.8), (-24, -2.5), (-31, -8), (-44, -12), (-58, -30), (-62, -55), (-86, -84), (-95, -230)],
+    [(8.0, -6.5), (13, -10), (22, -14), (30, -26), (48, -34), (66, -58), (104, -66), (230, -80)],
+    [(9, 12.2), (13, 20), (20, 25), (34, 30), (60, 52), (140, 66), (230, 90)],
+]
+
+
+def segment_distance(x, z, line):
+    best = np.full(np.shape(x), 1e9)
+    for (ax, az), (bx, bz) in zip(line, line[1:]):
+        dx, dz = bx - ax, bz - az
+        t = np.clip(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1)
+        best = np.minimum(best, np.hypot(x - ax - dx * t, z - az - dz * t))
+    return best
+
+
+def road_distance(x, z):
+    return np.minimum.reduce([segment_distance(x, z, r) for r in ROADS])
+
+
+def paved_distance(x, z):
+    """Signed distance to the paving, with a ragged edge."""
+    lane = segment_distance(x, z, [(0, 2), (0, 12), (0.3, 18), (0, 22.6)]) - 1.45
+    square = (np.hypot(x / 6.6, (z + 2.0) / 5.9) - 1.0) * 5.9
+    west = segment_distance(x, z, [(-4, -1.6), (-10, -1.35), (-17.2, -1.8)]) - 1.6
+    north = segment_distance(x, z, [(0, -2), (0, -7.6)]) - 1.3
+    east = np.maximum(np.maximum(3.0 - x, x - 7.4), np.maximum(-6.6 - z, z - 3.0))
+    mill = segment_distance(x, z, [(-1.2, 12.6), (-6, 14.6), (-11, 15.6), (-13.2, 15.0)]) - 0.55
+    d = np.minimum.reduce([lane, square, west, north, east, mill])
+    return d + 0.22 * noise(x * 1.3, z * 1.1) + 0.1 * noise(x * 3.1, z * 2.7)
+
+
+def height(x, z):
+    x, z = np.asarray(x, float), np.asarray(z, float)
+    r = np.hypot(x * 0.92, z)
+    f = fbm(x, z)
+    hills = smooth(r, 30, 85) * (4.5 + 6.5 * f) + smooth(r, 80, 215) * (17 + 17 * fbm(x * 0.6 + 40, z * 0.6 - 9))
+    hills = hills * (0.12 + 0.88 * smooth(np.abs(z - stream_z(x)), 3, 34)) * (0.3 + 0.7 * smooth(road_distance(x, z), 2, 20))
+    # the ground rises behind the terrace so that it is a slope, not a box
+    back = TERRACE_H * smooth(-z, 16.2, 17.4) * (1 - smooth(np.abs(x), 10.8, 17.0))
+    y = hills + back
+    d = stream_distance(x, z)
+    bed = -0.12 - 0.34 * smooth(-d, 0, 0.8)
+    shore = -0.12 * (1 - smooth(d, 0.0, 0.55))
+    return np.where(d < 0, bed, y + shore)
+
+
+def on_terrace(x, z):
+    return TERRACE[0] < x < TERRACE[1] and TERRACE[2] < z < TERRACE[3]
+
+
+def house_boxes():
+    """[(x, z, half width, half depth, yaw, y, eave)] of every building volume."""
+    out = []
+    for name, x, y, z, yaw in PLACES:
+        for cx, cz, w, d, eave in houses.footprints(SPECS[name]):
+            q = rot_y(yaw) @ [cx, 0, cz]
+            out.append((x + q[0], z + q[2], w / 2, d / 2, yaw, y, eave))
+    return out
+
+
+BOXES = house_boxes()
+
+
+def inside_house(x, z, margin=0.0):
+    for cx, cz, hx, hz, yaw, *_ in BOXES:
+        dx, dz = x - cx, z - cz
+        c, s = math.cos(yaw), math.sin(yaw)
+        if abs(c * dx - s * dz) < hx + margin and abs(s * dx + c * dz) < hz + margin:
+            return True
+    return False
+
+
+def free(x, z, margin=0.0):
+    if inside_house(x, z, margin) or stream_distance(x, z) < margin * 0.5:
+        return False
+    return not (TERRACE[0] - 0.3 < x < TERRACE[1] + 0.3 and TERRACE[2] < z < STAIRS[3])
+
+
+# ---- terrain ------------------------------------------------------------------
+
+FIELDS = ["#e6c566", "#a994cc", "#b58a5e", "#e8d45a", "#8fb457", "#a9c46a", "#d9a85c", "#7ea653"]
+
+
+def terrain_colour(x, z, y):
+    base = np.empty(x.shape + (3,))
+    a = np.clip(0.5 + 0.7 * noise(x * 0.23, z * 0.19) + 0.3 * noise(x * 0.9, z * 1.1), 0, 1)[..., None]
+    base[:] = linear("#86a94f") * (1 - a) + linear("#a9c265") * a
+    # patchwork of fields, on a tilted grid, away from the village
+    u, v = x * 0.93 + z * 0.37 + 5 * np.sin(z * 0.03), z * 0.93 - x * 0.37 + 5 * np.sin(x * 0.037)
+    cu, cv = np.floor(u / 17.0), np.floor(v / 13.0)
+    pick = np.abs(np.sin(cu * 12.99 + cv * 78.23) * 43758.5453) % 1.0
+    r = np.hypot(x, z)
+    field = (r > 34) & (pick < 0.62) & (stream_distance(x, z) > 2.5)
+    cols = np.array([linear(c) for c in FIELDS])
+    index = (pick / 0.62 * len(FIELDS)).astype(int) % len(FIELDS)
+    furrow = 0.9 + 0.16 * (np.sin(u * (3.0 + 2 * (index % 3))) > 0)
+    edge = (np.minimum(u % 17.0, v % 13.0) < 0.9)
+    base = np.where(field[..., None], cols[index] * furrow[..., None], base)
+    base = np.where((field & edge)[..., None], linear("#6f8f45"), base)
+    # worn earth: roads, paving rims, wall feet, stream shore
+    def blend(t, colour):
+        t = np.clip(t, 0, 1)[..., None]
+        return base * (1 - t) + linear(colour) * t
+    base = blend(1 - smooth(paved_distance(x, z) + 0.3 * noise(x * 2, z * 2), 0.0, 0.75), "#93895a")
+    base = blend(1 - smooth(paved_distance(x, z), -0.5, 0.0), "#7d6b50")
+    road = road_distance(x, z) + 0.35 * noise(x * 0.8, z * 0.8)
+    base = blend((1 - smooth(road, 0.7, 1.7)) * smooth(paved_distance(x, z), 0, 0.5), "#c4a374")
+    base = blend((1 - smooth(road, 0.0, 0.35)) * smooth(r, 24, 30) * 0.6, "#93a558")
+    d = stream_distance(x, z)
+    base = blend(1 - smooth(d + 0.2 * noise(x * 3, z * 3), 0.1, 0.7), "#8d8560")
+    base = blend(1 - smooth(d, -0.45, 0.05), "#5d6a55")
+    wet = 1 - 0.18 * (1 - smooth(d, 0, 2.5))
+    return base * wet[..., None]
+
+
+def terrain_tile(m, x0, z0, size, cell, skirt=0.6):
+    n = int(round(size / cell))
+    gx, gz = np.meshgrid(x0 + np.arange(n + 1) * cell, z0 + np.arange(n + 1) * cell)
+    y = height(gx, gz) - 0.004
+    y = y + 0.006 * (1 - smooth(paved_distance(gx, gz), -0.3, 0.1))  # joints full of earth
+    e = 0.25
+    nx = height(gx - e, gz) - height(gx + e, gz)
+    nz = height(gx, gz - e) - height(gx, gz + e)
+    nrm = np.stack([nx, np.full(gx.shape, 2 * e), nz], -1)
+    col = terrain_colour(gx, gz, y)
+    pts = np.stack([gx, y, gz], -1)
+    base = np.arange((n + 1) * (n + 1)).reshape(n + 1, n + 1)
+    a, b, c, d = base[:-1, :-1], base[:-1, 1:], base[1:, 1:], base[1:, :-1]
+    idx = np.concatenate([np.stack([a, c, b], -1).reshape(-1, 3), np.stack([a, d, c], -1).reshape(-1, 3)])
+    uv = pts[..., [0, 2]] / 2.6
+    m.add(pts.reshape(-1, 3), nrm.reshape(-1, 3), (1, 0, 0), uv.reshape(-1, 2), col.reshape(-1, 3), GRASS, idx)
+    for line, out in ((base[0], (0, 0, -1)), (base[-1], (0, 0, 1)), (base[:, 0], (-1, 0, 0)), (base[:, -1], (1, 0, 0))):
+        top = pts.reshape(-1, 3)[line]
+        low = top - [0, skirt, 0]
+        k = len(top)
+        ids = []
+        for i in range(k - 1):
+            ids += [(i, i + 1, k + i + 1), (i, k + i + 1, k + i)]
+        m.add(np.concatenate([top, low]), out, (1, 0, 0), np.concatenate([top[:, [0, 2]], low[:, [0, 2]] + 0.2]) / 2.6,
+              np.tile(col.reshape(-1, 3)[line], (2, 1)) * 0.85, GRASS, ids)
+
+
+# ---- paving -------------------------------------------------------------------
+
+def cobble(m, x, y, z, rx, rz, turn, colour, h=0.032, sides=6, layer=STONE, rng=None):
+    """One rounded paving stone: a low irregular dome."""
     pts, nrm = [(x, y + h, z)], [(0, 1, 0)]
-    for scale, up, lean in ((0.72, 1.0, 0.35), (1.0, 0.1, 1.3)):
-        for i in range(5):
-            a = turn + i * math.tau / 5
-            pts.append((x + math.cos(a) * rx * scale, y + h * up, z + math.sin(a) * rz * scale))
+    wob = [rng.uniform(0.8, 1.18) if rng else 1.0 for _ in range(sides)]
+    for scale, up, lean in ((0.74, 0.92, 0.35), (1.0, 0.05, 1.3)):
+        for i in range(sides):
+            a = turn + i * math.tau / sides
+            pts.append((x + math.cos(a) * rx * scale * wob[i], y + h * up, z + math.sin(a) * rz * scale * wob[i]))
             nrm.append((math.cos(a) * lean, 1, math.sin(a) * lean))
     idx = []
-    for i in range(5):
-        j = (i + 1) % 5
-        idx += [(0, 1 + i, 1 + j), (1 + i, 6 + i, 6 + j), (1 + i, 6 + j, 1 + j)]
-    uv = [(p[0] / 1.7, p[2] / 1.7) for p in pts]
-    shade = np.outer([1.08] + [1.0] * 5 + [0.55] * 5, colour)
-    m.add(pts, nrm, (1, 0, 0), uv, shade, STONE, idx)
+    for i in range(sides):
+        j = (i + 1) % sides
+        idx += [(0, 1 + i, 1 + j), (1 + i, 1 + sides + i, 1 + sides + j), (1 + i, 1 + sides + j, 1 + j)]
+    uv = [(p[0] / 1.4, p[2] / 1.4) for p in pts]
+    shade = np.outer([1.07] + [1.0] * sides + [0.58] * sides, colour)
+    m.add(pts, nrm, (1, 0, 0), uv, shade, layer, idx)
 
 
-def paving(p, rng, inside, box, y_of, lod):
-    x0, x1, z0, z1 = box
-    step = 0.29
-    base_step = 0.45
-    # Mortar bed under the stones, also what is seen from afar.
-    z = z0
-    while z < z1:
-        x = x0
-        while x < x1:
-            c = [(x, z + base_step), (x + base_step, z + base_step), (x + base_step, z), (x, z)]
-            if inside(x + base_step / 2, z + base_step / 2):
-                v = [(cx, y_of(cx, cz) + 0.012, cz) for cx, cz in c]
-                shade = linear("#77674f" if lod == 0 else "#ab977b") * (1 + 0.1 * noise(x, z))
-                p.o.quad(*v, SOIL if lod == 0 else COBBLE, shade, normal=(0, 1, 0),
-                         uv=(x / 1.7, z / 1.7, (x + base_step) / 1.7, (z + base_step) / 1.7))
-            x += base_step
-        z += base_step
+DOORS = []
+for _name, _x, _y, _z, _yaw in PLACES:
+    _v = SPECS[_name]["volumes"][0]
+    _q = rot_y(_yaw) @ [_v.get("door_x", 0.4), 0, (_v["w"] if _v.get("yaw") else _v["d"]) / 2 + 0.5]
+    DOORS.append((_x + _q[0], _z + _q[2]))
+
+
+def wear(x, z):
+    """How much feet have polished the ground here, 0..1."""
+    paths = [[(0.1, 23), (-0.25, 17), (0.15, 9), (-0.2, 3), (0.4, -3), (0, -7.5)], [(0.3, -3), (-6, -1.3), (-17, -1.9)],
+             [(0.2, -1), (4.6, -2.6), (6.6, -3.4)], [(-0.2, 12.6), (-6, 14.6), (-13, 15)]]
+    d = min(float(segment_distance(x, z, p)) for p in paths)
+    for dx, dz in DOORS:
+        d = min(d, math.hypot(x - dx, z - dz) * 0.85)
+    return max(0.0, 1.0 - d / 0.85)
+
+
+def paving(p, rng, lod):
+    """Cobbles over everything paved: calm in the middle, broken and grown over
+    at the edges, polished where people walk."""
+    step_x, step_z = (0.305, 0.265) if lod == 0 else (1.0, 1.0)
+    z, row = -8.3, 0
+    while z < 23.2:
+        x = -18.6 + (row % 2) * step_x * 0.5
+        while x < 8.4:
+            jx, jz = x + rng.uniform(-0.035, 0.035), z + rng.uniform(-0.035, 0.035)
+            x += step_x
+            sd = float(paved_distance(jx, jz))
+            if sd > 0.35 or on_terrace(jx, jz) or inside_house(jx, jz, -0.05) or stream_distance(jx, jz) < 0.25:
+                continue
+            if math.dist((jx, jz), TREE) < 1.05 or (STAIRS[0] < jx < STAIRS[1] and jz < -7.2):
+                continue
+            tone = 0.5 + 0.5 * float(noise(jx * 0.55, jz * 0.6))
+            col = linear("#ceb28c") * (1 - tone) + linear("#e4cba0") * tone
+            if noise(jx * 0.31 + 4, jz * 0.29) > 0.45:
+                col = col * 0.5 + linear("#b49a8e") * 0.5
+            if lod:
+                if sd < 0.0:
+                    p.o.quad((jx - 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz - 0.51),
+                             (jx - 0.51, 0.014, jz - 0.51), COBBLE, col * 0.92, normal=(0, 1, 0))
+                continue
+            edge = float(smooth(sd, -0.75, 0.35))
+            if rng.random() < edge ** 2 * 0.85:
+                # a stone is missing: grass, moss or a daisy takes the joint
+                if rng.random() < 0.75:
+                    flora.blades(p.f, rng, (jx, 0.005, jz), rng.randrange(4, 10), rng.uniform(0.05, 0.12), 0.09,
+                                 width=0.016, sway=0.2)
+                if rng.random() < 0.45:
+                    flora.moss_cushion(p.o, rng, (jx, 0.004, jz), 0.13, 0.12, 0.022, 7)
+                if rng.random() < 0.09:
+                    flora.flower(p.f, rng, (jx + 0.04, 0.07, jz), 0.028, rng.choice(["#fff4e0", "#ffd45e", "#f6b6cc"]),
+                                 stem=False, sway=0.15)
+                continue
+            w = wear(jx, jz)
+            green = max(0.0, edge - 0.12) * (0.55 + 0.45 * float(noise(jx * 2.2, jz * 1.9))) * (1 - w)
+            col = col * (1 - green) + linear("#8ca356") * green
+            col = col * (1.0 + 0.14 * w) * rng.uniform(0.9, 1.08)
+            big = (1.0 + 0.16 * float(noise(jx * 1.9, jz * 1.3)) + 0.1 * w - 0.22 * edge) * rng.choice([0.82, 0.95, 1.0, 1.0, 1.12])
+            cobble(p.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big, rng.uniform(0.126, 0.148) * big,
+                   rng.uniform(0, 1.0), col, rng.uniform(0.022, 0.036) * (1.0 - 0.5 * w) + 0.006, sides=5, rng=rng)
+            # joints: thin grass and moss where nobody treads
+            if w < 0.1 and rng.random() < 0.045 + 0.3 * edge:
+                flora.blades(p.f, rng, (jx + step_x * 0.5, 0.004, jz + 0.05), rng.randrange(2, 6), 0.055, 0.04,
+                             width=0.012, sway=0.15)
+        z += step_z
+        row += 1
     if lod:
         return
-    # Earth and moss spill over the rim of the paving.
-    z = z0
-    while z < z1:
-        x = x0
-        while x < x1:
-            px, pz = x + rng.uniform(-0.12, 0.12), z + rng.uniform(-0.12, 0.12)
-            around = [inside(px + dx, pz + dz) for dx, dz in ((0.28, 0), (-0.28, 0), (0, 0.28), (0, -0.28))]
-            if any(around) and not all(around):
-                col = linear(rng.choice(["#a89a72", "#8f9c62", "#b3a07c", "#7f9a55"]))
-                r, turn = rng.uniform(0.17, 0.34), rng.uniform(0, 1)
-                pts = [(px, y_of(px, pz) + 0.022 + rng.uniform(0, 0.006), pz)]
-                for i in range(7):
-                    a = turn + i * math.tau / 7
-                    q = r * rng.uniform(0.6, 1.25)
-                    pts.append((px + math.cos(a) * q, y_of(px, pz) + 0.004, pz + math.sin(a) * q))
-                p.o.add(pts, (0, 1, 0), (1, 0, 0), [(v[0] / 2.2, v[2] / 2.2) for v in pts], col, SOIL,
-                        [(0, 1 + i, 1 + (i + 1) % 7) for i in range(7)])
-            x += 0.33
-        z += 0.33
-    z, row = z0, 0
-    while z < z1:
-        x = x0 + (row % 2) * step * 0.5
-        while x < x1:
-            jx, jz = x + rng.uniform(-0.03, 0.03), z + rng.uniform(-0.03, 0.03)
-            edge = not (inside(jx + 0.22, jz) and inside(jx - 0.22, jz) and inside(jx, jz + 0.22)
-                        and inside(jx, jz - 0.22))
-            ring = math.dist((jx, jz), TREE)
-            if inside(jx, jz) and not (edge and rng.random() < 0.3) and not ring < 2.75:
-                col = linear(rng.choice(["#cbb797", "#b9a58d", "#d6c2a0", "#a89c97", "#c4a488"]))
-                if edge and rng.random() < 0.25:
-                    col = col * 0.45 + linear("#8fae55") * 0.55
-                worn = max(0.0, 1.0 - abs(jx + 0.25 * math.sin(jz * 0.7)) / 0.6)
-                col = col * (1.0 + 0.13 * noise(jx * 0.45, jz * 0.45) + 0.16 * worn)
-                big = 1.0 + 0.22 * noise(jx * 1.9, jz * 1.3)
-                cobble(p.o, jx, y_of(jx, jz) + 0.008, jz, rng.uniform(0.125, 0.165) * big,
-                       rng.uniform(0.11, 0.14) * big, rng.uniform(0, 1.0), col * rng.uniform(0.9, 1.08),
-                       rng.uniform(0.024, 0.04) * (1.0 - 0.45 * worn))
-            x += step * 1.08
-        z += step * 0.92
-        row += 1
-    # Rings of set stones around the square's tree.
-    if y_of(*TREE) == 0.0 and inside(*TREE):
-        for k, r in enumerate((0.95, 1.28, 1.62, 1.95, 2.3, 2.62)):
-            n = int(math.tau * r / (0.34 if k != 5 else 0.24))
-            for i in range(n):
-                a = i * math.tau / n + k * 0.2
-                x, z = TREE[0] + math.cos(a) * r, TREE[1] + math.sin(a) * r
-                if not inside(x, z):
-                    continue
-                col = linear("#b59a8c" if k in (2, 5) else rng.choice(["#dfd0b6", "#d2c2aa", "#e8dac0"]))
-                p.o.box((math.tau * r / n - 0.03, 0.05, 0.29 if k != 5 else 0.2), (x, 0.012, z), STONE,
-                        col * rng.uniform(0.9, 1.08), 0.016, rot=-a + math.pi / 2, skip=("-y",))
+    # setts round the old tree
+    for k, r in enumerate((1.12, 1.45)):
+        n = int(math.tau * r / 0.3)
+        for i in range(n):
+            a = i * math.tau / n + k * 0.2
+            p.o.box((math.tau * r / n - 0.03, 0.05, 0.28), (TREE[0] + math.cos(a) * r, 0.012, TREE[1] + math.sin(a) * r),
+                    STONE, linear(rng.choice(["#dfd0b6", "#cdb8a6", "#e8dac0"])) * rng.uniform(0.9, 1.08), 0.018,
+                    rot=-a + math.pi / 2, skip=("-y",))
 
 
-def ground(lod):
-    rng = random.Random(5)
-    p = Piece()
-    flat = lambda x, z: 0.0
-    lane = lambda x, z: paved(x, z) and not (STREAM[0] - 0.2 < z < STREAM[1] + 0.2)
-    paving(p, rng, lane, (-18, 8, -8.2, 22), flat, lod)
-    # Kerb stones along the way in.
-    for s in (-1, 1):
-        z = 2.4
-        while z < 21.6:
-            w = rng.uniform(0.3, 0.55) if lod == 0 else 2.2
-            if not (STREAM[0] - 0.5 < z + w / 2 < STREAM[1] + 0.5) and (lod or rng.random() < 0.86):
-                p.o.box((0.15, 0.1, w - 0.03), (s * 1.62 + rng.uniform(-0.03, 0.03), 0.02, z + w / 2), STONE,
-                        linear(rng.choice(["#d5c8b0", "#bdb09f", "#c9bca2"])), 0.03 if lod == 0 else 0,
-                        rot=rng.uniform(-0.07, 0.07))
-            z += w
-    paving(p, rng, terrace_paved, (TERRACE[0], TERRACE[1], -12.6, TERRACE[3]), lambda x, z: TERRACE_H, lod)
+# ---- terrace, bridge, banks ---------------------------------------------------
 
-    # Terrace: retaining wall of real stones, coping, grass-earth top.
+def masonry(p, rng, lod):
     x0, x1, z0, z1 = TERRACE
-    seg = 1.0
     top = TERRACE_H - 0.005
     for xa in np.arange(x0, x1 - 0.01, 1.06):
         xb = min(x1, xa + 1.06)
-        for za, zb in ((z0, -12.3), (-12.3, z1)):
-            if za == z0 or not (terrace_paved((xa + xb) / 2, -11)):
-                p.o.quad((xa, top, zb), (xb, top, zb), (xb, top, za), (xa, top, za), SOIL,
-                         linear("#a5b878"), normal=(0, 1, 0))
-    walls = [((x0, 0, z1), (STAIRS[0], 0, z1)), ((STAIRS[1], 0, z1), (x1, 0, z1)), ((x1, 0, z1), (x1, 0, z0)),
-             ((x0, 0, z0), (x0, 0, z1))]
+        for za, zb in ((z0, -13.4), (-13.4, -11.6), (-11.6, z1)):
+            col = linear("#8fab58") * (1 + 0.08 * float(noise(xa, za)))
+            p.o.quad((xa, top, zb), (xb, top, zb), (xb, top, za), (xa, top, za), GRASS, col, normal=(0, 1, 0))
+    # flagged upper yard, ragged
+    z = -12.7
+    while z < z1 - 0.3:
+        x = x0 + 0.4
+        while x < x1 - 0.4:
+            if not inside_house(x, z, 0.0) and (lod == 0) and rng.random() < 0.95 - 0.5 * smooth(-z, 11.6, 12.7):
+                cobble(p.o, x + rng.uniform(-0.05, 0.05), TERRACE_H - 0.002, z + rng.uniform(-0.04, 0.04),
+                       rng.uniform(0.17, 0.22), rng.uniform(0.14, 0.18), rng.uniform(0, 1),
+                       linear(rng.choice(["#cbb797", "#d6c2a0", "#b9a58d"])), 0.022, rng=rng)
+                if rng.random() < 0.12:
+                    flora.blades(p.f, rng, (x + 0.19, TERRACE_H, z), 4, 0.07, 0.05, width=0.012)
+            x += 0.4
+        z += 0.34
+    walls = [((x0, 0, z1), (STAIRS[0], 0, z1)), ((STAIRS[1], 0, z1), (x1, 0, z1)), ((x1, 0, z1), (x1, 0, z0 + 0.4)),
+             ((x0, 0, z0 + 0.4), (x0, 0, z1))]
     for a, b in walls:
-        kit.stone_course(p, rng, a, b, TERRACE_H - 0.08, 4, 0.2, lod,
-                         ["#cfc2ab", "#bcae9d", "#dbcfb8", "#aca39b", "#c8b09a"])
+        kit.stone_course(p, rng, a, b, TERRACE_H - 0.08, 5, 0.2, lod,
+                         ["#cfc2ab", "#bcae9d", "#dbcfb8", "#aca39b", "#a9ad8a"])
         a, b = np.array(a, float), np.array(b, float)
         d = b - a
         length = np.linalg.norm(d)
         u = d / length
         yaw = math.atan2(-u[2], u[0])
-        n = max(1, int(length / (0.6 if lod == 0 else 4)))
+        n = max(1, int(length / (0.55 if lod == 0 else 4)))
         for i in range(n):
             c = a + u * (i + 0.5) * length / n + [0, TERRACE_H - 0.02, 0]
             p.o.box((length / n - 0.015, 0.11, 0.34), c, STONE, linear("#e6dac4") * rng.uniform(0.9, 1.05),
                     0.03 if lod == 0 else 0, rot=yaw)
-    # Stairs, one stone per tread, with cheek walls and a wooden rail.
+        if lod == 0:  # plants living in the wall
+            out = np.cross(u, [0, 1, 0])
+            out = -out if np.dot(out, [0, 0, 1]) < -0.5 else out
+            face = math.atan2(-u[2], u[0])
+            for i in range(int(length / 0.55)):
+                c = a + u * rng.uniform(0.1, length - 0.1) + np.array([math.sin(face), 0, math.cos(face)]) * 0.13
+                k = rng.random()
+                if k < 0.35:
+                    flora.hanging(p.f, rng, c + [0, TERRACE_H - 0.03, 0], rng.uniform(0.25, 0.7), 4)
+                elif k < 0.55:
+                    flora.fern(p.f, rng, c + [0, rng.uniform(0.2, 0.8), 0], 0.22, 5)
+                elif k < 0.8:
+                    flora.blob(p.f, rng, c + [0, rng.uniform(0.2, 0.9), 0], (0.13, 0.1, 0.13), 30, 0.07,
+                               ["#7f9c45", "#8fab4c", "#c08fd0"])
     steps = 9
     run = (STAIRS[3] - STAIRS[2]) / steps
     for i in range(steps):
@@ -243,87 +399,273 @@ def ground(lod):
                     linear(rng.choice(["#e0d3bc", "#cbbda9", "#d6c6b0"])), 0.025 if lod == 0 else 0)
         p.o.box((STAIRS[1] - STAIRS[0], h - 0.08, run), (0, (h - 0.08) / 2, z - 0.03), RUBBLE, linear("#cdbfa8"),
                 skip=("-y", "+y"))
+        if lod == 0:
+            for s in (-1, 1):
+                if rng.random() < 0.7:
+                    flora.moss_cushion(p.o, rng, (s * rng.uniform(0.85, 1.12), h, z - 0.02), 0.11, 0.06, 0.025, 7)
+                    flora.blades(p.f, rng, (s * 1.12, h, z), 4, 0.07, 0.04, width=0.012)
     for s in (-1, 1):
         x = s * (STAIRS[1] + 0.14)
-        for i in range(5 if lod == 0 else 2):
-            t = (i + 0.5) / (5 if lod == 0 else 2)
-            h = TERRACE_H * t + 0.22
+        n = 5 if lod == 0 else 2
+        for i in range(n):
+            t = (i + 0.5) / n
+            h = TERRACE_H * t + 0.2
             z = STAIRS[3] - (STAIRS[3] - STAIRS[2]) * t
-            p.o.box((0.26, h, (STAIRS[3] - STAIRS[2]) / (5 if lod == 0 else 2) - 0.02), (x, h / 2, z), STONE,
+            p.o.box((0.26, h, (STAIRS[3] - STAIRS[2]) / n - 0.02), (x, h / 2, z), STONE,
                     linear("#c9bba5") * rng.uniform(0.9, 1.1), 0.035 if lod == 0 else 0)
-        if lod == 0:
-            a, b = (x, 0.62, STAIRS[3] - 0.2), (x, TERRACE_H + 0.62, STAIRS[2] + 0.2)
-            p.o.tube([a, b], 0.03, PLANK, linear(kit.WOOD), 6)
-            for t in (0.0, 0.5, 1.0):
-                c = np.array(a) * (1 - t) + np.array(b) * t
-                p.o.tube([c - [0, 0.4, 0], c], 0.028, PLANK, linear(kit.BEAM), 6)
-    # Terrace balustrade: posts and two rails.
-    for a, b in (((x0 + 0.2, z1 - 0.12), (STAIRS[0] - 0.4, z1 - 0.12)), ((STAIRS[1] + 0.4, z1 - 0.12),
-                                                                         (x1 - 0.2, z1 - 0.12))):
-        n = int((b[0] - a[0]) / (0.42 if lod == 0 else 1.6))
+    for a, b in (((x0 + 0.2, z1 - 0.12), (STAIRS[0] - 0.4, z1 - 0.12)),
+                 ((STAIRS[1] + 0.4, z1 - 0.12), (x1 - 0.2, z1 - 0.12))):
+        n = int((b[0] - a[0]) / (0.5 if lod == 0 else 1.6))
         for i in range(n + 1):
             x = a[0] + (b[0] - a[0]) * i / n
-            if lod == 0:
-                p.o.lathe([(0.035, 0), (0.05, 0.08), (0.025, 0.16), (0.045, 0.26), (0.025, 0.34), (0.035, 0.4)],
-                          (x, TERRACE_H + 0.03, a[1]), STONE, linear("#eadfca"), 6)
-            else:
-                p.o.box((0.08, 0.4, 0.08), (x, TERRACE_H + 0.23, a[1]), STONE, linear("#eadfca"))
-        p.o.box((b[0] - a[0] + 0.1, 0.07, 0.14), ((a[0] + b[0]) / 2, TERRACE_H + 0.46, a[1]), STONE,
-                linear("#e0d2bb"), 0.02 if lod == 0 else 0)
+            p.o.box((0.07, 0.4, 0.07), (x, TERRACE_H + 0.23, a[1]), PLANK, linear("#e8dcc0"), 0.015 if lod == 0 else 0)
+        p.o.box((b[0] - a[0] + 0.1, 0.07, 0.13), ((a[0] + b[0]) / 2, TERRACE_H + 0.46, a[1]), PLANK, linear("#b98a62"),
+                0.02 if lod == 0 else 0)
+        if lod == 0:
+            for i in range(int((b[0] - a[0]) / 1.4)):
+                flora.ivy(p, rng, (a[0] + 0.6 + i * 1.4, TERRACE_H, a[1] + 0.03), 0.0, 0.6, 0.45, bloom="#ffc3d6")
 
-    # Stream banks: stones along both edges, interrupted by the bridge.
-    for z, flip in ((STREAM[0], False), (STREAM[1], True)):
-        for xa, xb in ((-19.0, -BRIDGE_X - 0.1), (BRIDGE_X + 0.1, 17.0)):
-            x = xa
-            while x < xb - 0.1:
-                w = min(rng.uniform(0.3, 0.55) if lod == 0 else 2.0, xb - x)
-                h = rng.uniform(0.15, 0.22)
-                p.o.box((w - 0.02, h, 0.3), (x + w / 2, h / 2 - 0.02, z + rng.uniform(-0.04, 0.04)), STONE,
-                        linear(rng.choice(["#c4b9a6", "#ada49c", "#d2c6b0", "#9fa885"])),
-                        0.05 if lod == 0 else 0, rot=rng.uniform(-0.08, 0.08))
-                x += w
-    # Arched bridge.
-    n = 14 if lod == 0 else 7
+
+def bridge_height(z):
+    t = (z - BRIDGE_Z[0]) / (BRIDGE_Z[1] - BRIDGE_Z[0])
+    return BRIDGE_H * math.sin(math.pi * min(max(t, 0.0), 1.0)) + 0.02
+
+
+def bridge(p, rng, lod):
+    n = 13 if lod == 0 else 6
     zs = np.linspace(*BRIDGE_Z, n + 1)
     for za, zb in zip(zs, zs[1:]):
         ya, yb = bridge_height(za), bridge_height(zb)
-        p.o.quad((-BRIDGE_X, yb, zb), (BRIDGE_X, yb, zb), (BRIDGE_X, ya, za), (-BRIDGE_X, ya, za), COBBLE,
-                 linear("#dccdb4"))
+        p.o.quad((-BRIDGE_X, yb - 0.02, zb), (BRIDGE_X, yb - 0.02, zb), (BRIDGE_X, ya - 0.02, za),
+                 (-BRIDGE_X, ya - 0.02, za), SOIL, linear("#a8957a"))
+        ang = math.atan2(yb - ya, zb - za)
+        length = math.hypot(yb - ya, zb - za)
         for s in (-1, 1):
             x = s * (BRIDGE_X + 0.1)
-            ang = math.atan2(yb - ya, zb - za)
-            length = math.hypot(yb - ya, zb - za)
             mid = (x, (ya + yb) / 2, (za + zb) / 2)
-            # Arch ring under the deck, side wall, then the parapet.
-            p.o.box((0.26, 0.15, length - 0.012), (mid[0], mid[1] - 0.08, mid[2]), STONE,
-                    linear(rng.choice(["#d5c7ae", "#c0b29e"])), 0.03 if lod == 0 else 0, rot=rot_x(-ang))
-            p.o.box((0.18, 0.24, length - 0.015), (mid[0], mid[1] + 0.14, mid[2]), STONE,
-                    linear(rng.choice(["#cfc0a8", "#b8ab9a", "#dccfb6"])), 0.03 if lod == 0 else 0, rot=rot_x(-ang))
-            p.o.box((0.27, 0.06, length + 0.01), (mid[0], mid[1] + 0.29, mid[2]), STONE, linear("#e8dcc4"),
-                    0.018 if lod == 0 else 0, rot=rot_x(-ang))
+            p.o.box((0.26, 0.17, length - 0.012), (x, mid[1] - 0.1, mid[2]), STONE,
+                    linear(rng.choice(["#d5c7ae", "#c0b29e", "#b0b095"])), 0.035 if lod == 0 else 0, rot=rot_x(-ang))
+            for k in range(2 if lod == 0 else 1):
+                p.o.box((0.18, 0.12, length - 0.02), (x, mid[1] + 0.07 + k * 0.125, mid[2] + (k * 0.11 if lod == 0 else 0)),
+                        STONE, linear(rng.choice(["#cfc0a8", "#b8ab9a", "#dccfb6"])), 0.035 if lod == 0 else 0,
+                        rot=rot_x(-ang))
+            p.o.box((0.27, 0.065, length + 0.01), (x, mid[1] + 0.29, mid[2]), STONE, linear("#e8dcc4"),
+                    0.022 if lod == 0 else 0, rot=rot_x(-ang))
+    if lod == 0:
+        for z in np.arange(BRIDGE_Z[0] + 0.1, BRIDGE_Z[1], 0.23):
+            for x in np.arange(-BRIDGE_X + 0.14, BRIDGE_X - 0.05, 0.27):
+                edge = abs(x) / BRIDGE_X
+                col = linear(rng.choice(["#cbb797", "#d6c2a0", "#bfae96"])) * (1.1 - 0.2 * edge)
+                if edge > 0.7 and rng.random() < 0.45:
+                    col = col * 0.45 + linear("#8ca356") * 0.55
+                    flora.blades(p.f, rng, (x, bridge_height(z), z), 4, 0.07, 0.05, width=0.012)
+                cobble(p.o, x + rng.uniform(-0.03, 0.03), bridge_height(z) - 0.008, z, 0.14, 0.118, rng.uniform(0, 1),
+                       col, 0.03, rng=rng)
+        for s in (-1, 1):
+            for k in range(5):
+                z = rng.uniform(BRIDGE_Z[0] + 0.3, BRIDGE_Z[1] - 0.3)
+                flora.hanging(p.f, rng, (s * (BRIDGE_X + 0.24), bridge_height(z) + 0.1, z), rng.uniform(0.25, 0.6), 4)
     for s in (-1, 1):
         for z in BRIDGE_Z:
             x = s * (BRIDGE_X + 0.1)
-            p.o.box((0.34, 0.66, 0.34), (x, 0.3, z), STONE, linear("#d9ccb4"), 0.04 if lod == 0 else 0)
-            p.o.lathe([(0.2, 0), (0.12, 0.08), (0.05, 0.1), (0.1, 0.19), (0.07, 0.26), (0.0, 0.3)], (x, 0.62, z),
-                      STONE, linear("#e8dcc4"), 8)
-    # Stepping stones in the grass, towards the gardens.
-    for path in ([(-4, 19.5), (-8, 17), (-11, 13)], [(3.5, 11.8), (6.5, 13.5), (8.5, 17)],
-                 [(7.2, 6.4), (11, 7.4), (14, 6)], [(-6, 1.2), (-6.5, 6.8)]):
+            p.o.box((0.34, 0.68, 0.34), (x, 0.24, z), STONE, linear("#d9ccb4"), 0.05 if lod == 0 else 0)
+            p.o.lathe([(0.2, 0), (0.12, 0.08), (0.05, 0.1), (0.1, 0.19), (0.07, 0.26), (0.0, 0.3)], (x, 0.58, z),
+                      STONE, linear("#e8dcc4"), 8 if lod == 0 else 4)
+
+
+def banks(p, rng, lod):
+    """Stones, pebbles and roots of an irregular shore."""
+    if lod:
+        return
+    x = -30.0
+    while x < 30.0:
+        for side in (-1, 1):
+            z = float(stream_z(x) + side * stream_w(x))
+            if abs(x) < 1.7:
+                continue
+            k = rng.random()
+            if k < 0.55:
+                r = rng.uniform(0.09, 0.27)
+                flora.rock(p.o, rng, (x + rng.uniform(-0.1, 0.1), -0.09, z + side * rng.uniform(-0.12, 0.16)),
+                           (r, r * rng.uniform(0.55, 0.8), r * rng.uniform(0.7, 1.1)), moss=rng.uniform(0, 0.8))
+            for _ in range(rng.randrange(0, 4)):
+                r = rng.uniform(0.03, 0.07)
+                cobble(p.o, x + rng.uniform(-0.2, 0.2), float(height(x, z + side * 0.1)), z + side * rng.uniform(-0.1, 0.3),
+                       r, r * 0.8, rng.uniform(0, 3), linear(rng.choice(["#b9b0a4", "#cabfac", "#8f948c"])), r * 0.7, 5)
+            if rng.random() < 0.5:
+                zz = z + side * rng.uniform(0.02, 0.35)
+                flora.blades(p.f, rng, (x, float(height(x, zz)), zz), rng.randrange(8, 20), rng.uniform(0.14, 0.34), 0.14)
+            if rng.random() < 0.18:
+                zz = z + side * rng.uniform(0.05, 0.3)
+                flora.broad_leaves(p.f, rng, (x, float(height(x, zz)) + 0.02, zz), rng.uniform(0.14, 0.26))
+        x += rng.uniform(0.22, 0.42)
+
+
+def ground(lod):
+    """One Piece per core sector, plus the masonry shared with them."""
+    rng = random.Random(5)
+    p = Piece()
+    paving(p, rng, lod)
+    masonry(p, rng, lod)
+    bridge(p, rng, lod)
+    banks(p, rng, lod)
+    # stepping stones across the grass to gardens and doors
+    for path in ([(-1.6, 20.8), (-8, 19), (-11.5, 15.4)], [(1.7, 11.9), (6.5, 13.4), (10, 15.6)],
+                 [(7.6, 6.4), (11, 7.4), (14, 6.6)], [(-13.3, -0.2), (-13.4, -4.6)], [(4.6, 19.4), (8, 21.5), (12, 19)]):
         for a, b in zip(path, path[1:]):
-            for i in range(int(math.dist(a, b) / 0.45)):
-                t = i * 0.45 / math.dist(a, b)
+            for i in range(int(math.dist(a, b) / 0.42)):
+                t = i * 0.42 / math.dist(a, b)
                 x, z = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-                if not (STREAM[0] - 0.3 < z < STREAM[1] + 0.3):
-                    cobble(p.o, x + rng.uniform(-0.1, 0.1), 0.0, z + rng.uniform(-0.1, 0.1), rng.uniform(0.17, 0.24),
-                           rng.uniform(0.15, 0.2), rng.uniform(0, 1), linear("#cfc3ae") * rng.uniform(0.85, 1.05), 0.05)
-    return p
+                if stream_distance(x, z) > 0.3 and paved_distance(x, z) > 0.2 and not inside_house(x, z) and lod == 0:
+                    cobble(p.o, x + rng.uniform(-0.12, 0.12), float(height(x, z)) - 0.008, z + rng.uniform(-0.12, 0.12),
+                           rng.uniform(0.15, 0.23), rng.uniform(0.13, 0.19), rng.uniform(0, 1),
+                           linear("#cfc3ae") * rng.uniform(0.85, 1.05), 0.045, 7, rng=rng)
+    tiles = split(p)
+    count = int(2 * HALF / SECTOR)
+    for i in range(count):
+        for j in range(count):
+            q = tiles.setdefault((i, j), Piece())
+            terrain_tile(q.o, -HALF + i * SECTOR, -HALF + j * SECTOR, SECTOR, 0.5 if lod == 0 else 1.0)
+    return tiles
 
 
-# ---- props ------------------------------------------------------------------
+# ---- the horizon --------------------------------------------------------------
+
+def far_tree(m, rng, x, z, s=1.0, pine=False):
+    y = float(height(x, z))
+    col = linear(rng.choice(["#6f9a52", "#86ab57", "#5c8a55", "#98b55c", "#7aa060"]))
+    if rng.random() < 0.05:
+        col = linear(rng.choice(["#eeb5c4", "#e8c768"]))
+    if math.hypot(x, z) < 90:
+        m.box((0.28 * s, 1.0 * s, 0.28 * s), (x, y + 0.5 * s, z), FLAT, linear("#8a6a58"), skip=("-y", "+y", "-z", "+z"))
+    if pine:
+        m.lathe([(1.0 * s, 0.6 * s), (0.45 * s, 2.0 * s), (0.62 * s, 1.95 * s), (0.0, 3.6 * s)], (x, y, z), FLAT,
+                col * 0.8, 6)
+    else:
+        m.ball((x, y + 1.8 * s, z), (1.25 * s * rng.uniform(0.8, 1.2), 1.2 * s, 1.25 * s), FLAT, col, *((3, 7) if math.hypot(x, z) < 85 else (2, 5)))
+
+
+def far_house(m, rng, x, z, yaw):
+    y = float(height(x, z)) - 0.15
+    w, d, h = rng.uniform(2.6, 4.2), rng.uniform(2.4, 3.4), rng.uniform(1.6, 2.8)
+    wc = linear(rng.choice(["#f6e2bd", "#f4cfc6", "#dfe8cf", "#f7ead2", "#c6dcea"]))
+    rc = linear(rng.choice(["#cc6b4c", "#a65d6e", "#6c7fa6", "#d9b877", "#5f9088"]))
+    q = Mesh()
+    q.box((w, h, d), (0, h / 2, 0), FLAT, wc, skip=("-y", "+y"))
+    a, b, top = w / 2 + 0.3, d / 2 + 0.25, h + w * 0.5
+    q.quad((a, h - 0.1, b), (a, h - 0.1, -b), (0, top, -b), (0, top, b), FLAT, rc)
+    q.quad((-a, h - 0.1, -b), (-a, h - 0.1, b), (0, top, b), (0, top, -b), FLAT, rc * 0.85)
+    for s in (1, -1):
+        q.tri((-s * w / 2, h, s * d / 2), (s * w / 2, h, s * d / 2), (0, top, s * d / 2), FLAT, wc)
+        for sx in (-0.25, 0.25):
+            q.quad((s * (sx * w - 0.2), 0.7, s * (d / 2 + 0.02)), (s * (sx * w + 0.2), 0.7, s * (d / 2 + 0.02)),
+                   (s * (sx * w + 0.2), 1.2, s * (d / 2 + 0.02)), (s * (sx * w - 0.2), 1.2, s * (d / 2 + 0.02)), 100,
+                   linear("#ffc873"))
+    q.box((0.35, 0.9, 0.35), (w * 0.22, h + w * 0.35, 0), FLAT, linear("#c8826a"))
+    m.stamp(q, (x, y, z), yaw)
+
+
+def windmill(m, x, z, yaw):
+    y = float(height(x, z))
+    q = Mesh()
+    q.lathe([(1.9, 0), (1.3, 5.2)], (0, 0, 0), RUBBLE, linear("#eadfc6"), 10)
+    q.lathe([(1.55, 5.2), (0.9, 6.3), (0.0, 7.0)], (0, 0, 0), FLAT, linear("#b95a45"), 10)
+    for k in range(4):
+        r = np.array([[math.cos(a), -math.sin(a), 0] for a in [k * math.pi / 2 + 0.5]] + [[0, 0, 0]] * 2)
+        a = k * math.pi / 2 + 0.5
+        r = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+        q.box((0.14, 4.4, 0.1), r @ [0, 2.2, 0] + [0, 5.0, 1.75], PLANK, linear("#8d684c"), rot=r)
+        q.box((0.9, 3.2, 0.04), r @ [0.5, 2.6, 0] + [0, 5.0, 1.75], FLAT, linear("#f1e3c4"), rot=r)
+    m.stamp(q, (x, y - 0.2, z), yaw)
+
+
+HAMLETS = [(-46, 22, 4), (38, -52, 5), (-30, -62, 5), (52, 34, 4), (-70, 66, 6), (20, 92, 5), (96, -24, 5),
+           (-104, -30, 4), (8, -112, 6), (120, 92, 4)]
+
+
+def horizon():
+    """Eight wedges of rolling country: terrain, fields, woods, hamlets."""
+    rng = random.Random(19)
+    wedges = [Mesh() for _ in range(8)]
+
+    def wedge(x, z):
+        return wedges[int((math.atan2(z, x) + math.pi) / math.tau * 8) % 8]
+
+    n = int(2 * WORLD / SECTOR)
+    for i in range(n):
+        for j in range(n):
+            x0, z0 = -WORLD + i * SECTOR, -WORLD + j * SECTOR
+            if -HALF <= x0 < HALF and -HALF <= z0 < HALF:
+                continue
+            cx, cz = x0 + SECTOR / 2, z0 + SECTOR / 2
+            r = math.hypot(cx, cz)
+            cell = 2.0 if r < 44 else 4.0 if r < 100 else 8.0
+            xs = np.linspace(x0, x0 + SECTOR, 9)
+            if x0 > SPRING - 12 and np.any(np.abs(stream_z(xs) - cz) < SECTOR / 2 + 3):
+                cell = min(cell, 4.0)
+            terrain_tile(wedge(cx, cz), x0, z0, SECTOR, cell, 1.2)
+    busy = []
+    for hx, hz, count in HAMLETS:
+        for _ in range(count):
+            x, z = hx + rng.uniform(-9, 9), hz + rng.uniform(-9, 9)
+            if stream_distance(x, z) > 4 and road_distance(x, z) > 3 and all(math.dist((x, z), b) > 6 for b in busy):
+                busy.append((x, z))
+                far_house(wedge(x, z), rng, x, z, rng.uniform(0, math.tau))
+                for _ in range(3):
+                    far_tree(wedge(x, z), rng, x + rng.uniform(-5, 5), z + rng.uniform(4, 7), rng.uniform(0.7, 1.1))
+    for x, z, yaw in ((-52, -40, 0.7), (78, -46, -0.9), (-18, 118, math.pi)):
+        windmill(wedge(x, z), x, z, yaw)
+
+    def clear(x, z):
+        return (stream_distance(x, z) > 1.5 and road_distance(x, z) > 2.2 and math.hypot(x, z) > 25
+                and all(math.dist((x, z), b) > 4.5 for b in busy))
+
+    # woods: clumps, denser towards the crests
+    for _ in range(125):
+        r = 30 + 190 * rng.random() ** 1.3
+        a = rng.uniform(0, math.tau)
+        cx, cz = r * math.cos(a), r * math.sin(a)
+        pine = rng.random() < 0.25
+        for _ in range(rng.randrange(3, 11 if r < 120 else 16)):
+            x, z = cx + rng.gauss(0, 4), cz + rng.gauss(0, 4)
+            if clear(x, z):
+                far_tree(wedge(x, z), rng, x, z, rng.uniform(0.75, 1.35), pine)
+    # trees along the stream and the roads
+    for x in np.arange(SPRING - 6, WORLD - 5, 3.4):
+        for side in (-1, 1):
+            z = float(stream_z(x)) + side * (float(stream_w(x)) + rng.uniform(1.0, 3.5))
+            if rng.random() < 0.6 and abs(x) > 30:
+                far_tree(wedge(x, z), rng, float(x), z, rng.uniform(0.6, 1.0))
+    # the spring: rocks the water comes out of
+    for _ in range(26):
+        x, z = SPRING - rng.uniform(-1.5, 5), float(stream_z(SPRING)) + rng.uniform(-6, 6)
+        flora.rock(wedge(x, z), rng, (x, float(height(x, z)), z), (rng.uniform(1, 2.6), rng.uniform(0.8, 3.2),
+                                                                    rng.uniform(1, 2.6)), moss=0.6)
+    # hay bales and field fences nearer by
+    for _ in range(90):
+        x, z = rng.uniform(-60, 60), rng.uniform(-60, 60)
+        if clear(x, z) and max(abs(x), abs(z)) > 33:
+            y = float(height(x, z))
+            wedge(x, z).tube([(x - 0.4, y + 0.4, z), (x + 0.4, y + 0.4, z)], 0.42, FLAT, linear("#e0bf6c"), 8)
+            for s in (-0.4, 0.4):
+                wedge(x, z).lathe([(0.001, 0), (0.42, 0.001)], (x + s, y + 0.4, z), FLAT, linear("#cfa95a"), 8,
+                                  rot=np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]))
+    for road in ROADS:
+        for a, b in zip(road, road[1:]):
+            length = math.dist(a, b)
+            ux, uz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+            for t in np.arange(0, length, 2.2):
+                x, z = a[0] + ux * t - uz * 1.9, a[1] + uz * t + ux * 1.9
+                if 28 < math.hypot(x, z) < 110 and stream_distance(x, z) > 1:
+                    y = float(height(x, z))
+                    wedge(x, z).box((0.12, 0.7, 0.12), (x, y + 0.3, z), PLANK, linear("#b59a7a"), skip=("-y",))
+    return wedges
+
+
+# ---- modules ------------------------------------------------------------------
 
 def modules():
-    """name -> (builder(lod) -> Piece, has a far level, casts shadows, sight)"""
+    """name -> (builder(lod) -> Piece, has a far level, casts shadows, sight, lod distance, clustered)"""
     def single(f):
         def build(lod):
             p = Piece()
@@ -331,65 +673,132 @@ def modules():
             return p
         return build
 
+    out = {}
+
+    def add(name, build, far=True, shadow=True, sight=0, near=9.0, cluster=True):
+        out[name] = (build, far, shadow, sight, near, cluster)
+
+    for name, spec in SPECS.items():
+        add(name, lambda lod, s=spec: houses.build(s, lod), near=6.0)
+    add("tower", lambda lod: kit.tower(6, lod), near=10.0)
+    add("mill_wheel", houses.mill_wheel, cluster=False, shadow=False, near=14.0)
+    for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
+                                      ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
+                                      ("stall_potion", 8, ("#8a78b8", "#f0dff0"), "potion")):
+        add(name, lambda lod, a=(seed, colours, kind): kit.stall(*a, lod=lod), sight=45)
+    add("lamp", lambda lod: kit.lamp_post(random.Random(3), lod), shadow=False, sight=45)
+    add("well", lambda lod: kit.well(5, lod=lod), sight=45)
+    add("bench", single(lambda p, lod: kit.bench(p, random.Random(1), (0, 0, 0), 0, lod)), shadow=False, sight=32)
+    add("tea", single(lambda p, lod: kit.tea_table(p, random.Random(2), (0, 0, 0), lod)), shadow=False, sight=32)
+    for name, seed in (("clutter_a", 21), ("clutter_b", 37)):
+        add(name, single(lambda p, lod, s=seed: kit.clutter(p, random.Random(s), (0, 0, 0), 0, lod)), shadow=False, sight=36)
+
     def pots(seed):
         def f(p, lod):
             rng = random.Random(seed)
             for k in range(3):
-                kit.pot(p, rng, (rng.uniform(-0.28, 0.28), 0, rng.uniform(-0.1, 0.1) + k * 0.06),
-                        rng.uniform(0.75, 1.35), lod)
+                kit.pot(p, rng, (rng.uniform(-0.28, 0.28), 0, rng.uniform(-0.1, 0.1) + k * 0.06), rng.uniform(0.75, 1.35), lod)
         return single(f)
 
-    def tuft(seed):
+    add("pots_a", pots(1), shadow=False, sight=30)
+    add("pots_b", pots(7), shadow=False, sight=30)
+
+    def fence(p, lod):
+        rng = random.Random(4)
+        kit.fence(p, rng, (-0.75, 0, 0), (0.75, 0, 0), lod)
+        for _ in range(3 if lod == 0 else 1):
+            x = rng.uniform(-0.6, 0.6)
+            flora.flower_patch(p.f, rng, (x, 0.0, rng.uniform(0.06, 0.14)), 0.12, 4 if lod == 0 else 1, rng.uniform(0.2, 0.42))
+            flora.blades(p.f, rng, (x + 0.2, 0, -0.05), 14 if lod == 0 else 5, 0.2, 0.12)
+
+    add("fence", single(fence), shadow=False, sight=38)
+
+    # trees
+    def tree(seed, h, r, colours, blossom=None, fruit=None, lanterns=False):
         def f(p, lod):
             rng = random.Random(seed)
-            for k in range(5):
-                a = rng.uniform(0, math.tau)
-                kit.card(p.f, (math.cos(a) * 0.1, -0.02, math.sin(a) * 0.1), rng.uniform(0.22, 0.34),
-                         rng.uniform(0.14, 0.26), rng.uniform(0, math.tau), rng.uniform(-0.35, 0.35), kit.BLADES,
-                         kit.tint("#b6cc9c", rng, 0.15), 0.6)
-            for _ in range(2 if seed % 2 else 0):
-                kit.flower_clump(p, rng, (rng.uniform(-0.15, 0.15), 0.06, rng.uniform(-0.15, 0.15)), 0.15, lod=1)
+            crown = flora.tree(p, rng, (0, 0, 0), h, r, lod, colours, blossom, fruit)
+            if lanterns:
+                for k in range(6):
+                    a = k * math.tau / 6 + 0.3
+                    q = crown + [math.cos(a) * r * 0.82, -r * 0.4, math.sin(a) * r * 0.82]
+                    drop = 0.12 + 0.1 * (k % 3)
+                    kit.paper_lantern(p, q - [0, drop + 0.09, 0], ["#ffd98a", "#ff9e7a", "#ffc3d0"][k % 3], 0.08,
+                                      light=k % 2 == 0, lod=lod)
+                    p.o.tube([q + [0, 0.15, 0], q - [0, drop, 0]], 0.005, FLAT, linear("#6b5a4a"), 3)
         return single(f)
+
+    add("tree_square", tree(31, 5.0, 2.35, ["#8fb955", "#a6c862", "#78a552"], None, None, True), near=13.0)
+    add("tree_blossom", tree(32, 3.4, 1.35, ["#8fb35c"], "#f7b9cd"), near=11.0)
+    add("tree_green", tree(33, 4.0, 1.6, ["#5c8a4e", "#6f9d4c", "#85ad55"]), near=11.0)
+    add("tree_apple", tree(34, 3.0, 1.25, ["#7aa449", "#93b554"], None, "#e2574c"), near=11.0)
+    add("bush_a", single(lambda p, lod: kit.bush(p, random.Random(12), (0, 0, 0), 0.75, lod)), shadow=False)
+    add("bush_b", single(lambda p, lod: kit.bush(p, random.Random(13), (0, 0, 0), 0.65, lod, True)), shadow=False)
+
+    # ground plants and stones: instanced, never merged
+    def plant(name, f, sight, shadow=False, near=8.0):
+        # one instanced level near; the showy ones also go, simplified, in the far clusters
+        add(name, single(f), far=True, shadow=shadow, sight=min(sight, 14), near=60.0,
+            cluster=name in ("reeds", "vegetables"))
+
+    def tuft(seed, height_, count):
+        def f(p, lod):
+            rng = random.Random(seed)
+            flora.blades(p.f, rng, (0, 0, 0), count if lod == 0 else count // 3, height_, 0.15,
+                         width=0.022 if lod == 0 else 0.045)
+        return f
+
+    plant("tuft_a", tuft(1, 0.2, 30), 20, near=7.0)
+    plant("tuft_b", tuft(2, 0.34, 24), 24, near=7.0)
+    plant("flowers_a", lambda p, lod: flora.flower_patch(p.f, random.Random(3), (0, 0, 0), 0.2, 7 if lod == 0 else 2, 0.22,
+                                                          "#fff0dc"), 20, near=7.0)
+    plant("flowers_b", lambda p, lod: flora.flower_patch(p.f, random.Random(4), (0, 0, 0), 0.18, 6 if lod == 0 else 2, 0.36,
+                                                          "#f29ab5"), 24, near=7.0)
+    plant("flowers_c", lambda p, lod: flora.flower_patch(p.f, random.Random(6), (0, 0, 0), 0.16, 5 if lod == 0 else 2, 0.5,
+                                                          "#b9a2ec"), 24, near=7.0)
+    plant("fern", lambda p, lod: flora.fern(p.f, random.Random(5), (0, 0, 0), 0.42, 7 if lod == 0 else 4), 22)
+    plant("leaves", lambda p, lod: flora.broad_leaves(p.f, random.Random(8), (0, 0.02, 0), 0.24, 9 if lod == 0 else 4), 20)
+    plant("reeds", lambda p, lod: flora.reeds(p.f, random.Random(9), (0, -0.06, 0)), 30, near=10.0)
+    plant("lily", lambda p, lod: flora.lily(p.f, random.Random(10), (0, 0, 0), 0.14), 24)
 
     def shroom(p, lod):
         rng = random.Random(9)
         for x, z, s in ((0, 0, 1.3), (0.17, 0.06, 0.8), (-0.1, 0.14, 0.6)):
             kit.mushroom(p, rng, (x, 0, z), s, lod)
 
-    def fence(p, lod):
-        rng = random.Random(4)
-        kit.fence(p, rng, (-0.75, 0, 0), (0.75, 0, 0), lod)
-        if lod == 0:
-            for _ in range(3):
-                kit.flower_clump(p, rng, (rng.uniform(-0.6, 0.6), 0.02, rng.uniform(0.05, 0.14)), 0.24, lod=1)
+    plant("shroom", shroom, 16)
 
-    out = {}
-    for name, spec in HOUSES.items():
-        out[name] = (lambda lod, s=spec: kit.house(lod=lod, **s), True, True, 0)
-    for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
-                                      ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
-                                      ("stall_potion", 8, ("#8a78b8", "#f0dff0"), "potion")):
-        out[name] = (lambda lod, a=(seed, colours, kind): kit.stall(*a, lod=lod), True, True, 40)
-    out["tower"] = (lambda lod: kit.tower(6, lod), True, True, 0)
-    out["lamp"] = (lambda lod: kit.lamp_post(random.Random(3), lod), True, False, 40)
-    out["well"] = (lambda lod: kit.well(5, lod=lod), True, True, 40)
-    out["bench"] = (single(lambda p, lod: kit.bench(p, random.Random(1), (0, 0, 0), 0, lod)), True, False, 30)
-    out["tea"] = (single(lambda p, lod: kit.tea_table(p, random.Random(2), (0, 0, 0), lod)), True, False, 30)
-    out["clutter_a"] = (single(lambda p, lod: kit.clutter(p, random.Random(21), (0, 0, 0), 0, lod)), True, False, 34)
-    out["clutter_b"] = (single(lambda p, lod: kit.clutter(p, random.Random(37), (0, 0, 0), 0, lod)), True, False, 34)
-    out["pots_a"] = (pots(1), False, False, 22)
-    out["pots_b"] = (pots(7), False, False, 22)
-    out["tuft_a"] = (tuft(1), False, False, 18)
-    out["tuft_b"] = (tuft(2), False, False, 18)
-    out["shroom"] = (single(shroom), False, False, 18)
-    out["fence"] = (single(fence), True, False, 36)
-    out["bush_a"] = (single(lambda p, lod: kit.bush(p, random.Random(12), (0, 0, 0), 0.75, lod)), True, False, 0)
-    out["bush_b"] = (single(lambda p, lod: kit.bush(p, random.Random(13), (0, 0, 0), 0.65, lod, True)), True, False, 0)
-    out["tree_square"] = (single(lambda p, lod: kit.tree(p, random.Random(31), (0, 0, 0), 4.6, 2.3, lod, "#dbe8a8",
-                                                         True, True)), True, True, 0)
-    out["tree_blossom"] = (single(lambda p, lod: kit.tree(p, random.Random(32), (0, 0, 0), 3.4, 1.35, lod, "#f6c9d4",
-                                                          True)), True, True, 0)
-    out["tree_green"] = (single(lambda p, lod: kit.tree(p, random.Random(33), (0, 0, 0), 3.9, 1.6, lod)), True, True, 0)
+    def cabbage(p, lod):
+        rng = random.Random(14)
+        for i in range(4):
+            x = -0.45 + i * 0.3
+            flora.broad_leaves(p.f, rng, (x, 0.03, 0), 0.15, 9 if lod == 0 else 4, ["#8fbf78", "#a9cf8a"])
+            p.o.ball((x, 0.06, 0), (0.06, 0.055, 0.06), FLAT, linear("#b7d48f"), 4, 7)
+        p.o.box((1.3, 0.05, 0.3), (0, 0.0, 0), SOIL, linear("#8a6a4c"), 0.02)
+
+    plant("vegetables", cabbage, 26)
+
+    # animals and traces of life
+    def prop(name, f, sight, shadow=False, cluster=True):
+        add(name, single(f), shadow=shadow, sight=sight, near=8.0, cluster=cluster)
+
+    prop("wheelbarrow", lambda p, lod: folk.wheelbarrow(p, random.Random(2), lod), 32)
+    prop("woodpile", lambda p, lod: folk.woodpile(p, random.Random(3), lod), 32)
+    prop("picnic", lambda p, lod: folk.picnic(p, random.Random(4), lod), 30, cluster=False)
+    prop("beehive", lambda p, lod: folk.beehive(p, random.Random(5), lod), 30)
+    prop("mailbox", lambda p, lod: folk.mailbox(p, random.Random(6), lod), 30)
+    prop("chalk", lambda p, lod: folk.chalk(p, random.Random(7), lod), 20, cluster=False)
+    prop("scarecrow", lambda p, lod: folk.scarecrow(p, random.Random(8), lod), 40)
+    for name, seed in (("workshop", 11), ("washing", 12), ("garden_tools", 13), ("baskets", 14)):
+        prop(name, lambda p, lod, f=getattr(folk, name), s=seed: f(p, random.Random(s), lod), 30)
+    prop("pebbles", lambda p, lod: folk.pebbles(p, random.Random(15), lod), 13, cluster=False)
+    for name, args in folk.MIMOS.items():
+        add(name, lambda lod, a=args: folk.mimo(*a, lod=lod), far=False, shadow=False, sight=30, cluster=False)
+    prop("duck", lambda p, lod: folk.duck(p, random.Random(1)), 28, cluster=False)
+    prop("duckling", lambda p, lod: folk.duck(p, random.Random(2), "#ffe58a"), 24, cluster=False)
+    prop("hen", lambda p, lod: folk.hen(p, random.Random(3)), 24, cluster=False)
+    prop("sheep", lambda p, lod: folk.sheep(p, random.Random(4), lod), 60, cluster=False)
+    prop("snail", lambda p, lod: folk.snail(p, random.Random(5)), 10, cluster=False)
     return out
 
 
@@ -398,102 +807,177 @@ def scatter():
     rng = random.Random(77)
     out = {}
 
-    def put(name, x, z, yaw=0.0, scale=1.0, y=0.0):
+    def put(name, x, z, yaw=0.0, scale=1.0, y=None):
+        y = float(height(x, z)) if y is None else y
         out.setdefault(name, []).append([round(float(v), 3) for v in (x, y, z, yaw, scale)])
 
     for name, x, y, z, yaw in PLACES:
         put(name, x, z, yaw, 1.0, y)
-    put("stall_fruit", 5.6, -4.4, W)
-    put("stall_veg", 6.0, -1.3, W + 0.15)
-    put("stall_potion", 4.9, 1.9, W - 0.45)
-    put("well", -4.4, 0.9)
-    put("tower", 1.9, -13.2, -0.08, 1.18, TERRACE_H)
-    put("tree_square", *TREE)
-    for a in (0.35, 1.75, 3.3, 4.6):
-        put("bench", TREE[0] + math.sin(a) * 1.55, TREE[1] + math.cos(a) * 1.55, a)
-    put("tea", -3.2, -10.9, y=TERRACE_H)
-    put("tea", 3.4, -11.1, y=TERRACE_H)
-    put("bench", 8.6, -11.0, W, y=TERRACE_H)
-
-    # Lamps, arm towards the lane.
-    for x, z, yaw, y in ((-1.6, 16.2, 0.0, 0), (1.5, 12.3, N, 0), (-1.55, 6.4, 0.0, 0), (1.6, 2.9, N, 0),
-                         (-5.6, -3.5, W, 0), (4.0, -6.4, N, 0), (-10.4, 0.2, E, 0), (-1.55, -7.3, 0.0, 0),
-                         (-5.0, -9.9, 0.0, TERRACE_H), (5.0, -9.9, N, TERRACE_H)):
+    put("mill_wheel", -13.1, float(stream_z(-13.1)) + 0.75, 0.0, 1.0, 0.62)
+    put("stall_fruit", 5.7, -4.6, W, y=0)
+    put("stall_veg", 6.1, -1.9, W + 0.15, y=0)
+    put("stall_potion", 4.9, 1.7, W - 0.45, y=0)
+    put("well", -4.4, 1.0, y=0)
+    put("tower", 2.4, -13.4, -0.08, 1.18, TERRACE_H)
+    put("tree_square", *TREE, y=0)
+    for a in (0.35, 1.75, 4.6):
+        put("bench", TREE[0] + math.sin(a) * 1.85, TREE[1] + math.cos(a) * 1.85, a, y=0)
+    put("bench", -1.95, 6.6, E, y=0)
+    put("tea", -3.2, -11.0, y=TERRACE_H)
+    put("tea", 4.2, -10.8, y=TERRACE_H)
+    put("tea", -2.35, 2.1, y=0)
+    put("bench", 8.7, -11.0, W, y=TERRACE_H)
+    for x, z, yaw, y in ((-1.85, 16.9, 0.0, 0), (1.85, 12.1, N, 0), (-1.85, 3.2, 0.0, 0), (-5.9, -3.7, W, 0),
+                         (4.1, -6.4, N, 0), (-10.8, 0.25, E, 0), (-5.0, -10.0, 0.0, TERRACE_H),
+                         (5.2, -10.0, N, TERRACE_H)):
         put("lamp", x, z, yaw, 1.0, y)
 
-    # Everyday things against the walls, placed in each house frame.
+    # everyday things against the walls
     for i, (name, x, y, z, yaw) in enumerate(PLACES):
-        w, d, _, _ = house_size(name)
+        boxes = houses.footprints(SPECS[name])
         r = rot_y(yaw)
+        _, _, w, d, _ = boxes[0]
         side = 1 if i % 2 else -1
-        q = r @ [side * (w / 2 + 0.34), 0, d / 2 - rng.uniform(0.5, 1.0)]
-        put("clutter_a" if i % 3 else "clutter_b", x + q[0], z + q[2], yaw + side * math.pi / 2, 0.9, y)
+        q = r @ [side * (w / 2 + 0.36), 0, d / 2 - rng.uniform(0.5, 1.0)]
+        if i % 3 != 2 and not inside_house(x + q[0], z + q[2], 0.1) and stream_distance(x + q[0], z + q[2]) > 0.6:
+            put("clutter_a" if i % 2 else "clutter_b", x + q[0], z + q[2], yaw + side * math.pi / 2, 0.9, y)
         for s in (-1, 1):
-            q = r @ [s * (w / 2 - 0.15), 0, d / 2 + 0.32]
-            if rng.random() < 0.6:
+            q = r @ [s * (w / 2 - 0.15), 0, d / 2 + 0.34]
+            if rng.random() < 0.6 and not inside_house(x + q[0], z + q[2], 0.05):
                 put(rng.choice(["pots_a", "pots_b"]), x + q[0], z + q[2], yaw, rng.uniform(0.8, 1.05), y)
-        for _ in range(6):  # grass and flowers creeping along the walls
-            side_x = rng.choice([-1, 1])
-            q = r @ [side_x * (w / 2 + rng.uniform(0.1, 0.25)), 0, rng.uniform(-d / 2, d / 2)]
-            put(rng.choice(["tuft_a", "tuft_b", "tuft_b"]), x + q[0], z + q[2], rng.uniform(0, 6.3),
-                rng.uniform(0.8, 1.6), y)
-        q = r @ [-side * (w / 2 + 0.45), 0, -d / 2 + 0.3]
-        put("bush_b" if i % 3 == 0 else "bush_a", x + q[0], z + q[2], rng.uniform(0, 6.3), rng.uniform(0.8, 1.25), y)
+        # a belt of plants hugs every wall
+        for cx, cz, bw, bd, _ in boxes:
+            for side_yaw in (0, math.pi / 2, math.pi, -math.pi / 2):
+                length, depth = (bw, bd) if side_yaw in (0, math.pi) else (bd, bw)
+                t = -length / 2
+                while t < length / 2:
+                    t += rng.uniform(0.18, 0.42)
+                    q = r @ (np.array([cx, 0, cz]) + rot_y(side_yaw) @ [t, 0, depth / 2 + rng.uniform(0.1, 0.24)])
+                    px, pz = x + q[0], z + q[2]
+                    door = any(math.dist((px, pz), dd) < 0.75 for dd in DOORS)
+                    if door or inside_house(px, pz, 0.04) or stream_distance(px, pz) < 0.1:
+                        continue
+                    kind = rng.choices(["tuft_a", "tuft_b", "flowers_a", "flowers_b", "flowers_c", "fern", "leaves", "shroom"],
+                                       [30, 16, 10, 10, 8, 10, 12, 2])[0]
+                    put(kind, px, pz, rng.uniform(0, 6.3), rng.uniform(0.6, 1.15), y if y else None)
+        q = r @ [-side * (w / 2 + 0.5), 0, -d / 2 + 0.3]
+        if not inside_house(x + q[0], z + q[2], 0.2) and stream_distance(x + q[0], z + q[2]) > 0.5:
+            put("bush_b" if i % 3 == 0 else "bush_a", x + q[0], z + q[2], rng.uniform(0, 6.3), rng.uniform(0.8, 1.25),
+                y if y else None)
 
-    # Trees around and between the houses.
-    for name, x, z, s, y in (("tree_blossom", -7.4, 13.8, 1.1, 0), ("tree_green", -7.6, 7.0, 1.0, 0),
-                             ("tree_blossom", 7.3, 12.6, 0.95, 0), ("tree_green", 6.8, 18.6, 1.15, 0),
-                             ("tree_green", 13.4, -9.0, 1.2, 0), ("tree_blossom", 13.2, 1.8, 1.1, 0),
-                             ("tree_green", -16.8, 4.4, 1.25, 0), ("tree_blossom", -15.5, -8.4, 1.0, 0),
-                             ("tree_green", -9.4, -15.4, 0.95, TERRACE_H), ("tree_blossom", 4.2, -16.0, 0.9, TERRACE_H),
-                             ("tree_green", 9.6, -15.6, 1.0, TERRACE_H),
-                             ("tree_green", -14.0, 15.0, 1.1, 0),
-                             ("tree_green", 13.8, 14.0, 1.0, 0), ("tree_blossom", -3.6, -15.8, 0.75, TERRACE_H)):
-        put(name, x, z, rng.uniform(0, 6.3), s, y)
-
-    def free(x, z, margin=0.0):
-        for name, px, _, pz, yaw in PLACES:
-            w, d, _, _ = house_size(name)
-            q = rot_y(-yaw) @ [x - px, 0, z - pz]
-            if abs(q[0]) < w / 2 + margin and abs(q[2]) < d / 2 + margin:
-                return False
-        if STREAM[0] - margin * 0.5 < z < STREAM[1] + margin * 0.5:
-            return False
-        if TERRACE[0] - 0.3 < x < TERRACE[1] + 0.3 and TERRACE[2] < z < STAIRS[3]:
-            return False
-        return True
-
-    # Nature takes back the edges: paving borders, banks, wall feet.
+    for name, x, z, s, y in (
+            ("tree_blossom", -7.2, 13.0, 1.1, 0), ("tree_green", -7.8, 6.9, 1.0, 0), ("tree_blossom", 7.4, 12.2, 0.95, 0),
+            ("tree_green", 8.4, 20.4, 1.15, 0), ("tree_green", 15.4, -8.6, 1.2, 0), ("tree_blossom", 14.2, 2.6, 1.1, 0),
+            ("tree_green", -18.6, 5.6, 1.25, 0), ("tree_blossom", -18.4, -9.0, 1.0, 0),
+            ("tree_green", -10.0, -15.6, 0.95, TERRACE_H), ("tree_blossom", 4.6, -16.4, 0.9, TERRACE_H),
+            ("tree_green", 9.4, -15.8, 1.0, TERRACE_H), ("tree_blossom", -4.3, -16.2, 0.8, TERRACE_H),
+            ("tree_apple", -9.4, 18.4, 1.0, 0), ("tree_apple", -12.6, 20.6, 1.1, 0), ("tree_apple", -7.4, 22.0, 0.9, 0),
+            ("tree_apple", -15.8, 18.2, 1.0, 0), ("tree_green", -19.5, 14.0, 1.2, 0), ("tree_green", 18.0, 21.0, 1.2, 0),
+            ("tree_blossom", 17.4, 11.8, 1.0, 0), ("tree_green", 19.0, -0.4, 1.3, 0)):
+        put(name, x, z, rng.uniform(0, 6.3), s, y if y else None)
+    # the belt of woods and hedges that closes the village into the country
     placed = 0
-    while placed < 520:
-        x, z = rng.uniform(-18, 16), rng.uniform(-9, 21)
-        if paved(x, z):
-            continue
-        near = any(paved(x + dx, z + dz) for dx, dz in ((0.5, 0), (-0.5, 0), (0, 0.5), (0, -0.5)))
-        if (near or rng.random() < 0.18) and free(x, z, 0.1):
-            put(rng.choice(["tuft_a", "tuft_b"]), x, z, rng.uniform(0, 6.3), rng.uniform(0.7, 1.5 if near else 2.0))
+    while placed < 46:
+        a, r = rng.uniform(0, math.tau), rng.uniform(20, 30.5)
+        x, z = r * math.cos(a) * 1.02, r * math.sin(a)
+        if free(x, z, 1.4) and road_distance(x, z) > 2.2 and stream_distance(x, z) > 1.0 and paved_distance(x, z) > 2:
+            put(rng.choice(["tree_green", "tree_green", "tree_blossom", "tree_apple"]), x, z, rng.uniform(0, 6.3),
+                rng.uniform(0.75, 1.25))
+            for _ in range(2):
+                put(rng.choice(["bush_a", "bush_b"]), x + rng.uniform(-2, 2), z + rng.uniform(-2, 2), rng.uniform(0, 6.3),
+                    rng.uniform(0.8, 1.5))
             placed += 1
-    for x in np.arange(-18, 16.5, 0.55):
-        for z in (STREAM[0] - 0.28, STREAM[1] + 0.28):
-            if abs(x) > 1.8 and rng.random() < 0.6:
-                put(rng.choice(["tuft_a", "tuft_b"]), x + rng.uniform(-0.2, 0.2), z, rng.uniform(0, 6.3),
-                    rng.uniform(1.0, 1.8))
-    for _ in range(46):
-        x, z = rng.uniform(-18, 16), rng.uniform(-8, 21)
-        if not paved(x, z) and free(x, z, 0.5):
-            put(rng.choice(["bush_a", "bush_b"]), x, z, rng.uniform(0, 6.3), rng.uniform(0.6, 1.2))
-    for x, z in ((-5.9, 4.6), (-1.9, 11.3), (2.0, 7.5), (-13.6, 0.9), (5.3, 11.0), (-6.4, -3.9), (11.4, -7.5),
-                 (-1.9, 19.8), (2.2, 17.0)):
-        put("shroom", x, z, rng.uniform(0, 6.3), rng.uniform(0.8, 1.3))
-    put("shroom", TREE[0] + 0.85, TREE[1] + 0.6, 0.0, 1.2)
-    for _ in range(40):  # moss tufts on the terrace and between the square stones
-        a = rng.uniform(0, math.tau)
-        put("tuft_a", TREE[0] + math.cos(a) * rng.uniform(0.45, 1.0), TREE[1] + math.sin(a) * rng.uniform(0.45, 1.0),
-            rng.uniform(0, 6.3), rng.uniform(0.7, 1.2))
-        put("tuft_b", rng.uniform(-10, 10), rng.choice([-9.55, -12.4]) + rng.uniform(-0.2, 0.1), rng.uniform(0, 6.3),
-            rng.uniform(0.7, 1.3), TERRACE_H)
 
-    # Gardens: fences along the lanes and the gardens.
+    # corners with a story, each against a side or back wall
+    stories = ["workshop", "washing", "garden_tools", "baskets"]
+    k = 0
+    for i, (name, x, y, z, yaw) in enumerate(PLACES):
+        _, _, w, d, _ = houses.footprints(SPECS[name])[0]
+        r = rot_y(yaw)
+        for side in ((1, -1) if i % 2 == 0 else (-1, 1)):
+            q = r @ [side * (w / 2 + 0.3), 0, d / 2 - 0.55]
+            if not inside_house(x + q[0], z + q[2], 0.12) and stream_distance(x + q[0], z + q[2]) > 0.6:
+                put(stories[k % 4], x + q[0], z + q[2], yaw + side * math.pi / 2, 1.0, y)
+                k += 1
+                break
+    put("baskets", 6.5, -3.0, W, 1.0, 0.0)
+    put("baskets", 4.95, -0.2, W, 0.9, 0.0)
+    # pebbles where paving meets earth and walls
+    placed = 0
+    while placed < 260:
+        x, z = rng.uniform(-19, 9), rng.uniform(-8, 24)
+        if -0.05 < paved_distance(x, z) < 0.35 and free(x, z, 0.02):
+            put("pebbles", x, z, rng.uniform(0, 6.3), rng.uniform(0.6, 1.3))
+            placed += 1
+
+    # meadow: drifts of flowers and tall grass, never evenly spread
+    for _ in range(150):
+        cx, cz = rng.uniform(-27, 27), rng.uniform(-24, 28)
+        kind = rng.choice(["flowers_a", "flowers_b", "flowers_c", "tuft_b", "tuft_b", "tuft_a", "fern"])
+        for _ in range(rng.randrange(3, 10)):
+            x, z = cx + rng.gauss(0, 0.8), cz + rng.gauss(0, 0.8)
+            if free(x, z, 0.15) and paved_distance(x, z) > 0.45 and road_distance(x, z) > 1.0:
+                put(kind if rng.random() < 0.7 else "tuft_a", x, z, rng.uniform(0, 6.3), rng.uniform(0.7, 1.4))
+    # creeping over the paving rims
+    placed = 0
+    while placed < 340:
+        x, z = rng.uniform(-19, 9), rng.uniform(-8, 24)
+        if 0.12 < paved_distance(x, z) < 0.6 and free(x, z, 0.05):
+            put(rng.choices(["tuft_a", "tuft_b", "leaves", "flowers_a"], [60, 15, 15, 10])[0], x, z, rng.uniform(0, 6.3),
+                rng.uniform(0.45, 1.0))
+            placed += 1
+    # the shore
+    for x in np.arange(-28, 28, 0.5):
+        for side in (-1, 1):
+            if abs(x) < 2.1:
+                continue
+            k = rng.random()
+            z = float(stream_z(x) + side * (stream_w(x) + rng.uniform(-0.1, 0.35)))
+            if inside_house(x, z):
+                continue
+            if k < 0.11:
+                put("reeds", x, z - side * 0.15, rng.uniform(0, 6.3), rng.uniform(0.7, 1.25))
+            elif k < 0.34:
+                put("tuft_b", x, z + side * 0.15, rng.uniform(0, 6.3), rng.uniform(0.8, 1.5))
+            elif k < 0.44:
+                put(rng.choice(["fern", "leaves", "flowers_c"]), x, z + side * 0.2, rng.uniform(0, 6.3), rng.uniform(0.6, 1.1))
+    for _ in range(48):
+        x = rng.uniform(-24, 24)
+        if abs(x) > 2.2:
+            z = float(stream_z(x) + rng.choice([-1, 1]) * stream_w(x) * rng.uniform(0.35, 0.8))
+            put("lily", x, z, rng.uniform(0, 6.3), rng.uniform(0.6, 1.3), WATER_Y + 0.006)
+    # around the old tree
+    for _ in range(70):
+        a, r = rng.uniform(0, math.tau), rng.uniform(0.45, 0.95)
+        put(rng.choices(["tuft_a", "flowers_a", "shroom", "leaves", "fern"], [55, 18, 4, 15, 8])[0],
+            TREE[0] + math.cos(a) * r, TREE[1] + math.sin(a) * r, rng.uniform(0, 6.3), rng.uniform(0.55, 1.0), 0.0)
+    for x in np.arange(-10.2, 10.3, 0.38):
+        if abs(x) > 1.5 and rng.random() < 0.75:
+            put(rng.choices(["tuft_a", "flowers_b", "fern", "leaves"], [50, 20, 15, 15])[0], x, -9.62,
+                rng.uniform(0, 6.3), rng.uniform(0.55, 0.95), TERRACE_H)
+    for _ in range(70):
+        x, z = rng.uniform(-10.2, 10.2), rng.uniform(-16.8, -13.2)
+        if not inside_house(x, z, 0.1):
+            put(rng.choice(["tuft_a", "tuft_b", "flowers_a", "flowers_c"]), x, z, rng.uniform(0, 6.3),
+                rng.uniform(0.7, 1.2), TERRACE_H)
+    for x, z in ((-5.9, 4.0), (-2.0, 11.4), (-13.9, 0.8), (-6.6, -3.9), (12.4, -7.5), (-1.9, 22.4), (-20, 10)):
+        put("shroom", x, z, rng.uniform(0, 6.3), rng.uniform(0.9, 1.4))
+
+    # kitchen garden by the barn, orchard and hives by the mill
+    for j in range(5):
+        for i in range(3):
+            put("vegetables", 6.9 + i * 1.45, 16.6 + j * 0.75, 0.0, 1.0)
+    put("scarecrow", 9.9, 18.4, -0.9)
+    for x, z in ((-10.6, 21.6), (-11.4, 22.2), (-14.2, 21.6)):
+        put("beehive", x, z, rng.uniform(-0.4, 0.4))
+    put("wheelbarrow", 5.6, 15.9, 0.8)
+    put("wheelbarrow", -9.9, 14.2, -2.2, 0.95)
+    put("woodpile", -10.9, 12.2, E)
+    put("woodpile", 12.7, 12.3, 0.1)
+    for x, z, yaw in ((1.95, 17.9, W), (-1.95, 12.2, E), (5.4, 3.4, W), (-6.6, 0.7, N)):
+        put("mailbox", x, z, yaw)
+    put("picnic", -9.2, 16.6, 0.4)
+
     def line(a, b):
         n = int(round(math.dist(a, b) / 1.5))
         yaw = math.atan2(-(b[1] - a[1]), b[0] - a[0])
@@ -501,113 +985,123 @@ def scatter():
             t = (i + 0.5) / n
             put("fence", a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, yaw, math.dist(a, b) / n / 1.5)
 
-    line((1.9, 7.8), (6.4, 7.8))
-    line((-6.4, 7.8), (-1.9, 7.8))
-    line((1.9, 11.0), (6.0, 11.0))
-    line((-9.0, 11.2), (-5.4, 11.2))
-    line((1.9, 17.0), (1.9, 21.5))
-    line((5.4, 16.6), (5.4, 11.4))
-    line((-17.0, -3.9), (-14.4, -3.9))
+    line((2.2, 7.3), (6.6, 7.3))
+    line((-6.4, 7.3), (-2.2, 7.3))
+    line((2.2, 11.4), (6.0, 11.4))
+    line((-9.4, 11.5), (-4.6, 11.5))
+    line((6.2, 16.0), (10.8, 16.0))
+    line((2.35, 16.6), (2.35, 21.6))
+    line((6.2, 20.6), (10.8, 20.6))
+    line((6.2, 16.0), (6.2, 20.6))
+    line((14.0, 18.6), (20.0, 18.6))
+    line((14.0, 24.0), (20.0, 24.0))
+    line((20.0, 18.6), (20.0, 24.0))
+    line((-20.5, -3.9), (-17.9, -3.9))
+
+    # planted verges along the way in
+    for side in (-1, 1):
+        for z in np.arange(8.2 if side > 0 else 15.8, 22.6, 0.34):
+            x = side * rng.uniform(1.6, 2.15)
+            if free(x, z, 0.08) and paved_distance(x, z) > 0.08:
+                put(rng.choice(["flowers_a", "flowers_b", "flowers_c", "tuft_a", "leaves", "flowers_a"]), x, float(z),
+                    rng.uniform(0, 6.3), rng.uniform(0.7, 1.15))
+
+    # the Mimos: (module, x, z, yaw, scale, y)
+    for name, x, z, yaw, s, y in (
+            ("mimo_wave", 0.85, 17.3, 0.15, 1.0, 0.0), ("mimo_baker", -1.75, 14.3, E - 0.5, 1.0, 0.0),
+            ("mimo_child", -0.55, 5.35, 0.5, 0.74, 0.0), ("mimo_sit", -1.95, 6.6, E, 0.95, 0.28),
+            ("mimo_gardener", 7.7, 17.0, 0.9, 1.0, None), ("mimo_seller", 6.55, -4.0, W, 1.0, 0.0),
+            ("mimo_cap", 4.6, -3.6, E + 0.3, 0.95, 0.0), ("mimo_seller", 6.9, -1.55, W, 0.92, 0.0),
+            ("mimo_wave", -4.0, -0.1, E - 0.9, 0.9, 0.0), ("mimo_sit", -2.6 + math.sin(0.35) * 1.85, -2.6 + math.cos(0.35) * 1.85, 0.35, 1.0, 0.28),
+            ("mimo_cap", -9.6, 16.4, 1.2, 0.9, None), ("mimo_child", -8.6, 16.9, -1.4, 0.7, None),
+            ("mimo_gardener", -12.4, -3.6, 0.2, 0.95, None), ("mimo_child", 1.6, -5.2, -0.6, 0.72, 0.0),
+            ("mimo_baker", 3.2, -10.3, -0.5, 0.95, TERRACE_H), ("mimo_wave", 0.35, 9.4, 2.9, 0.85, bridge_height(9.4) - 0.01)):
+        put(name, x, z, yaw, s * 1.08, y)
+    for x, z, yaw in ((-4.6, None, 1.2), (4.2, None, -1.7), (-15.6, None, 0.6)):
+        zz = float(stream_z(x))
+        put("duck", x, zz, yaw, 1.0, WATER_Y - 0.012)
+        for k in range(3):
+            put("duckling", x - math.sin(yaw) * (0.28 + k * 0.2), zz - math.cos(yaw) * (0.28 + k * 0.2) + 0.03 * (k % 2),
+                yaw, 0.55, WATER_Y - 0.008)
+    for x, z in ((10.0, 12.2), (9.3, 13.0), (11.2, 11.9), (7.9, 14.6), (-10.2, 13.6), (8.9, 19.0)):
+        put("hen", x, z, rng.uniform(0, 6.3), rng.uniform(0.85, 1.05))
+    for x, z in ((15.6, 20.2), (17.6, 22.4), (18.4, 20.0), (-24, 16), (-22, 18.5), (-26, 19.5), (23, -6), (25, -3.5)):
+        put("sheep", x, z, rng.uniform(0, 6.3), rng.uniform(0.85, 1.1))
+    put("snail", -0.9, 18.3, 1.9, 1.3, 0.04)
+    put("snail", -1.25, 8.0, 0.4, 1.0, float(height(-1.25, 8.0)))
     return out
 
 
 def dressing():
-    """Lines strung across the lanes, and birds."""
+    """Lines strung high over the lanes, cats, birds, butterflies."""
     rng = random.Random(8)
     p = Piece()
-    def pole(x, y, z):
-        """A wooden mast where a line has no wall to hold on to."""
-        p.o.tube([(x, 0, z), (x, y + 0.14, z)], 0.045, PLANK, linear(kit.BEAM), 7)
+
+    def pole(x, y, z, base=0.0):
+        p.o.tube([(x, base, z), (x, y + 0.14, z)], 0.045, PLANK, linear(kit.BEAM), 7)
         p.o.ball((x, y + 0.18, z), 0.065, PLANK, linear(kit.WOOD), 4, 8)
 
-    top = (TREE[0], 3.4, TREE[1])
-    kit.laundry(p, rng, (-10.3, 2.4, 1.1), (-10.4, 2.5, -4.1))
-    kit.laundry(p, rng, (6.0, 1.9, 12.4), (2.9, 1.9, 12.3))
-    for x, y, z in ((-10.3, 2.4, 1.1), (-10.4, 2.5, -4.1), (6.0, 1.9, 12.4), (2.9, 1.9, 12.3), (4.6, 2.9, -6.6),
-                    (4.5, 3.6, 3.3), (-6.4, 3.0, -5.0)):
+    kit.laundry(p, rng, (-10.5, 2.3, 8.0), (-14.6, 2.35, 7.7))
+    pole(-10.5, 2.3, 8.0)
+    pole(-14.6, 2.35, 7.7)
+    kit.laundry(p, rng, (14.6, 2.1, 8.3), (17.6, 2.1, 9.9))
+    pole(14.6, 2.1, 8.3)
+    pole(17.6, 2.1, 9.9)
+    # few garlands, high enough never to cross the view
+    for a, b in (((-2.3, 4.0, 14.2), (2.2, 3.9, 13.6)), ((5.3, 3.8, -7.0), (-2.2, 4.6, -3.4)),
+                 ((-6.6, 3.9, -4.6), (-3.0, 4.6, -2.6))):
+        kit.bunting(p, rng, a, b)
+    for x, y, z in ((5.3, 3.8, -7.0), (-6.6, 3.9, -4.6), (-2.3, 4.0, 14.2), (2.2, 3.9, 13.6)):
         pole(x, y, z)
-    # Hooks on the facades for the lines that cross the lane.
-    for x, y, z in ((-1.9, 3.05, 14.6), (1.9, 3.0, 14.0), (-1.9, 3.1, 5.0), (1.9, 3.1, 4.6)):
-        p.o.ball((x, y, z), 0.05, PLANK, linear(kit.BEAM), 4, 8)
-    kit.bunting(p, rng, (-1.9, 3.05, 14.6), (1.9, 3.0, 14.0))
-    kit.lantern_string(p, rng, (-1.9, 3.1, 5.0), (1.9, 3.1, 4.6))
-    kit.lantern_string(p, rng, (4.6, 2.9, -6.6), top)
-    kit.lantern_string(p, rng, (-6.4, 3.0, -5.0), top)
-    kit.lantern_string(p, rng, (4.5, 3.6, 3.3), top)
-    # Cats asleep in the sun: the village is lived in.
-    for x, y, z, a, col in ((1.35, 0.99, 11.5, 2.4, "#e89a52"), (-2.4, 0.36, -1.1, 0.7, "#8d8794"),
-                            (-1.35, 0.66, 8.5, 1.5, "#f0d9b4")):
+    for x, y, z, a, col in ((1.35, 0.95, 11.3, 2.4, "#e89a52"), (-2.35, 0.34, 6.25, 0.7, "#8d8794"),
+                            (-3.0, TERRACE_H + 0.5, -9.52, 1.5, "#f0d9b4"), (6.4, 0.5, 7.3, 1.4, "#5d5362")):
         kit.cat(p, rng, (x, y, z), a, col)
-    for x, y, z, a in ((-1.35, 0.99, 7.35, 0.4), (-4.0, 0.57, 1.5, 1.0),
-                       (2.6, 1.69, -9.52, 0.0), (-4.4, 1.69, -9.52, 5.6), (1.6, 0.04, -0.5, 3.6),
-                       (2.0, 0.04, -0.2, 2.2)):
+    for x, y, z, a in ((-1.35, 0.92, 7.6, 0.4), (-4.1, 0.6, 1.3, 1.0), (2.6, 1.69, -9.52, 0.0),
+                       (-4.4, 1.69, -9.52, 5.6), (1.1, 0.04, 0.2, 3.6), (1.5, 0.04, 0.55, 2.2), (0.75, 0.04, 0.7, 0.4),
+                       (-0.9, 0.04, 15.8, 4.0), (3.0, 0.47, 11.4, 0.0), (-6.9, 0.47, 11.5, 2.0)):
         kit.bird(p, rng, (x, y, z), a, rng.choice(["#8fb6d6", "#f2b8a0", "#c9b6e4"]))
-    # Signpost at the way in.
-    p.o.tube([(1.9, 0, 20.8), (1.9, 1.25, 20.8)], 0.05, PLANK, linear(kit.BEAM), 7)
+    for at in ((-5.0, 0, 7.0), (4.5, 0, 12.5), (-2.6, 0, -2.0), (-9, 0, 17), (9, 0, 18), (6, TERRACE_H, -11)):
+        folk.butterflies(p, rng, at, 3, 1.4)
+    # fallen petals under the blossom trees
+    for cx, cz in ((-7.2, 13.0), (7.4, 12.2), (-7.0, 8.0)):
+        n = 160
+        g = np.random.default_rng(int(abs(cx * 10)))
+        a, r = g.uniform(0, math.tau, n), np.sqrt(g.uniform(0, 1, n)) * 2.0
+        base = np.stack([cx + np.cos(a) * r, np.full(n, 0.0), cz + np.sin(a) * r], 1)
+        base[:, 1] = height(base[:, 0], base[:, 2]) + 0.02
+        axis = np.stack([np.cos(a * 7), np.zeros(n), np.sin(a * 7)], 1)
+        flora.leaves(p.f, base, axis, np.tile([0, 1, 0], (n, 1)), np.full(n, 0.05), np.full(n, 0.038),
+                     np.tile(linear("#f6bfd0"), (n, 1)) * g.uniform(0.9, 1.15, (n, 1)), 0.0, 0.05)
+    # signpost at the way in
+    p.o.tube([(2.0, 0, 21.8), (2.0, 1.25, 21.8)], 0.05, PLANK, linear(kit.BEAM), 7)
     for y, yaw, col in ((1.12, 0.25, "#e2b987"), (0.9, -2.7, "#c9e0c4")):
-        p.o.box((0.62, 0.16, 0.04), (1.9 + math.cos(yaw) * 0.25, y, 20.8 - math.sin(yaw) * 0.25), PLANK, linear(col),
+        p.o.box((0.62, 0.16, 0.04), (2.0 + math.cos(yaw) * 0.25, y, 21.8 - math.sin(yaw) * 0.25), PLANK, linear(col),
                 0.015, rot=yaw)
-    kit.paper_lantern(p, (1.9, 1.4, 20.8), "#ffd98a", 0.11)
+    kit.paper_lantern(p, (2.0, 1.4, 21.8), "#ffd98a", 0.11)
     return p
 
 
-# ---- far block --------------------------------------------------------------
-
-def far_block(instances):
-    """The whole village as one tiny mesh, for when it is only a shape."""
-    p = Piece()
-    for name, x, y, z, yaw in PLACES:
-        w, d, eave, jet = house_size(name)
-        spec = HOUSES[name]
-        uw, ud = w + 2 * jet, d + 2 * jet
-        rise = spec.get("rise") or uw * 0.56
-        q = Piece()
-        q.o.box((w + 0.1, eave, d + 0.1), (0, eave / 2, 0), FLAT, linear(spec["wall"]), skip=("-y", "+y"))
-        half, over = uw / 2 + 0.28, ud / 2 + 0.25
-        low, top = eave - 0.28 * rise / (uw / 2), eave + rise
-        roof = linear(spec["roof"])
-        q.o.quad((half, low, over), (half, low, -over), (0, top, -over), (0, top, over), FLAT, roof)
-        q.o.quad((-half, low, -over), (-half, low, over), (0, top, over), (0, top, -over), FLAT, roof * 0.9)
-        for s in (1, -1):
-            q.o.tri((-s * uw / 2, eave, s * ud / 2), (s * uw / 2, eave, s * ud / 2), (0, top, s * ud / 2), FLAT,
-                    linear(spec["wall"]))
-        q.o.quad((-0.25, 2.0, ud / 2 + 0.02), (0.25, 2.0, ud / 2 + 0.02), (0.25, 2.5, ud / 2 + 0.02),
-                 (-0.25, 2.5, ud / 2 + 0.02), 100, linear("#ffc873"))
-        p.stamp(q, (x, y, z), yaw)
-    for name, col, r, h in (("tree_square", "#b8d48a", 2.2, 3.7), ("tree_blossom", "#eebccb", 1.3, 2.7),
-                            ("tree_green", "#9cc276", 1.5, 3.1)):
-        for x, y, z, yaw, s in instances.get(name, []):
-            p.o.ball((x, y + h * s, z), (r * s, r * s * 0.72, r * s), FLAT, linear(col), 3, 7)
-            p.o.box((0.3, h * s, 0.3), (x, y + h * s / 2, z), FLAT, linear("#8a6a58"), skip=("-y", "+y"))
-    x0, x1, z0, z1 = TERRACE
-    p.o.box((x1 - x0, TERRACE_H, z1 - z0), ((x0 + x1) / 2, TERRACE_H / 2, (z0 + z1) / 2), FLAT, linear("#c3b49c"),
-            skip=("-y",))
-    for a, b in (((-1.55, 2), (1.55, 22)), ((-17.5, -3.6), (-4, 0.4)), ((-5.5, -7), (6.8, 3))):
-        p.o.quad((a[0], 0.02, b[1]), (b[0], 0.02, b[1]), (b[0], 0.02, a[1]), (a[0], 0.02, a[1]), FLAT,
-                 linear("#cdbda6"))
-    return p
-
-
-# ---- output -----------------------------------------------------------------
+# ---- output -------------------------------------------------------------------
 
 def sector_of(points):
-    return np.floor((points[:, [0, 2]] + HALF) / SECTOR).astype(int)
+    n = int(2 * HALF / SECTOR)
+    return np.clip(np.floor((points + HALF) / SECTOR).astype(int), 0, n - 1)
 
 
-def split(mesh):
-    """Cuts a unique mesh into square sectors so each one can be culled."""
-    a = mesh.arrays()
-    if a is None:
-        return {}
-    idx = a[6]
-    keys = sector_of(a[0][idx].mean(axis=1))
+def split(piece):
+    """Cuts a unique piece into square sectors so each one can be culled."""
     out = {}
-    for key in sorted({tuple(int(v) for v in k) for k in keys}):
-        tris = idx[np.all(keys == key, axis=1)]
-        used, remap = np.unique(tris, return_inverse=True)
-        m = Mesh()
-        m.parts.append(tuple(a[i][used] for i in range(6)) + (remap.reshape(-1, 3),))
-        out["%d_%d" % key] = m
+    for kind in ("o", "f"):
+        a = getattr(piece, kind).arrays()
+        if a is None:
+            continue
+        idx = a[6]
+        keys = sector_of(a[0][idx].mean(axis=1)[:, [0, 2]])
+        for key in sorted({(int(k[0]), int(k[1])) for k in np.unique(keys, axis=0)}):
+            tris = idx[np.all(keys == key, axis=1)]
+            used, remap = np.unique(tris, return_inverse=True)
+            m = getattr(out.setdefault(key, Piece()), kind)
+            m.parts.append(tuple(a[i][used] for i in range(6)) + (remap.reshape(-1, 3),))
     return out
 
 
@@ -631,26 +1125,31 @@ def emit(name, level, piece, occlusion):
 
 
 def water():
-    """The stream as strips, one per sector, v = across."""
+    """The stream from the spring to the horizon, v = across."""
     m = Mesh()
-    z0, z1 = STREAM
-    for i in range(int(2 * HALF / SECTOR)):
-        x0, x1 = -HALF + i * SECTOR, -HALF + (i + 1) * SECTOR
-        m.quad((x0, 0.05, z1), (x1, 0.05, z1), (x1, 0.05, z0), (x0, 0.05, z0), FLAT, linear("#3f9fa8"),
-               normal=(0, 1, 0), uv=(x0 / 2, 0, x1 / 2, 1))
+    x = SPRING - 3.0
+    col = linear("#3f9fa8")
+    while x < WORLD:
+        step = 0.6 if abs(x) < HALF else 2.0
+        xb = min(x + step, WORLD)
+        za, zb = float(stream_z(x)), float(stream_z(xb))
+        wa, wb = float(stream_w(x)) + 0.12, float(stream_w(xb)) + 0.12
+        m.quad((x, WATER_Y, za + wa), (xb, WATER_Y, zb + wb), (xb, WATER_Y, zb - wb), (x, WATER_Y, za - wa), FLAT, col,
+               normal=(0, 1, 0), uv=(x / 2, 0, xb / 2, 1))
+        x = xb
     return m
 
 
 def light_map(lamps):
     """Lamp light seen from above, two height bands: red near the ground,
     green around the upper floors. Added to the emission at dusk."""
-    n = 256
+    n = 320
     xs = (np.arange(n) + 0.5) / n * 2 * HALF - HALF
     gx, gz = np.meshgrid(xs, xs)
     image = np.zeros((n, n, 3))
-    for band, height in enumerate((0.3, 2.3)):
+    for band, height_ in enumerate((0.3, 2.3)):
         for pos, radius, power in lamps:
-            d2 = (gx - pos[0]) ** 2 + (gz - pos[2]) ** 2 + (height - pos[1]) ** 2 * 0.7
+            d2 = (gx - pos[0]) ** 2 + (gz - pos[2]) ** 2 + (height_ - pos[1]) ** 2 * 0.7
             image[:, :, band] += np.clip(1 - np.sqrt(d2) / (radius * 1.15), 0, 1) ** 2 * power
     image = 1 - np.exp(-image * 1.3)
     (OUT / "textures").mkdir(parents=True, exist_ok=True)
@@ -663,9 +1162,10 @@ def main():
     (OUT / "mesh").mkdir(parents=True)
     mods = modules()
     instances = scatter()
-    built = {name: [spec[0](0), spec[0](1) if spec[1] else None] for name, spec in mods.items()}
+    missing = set(instances) - set(mods)
+    assert not missing, missing
+    built = {name: [spec[0](0), spec[0](1) if spec[1] else None] for name, spec in mods.items() if name in instances}
 
-    # World space light sources, halos, chimneys.
     lamps, glows, smoke = [], [], []
 
     def gather(piece, x, y, z, yaw, s):
@@ -682,65 +1182,100 @@ def main():
             gather(built[name][0], *inst)
     dress = dressing()
     gather(dress, 0, 0, 0, 0, 1)
-    ground_near, ground_far = ground(0), ground(1)
+    near, far = ground(0), ground(1)
 
     scene = Mesh()
     for name, list_ in instances.items():
-        if name.startswith(("tuft", "shroom")):
+        if not mods[name][5]:
             continue
         for x, y, z, yaw, s in list_:
             scene.stamp((built[name][1] or built[name][0]).o, (x, y, z), yaw, s)
-    occlusion = Occlusion([scene, ground_near.o], HALF + 2)
+    occlusion = Occlusion([scene] + [q.o for q in near.values()], HALF + 2)
+    occlusion.floor = -0.6
 
-    # Kit: one mesh per module and level, in module space, instanced by the engine.
     kit_out = {}
-    for name, (_, has_far, shadows, sight) in mods.items():
-        entry = {"lods": [], "cast_shadow": shadows, "max_distance": sight or None,
-                 "lod_distance": 10.0 if name in HOUSES or name == "tower" else 13.0 if name.startswith("tree") else 9.0}
-        if name.startswith("tuft"):
-            entry["max_distance"] = 22.0
+    for name, (_, _, shadows, sight, lod_distance, _) in mods.items():
+        if name not in built:
+            continue
+        entry = {"lods": [], "cast_shadow": shadows, "max_distance": sight or None, "lod_distance": lod_distance}
         for lod, piece in enumerate(built[name]):
             if piece is not None:
                 entry["lods"].append(emit(name, lod, piece, Occlusion([piece.o], 4.0, 10.0)))
         kit_out[name] = entry
 
-    # Unique geometry (paving, walls, bridge, strung lines), cut by sector.
+    # Clusters: the far level of everything that never moves, merged per sector.
+    groups = {}
+    for name, list_ in instances.items():
+        if not mods[name][5]:
+            continue
+        for i, inst in enumerate(list_):
+            key = tuple(int(v) for v in sector_of(np.array([[inst[0], inst[2]]]))[0])
+            groups.setdefault(key, []).append((name, i))
+    clusters = []
+    for key, members in sorted(groups.items()):
+        merged = Piece()
+        for name, i in members:
+            x, y, z, yaw, s = instances[name][i]
+            piece = built[name][1] or built[name][0]
+            merged.o.stamp(piece.o, (x, y, z), yaw, s)
+            merged.f.stamp(piece.f, (x, y, z), yaw, s)
+        by_module = {}
+        for name, i in members:
+            by_module.setdefault(name, []).append(i)
+        entry = {"name": "cluster_%d_%d" % key, "members": by_module,
+                 "mesh": emit("cluster_%d_%d" % key, 1, merged, None)}
+        # Sun map caster: only what throws a shadow worth seeing.
+        caster = Mesh()
+        for name, i in members:
+            if mods[name][2] and name != "fence":
+                x, y, z, yaw, s = instances[name][i]
+                piece = built[name][1] or built[name][0]
+                caster.stamp(piece.o, (x, y, z), yaw, s)
+                if name.startswith("tree"):
+                    caster.stamp(piece.f, (x, y, z), yaw, s)
+        info = save("shadow_%d_%d" % key, caster, None, False)
+        if info:
+            entry["shadow"] = info
+        clusters.append(entry)
+
     sectors = {}
-    for label, pieces in (("ground", (ground_near, ground_far)), ("lines", (dress, None))):
-        for lod, piece in enumerate(pieces):
-            if piece is None:
-                continue
-            parts = {kind: split(mesh) for kind, mesh in (("o", piece.o), ("f", piece.f))}
-            for key in sorted(set(parts["o"]) | set(parts["f"])):
-                q = Piece()
-                q.o, q.f = parts["o"].get(key, Mesh()), parts["f"].get(key, Mesh())
-                name = f"{label}_{key}"
-                entry = sectors.setdefault(name, {"kind": label, "lods": [],
-                                                  "lod_distance": 9.0 if label == "ground" else None,
-                                                  "max_distance": None if label == "ground" else 38.0})
-                entry["lods"].append(emit(name, lod, q, occlusion if label == "ground" else None))
-    far = emit("far", 2, far_block(instances), None)["opaque"]
+
+    def sector(name, kind, lods, occ, lod_distance=None, max_distance=None):
+        entry = {"kind": kind, "lods": [], "lod_distance": lod_distance, "max_distance": max_distance}
+        for lod, piece in enumerate(lods):
+            entry["lods"].append(emit(name, lod, piece, occ))
+        sectors[name] = entry
+
+    for tiles in (near, far):
+        for key, piece in split(dress).items():
+            tiles[key].o.parts += piece.o.parts
+            tiles[key].f.parts += piece.f.parts
+    for key in sorted(near):
+        sector("ground_%d_%d" % key, "ground", (near[key], far[key]), occlusion, 5.0)
+    for i, mesh in enumerate(horizon()):
+        q = Piece()
+        q.o = mesh
+        sector("horizon_%d" % i, "horizon", (q,), None)
     wat = save("water", water(), None)
 
-    houses = []
-    for name, x, y, z, yaw in PLACES:
-        w, d, eave, jet = house_size(name)
-        houses.append([x, y, z, round(yaw, 4), w, d, eave])
-    occluders = [{"center": [h[0], round(h[1] + (h[6] - 0.15) / 2, 3), h[2]], "yaw": h[3],
-                  "size": [round(h[4] - 0.3, 3), round(h[6] - 0.15, 3), round(h[5] - 0.3, 3)]} for h in houses]
-
-    circles = [[-4.4, 0.9, 0.72], [TREE[0], TREE[1], 0.5], [1.9, -13.6, 1.0]]
+    occluders = [{"center": [round(float(cx), 3), round(float(y + (eave - 0.2) / 2), 3), round(float(cz), 3)],
+                  "yaw": round(yaw, 4), "size": [round(hx * 2 - 0.55, 3), round(eave - 0.2, 3), round(hz * 2 - 0.55, 3)]}
+                 for cx, cz, hx, hz, yaw, y, eave in BOXES]
+    circles = [[-4.4, 1.0, 0.72], [TREE[0], TREE[1], 0.5], [2.4, -13.8, 1.05]]
     for name, list_ in instances.items():
+        radius = {"lamp": 0.12, "beehive": 0.25, "scarecrow": 0.15, "mailbox": 0.12, "sheep": 0.3}.get(name)
         if name.startswith("tree") and name != "tree_square":
-            circles += [[x, z, 0.3 * s] for x, y, z, yaw, s in list_]
-        if name == "lamp":
-            circles += [[x, z, 0.12] for x, y, z, yaw, s in list_]
-    boxes = [[x, z, w / 2 + 0.12, d / 2 + 0.12, yaw] for x, y, z, yaw, w, d, e in houses]
+            radius = 0.3
+        if name.startswith("mimo"):
+            radius = 0.2
+        if radius:
+            circles += [[x, z, radius * s] for x, y, z, yaw, s in list_]
+    boxes = [[cx, cz, hx + 0.12, hz + 0.12, yaw] for cx, cz, hx, hz, yaw, _, _ in BOXES]
     for name, list_ in instances.items():
-        if name.startswith("stall"):
-            boxes += [[x, z, 0.95, 0.55, yaw] for x, y, z, yaw, s in list_]
-        if name == "fence":
-            boxes += [[x, z, 0.75 * s, 0.06, yaw] for x, y, z, yaw, s in list_]
+        half = {"stall_fruit": (0.95, 0.55), "stall_veg": (0.95, 0.55), "stall_potion": (0.95, 0.55),
+                "woodpile": (0.55, 0.22), "wheelbarrow": (0.3, 0.45), "bench": (0.55, 0.2), "fence": (0.75, 0.06)}.get(name)
+        if half:
+            boxes += [[x, z, half[0] * s, half[1] * s, yaw] for x, y, z, yaw, s in list_]
     x0, x1, z0, z1 = TERRACE
     for a, b in ((x0, STAIRS[0] - 0.2), (STAIRS[1] + 0.2, x1)):
         boxes.append([(a + b) / 2, z1 - 0.06, (b - a) / 2, 0.14, 0.0])
@@ -749,36 +1284,40 @@ def main():
     for s in (-1, 1):
         boxes.append([s * (STAIRS[1] + 0.14), (STAIRS[2] + STAIRS[3]) / 2, 0.14, (STAIRS[3] - STAIRS[2]) / 2, 0.0])
         boxes.append([s * (BRIDGE_X + 0.14), sum(BRIDGE_Z) / 2, 0.14, (BRIDGE_Z[1] - BRIDGE_Z[0]) / 2 + 0.15, 0.0])
-    # Half metre grid of where no grass should grow.
-    cover = []
-    for zi in range(int(HALF * 4)):
-        row = ""
-        for xi in range(int(HALF * 4)):
-            x, z = xi * 0.5 - HALF + 0.25, zi * 0.5 - HALF + 0.25
-            on = paved(x, z) or terrace_paved(x, z) or (abs(x) < 18 and STREAM[0] < z < STREAM[1])
-            for cx, cz, hx, hz, yaw in boxes[:len(houses)]:
-                q = rot_y(-yaw) @ [x - cx, 0, z - cz]
-                on = on or (abs(q[0]) < hx and abs(q[2]) < hz)
-            row += "1" if on else "0"
-        cover.append(row)
+    cells = int(HALF * 4)
+    grid = np.arange(cells) * 0.5 - HALF + 0.25
+    gx, gz = np.meshgrid(grid, grid)
+    no_grass = (paved_distance(gx, gz) < 0.1) | (stream_distance(gx, gz) < 0.1)
+    cover = ["".join("1" if (no_grass[j, i] or on_terrace(x, z) or inside_house(x, z)) else "0"
+                     for i, x in enumerate(grid)) for j, z in enumerate(grid)]
 
+    xs = np.arange(-HALF, HALF + 0.1, 1.0)
+    hx, hz = np.meshgrid(xs, xs)
     r3 = lambda rows: [[round(float(v), 3) for v in row] for row in rows]
     placement = {
-        "format": "noolume-village", "version": 1,
+        "format": "noolume-village", "version": 2,
         "units": "metres, Y up, right handed, house fronts face +Z at yaw 0, yaw in radians about +Y",
-        "half_extent": HALF, "sector_size": SECTOR, "far_lod_distance": 62.0, "lod_hysteresis": 1.5,
-        "shadow_distance": 24.0,
+        "half_extent": HALF, "world_extent": WORLD, "sector_size": SECTOR, "cluster_distance": CLUSTER_DISTANCE,
+        "lod_hysteresis": 1.5, "shadow_distance": 24.0,
+        "tiers": {"full": {"lod_scale": 1.0, "sight_scale": 1.0, "max_detailed_houses": None},
+                  "lean": {"lod_scale": 0.5, "sight_scale": 0.75, "max_detailed_houses": 2}},
         "kit": kit_out,
         "instances": {name: r3(list_) for name, list_ in instances.items()},
-        "sectors": sectors, "far": far, "water": wat,
+        "clusters": clusters, "sectors": sectors, "water": wat, "water_level": WATER_Y,
         "textures": {"albedo_array": "textures/albedo.png", "normal_array": "textures/normal.png",
-                     "array_grid": [4, 4], "foliage_atlas": "textures/foliage.png", "lamp_map": "textures/lightmap.png"},
+                     "array_grid": [4, 4], "foliage_atlas": "textures/foliage.png", "lamp_map": "textures/lightmap.png",
+                     "lamp_map_extent": HALF},
         "lights": [{"position": [round(float(v), 3) for v in q], "radius": round(float(rad), 3), "power": pw}
                    for q, rad, pw in lamps],
         "halos": r3(glows), "smoke": r3(smoke), "occluders": occluders,
+        "walks": {"mimo_wave": [[0.85, 17.3], [0.3, 12.5], [0, 9.4], [0.4, 5], [1.2, 1.5]],
+                  "mimo_child": [[-0.55, 5.35], [-1, 2.2], [0.8, 0.6], [1.4, 3.4]],
+                  "duck": [[x, round(float(stream_z(x)), 2)] for x in (-9, -6, -3, -6)]},
         "collision": {"circles_xz_r": r3(circles), "boxes_x_z_hx_hz_yaw": r3(boxes),
                       "terrace": {"rect_x0_x1_z0_z1": TERRACE, "height": TERRACE_H, "stairs_x0_x1_z0_z1": STAIRS},
-                      "bridge": {"half_width": BRIDGE_X, "z": BRIDGE_Z, "height": BRIDGE_H}},
+                      "bridge": {"half_width": BRIDGE_X, "z": BRIDGE_Z, "height": BRIDGE_H},
+                      "ground_height": {"cell": 1.0, "origin": [-HALF, -HALF],
+                                        "rows_z_then_x": [[round(float(v), 2) for v in row] for row in height(hx, hz)]}},
         "no_grass_grid": {"cell": 0.5, "origin": [-HALF, -HALF], "rows_z_then_x": cover},
     }
     (OUT / "placement.json").write_text(json.dumps(placement, separators=(",", ":")))

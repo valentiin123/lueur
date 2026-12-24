@@ -21,6 +21,7 @@ from PIL import Image
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE / "out"
 W, H, SHADOW = 1688, 780, 2048
+TIER = "full"
 
 # name: camera, target, hour ("day", "dusk", "night")
 VIEWS = {
@@ -29,11 +30,16 @@ VIEWS = {
     "pont": ((4.3, 2.3, 11.7), (-0.6, 0.45, 8.9), "day"),
     "place": ((1.2, 3.3, 3.4), (-1.4, 0.9, -7.0), "day"),
     "marche": ((1.6, 1.8, 0.2), (7.0, 0.9, -2.4), "day"),
-    "terrasse": ((-6.5, 3.2, -10.0), (2.0, 2.0, -12.5), "day"),
+    "terrasse": ((-4.2, 3.0, -9.9), (3.0, 1.9, -12.2), "day"),
     "soir": ((0.5, 1.8, 6.2), (-0.8, 1.7, -4.0), "dusk"),
     "nuit": ((0.15, 1.6, 18.6), (-0.2, 1.5, 9.0), "night"),
-    "ensemble": ((19.0, 17.0, 29.0), (-1.0, 0.0, -1.0), "day"),
-    "loin": ((30.0, 22.0, 75.0), (0.0, 0.0, 0.0), "day"),
+    "ensemble": ((24.0, 19.0, 36.0), (-1.0, 0.0, -1.0), "day"),
+    # hero height: the camera a player actually has
+    "heros": ((-0.7, 0.62, 15.7), (-2.6, 0.55, 14.0), "day"),
+    "sol": ((0.9, 0.75, 7.0), (-0.4, 0.05, 5.0), "day"),
+    "berge": ((-3.2, 0.9, 6.9), (-7.0, 0.0, 9.6), "day"),
+    "horizon": ((-2.0, 6.5, 24.0), (-14.0, 2.0, -20.0), "day"),
+    "champs": ((10.0, 2.2, 22.0), (40.0, 2.0, 40.0), "day"),
 }
 # sun direction, sun colour, sky light, ground bounce, sky top, horizon, night amount
 HOURS = {
@@ -48,7 +54,7 @@ HOURS = {
 COMMON = """
 uniform sampler2D lamp_map; uniform sampler2D noise_tex; uniform float night;
 float lamp_at(vec3 p) {
-    vec2 b = textureLod(lamp_map, p.xz / 48.0 + 0.5, 0.0).rg;
+    vec2 b = textureLod(lamp_map, p.xz / 64.0 + 0.5, 0.0).rg;
     return mix(b.r, b.g, clamp((p.y - 0.6) / 1.7, 0.0, 1.0)) * (1.0 - smoothstep(3.6, 5.2, p.y));
 }
 """
@@ -64,7 +70,7 @@ float shadow(vec3 p) {
         sum += texture(shadow_map, vec3(s.xy + vec2(i, j) / 2048.0, s.z - 0.0006));
     return sum / 25.0;
 }
-vec3 fog(vec3 c, vec3 p) { return mix(c, fog_col, 1.0 - exp(-max(distance(p, eye) - 12.0, 0.0) * 0.0045)); }
+vec3 fog(vec3 c, vec3 p) { return mix(c, fog_col, 1.0 - exp(-max(distance(p, eye) - 16.0, 0.0) * 0.0042)); }
 vec3 ambient(vec3 n) { return mix(ground_col, sky_col, n.y * 0.5 + 0.5); }
 """
 MESH_VS = """#version 330
@@ -87,7 +93,10 @@ void main() {
     float layer = floor(uv2.x + 0.5);
     vec3 n = normalize(nrm), v = normalize(eye - world);
     vec3 c;
-    if (layer > 100.5) {            // window panes
+    if (layer > 101.5) {            // the room behind a window
+        float warm = smoothstep(0.25, 0.45, col.r);
+        c = col.rgb * (0.5 * ambient(n) + warm * mix(0.25, 1.35, night) + (1.0 - warm) * 0.16);
+    } else if (layer > 100.5) {     // window panes
         float warm = smoothstep(0.08, 0.2, dot(col.rgb, vec3(0.33)));
         vec3 r = reflect(-v, n);
         vec3 glass = mix(vec3(0.05, 0.08, 0.12), sky_col * 1.3, clamp(r.y * 1.6 + 0.3, 0.0, 1.0));
@@ -143,16 +152,6 @@ void main() {
     c = mix(c, horizon_col * 0.8, fres * 0.75);
     c += smoothstep(0.66, 0.75, a * 0.5 + b * 0.5) * 0.18 * (sky_col + sun_col * 0.2);
     c += vec3(1.0, 0.55, 0.2) * lamp_at(world) * night * smoothstep(0.42, 0.7, b);
-    frag = vec4(fog(c, world), 1.0);
-}
-"""
-MEADOW_FS = "#version 330\n" + COMMON + LIGHT + """
-in vec3 world, nrm, tan_; in vec2 uv, uv2; in vec4 col; out vec4 frag;
-void main() {
-    float a = texture(noise_tex, world.xz * 0.045).r, b = texture(noise_tex, world.xz * 0.31).r;
-    vec3 base = mix(vec3(0.11, 0.2, 0.045), vec3(0.24, 0.33, 0.08), a) * (0.85 + 0.3 * b);
-    vec3 c = base * (sun_col * max(sun_dir.y, 0.0) * shadow(world + vec3(0, 0.03, 0)) + ambient(vec3(0, 1, 0)) * 1.1);
-    c += base * vec3(1.0, 0.55, 0.24) * lamp_at(world) * night * step(abs(world.x), 24.0) * step(abs(world.z), 24.0);
     frag = vec4(fog(c, world), 1.0);
 }
 """
@@ -240,7 +239,7 @@ def look_at(eye, target):
     return m, r, u, f
 
 
-def perspective(fov, aspect, near=0.15, far=600.0):
+def perspective(fov, aspect, near=0.15, far=900.0):
     t = 1 / math.tan(math.radians(fov) / 2)
     return np.array([[t / aspect, 0, 0, 0], [0, t, 0, 0],
                      [0, 0, (far + near) / (near - far), 2 * far * near / (near - far)], [0, 0, -1, 0]])
@@ -281,7 +280,7 @@ class Scene:
             return ctx.program(vertex_shader=vs, fragment_shader=fs)
 
         self.programs = {"opaque": program(OPAQUE_FS), "foliage": program(FOLIAGE_FS), "water": program(WATER_FS),
-                         "meadow": program(MEADOW_FS), "depth": program(DEPTH_FS)}
+                         "depth": program(DEPTH_FS)}
         self.sky = program(SKY_FS, SKY_VS)
         self.sprite = program(SPRITE_FS, SPRITE_VS)
         self.post = program(POST_FS, SKY_VS)
@@ -296,11 +295,6 @@ class Scene:
         self.resolved = ctx.texture((W, H), 4, dtype="f2")
         self.resolve_fbo = ctx.framebuffer(self.resolved)
         self.final = ctx.simple_framebuffer((W, H))
-        meadow = np.zeros((4, 18), "f4")
-        for i, (x, z) in enumerate(((-300, 300), (300, 300), (300, -300), (-300, -300))):
-            meadow[i, :3] = x, -0.012, z
-            meadow[i, 3:6] = 0, 1, 0
-        self.meadow = (ctx.buffer(meadow.tobytes()), ctx.buffer(np.array([0, 1, 2, 0, 2, 3], "u4").tobytes()), 2)
 
     def texture(self, path, mode, srgb=False, mips=True):
         image = Image.open(path).convert(mode)
@@ -352,23 +346,26 @@ class Scene:
             return ((min(a for a, _ in pts), y + info["min"][1] * s, min(b for _, b in pts)),
                     (max(a for a, _ in pts), y + info["max"][1] * s, max(b for _, b in pts)))
 
-        if optimised and math.dist(eye, (0, 0, 0)) > P["far_lod_distance"]:
-            return [("opaque", P["far"], [IDENTITY])], []
         main, shadow = [], []
+        tier = P["tiers"][TIER]
+
+        def box_distance(lo, hi):
+            return math.dist(eye, [min(max(e, a), b) for e, a, b in zip(eye, lo, hi)])
 
         def add(lods, instances, lod_distance, max_distance, casts):
+            casts = casts and not optimised  # shadows come from the clusters only
             groups = {}
             for inst in instances:
                 first = next(iter(lods[0].values()))
                 lo, hi = bounds(first, inst)
-                d = math.dist(eye, [min(max(e, a), b) for e, a, b in zip(eye, lo, hi)])
+                d = box_distance(lo, hi)
                 if not optimised:
                     for kind, info in lods[0].items():
                         groups.setdefault((0, kind, False), []).append(inst)
                     continue
-                if max_distance and d > max_distance:
+                if max_distance and d > max_distance * tier["sight_scale"]:
                     continue
-                level = 0 if len(lods) == 1 or not lod_distance or d < lod_distance else 1
+                level = 0 if len(lods) == 1 or not lod_distance or d < lod_distance * tier["lod_scale"] else 1
                 if seen(lo, hi):
                     for kind in lods[level]:
                         groups.setdefault((level, kind, False), []).append(inst)
@@ -381,12 +378,41 @@ class Scene:
                 if not optimised and casts:
                     shadow.append((kind, lods[level][kind], list_))
 
+        # A far cluster replaces all its members with one mesh per kind.
+        merged = {}
+        for cluster in P["clusters"] if optimised else []:
+            parts = list(cluster["mesh"].values())
+            lo = [min(p["min"][k] for p in parts) for k in range(3)]
+            hi = [max(p["max"][k] for p in parts) for k in range(3)]
+            d = box_distance(lo, hi)
+            if d < P["shadow_distance"] and "shadow" in cluster:
+                # leaf cards inside it keep their alpha test
+                shadow.append(("opaque", cluster["shadow"], [IDENTITY]))
+            if d < P["cluster_distance"]:
+                continue
+            for module, indices in cluster["members"].items():
+                merged.setdefault(module, set()).update(indices)
+            for kind, info in cluster["mesh"].items():
+                if seen(lo, hi):
+                    main.append((kind, info, [IDENTITY]))
+        # Only the closest buildings get their detailed level in the lean tier.
+        allowed = None
+        if tier["max_detailed_houses"] is not None:
+            near = sorted((math.dist((eye[0], eye[2]), (v[0], v[2])), name, i) for name, l in P["instances"].items()
+                          if name.startswith("h_") for i, v in enumerate(l))
+            allowed = {(name, i) for _, name, i in near[:tier["max_detailed_houses"]]}
         for name, module in P["kit"].items():
-            add(module["lods"], P["instances"].get(name, []), module["lod_distance"], module["max_distance"],
-                module["cast_shadow"])
+            skip = merged.get(name, ())
+            instances = [v for i, v in enumerate(P["instances"].get(name, [])) if i not in skip]
+            if allowed is not None and name.startswith("h_"):
+                for i, v in enumerate(P["instances"][name]):
+                    if i not in skip:
+                        lods = module["lods"] if (name, i) in allowed else module["lods"][1:]
+                        add(lods, [v], module["lod_distance"], module["max_distance"], module["cast_shadow"])
+                continue
+            add(module["lods"], instances, module["lod_distance"], module["max_distance"], module["cast_shadow"])
         for name, sector in P["sectors"].items():
-            add(sector["lods"], [IDENTITY], sector["lod_distance"], sector["max_distance"],
-                False)
+            add(sector["lods"], [IDENTITY], sector["lod_distance"], sector["max_distance"], False)
         add([{"water": P["water"]}], [IDENTITY], None, None, False)
         return main, shadow
 
@@ -417,7 +443,7 @@ class Scene:
         centre = eye + forward * 12
         centre[1] = 0
         lv = look_at(centre + sun * 60, centre)[0]
-        half = 22.0 if name not in ("ensemble", "loin") else 34.0
+        half = 20.0 if name not in ("ensemble", "loin", "horizon") else 40.0
         light = np.array([[1 / half, 0, 0, 0], [0, 1 / half, 0, 0], [0, 0, -2 / 130, -1], [0, 0, 0, 1]]) @ lv
         mat = lambda m: m.T.astype("f4").tobytes()
 
@@ -454,7 +480,7 @@ class Scene:
         values = {"mvp": mat(vp), "light_mvp": mat(light), "sun_dir": tuple(sun), "sun_col": sun_col,
                   "sky_col": sky_col, "ground_col": ground_col, "fog_col": horizon, "horizon_col": horizon,
                   "eye": tuple(eye), "night": night}
-        for key in ("opaque", "foliage", "water", "meadow"):
+        for key in ("opaque", "foliage", "water"):
             program = self.programs[key]
             for k, v in {**values, **units}.items():
                 if k in program:
@@ -462,7 +488,6 @@ class Scene:
                         program[k].write(v)
                     else:
                         program[k] = v
-        self.draw(self.programs["meadow"], self.meadow, [IDENTITY])
         for kind, info, instances in sorted(main, key=lambda m: m[0] == "foliage"):
             if kind == "foliage":
                 ctx.enable_direct(0x809E)  # alpha to coverage
@@ -511,6 +536,10 @@ class Scene:
 
 
 def main():
+    global TIER
+    for arg in sys.argv[2:]:
+        if arg.startswith("--tier="):
+            TIER = arg.split("=")[1]
     out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     views = list(VIEWS)
