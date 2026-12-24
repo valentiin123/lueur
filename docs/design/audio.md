@@ -1,11 +1,13 @@
-# Lueur — direction musicale et sonore
+# Direction musicale et sonore
 
 État au 24/12/2026. **Aucun audio généré, aucun crédit dépensé, rien mesuré sur iPhone.** Les choix sont des propositions à prototyper. Les numéros [n] renvoient aux sources en fin de document (pages ouvertes pendant la rédaction).
 
 ## 1. Intentions
 
+**Le jeu d'abord** (précisions de Valentin du 24/12, fin du cahier des charges) : la musique et les sons appartiennent à l'univers et sont complets sans aucun cours. L'apprentissage est une couche activable ; désactivé, rien ne manque à l'oreille. « Lueur » n'est pas le nom retenu (dossier et dépôt seulement). Le héros, un petit être à fourrure blanche (ni peluche ni doudou), est nommé Orlune à titre provisoire dans la direction artistique.
+
 1. Un motif qu'on fredonne, pas une boucle qu'on subit.
-2. **La lumière s'entend** : une région ravivée sonne plus riche, une région qui s'assombrit plus nue. Jamais dissonante, anxiogène ou punitive.
+2. **Le monde s'entend** : un lieu éveillé sonne plus riche, un lieu endormi plus nu. Jamais dissonante, anxiogène ou punitive.
 3. **Le son s'efface devant la pensée** : au moment de lire ou de se rappeler, il se tait ou presque.
 4. Le jeu reste entièrement jouable sans son ni vibration [6] : aucune information ne passe par l'audio seul.
 
@@ -13,12 +15,12 @@ Couleur : « conte à la veillée ». Bois, lames (marimba, kalimba, célesta), 
 
 ## 2. Musique
 
-### 2.1 Le motif « Lueur »
+### 2.1 Le motif principal
 
 Proposition à composer et écouter : en ré pentatonique majeur, **ré – fa♯ – la – mi** (montant, la neuvième reste suspendue). Au rallumage d'un lieu, il se résout **– ré**. Quatre à cinq notes, chantables, présentes dans :
 
 - le premier son du lancement (le jeu démarre sans écran d'accueil) ;
-- le thème du refuge, en entier ;
+- le thème du Foyer, en entier ;
 - chaque thème de région, en variation (instrument, registre, rythme) ;
 - les stingers de rallumage, sous forme de fragments.
 
@@ -26,19 +28,19 @@ La mémorisation du motif vient de sa rareté et de ses retours, pas d'une diffu
 
 ### 2.2 Thèmes par région
 
-Les cours sont de matières quelconques : on ne compose pas « un thème de maths ». On compose des **familles de paysage**, attribuées aux régions générées, avec une graine par région (instrument soliste, transposition proche, ambiance). Noms provisoires, à aligner sur la direction artistique.
+Les thèmes viennent de la géographie du monde, jamais des matières des cours. La direction artistique prévoit le Foyer central et 8 variations de biome ; on les regroupe en 6 familles sonores pour tenir le budget. Chaque région garde une graine stable (instrument soliste, transposition proche, ambiance).
 
-| Id | Région | Couleur sonore |
+| Id | Lieux | Couleur sonore |
 |---|---|---|
-| `refuge` | Point de départ | motif complet, kalimba, nappe chaude |
-| `glade` | Clairière / forêt | bois, marimba, flûte en bois |
-| `shore` | Rivages | harpe, ressac, balancement ternaire |
-| `peaks` | Cimes | célesta, cordes tenues, beaucoup d'air |
-| `caves` | Grottes | lames graves, gouttes, réverbération |
-| `dunes` | Terres sèches | cordes pincées, percussions à main |
-| `marsh` | Marais / brume | clarinette douce, pulsation lente |
+| `foyer` | le Foyer (arbre creux) | motif complet, kalimba, nappe chaude |
+| `glade` | bouleaux, vergers | bois, marimba, flûte en bois |
+| `springs` | sources | harpe, eau, balancement ternaire |
+| `heights` | pins, pierres levées | célesta, cordes tenues, beaucoup d'air |
+| `hollow` | champignons | lames graves, gouttes, réverbération |
+| `dunes` | dunes | cordes pincées, percussions à main |
+| `reeds` | roseaux | clarinette douce, pulsation lente |
 
-Gabarit commun : **80 BPM, 4/4, 32 mesures = 96,0 s**, tonalités voisines (ré, sol, la, si mineur). La variation ternaire de `shore` se fait à l'intérieur du temps, sans changer le BPM.
+Gabarit commun : **80 BPM, 4/4, 32 mesures = 96,0 s**, tonalités voisines (ré, sol, la, si mineur). La variation ternaire de `springs` se fait à l'intérieur du temps, sans changer le BPM.
 
 ### 2.3 Couches adaptatives
 
@@ -47,11 +49,16 @@ Quatre stems par thème, même longueur à l'échantillon près, même BPM :
 | Stem | Contenu | Quand |
 |---|---|---|
 | `bed` | nappe, basse | toujours, si la musique joue |
-| `harmony` | accords, arpèges rares | lumière de la région ≥ ~0,35 |
+| `harmony` | accords, arpèges rares | éveil du lieu ≥ ~0,35 |
 | `melody` | thème et variations | ≥ ~0,65, et par intermittence |
 | `pulse` | percussions légères | déplacement rapide, moment actif |
 
-La « lumière » est la probabilité de rappel moyenne (FSRS) fournie par le cœur. Seuils à régler au jeu, avec hystérésis et rampes de 2 à 4 s. Une région jamais explorée ou sans cours reçoit une lumière par défaut confortable : le jeu sans cours ne doit pas sonner pauvre.
+L'« éveil » est une valeur de 0 à 1 fournie par le jeu :
+
+- **apprentissage désactivé** : il suit l'exploration et ce que le joueur a restauré ou découvert dans le lieu ;
+- **apprentissage activé** : les régions liées à des cours y ajoutent la probabilité de rappel moyenne (FSRS) fournie par le cœur. Le reste du monde garde la première règle.
+
+Seuils à régler au jeu, avec hystérésis et rampes de 2 à 4 s. Un lieu jamais visité reçoit un éveil par défaut confortable : il ne doit pas sonner pauvre.
 
 ### 2.4 Ne pas fatiguer
 
@@ -64,12 +71,14 @@ Ces durées sont des réglages d'auteur, **pas des résultats de recherche**. La
 
 ## 3. Son et mémorisation : ce qu'on peut honnêtement dire
 
+Cette section ne concerne que l'apprentissage activé, sauf la règle de communication.
+
 **La musique n'est pas un outil pour apprendre.** C'est un outil pour avoir envie de jouer, qui ne doit pas gêner.
 
 | Constat | Portée et limite | Conséquence |
 |---|---|---|
 | Méta-analyse de 65 études sur la lecture : bruit, parole et musique nuisent un peu à la compréhension (musique g ≈ −0,19). La musique avec paroles distrait plus que sans paroles (écart g ≈ −0,19), autant que la parole intelligible [7] | Lecture seulement | Aucune parole ; silence sur les écrans de cours |
-| Étude intra-sujets (N ≈ 113–123) : les paroles nuisent à la mémoire verbale, visuelle et à la lecture (d ≈ −0,3). L'instrumental lo-fi n'a pas d'effet crédible, ni bon ni mauvais (en mémoire verbale d = −0,23, ambigu) [8] | Une musique, des étudiants, en laboratoire | « Instrumental » ≠ « sans risque » |
+| Étude intra-sujets (N ≈ 113–123) : les paroles nuisent à la mémoire verbale, visuelle et à la lecture (d ≈ −0,3). L'instrumental lo-fi n'a pas d'effet crédible, ni bon ni mauvais (sur une tâche de mémoire, d = −0,23, ambigu) [8] | Une musique, des étudiants, en laboratoire | « Instrumental » ≠ « sans risque » |
 | Des sons non verbaux changeants, dont une mélodie instrumentale, perturbent le rappel sériel de chiffres [9] | Mémoire à court terme, ordre d'items | Pendant un rappel, couper mélodie et pulsation |
 | Une méta-analyse (47 études) trouve au contraire un petit effet **positif** de la musique de fond sur l'apprentissage (d = 0,31), surtout diffusée avant le test [10] | Résumé seul lu ; résultats hétérogènes avec les précédents | La question n'est pas close ; on ne promet rien |
 | Musique et sons ajoutés à une leçon multimédia narrée ont dégradé rétention et transfert [11] | Leçons courtes avec narration | Pas d'habillage décoratif pendant une explication |
@@ -86,7 +95,7 @@ Règles qui en découlent :
 
 ## 4. Effets sonores
 
-Principes : matières organiques, attaque nette, queue courte, accordés à la gamme quand ils sont tonaux. 4 à 6 variantes en alternance sans répétition immédiate, hauteur ±1 demi-ton (non tonals seulement) et volume ±1,5 dB (`AudioStreamRandomizer`, à confirmer au prototype). La réverbération vient des bus du moteur plutôt que des fichiers [2]. Priorité : rappel et retours du joueur > Nouk > êtres > ambiance ; maximum ~16 voix.
+Le héros a sa propre signature sonore, liée à sa façon de se mouvoir (foulée, frôlement de fourrure, élan, réception), à concevoir avec l'animateur ; pas de couinement de jouet. Principes : matières organiques, attaque nette, queue courte, accordés à la gamme quand ils sont tonaux. 4 à 6 variantes en alternance sans répétition immédiate, hauteur ±1 demi-ton (non tonals seulement) et volume ±1,5 dB (`AudioStreamRandomizer`, à confirmer au prototype). La réverbération vient des bus du moteur plutôt que des fichiers [2]. Priorité : rappel et retours du joueur > héros > êtres > ambiance ; maximum ~16 voix.
 
 Bus : `Master → Music, Ambience, SFX, Creatures, Voice, UI`.
 
@@ -120,7 +129,7 @@ Réglages (un seul petit panneau) : Musique, Sons, Vibrations, Lecture à voix h
 ## 5. Voix
 
 - **Pas de dialogues doublés.** Le contenu vient des cours, il ne peut pas être enregistré d'avance, et la parole intelligible distrait [7].
-- Nouk et les êtres : vocalisations courtes sans mots (souffles, petits « hm », rires), jamais pendant une lecture ou un rappel. Les rendre clairement non verbales.
+- Le héros et les êtres : vocalisations courtes sans mots (souffles, petits « hm », rires), jamais pendant une lecture ou un rappel. Les rendre clairement non verbales.
 - **Lecture à voix haute**, à la demande (accessibilité, langues) : voix système via `DisplayServer.tts_speak` (réglage `audio/general/text_to_speech`) [15][18]. Gratuit, sans clé ; qualité et disponibilité hors ligne des voix françaises non vérifiées.
 - Voix IA (serveur ou ElevenLabs) : hors V1 ; coût, réseau et erreurs de prononciation à contrôler. Aucune clé de fournisseur dans l'app.
 
@@ -137,7 +146,7 @@ Godot 4.8 stable date du 10/12/2026 [19].
 ```
 AudioStreamPlayer (bus Music)
 └─ AudioStreamInteractive        # un clip par thème chargé
-   ├─ clip "refuge": AudioStreamSynchronized [bed, harmony, melody, pulse]
+   ├─ clip "foyer":  AudioStreamSynchronized [bed, harmony, melody, pulse]
    └─ clip "glade":  AudioStreamSynchronized [...]
 ```
 
@@ -177,17 +186,17 @@ CPU et batterie : 5 flux Ogg en régime courant (4 stems + ambiance), jusqu'à 9
 | Lot | Contenu | Nb | Priorité |
 |---|---|---|---|
 | Motif | partition MIDI + 3 variantes | 1 | P0 |
-| Thèmes | `mus_<region>_<stem>.ogg`, 96 s : `refuge`, `glade` d'abord | 2 × 4 | P0 |
-| Thèmes restants | `shore`, `peaks`, `caves`, `dunes`, `marsh` | 5 × 4 | P1 |
-| Stingers | découverte, rallumage notion/région, nouveau cours importé, sommeil/réveil | ~16 | P0 : 4 |
+| Thèmes | `mus_<region>_<stem>.ogg`, 96 s : `foyer`, `glade` d'abord | 2 × 4 | P0 |
+| Thèmes restants | `springs`, `heights`, `hollow`, `dunes`, `reeds` | 5 × 4 | P1 |
+| Stingers | découverte, éveil d'un lieu, sommeil/réveil ; avec apprentissage : rallumage d'une notion, cours prêt | ~16 | P0 : 4 |
 | Ambiances | `amb_<region>.ogg`, 30–60 s, boucle | 7 | P0 : 2 |
-| Nouk | pas (herbe, sable, pierre, eau, bois × 5), saut, atterrissage, gestes | ~40 | P0 |
-| Voix sans mots | Nouk et êtres : joie, curiosité, hésitation, salut | ~20 | P1 |
-| Lumière / savoir | apparition, rappel amorcé, réussi, à revoir, rallumage, signatures | ~20 | P0 |
+| Héros | pas (herbe, sable, pierre, eau, bois × 5), saut, atterrissage, gestes | ~40 | P0 |
+| Voix sans mots | Héros et êtres : joie, curiosité, hésitation, salut | ~20 | P1 |
+| Lumière / savoir (apprentissage activé, sauf apparition) | apparition, rappel amorcé, réussi, à revoir, rallumage, signatures | ~20 | P1 |
 | Monde et interface | interagir, ramasser, ouvrir, confirmer, annuler, import prêt | ~20 | P0 |
 | Haptique | motifs `hap_*` | 6 | P1 |
 
-P0 = tranche verticale jouable. Environ 100 fichiers d'effets à terme. Chaque asset entre dans `assets/audio/LICENSES.md` : fichier, origine, outil ou auteur, plan au moment de la génération, date, licence, prompt ou projet.
+P0 = tranche verticale jouable **sans aucun cours** ; les sons du savoir suivent avec la couche d'apprentissage. Environ 100 fichiers d'effets à terme. Chaque asset entre dans `assets/audio/LICENSES.md` : fichier, origine, outil ou auteur, plan au moment de la génération, date, licence, prompt ou projet.
 
 ## 9. Production : options, licences, coûts
 
@@ -213,7 +222,7 @@ Prix et conditions relevés le 24/12/2026 ; à relire avant toute publication. C
 - total ≈ 97 000, hors séparation de stems (coût non vérifié).
 
 **Recommandation**
-1. Musique : prototyper `refuge` avec A, et le comparer à un essai B. Valentin choisit à l'écoute. Si aucun n'est mémorable : E, au moins pour le motif et `refuge`.
+1. Musique : prototyper `foyer` avec A, et le comparer à un essai B. Valentin choisit à l'écoute. Si aucun n'est mémorable : E, au moins pour le motif et `foyer`.
 2. Effets : D pour le foley, C pour la magie, les êtres et les ambiances.
 3. Ne pas compter sur un droit d'auteur sur une musique purement générée : l'US Copyright Office juge que des prompts seuls ne suffisent pas [33]. Un motif écrit par un humain est plus défendable.
 4. Git ne reçoit que les fichiers finaux nécessaires au build. **Si le dépôt devient public pour compiler (D4), retirer d'abord les sons Sonniss et ElevenLabs** (diffusion isolée interdite), y compris de l'historique : préférer les tenir hors du dépôt dès le départ.
@@ -223,7 +232,9 @@ Prix et conditions relevés le 24/12/2026 ; à relire avant toute publication. C
 - [ ] Prototype Godot de la section 6 sur iPhone, avec mesures CPU et énergie.
 - [ ] Valentin fredonne le motif le lendemain d'une session.
 - [ ] 45 min de jeu sans envie de couper le son.
+- [ ] Sans aucun cours : l'univers sonne complet.
 - [ ] Jeu complet en mode silencieux.
+- [ ] Écoute sur iPhone 13 et sur iPad (haut-parleurs différents).
 - [ ] Mode silencieux, musique tierce, interruption : comportement conforme.
 - [ ] Registre des licences complet.
 
@@ -236,7 +247,7 @@ Pages ou fichiers ouverts le 24/12/2026 ; [10] et [13] : résumé seulement.
 3. Godot 4.8, AudioStreamPlaylist — https://docs.godotengine.org/en/4.8/classes/class_audiostreamplaylist.html
 4. Apple HIG, Playing audio — https://developer.apple.com/design/human-interface-guidelines/playing-audio
 5. Apple HIG, Playing haptics — https://developer.apple.com/design/human-interface-guidelines/playing-haptics
-6. Apple HIG, Accessibility — https://developer.apple.com/design/human-interface-guidelines/accessibility (extrait de recherche seulement)
+6. Apple HIG, Accessibility — https://developer.apple.com/design/human-interface-guidelines/accessibility (données JSON de la page)
 7. Vasilev, Kirkby, Angele, 2018 — https://pmc.ncbi.nlm.nih.gov/articles/PMC6139986/
 8. Souza, Barbosa, 2023 — https://journalofcognition.org/articles/10.5334/joc.273
 9. Schweppe, Knigge, 2020 — https://pmc.ncbi.nlm.nih.gov/articles/PMC7381464/
