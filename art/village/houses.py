@@ -189,6 +189,30 @@ def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arc
         p.lamps.append((np.array([cx, y + h / 2, 0.35]), 1.6, 0.4))
 
 
+def moss_patch(p, surface, s, t, zz, rz, rt, rng):
+    """A ragged cushion that follows the slope: every vertex is taken on the
+    roof itself and its rim is buried in it."""
+    seg = 11
+    reach = [rng.uniform(0.6, 1.15) for _ in range(seg)]
+    col = linear("#56632f") * rng.uniform(0.75, 1.15)
+
+    def ring(f, lift):
+        return [surface(s, t + math.sin(j * math.tau / seg) * rt * reach[j] * f,
+                        zz + math.cos(j * math.tau / seg) * rz * reach[j] * f) + [0, lift + rng.uniform(-0.004, 0.004), 0]
+                for j in range(seg)]
+
+    rings = [ring(1.0, -0.008), ring(0.66, 0.018), ring(0.33, 0.028)]
+    centre = surface(s, t, zz) + [0, 0.03, 0]
+    for j in range(seg):
+        k = (j + 1) % seg
+        for outer, inner in zip(rings, rings[1:]):
+            for tri in ((outer[j], outer[k], inner[k]), (outer[j], inner[k], inner[j])):
+                a, b, c = tri if s < 0 else tri[::-1]
+                p.o.tri(a, b, c, kit.MOSS, col * rng.uniform(0.85, 1.15))
+        a, b, c = (rings[-1][j], rings[-1][k], centre) if s < 0 else (centre, rings[-1][k], rings[-1][j])
+        p.o.tri(a, b, c, kit.MOSS, col)
+
+
 def thatch_roof(p, rng, width, depth, eave, rise, lod=0, colour="#d9b877"):
     """Thick straw: overlapping ragged layers and a rounded, stitched ridge."""
     half, z = width / 2 + 0.34, depth / 2 + 0.3
@@ -197,6 +221,7 @@ def thatch_roof(p, rng, width, depth, eave, rise, lod=0, colour="#d9b877"):
     base = linear(colour)
     layers = 5 if lod == 0 else 1
     cols = max(4, int(2 * z / 0.2)) if lod == 0 else 1
+    drops = {}
     for s in (-1, 1):
         for k in range(layers):
             t0, t1 = k / layers, min(1.0, (k + 1.35) / layers)
@@ -204,6 +229,7 @@ def thatch_roof(p, rng, width, depth, eave, rise, lod=0, colour="#d9b877"):
             for i in range(cols):
                 za, zb = -z + i * 2 * z / cols, -z + (i + 1) * 2 * z / cols
                 drop = rng.uniform(-0.05, 0.05) if lod == 0 else 0
+                drops[s, k, i] = drop
                 def at(t, zz, up):
                     return (s * half * (1 - t), y0 + (top - y0) * t + up, zz)
                 a, b = at(t0, za, lift + 0.05 + drop), at(t0, zb, lift + 0.05 + drop)
@@ -225,10 +251,21 @@ def thatch_roof(p, rng, width, depth, eave, rise, lod=0, colour="#d9b877"):
             for s in (-1, 1):
                 p.o.tube([(0, top + 0.27, zz), (s * 0.19, top + 0.11, zz + 0.15), (s * 0.3, top - 0.09, zz)], 0.01, PLANK,
                          linear(kit.BEAM), 3)
-        for _ in range(7):  # moss and a few flowers took root in the straw
-            s, t, zz = rng.choice([-1, 1]), rng.uniform(0.05, 0.45), rng.uniform(-z * 0.8, z * 0.8)
-            q = (s * half * (1 - t), y0 + (top - y0) * t + 0.14, zz)
-            p.o.ball(q, (0.15, 0.05, 0.19), kit.MOSS, linear("#7f9a48"), 3, 8)
+        def straw(s, t, zz):
+            """A point lying on the top course of straw."""
+            i = min(cols - 1, max(0, int((zz + z) / (2 * z) * cols)))
+            up = 0.0
+            for k in range(layers):
+                t0, t1 = k / layers, min(1.0, (k + 1.35) / layers)
+                if t0 <= t <= t1:
+                    u, lift = (t - t0) / (t1 - t0), 0.1 - 0.012 * k
+                    up = max(up, lift + (0.05 + drops[s, k, i]) * (1 - u))
+            return np.array([s * half * (1 - t), y0 + (top - y0) * t + up, zz])
+
+        for n in range(7):  # moss and a few flowers took root in the straw
+            s, t, zz = rng.choice([-1, 1]), rng.uniform(0.08, 0.45), rng.uniform(-z * 0.8, z * 0.8)
+            moss_patch(p, straw, s, t, zz, 0.19, 0.15 / math.hypot(half, top - y0), random.Random(n * 31 + int(width * 100)))
+            q = straw(s, t, zz) + [0, 0.02, 0]
             if rng.random() < 0.6:
                 flora.flower_patch(p.f, rng, q, 0.09, 3, 0.11)
 
@@ -637,8 +674,8 @@ def specs():
         V(w=1.6, d=2.0, at=(2.0, -0.2), floors=1, wall="#c49a72", material=PLANK, roof="#8c5a50", door=False,
           timber=False, rise=0.75, chimney=False, rounds=())],
         ivy=[((-0.9, 1.4), 0.0, 1.0, 2.7)], bloom="#fff0dc")
-    for name in ("h_bakery", "h_inn", "h_mill"):
-        out[name]["interior"] = True
+    for name, spec in out.items():
+        spec["interior"] = name != "h_barn"  # the barn has its own doors, no leaf yet
     return out
 
 

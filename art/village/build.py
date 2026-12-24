@@ -920,11 +920,12 @@ def furnished(name):
     if name not in FURNISHED:
         spec = SPECS[name]
         near, far = houses.build(spec, 0), houses.build(spec, 1)
-        room = interiors.build(name, spec, near)
+        own = [interiors.build(name, spec, near, k) for k in range(sum(p[0] == name for p in PLACES))]
+        room = own[0]
         backs = Piece()
         for kind in ("o", "f"):
             setattr(backs, kind, take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02))
-        FURNISHED[name] = {"levels": (near, far), "backs": backs, "room": room}
+        FURNISHED[name] = {"levels": (near, far), "backs": backs, "rooms": own}
     return FURNISHED[name]
 
 
@@ -1275,7 +1276,8 @@ def scatter():
     line((2.2, 11.4), (6.0, 11.4))
     line((-9.4, 11.5), (-4.6, 11.5))
     line((6.2, 16.0), (10.8, 16.0))
-    line((2.35, 16.6), (2.35, 21.6))
+    line((2.35, 16.6), (2.35, 19.1))  # open before the door of the cottage
+    line((2.35, 20.35), (2.35, 21.6))
     line((6.2, 20.6), (10.8, 20.6))
     line((6.2, 16.0), (6.2, 20.6))
     line((14.0, 18.6), (20.0, 18.6))
@@ -1462,13 +1464,16 @@ def emit(name, level, piece, occlusion):
 def rooms(boxes):
     """`interiors` of placement.json. World coordinates, except the mesh, which
     is in the frame of its house (`transform`). `boxes` is the collision list."""
-    out, first = [], 0
+    out, first, seen = [], 0, {}
     for name, x, y, z, yaw in PLACES:
         count = len(houses.footprints(SPECS[name]))
         mine, first = list(range(first, first + count)), first + count
         if name not in interiors.NAMES:
             continue
-        room = furnished(name)["room"]
+        k = seen.get(name, 0)
+        seen[name] = k + 1
+        room = furnished(name)["rooms"][k]
+        label_ = "%s_%d" % (name, k) if k else name
         r, origin = rot_y(yaw), np.array([x, y, z])
 
         def world(px, py, pz):
@@ -1513,15 +1518,15 @@ def rooms(boxes):
         occlusion = Occlusion([room.p.o], 4.0, 10.0)
         lamps = [(q, rad, pw) for q, rad, pw in room.p.lamps]
         for kind, part, label in (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage")):
-            info = save(f"in_{name}_{kind}", part, occlusion, kind == "f", lamps)
+            info = save(f"in_{label_}_{kind}", part, occlusion, kind == "f", lamps)
             if info:
                 mesh[label] = info
         hinge = furnished(name)["levels"][0].hinge
         out.append({
-            "name": name, "house": {"module": name, "instance": 0},
-            "door": {"module": "door_" + name, "instance": 0, "open_angle": 1.65, "hinge": world(hinge[0], 0, hinge[1]),
+            "name": label_, "house": {"module": name, "instance": k},
+            "door": {"module": "door_" + name, "instance": k, "open_angle": 1.65, "hinge": world(hinge[0], 0, hinge[1]),
                      "closed_box": box(dx, dz, *((dw / 2, 0.05) if abs(math.sin(face)) < 0.5 else (0.05, dw / 2)))},
-            "backs": {"module": "backs_" + name, "instance": 0},
+            "backs": {"module": "backs_" + name, "instance": k},
             "transform": [round(float(v), 4) for v in (x, y, z, yaw)], "mesh": mesh,
             "room": {"center": world(0, room.height / 2, 0), "yaw": round(yaw, 4),
                      "size": [round(2 * hx, 3), round(room.height, 3), round(2 * hz, 3)]},

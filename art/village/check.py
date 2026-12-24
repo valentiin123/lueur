@@ -22,8 +22,10 @@ import numpy as np
 from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 import build
+from mesh import MOSS
 from render import read_glb
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
@@ -209,16 +211,38 @@ def walkable(place, radius=0.28, cell=0.05):
     return bad
 
 
+MOSS_REACH = 0.07
+
+
+def lifted_moss():
+    """Moss has to lie on what carries it: every mossy corner of a house is
+    close to a surface that is not moss. Returns {house: corners too far}."""
+    bad = {}
+    for name, spec in build.SPECS.items():
+        mossy, bare = [], []
+        for part in build.houses.build(spec, 0).o.parts:
+            (mossy if part[5][0, 0] == MOSS else bare).append(part[0][part[6]])
+        if not mossy:
+            continue
+        points = cKDTree(samples(np.concatenate(bare), 0.025)[0])
+        far = int((points.query(np.concatenate(mossy).reshape(-1, 3))[0] > MOSS_REACH).sum())
+        if far:
+            bad[name] = far
+    return bad
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     place = json.loads((OUT / "placement.json").read_text())
     place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
     if "--modules" in sys.argv:
         return alone(place, [a for a in sys.argv[1:] if not a.startswith("-")])
+    lifted = lifted_moss()
+    print("moss: lifted corners", lifted or "none")
     blocked = walkable(place)
     if blocked:
         print("walk: blocked", blocked)
-    bad = len(blocked)
+    bad = len(blocked) + len(lifted)
     for far in (False, True):
         found, total = floating(place, far)
         solid = [f for f in found if not f["leaf"]]

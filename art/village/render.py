@@ -48,6 +48,11 @@ INSIDE = {
     "auberge": ("h_inn", (0.95, 1.3, 1.15), (-1.2, 0.35, -0.8), "day"),
     "auberge_bar": ("h_inn", (-0.55, 1.3, 0.75), (2.3, 0.45, -0.55), "dusk"),
     "moulin": ("h_mill", (0.75, 1.5, 1.15), (-0.35, 0.6, -0.6), "day"),
+    **{name: (module, None, None, "day") for name, module in (
+        ("potion", "h_potion"), ("the", "h_tea"), ("fleurs", "h_flower"), ("atelier", "h_flower:1"),
+        ("cordonnier", "h_narrow"), ("livres", "h_narrow:1"), ("foyer", "h_thatch_a"), ("potier", "h_thatch_a:1"),
+        ("tisserand", "h_thatch_b"), ("menuisier", "h_thatch_b:1"), ("horloger", "h_tall"), ("dortoir", "h_long"),
+        ("cuisine", "h_ell"), ("berger", "h_stone"))},
     "seuil": ("h_bakery", (1.2, 1.05, 3.0), (0.75, 0.55, 0.0), "day"),
 }
 # sun direction, sun colour, sky light, ground bounce, sky top, horizon, night amount
@@ -110,9 +115,8 @@ void main() {
         float warm = smoothstep(0.08, 0.2, dot(col.rgb, vec3(0.33)));
         vec3 r = reflect(-v, n);
         vec3 glass = mix(vec3(0.05, 0.08, 0.12), sky_col * 1.3, clamp(r.y * 1.6 + 0.3, 0.0, 1.0));
-        glass += smoothstep(0.72, 0.8, fract((world.x + world.z + world.y) * 1.5)) * 0.1 * (1.0 - night);
         c = mix(glass, col.rgb * 0.25, warm * 0.3) + col.rgb * warm * mix(0.06, 1.5, night);
-        c += pow(max(dot(r, sun_dir), 0.0), 60.0) * sun_col;
+        c += pow(max(dot(r, sun_dir), 0.0), 60.0) * sun_col * shadow(world + n * 0.03);
     } else if (layer > 50.0) {      // lanterns, jars
         c = col.rgb * (0.45 * ambient(n) + 0.25 + 1.5 * night);
     } else {
@@ -406,7 +410,7 @@ class Scene:
                     shadow.append((kind, lods[level][kind], list_))
 
         # Rooms: only from inside, or close to their door (which then opens).
-        hidden, opened = set(), set()
+        hidden, opened = set(), {}
         for room in P.get("interiors", []):
             cx, cy, cz = room["room"]["center"]
             c, q = math.cos(room["room"]["yaw"]), math.sin(room["room"]["yaw"])
@@ -416,9 +420,9 @@ class Scene:
             near = min(math.dist(eye, o["center"]) for o in room["portals"]) < room["draw_distance"]
             if not optimised or not (within or near):
                 continue
-            hidden.add(room["backs"]["module"])
+            hidden.add((room["backs"]["module"], room["backs"]["instance"]))
             if within or math.dist(eye, room["portals"][0]["center"]) < 3.5:
-                opened.add((room["door"]["module"], room["door"]["open_angle"]))
+                opened[(room["door"]["module"], room["door"]["instance"])] = room["door"]["open_angle"]
             for kind, info in room["mesh"].items():
                 main.append((kind, info, [room["transform"] + [1.0]], 1.0))
 
@@ -445,14 +449,11 @@ class Scene:
             near = sorted((math.dist((eye[0], eye[2]), (v[0], v[2])), name, i) for name, l in P["instances"].items()
                           if name.startswith("h_") for i, v in enumerate(l))
             allowed = {(name, i) for _, name, i in near[:tier["max_detailed_houses"]]}
-        swing = dict(opened)
         for name, module in P["kit"].items():
-            if name in hidden:
-                continue
             skip = merged.get(name, ())
-            instances = [v for i, v in enumerate(P["instances"].get(name, [])) if i not in skip]
-            if name in swing:
-                instances = [[x, y, z, yaw + swing[name], k] for x, y, z, yaw, k in instances]
+            instances = [[x, y, z, yaw + opened.get((name, i), 0.0), s]
+                         for i, (x, y, z, yaw, s) in enumerate(P["instances"].get(name, []))
+                         if i not in skip and (name, i) not in hidden]
             if allowed is not None and name.startswith("h_"):
                 for i, v in enumerate(P["instances"][name]):
                     if i not in skip:
@@ -484,10 +485,15 @@ class Scene:
         fov = 52
         if name in INSIDE:  # camera and target given in the frame of a house
             house, a, b, hour = INSIDE[name]
-            x, y, z, yaw, _ = self.place["instances"][house][0]
+            house, _, k = house.partition(":")
+            x, y, z, yaw, _ = self.place["instances"][house][int(k or 0)]
+            if a is None:  # from the front corner of the room, looking across it
+                label_ = house + ("_" + k if k else "")
+                w, h, d = next(r for r in self.place["interiors"] if r["name"] == label_)["room"]["size"]
+                a, b = (w / 2 - 0.16, 1.32, d / 2 - 0.14), (-w * 0.2, 0.3, -d * 0.3)
             c, q = math.cos(yaw), math.sin(yaw)
             eye_t, target = [(x + c * p[0] + q * p[2], y + p[1], z - q * p[0] + c * p[2]) for p in (a, b)]
-            fov = 62
+            fov = 74 if INSIDE[name][1] is None else 62
         else:
             eye_t, target, hour = VIEWS[name]
         eye = np.array(eye_t, float)

@@ -12,15 +12,17 @@ import numpy as np
 
 import flora
 import folk
+import homes
 import houses
 import kit
+import realism
 from kit import Piece
 from mesh import (BARK, BRICK, CLAY, FLAG, FLAT, GLOW, LINEN, METAL, PLANK, PLASTER, RUBBLE, SOIL, STONE, THATCH,
                   linear, rot_x, rot_y, rot_z)
 
 WALL = 0.2          # thickness between the facade and the inner face
 FLOOR = 0.045
-NAMES = ("h_bakery", "h_inn", "h_mill")
+NAMES = ("h_bakery", "h_inn", "h_mill") + tuple(homes.HOMES)
 
 
 class Room:
@@ -120,7 +122,7 @@ class Room:
 
     def mimo(self, who, x, z, yaw, scale=1.0, y=FLOOR, blocks=True):
         """A dweller, still for now; loads and unloads with the room."""
-        self.p.stamp(folk.mimo(*folk.MIMOS[who]), (x, y - 0.012, z), yaw, scale)
+        self.p.stamp(folk.mimo(*{**folk.MIMOS, **homes.DWELLERS}[who]), (x, y - 0.012, z), yaw, scale)
         if blocks:
             self.block(x, z, 0.15 * scale, 0.15 * scale)
 
@@ -230,7 +232,7 @@ class Room:
 
 def bakery(room, rng):
     p, hx, hz = room.p, room.hx, room.hz
-    room.shell(rng, "#f1d9ae", "flag")
+    room.shell(rng, "#c2ab84", "flag")
     back = -hz
     # the bread oven: brick base, domed vault, arched mouth and hood
     ox = -hx + 0.55
@@ -330,7 +332,7 @@ def bakery(room, rng):
 
 def inn(room, rng):
     p, hx, hz = room.p, room.hx, room.hz
-    room.shell(rng, "#ecd3a6", "plank")
+    room.shell(rng, "#b99f78", "plank")
     back = -hz
     # the great hearth at the far left, stone jambs, oak mantel, hood
     ox = -hx + 1.15
@@ -434,7 +436,7 @@ def inn(room, rng):
 
 def mill(room, rng):
     p, hx, hz = room.p, room.hx, room.hz
-    room.shell(rng, "#ddd2bc", "plank", "#6b4a36")
+    room.shell(rng, "#b3a890", "plank", "#6b4a36")
     back = -hz
     # stones on their timber stage, casing, hopper and chute
     sx, sz = -0.32, -0.42
@@ -541,8 +543,16 @@ def mill(room, rng):
 BUILDERS = {"h_bakery": bakery, "h_inn": inn, "h_mill": mill}
 
 
-def build(name, spec, house):
-    rng = random.Random(spec["seed"] * 101)
+def build(name, spec, house, k=0):
+    """The room of the k-th house of this model: same shell, its own household."""
+    rng = random.Random(spec["seed"] * 101 + k * 7919)
     room = Room(spec, house)
-    BUILDERS[name](room, rng)
+    if name in BUILDERS:
+        BUILDERS[name](room, rng)
+    else:
+        homes.furnish(room, rng, name, k)
+        if room.missed:
+            print("interior %s %d: no room for %s" % (name, k, ", ".join(room.missed)))
+    realism.clutter(room, rng)
+    realism.age(room.p, room.hx, room.hz, room.door, room.p.lamps)
     return room
