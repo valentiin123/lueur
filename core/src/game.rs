@@ -1,7 +1,7 @@
 //! One frame of the game: input or automatic walk, camera, sun cascades,
 //! temporal jitter, quality, and what to draw. The renderer only executes it.
 
-use crate::math::{M4, V3, add, dot, invert, look_at, mul, norm, orthographic, perspective_reversed, cross, scale};
+use crate::math::{M4, V3, add, apply, dot, invert, look_at, mul, norm, orthographic, perspective_reversed, cross, scale};
 use crate::planner::{Plan, Planner};
 use crate::player::{Player, path};
 use crate::settings::{Mode, Settings};
@@ -73,6 +73,7 @@ pub struct Settled {
     pub msaa: u32,
     pub fps: u32,
     pub update_far_shadow: bool,
+    pub update_near_shadow: bool,
     pub reset_history: bool,
     pub level: u32,
 }
@@ -103,6 +104,11 @@ pub struct Game {
     jitter_index: u32,
     previous: Option<(M4, V3, f32)>,
     shadow_far: M4,
+    /// Where the near cascade is centred (light space), and what each cascade
+    /// held when it was last drawn.
+    near_centre: Option<V3>,
+    near_key: u64,
+    far_key: u64,
     last_slice: usize,
     reset: bool,
 }
@@ -126,15 +132,36 @@ pub fn sun() -> V3 {
 /// Sun matrix for a box centred near `focus`, moved by whole texels so that
 /// shadow edges do not crawl when walking.
 fn cascade(focus: V3, half: f32) -> M4 {
+    around(light_space(focus, 2.0 * half / SHADOW_SIZE), half)
+}
+
+fn light_axes() -> [V3; 3] {
     let sun = sun();
     let side = norm(cross(scale(sun, -1.0), [0.0, 1.0, 0.0]));
-    let up = cross(side, scale(sun, -1.0));
-    let texel = 2.0 * half / SHADOW_SIZE;
-    let snap = |v: f32| (v / texel).floor() * texel;
-    let centre = add(add(scale(side, snap(dot(focus, side))), scale(up, snap(dot(focus, up)))), scale(sun, dot(focus, sun)));
-    let eye = add(centre, scale(sun, 400.0));
-    mul(&orthographic(half, 1.0, 900.0), &look_at(eye, centre))
+    [side, cross(side, scale(sun, -1.0)), sun]
 }
+
+/// `focus` along the axes of the light, on the texel grid across it.
+fn light_space(focus: V3, texel: f32) -> V3 {
+    let [side, up, sun] = light_axes();
+    let snap = |v: f32| (v / texel).floor() * texel;
+    [snap(dot(focus, side)), snap(dot(focus, up)), dot(focus, sun)]
+}
+
+fn world_of(at: V3) -> V3 {
+    let [side, up, sun] = light_axes();
+    add(add(scale(side, at[0]), scale(up, at[1])), scale(sun, at[2]))
+}
+
+fn around(at: V3, half: f32) -> M4 {
+    let centre = world_of(at);
+    mul(&orthographic(half, 1.0, 900.0), &look_at(add(centre, scale(sun(), 400.0)), centre))
+}
+
+/// The near map is wider than what it shows, at the same texel size (2560 for
+/// 2048): it stays put until the focus has used up this margin.
+const NEAR_WIDER: f32 = 1.25;
+const NEAR_MARGIN: f32 = 4.5;
 
 impl Game {
     pub fn new(settings_text: &str) -> Self {
@@ -163,6 +190,9 @@ impl Game {
             jitter_index: 0,
             previous: None,
             shadow_far: [0.0; 16],
+            near_centre: None,
+            near_key: 0,
+            far_key: 0,
             last_slice: 0,
             reset: true,
         }
@@ -297,6 +327,15 @@ impl Game {
         let near_focus = add(view.eye, scale(forward, SHADOW_NEAR * 0.7));
         // Centred on the eye: turning does not move the far shadows.
         let far_focus = view.eye;
+        // Near cascade: moved only when the margin is used up.
+        let focus = light_space(near_focus, 2.0 * SHADOW_NEAR / SHADOW_SIZE);
+        let centre = match self.near_centre {
+            Some(c) if !self.reset && (0..3).all(|k| (focus[k] - c[k]).abs() <= NEAR_MARGIN) => c,
+            _ => focus,
+        };
+        self.near_centre = Some(centre);
+        let shadow_near = around(centre, SHADOW_NEAR * NEAR_WIDER);
+        let offset = apply(&shadow_near, world_of(focus));
         let update_far = self.reset || self.frame.is_multiple_of(6);
         if update_far {
             self.shadow_far = cascade(far_focus, SHADOW_FAR);
@@ -312,7 +351,6 @@ impl Game {
         self.plan.hero = [self.player.x, self.player.z];
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
         self.planner.lean = self.settings.lean_village;
-        let shadow_near = cascade(near_focus, SHADOW_NEAR);
         self.planner.plan(
             &self.world,
             &mut self.plan,
@@ -321,7 +359,18 @@ impl Game {
             &current,
             &shadow_near,
             &self.shadow_far,
+            update_far,
         );
+        // A cascade is drawn again only when what it would hold has changed.
+        let near_key = self.plan.shadow_key(&shadow_near, false);
+        let update_near = reset || near_key != self.near_key;
+        self.near_key = near_key;
+        let mut draw_far = false;
+        if update_far {
+            let key = self.plan.shadow_key(&self.shadow_far, true);
+            draw_far = reset || key != self.far_key;
+            self.far_key = key;
+        }
 
         let idle = self.run.is_none() && self.idle > self.settings.idle_after_s;
         let wanted = self.wanted_fps();
@@ -355,7 +404,7 @@ impl Game {
                 player: [self.player.x, view.target[1], self.player.z, self.settings.wind],
                 // With temporal accumulation the textures can be read finer
                 // than the render size; without it that would shimmer.
-                detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, 0.0, 0.0, 0.0],
+                detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], 0.0],
             },
             mode,
             tier,
@@ -363,7 +412,8 @@ impl Game {
             render_height: h,
             msaa: self.settings.msaa_samples,
             fps,
-            update_far_shadow: update_far,
+            update_far_shadow: draw_far,
+            update_near_shadow: update_near,
             reset_history: reset,
             level: u32::from(heat.is_some()),
         }
@@ -421,6 +471,25 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadows_are_drawn_again_only_when_something_moved() {
+        let mut g = Game::new("");
+        let mut input = Input { dt: 1.0 / 60.0, width: 844, height: 390, ..Default::default() };
+        let run = |g: &mut Game, input: &Input, frames: usize| {
+            (0..frames).fold((0, 0), |n, _| {
+                let s = g.frame(input);
+                (n.0 + u32::from(s.update_near_shadow), n.1 + u32::from(s.update_far_shadow))
+            })
+        };
+        assert!(run(&mut g, &input, 1).0 == 1, "the first frame draws");
+        run(&mut g, &input, 120);
+        assert_eq!(run(&mut g, &input, 120), (0, 0), "standing still draws nothing");
+        input.stick = [0.0, 1.0];
+        let (near, _) = run(&mut g, &input, 240);
+        println!("near cascade drawn {near} frames out of 240 while walking");
+        assert!(near > 0 && near < 120, "{near}");
+    }
     use crate::math::apply;
 
     fn input() -> Input {

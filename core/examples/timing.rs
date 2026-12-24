@@ -5,6 +5,10 @@ use lueur_core::game::{Game, Input};
 use lueur_core::world::{meadow, terrain::World};
 
 fn main() {
+    // With NOOLUME_VILLAGE, the cooked village stands in the world.
+    if let Ok(path) = std::env::var("NOOLUME_VILLAGE") {
+        assert!(lueur_core::village::install(&std::fs::read(path).unwrap()));
+    }
     let w = World { seed: 7 };
     let time = |name: &str, f: &dyn Fn()| {
         let t = Instant::now();

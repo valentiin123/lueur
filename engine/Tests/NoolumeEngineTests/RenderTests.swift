@@ -59,6 +59,18 @@ final class RenderTests: XCTestCase {
     }
 
     /// The comparison must be able to fail: a camera turned a little is rejected.
+    /// Standing still, the shadow passes are skipped: the maps kept from the
+    /// frame before must give the same picture.
+    func testKeptShadowsGiveTheSamePicture() throws {
+        let renderer = try makeRenderer()
+        let first = try renderer.still(width: 422, height: 195, at: Renderer.views["square"]!).0
+        let kept = try renderer.render(width: 422, height: 195).0
+        let a = out.appendingPathComponent("shadows-drawn.png"), b = out.appendingPathComponent("shadows-kept.png")
+        try first.writePNG(to: a)
+        try kept.writePNG(to: b)
+        XCTAssertEqual(try Data(contentsOf: a), try Data(contentsOf: b))
+    }
+
     func testComparisonCatchesAChange() throws {
         let renderer = try makeRenderer()
         let a = try renderer.still(width: 422, height: 195, at: (0, 0, -0.06, -0.11)).0

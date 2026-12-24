@@ -36,7 +36,7 @@ typedef struct { uint32_t mesh, flags, first, count; } NoolumeVillageDraw;
 
 typedef struct {
     NoolumeUniforms uniforms;
-    uint32_t mode, tier, render_width, render_height, msaa, fps, update_far_shadow, reset_history, level;
+    uint32_t mode, tier, render_width, render_height, msaa, fps, update_far_shadow, update_near_shadow, reset_history, level;
     const NoolumeNode *nodes; uint32_t node_count;
     const NoolumeGrass *grass; uint32_t grass_count;
     const NoolumeProp *instances; uint32_t instance_count;

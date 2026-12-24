@@ -44,6 +44,8 @@ public final class Renderer {
     public static let targetFormat = MTLPixelFormat.bgra8Unorm_srgb
     static let sceneFormat = MTLPixelFormat.rgba16Float
     static let shadowSize = 2048
+    /// Wider than it shows, at the texel size of `shadowSize`.
+    static let nearShadowSize = 2560
     static let inFlight = 3
 
     public let device: MTLDevice
@@ -145,7 +147,9 @@ public final class Renderer {
                                                           height: Renderer.shadowSize, mipmapped: false)
         s.usage = [.renderTarget, .shaderRead]
         s.storageMode = .private
-        guard let near = device.makeTexture(descriptor: s), let far = device.makeTexture(descriptor: s)
+        let far = device.makeTexture(descriptor: s)
+        (s.width, s.height) = (Renderer.nearShadowSize, Renderer.nearShadowSize)
+        guard let near = device.makeTexture(descriptor: s), let far
         else { throw EngineError("no shadow map") }
         (shadowNear, shadowFar) = (near, far)
 
@@ -453,7 +457,9 @@ public final class Renderer {
         }
 
         timer?.begin(slot: slot)
-        shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
+        if f.update_near_shadow != 0 {
+            shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
+        }
         if f.update_far_shadow != 0 {
             shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [nearCasters, farCasters], villageFar)
         }
@@ -555,8 +561,8 @@ public final class Renderer {
         }
 
         let done = semaphore
-        // Read one frame in six: enough for a mean, and nothing allocated on the others.
-        let timed = frameNumber % 6 == 0 ? timer : nil
+        // Read one frame in seven, out of step with the far cascade: enough for a mean, and nothing allocated on the others.
+        let timed = frameNumber % 7 == 0 ? timer : nil
         let passes = timed?.slots[slot] ?? []
         commands.addCompletedHandler { _ in
             timed?.collect(slot: slot, passes: passes)

@@ -104,7 +104,9 @@ static float cloud_shade(float3 world, constant Uniforms &u, texture2d<float> no
 static float shadow_at(float3 world, float3 n, constant Uniforms &u,
                        depth2d<float> near, depth2d<float> far) {
     float4 p = u.shadowNear * float4(world + n * 0.07, 1);
-    float edge = max(abs(p.x), abs(p.y));
+    // The map is a quarter wider than what it shows and centred near the
+    // focus, not on it (`core/src/game.rs`): the fade stays around the focus.
+    float edge = max(abs(p.x - u.detail.y), abs(p.y - u.detail.z)) * 1.25;
     float out = p.z < 1.0 ? smoothstep(0.72, 0.96, edge) : 1.0;
     float lit = 1.0;
     if (out < 1.0) {

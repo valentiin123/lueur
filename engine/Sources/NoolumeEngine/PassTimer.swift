@@ -14,6 +14,8 @@ final class PassTimer {
     private var used: [Set<Int>]
     private let lock = NSLock()
     private var sums: [String: (Double, Int)] = [:]
+    /// Frames read: a shadow pass that was skipped costs them nothing.
+    private var frames = 0
 
     init?(device: MTLDevice, slots: Int) {
         guard device.supportsCounterSampling(.atStageBoundary),
@@ -60,6 +62,7 @@ final class PassTimer {
                 sums[name] = (old.0 + Double(to - from) / 1e6, old.1 + 1)
             }
             lock.lock()
+            frames += 1
             for pass in Pass.allCases {
                 let name = PassTimer.names[pass.rawValue]
                 add(name + " (sommets)", at(pass, 0), at(pass, 1))
@@ -75,14 +78,18 @@ final class PassTimer {
     func reset() {
         lock.lock()
         sums = [:]
+        frames = 0
         lock.unlock()
     }
 
     var report: String {
         lock.lock()
         defer { lock.unlock() }
+        // Time of the pass when it runs, then how often it ran.
         return sums.keys.sorted().map { k in
-            String(format: "%@ %.2f ms", k, sums[k]!.0 / Double(sums[k]!.1))
+            let (total, count) = sums[k]!
+            return String(format: "%@ %.2f ms (%d/%d, moyenne %.2f)", k, total / Double(count), count, frames,
+                          total / Double(max(frames, 1)))
         }.joined(separator: " · ")
     }
 }
