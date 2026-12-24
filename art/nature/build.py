@@ -48,6 +48,8 @@ CLUMPS = {"tree_small_02": (1500, 200), "fir_sapling_medium": (1500, 260), "pine
           "shrub_01": (350, 70)}
 # Sources whose single mesh is a row of separate plants.
 ROWS = {"shrub_01"}
+# Variants that come out invisible once decimated (checked on the preview sheet).
+DROP = {"dandelion_01_0"}
 
 
 def layer_entry(arrays, array, name, albedo, normal, orm):
@@ -166,6 +168,9 @@ def build_props(asset, category, variants, arrays, kit, baker):
     sway = {"grass": 1.0, "plant": 0.7, "bush": 0.6, "moss": 0.05}.get(category, 0.0)
     for v, (_, parts) in enumerate(variants):
         name = f"{asset}_{v}"
+        if name in DROP:
+            kit.pop(name, None)
+            continue
         points = np.concatenate([p.p for p in parts])
         height = float(points[:, 1].max())
         total = sum(len(p.idx) for p in parts)

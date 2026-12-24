@@ -99,3 +99,17 @@ URL, tailles et SHA-256 : `assets.lock.json`.
 
 `broadleaf_large` est **dérivé** de tree_small_02 (tronc agrandi 2,1 fois, houppier triplé) : ce
 n'est ni un chêne ni un hêtre scanné.
+
+## Ce qui reste faible
+
+- Pas de chêne, hêtre ni frêne adultes : `broadleaf_large` est un petit arbre agrandi.
+  `pine_sapling_small` et `fir_sapling_medium` sont de jeunes résineux.
+- Cartes de feuillage encore plates et uniformes, amas parfois détachés ; pas de carte de
+  translucidité.
+- Imposteurs plus plats et plus pâles que le maillage (fragments noirs sur le sapin), sans
+  mélange entre vues. `shrub_01` change nettement d'aspect d'un niveau à l'autre.
+- Herbes : le niveau 1 perd visiblement des brins. Aucun fondu, rien jugé en mouvement.
+- Peu de fleurs ; une variante de pissenlit est écartée (invisible une fois décimée).
+- Ancrage au sol (ombres de contact, enfoncement, débris au pied) : à faire dans le moteur.
+- L'aperçu `forest` dépasse le budget : environ 1,2 M de triangles dans le champ pour 450 000 visés.
+- Construction longue (15 à 20 min, puis environ 10 min d'ASTC), non branchée à la CI.
