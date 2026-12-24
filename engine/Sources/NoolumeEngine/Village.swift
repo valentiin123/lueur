@@ -23,12 +23,13 @@ final class Village {
     let area: SIMD4<Float>
 
     /// Hands the file to the core (before the game is created) and uploads it.
-    init(device: MTLDevice, url: URL) throws {
+    init(device: MTLDevice, url: URL, lap: (String) -> Void) throws {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let accepted = data.withUnsafeBytes {
             noolume_load_village($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
         guard accepted != 0 else { throw EngineError("village illisible") }
+        lap("village : lecture et cœur")
 
         func u32(_ at: Int) -> Int {
             Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self) })
@@ -93,9 +94,11 @@ final class Village {
             }
             return t
         }
+        lap("village : géométrie")
         albedo = try texture("TALB")
         normal = try texture("TNRM")
         foliage = try texture("TFOL")
+        lap("village : textures")
 
         let chimneys = try section("SMOK")
         var anchor: [Float] = [0, 0, 0]

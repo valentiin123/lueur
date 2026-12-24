@@ -78,12 +78,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
                 settings += "\nmode = msaa"
                 Journal.shared.log("repli : MSAA (temporel-echec.txt)")
             }
+            Journal.shared.phase("bibliothèque")
             arm()
             guard let village = Bundle.main.url(forResource: "village", withExtension: "nvil")
             else { throw EngineError("village absent de l'application") }
             let renderer = try Renderer(device: device, library: library, settings: settings, village: village)
             self.renderer = renderer
-            for (name, ms) in renderer.setupPhases { Journal.shared.log(String(format: "préparation %@ : %.0f ms", name, ms)) }
             if !renderer.settingsErrors.isEmpty { Journal.shared.log(renderer.settingsErrors) }
             Journal.shared.phase("moteur")
         } catch {
@@ -257,7 +257,10 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             DispatchQueue.main.async {
                 self?.gpuMs = gpu
                 if let error { Journal.shared.log("erreur GPU : \(error)") } else { self?.disarm() }
-                if first { self?.shown() }
+                if first {
+                    self?.renderer?.note("image 1 : GPU", ms: Double(gpu))
+                    self?.shown()
+                }
             }
         }
         commands.present(drawable)
@@ -287,6 +290,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     /// The first 3D frame is done: drop the launch image.
     private func shown() {
         Journal.shared.phase("image")
+        for (name, ms) in renderer?.setupPhases ?? [] {
+            let line = String(format: "préparation %@ : %.0f ms", name, ms)
+            Journal.shared.log(line)
+            print(line)
+        }
+        fflush(stdout)
         onScreen = true
         cover.isHidden = true
         cover.image = nil

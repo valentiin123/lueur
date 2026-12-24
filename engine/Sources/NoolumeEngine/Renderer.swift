@@ -78,8 +78,9 @@ public final class Renderer {
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private var temporalBroken = false
     private var frameNumber = 0
-    /// Names and durations of the slow steps of `init`, in milliseconds.
+    /// Names and durations of the start-up steps (`init` and first frame), in milliseconds.
     public private(set) var setupPhases: [(String, Double)] = []
+    public func note(_ name: String, ms: Double) { setupPhases.append((name, ms)) }
 
     public init(device: MTLDevice, library: MTLLibrary, settings: String = "", village url: URL? = nil) throws {
         self.device = device
@@ -93,9 +94,9 @@ public final class Renderer {
         guard let queue = device.makeCommandQueue() else { throw EngineError("no command queue") }
         self.queue = queue
         // The village goes into the world before the game looks at it.
-        village = try url.map { try Village(device: device, url: $0) }
+        village = try url.map { try Village(device: device, url: $0, lap: lap) }
         contact = ContactMap(device: device)
-        lap("village")
+        lap("contact")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
         lap("cœur")
@@ -108,6 +109,7 @@ public final class Renderer {
         shadow.depthAttachmentPixelFormat = .depth32Float
         shadow.vertexFunction = try function("ground_shadow_vertex")
         groundShadow = try device.makeRenderPipelineState(descriptor: shadow)
+        lap("premier pipeline")
         shadow.vertexFunction = try function("plant_shadow_vertex")
         plantShadow = try device.makeRenderPipelineState(descriptor: shadow)
         shadow.vertexFunction = try function("village_shadow_vertex")
@@ -119,6 +121,7 @@ public final class Renderer {
         blit.fragmentFunction = try function("screen_fragment")
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
         screen = try device.makeRenderPipelineState(descriptor: blit)
+        lap("pipelines ombre+écran")
 
         func depth(_ compare: MTLCompareFunction, _ write: Bool) throws -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor()
@@ -226,6 +229,13 @@ public final class Renderer {
     @discardableResult
     public func encode(into commands: MTLCommandBuffer, width: Int, height: Int, input: FrameInput,
                        target: () -> MTLTexture?) throws -> FrameInfo {
+        var began = DispatchTime.now().uptimeNanoseconds
+        func step(_ name: String) {
+            guard frameNumber == 1 else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            setupPhases.append((name, Double(now - began) / 1e6))
+            began = now
+        }
         semaphore.wait()
         var submitted = false
         defer { if !submitted { semaphore.signal() } }
@@ -249,6 +259,7 @@ public final class Renderer {
         }
         let f = noolume_frame(game, &i)
         let planMs = lap()
+        step("image 1 : plan du monde")
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
@@ -267,13 +278,17 @@ public final class Renderer {
             }
         }
         let targets = self.targets!
+        step("image 1 : cibles")
         let set = try pipelines(samples: samples)
+        step("image 1 : pipelines scène")
 
         let grassDraws = UnsafeBufferPointer(start: f.grass, count: Int(f.grass_count))
         _ = lap()
         let nodes = nodeCache.update(UnsafeBufferPointer(start: f.nodes, count: Int(f.node_count)), frame: frameNumber)
         let groundMs = lap()
+        step("image 1 : sol")
         contact.update(x: f.uniforms.player.0, z: f.uniforms.player.2, blocking: blocking || f.reset_history != 0)
+        step("image 1 : carte de contact")
         grassCache.update(grassDraws, game: game, frame: frameNumber, blocking: blocking || f.reset_history != 0)
 
         let slot = frameNumber % Renderer.inFlight
@@ -285,6 +300,7 @@ public final class Renderer {
         if instanceBytes > 0, let source = f.instances { instances.contents().copyMemory(from: source, byteCount: instanceBytes) }
 
         let grassMs = lap()
+        step("image 1 : herbe")
 
         let villageBytes = Int(f.village_instance_count) * MemoryLayout<NoolumeProp>.stride
         if villageBytes > 0 {
@@ -418,6 +434,7 @@ public final class Renderer {
         let jitter = SIMD2(u.screen.0, u.screen.1)
         targets.upscale(commands, jitter: jitter, reset: f.reset_history != 0)
 
+        step("image 1 : encodage")
         guard let destination = target() else { throw EngineError("no drawable") }
         let last = MTLRenderPassDescriptor()
         last.colorAttachments[0].texture = destination
