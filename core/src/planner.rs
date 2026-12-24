@@ -321,10 +321,10 @@ impl Planner {
         } else {
             TREE_END
         };
-        // Past 140 m a scanned rock is a few pixels: the procedural one, five
+        // Past 220 m a scanned rock is a few pixels: the procedural one, five
         // times lighter, takes over.
         if kit.class == nature::ROCK {
-            return ([kit.distances[0] * scan * k, kit.distances[1] * scan * k, 140.0 * k, end * k], 4);
+            return ([kit.distances[0] * scan * k, kit.distances[1] * scan * k, 220.0 * k, end * k], 4);
         }
         let levels = (kit.meshes + kit.impostor).clamp(1, 4) as usize;
         for i in 0..levels - 1 {
