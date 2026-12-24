@@ -27,3 +27,11 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - Agents : **Claude Sonnet 5.6 uniquement**, sous-agents en parallèle, workflows dynamiques.
 - Carte blanche sur la conception. Tout consigner dans des fichiers : rien ne dépend du chat.
 - Travailler en autonomie, sans s'arrêter à chaque étape.
+
+## Précisions du 24/12/2026 (priment sur ce qui précède en cas de conflit)
+- **Le jeu d'abord** : un univers à part, riche, un monde ouvert où l'on se balade librement. Il n'est pas construit autour des cours.
+- L'apprentissage reste une **fonction phare, activable**. Désactivé : jeu complet. Activé : on ne peut pas jouer et progresser sans apprendre, et l'univers reste entier.
+- **Nom** : « Lueur » n'est pas retenu. Vouloir un nom à consonance anglaise ou un mot **inventé**, pas un mot existant, pas français.
+- **Héros** : petit être mignon, très agréable à jouer, **fourrure blanche**, petits yeux mignons, façon de se mouvoir propre à lui et travaillée. « Nounours » n'était qu'une image : **pas l'air d'un doudou ni d'une peluche**.
+- **Appareils** : iPhone 13 (référence de performance), iPad sous iPadOS 26, adaptation à différents écrans. Appareils plus anciens seulement si possible.
+- **Signature** : livrer l'IPA **non signée** ; Valentin signe avec sa clé développeur.
