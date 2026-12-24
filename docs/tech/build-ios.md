@@ -6,6 +6,16 @@
 
 Tout vient de fichiers texte, sans Xcode à la main : Rust (`core/ffi`, bibliothèque statique), Swift et MSL (`engine/`, `app/`), projet Xcode généré par XcodeGen 2.49.1 (SHA-256 vérifié) depuis `app/project.yml`. L'icône et l'image de lancement sont rendues par le moteur à chaque build (`scripts/make_app_assets.py`).
 
+### Livré : 0.7.0
+`lueur:04-builds/noolume-0.7.0-7172e29-unsigned.ipa` (32 048 510 octets ; SHA-256 `08eb07acc5b0ce57ce68dbe0f349948192df6ad7bc3d8ac0ec4def52ccf939f9`), run [51655474129](https://github.com/valentiin123/lueur/actions/runs/51655474129), sans `record` : 6 tests hors écran, 6 références (écart nul, sauf 0,0002 sur `meadow`). Vérifié dans l'IPA : arm64, `com.valentiin.noolume` 0.7.0 (7), iOS 16, iPhone et iPad, ni signature ni profil. Dépôt resté privé.
+
+- **Démarrage** (simulateur) : chargement hors du fil principal, pipelines compilés en parallèle de la lecture du village. Dernier run : image à 2,2 s (iPhone) et 2,8 s (iPad). Runs 0.7.0 : de 1,5 à 2,8 s, la compilation des pipelines variant de 0,6 à 1,35 s d'un runner à l'autre. **La cible de 2 s n'est pas tenue de façon sûre.**
+- **Disparitions** : plus de coupure nette par distance ; ombres triées depuis le soleil, cascades fondues ; tests Rust qui tournent et avancent la caméra (plantes et village ; ni relief ni herbe). Restent des amincissements tramés au loin (derniers arbres, petites plantes, cailloux de moins d'environ 1,5 pixel), l'herbe qui se fond dans le sol à 88 m, et l'absence d'ombres au-delà de la cascade lointaine. Pas d'imposteurs.
+- **Village** : v3 commitée (`76e6790`) intégrée ; sa carte `orm.png` n'est pas lue par le moteur.
+- **Cadence** : voir `perf.md`.
+
+**Non prouvé sur appareil pour la 0.7.0 : tout**, dont démarrage, temps GPU, chauffe sur 10 minutes, bascule 30 / 60, MetalFX temporel avec le biais de mip (flou corrigé ou scintillement), apparitions en mouvement, iPad.
+
 ### Livré : 0.5.0 (J1a)
 **0.6.0** : `lueur:04-builds/noolume-0.6.0-37f2271-unsigned.ipa` (33 402 343 octets), village v2 dans le moteur, run 51641456527. Vérifié dans l'IPA : `com.valentiin.noolume` 0.6.0 (6), iOS 16, iPhone et iPad, aucune signature ni profil. Village cuit : 61,9 Mo ; village seul en palier full : 256 k triangles en médiane (354 k au pire), 78 appels de dessin (133 au pire). Simulateur : image à 5,5 s (iPhone) et 2,5 s (iPad), surtout dans la phase « moteur » (+4,3 s et +1,0 s), au-dessus de la cible de 2 s ; cause non cherchée. **Rien de la 0.6.0 n'est prouvé sur appareil.**
 

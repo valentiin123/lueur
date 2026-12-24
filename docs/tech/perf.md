@@ -127,6 +127,10 @@ Ceux du tableau principal restent ceux de 60 i/s. Le bilan de l'essai applique c
 | Images par seconde, minute 10 − minute 1 | ≥ −0,5 | < −1,5 |
 | Chaleur | « modéré » au plus | « élevé » ou « critique » |
 
+## Coût de la 0.7.0 : non mesuré
+
+La 0.6.0 était déjà à 15 à 17 ms de GPU. La 0.7.0 ajoute du contenu dessiné (plus de coupure par distance, village v3, médiane de 326 k triangles contre 256 k pour le village seul) et des détails dans les shaders, et ne retire aucune passe. **Le temps GPU n'a pas été profilé et a probablement augmenté.** À vérifier avec l'essai de 10 minutes sur iPhone 13.
+
 ## Monde 0.3.0 (`game/world/`) : non mesuré sur appareil
 
 Godot 4.8 sur Metal, renderer Mobile : seul **MetalFX spatial** est disponible (temporel et FSR refusés, voir `moteur.md`). Il est activé si l'appareil le déclare, sinon bilinéaire.
