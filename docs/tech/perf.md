@@ -52,4 +52,39 @@ Compté sur le VPS (rendu logiciel, donc les temps n'ont aucune valeur) : enviro
 Écarts avec la cible : géométrie et textures sont procédurales et plus simples que le futur contenu (peu de variété de matériaux, peu de mémoire texture), d'où moins d'appels de dessin que le budget de 130. Une réussite ici laisse donc une marge à vérifier, pas acquise.
 
 ## Résultats
-Aucun : rien n'a été lancé sur un iPhone.
+
+### iPhone 13, scène de charge, IPA 0.2.0, palier Max (24/12/2026)
+Source : captures d'écran de l'utilisateur.
+
+| Mesure | Valeur |
+|---|---|
+| 3D | 2532×1170 (native) |
+| FPS moyen / 1 % bas | 59,6 / 48 |
+| Pire image | 153,4 ms (un seul à-coup, cause inconnue, hors des 3 minutes complètes) |
+| GPU / CPU | 13,9 à 14,4 ms / 1,2 à 1,5 ms |
+| Appels de dessin | 68, dont 11 pour les ombres |
+| Triangles | 398 000 |
+| Chaleur / mémoire | nominale / 940 Mo |
+| Durée | interrompu à 3 min 24 sur 10 |
+
+Ce n'est pas un verdict (palier Max, essai interrompu). La ligne `Rust (ios-aarch64)` s'affiche : gdext se charge sur l'appareil.
+
+Conséquence : environ 2 ms de marge GPU en natif (16,7 ms par image) sur une scène pauvre. Le monde détaillé rend donc la 3D en résolution réduite puis l'agrandit, et la mémoire est à surveiller (4 Go).
+
+## Monde 0.3.0 (`game/world/`) : non mesuré sur appareil
+
+Godot 4.8 sur Metal, renderer Mobile : seul **MetalFX spatial** est disponible (temporel et FSR refusés, voir `moteur.md`). Il est activé si l'appareil le déclare, sinon bilinéaire.
+
+| Palier | Échelle 3D | MSAA | Ombres | Herbe proche | Arbres détaillés / moyens | Reflet | Glow | i/s |
+|---|---|---|---|---|---|---|---|---|
+| Éco | 0,50 | non | 40 m, 1024 | 12 m | 24 / 56 m | non | non | 30 |
+| Fluide | 0,50 | 2× | 45 m, 2048 | 13 m | 26 / 60 m | oui | non | 60 |
+| **Équilibré (défaut)** | 0,59 | 2× | 60 m, 2048 | 18 m | 36 / 72 m | oui | non | 60 |
+| Beau | 0,67 | 2× | 80 m, 2048 | 20 m | 42 / 90 m | oui | oui | 60 |
+| Photo | 1,0 | 4× | 120 m, 4096 | 26 m | 56 / 120 m | oui | oui | 60 |
+
+Le HUD Metal d'Apple (`MetalHudEnabled`) n'est plus activé à partir de la 0.3.0 : les mesures se lisent dans le panneau du jeu.
+
+Le mode automatique descend d'un cran après 5 s sous 52 i/s ou en chaleur « serious », jusqu'à Fluide ; il ne remonte pas. Toucher le point en haut à droite affiche FPS, 1 % bas, à-coups, GPU, CPU, triangles, chaleur et mémoire ; « Qualité » change de palier et coupe l'automatique.
+
+Compté sur le VPS (rendu logiciel, temps sans valeur) : **0,76 à 1,23 million de triangles et 230 à 390 appels de dessin**, ombres comprises, **hors passe de reflet**. C'est très au-dessus des budgets de la direction artistique (250 000 ; 130) et de 2 à 3 fois les triangles de la scène mesurée ci-dessus. **Tenir 60 i/s n'est pas acquis.**
