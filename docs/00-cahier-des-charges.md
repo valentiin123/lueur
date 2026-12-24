@@ -75,3 +75,7 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Eau, herbe, environnement, physique** : bien meilleurs.
 - **Mouvement et caméra** : appliquer les techniques éprouvées du jeu vidéo.
 - **Ordre pour la suite** : héros définitif, puis l’univers du jeu et l’identité visuelle complète avec un vrai logo (autres consignes à venir). Prendre le temps de bien faire.
+- **Optimisation dédiée**  : lancer des agents dédiés qui relisent le code et l’optimisent au maximum, sur tous les algorithmes et tous les calculs, en cherchant de nouvelles méthodes, avec une recherche continue.
+- **Village** : un peu trop médiéval, mais son style est intéressant (le garder, moins médiéval).
+- **Cohérence des matières** : pas de murs tout propres avec des pierres posées dessus ; petites saletés, usure logique.
+- **Triangles visibles** : les triangles se voient un peu, le rendu n'est pas celui d'une photo. Tous les détails comptent.
