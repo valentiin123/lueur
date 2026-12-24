@@ -67,6 +67,11 @@ final class RenderTests: XCTestCase {
                     return try renderer.still(width: 844, height: 390, at: at).0
                 }
                 let a = try picture(base), b = try picture(nil)
+                if label == "temporal" {
+                    let renderer = try makeRenderer(settings)
+                    _ = try renderer.still(width: 844, height: 390, at: at)
+                    print("LOAD \(view) \(renderer.loadReport)")
+                }
                 var worst = 0, over1 = 0, over4 = 0
                 var amplified = b
                 for p in stride(from: 0, to: a.bgra.count, by: 4) {

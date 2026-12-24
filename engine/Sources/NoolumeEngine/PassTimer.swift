@@ -5,8 +5,11 @@ import Metal
 /// iPhone support it; the virtual GPU of the CI runner does not, so nothing
 /// here is proven before a device runs it.
 final class PassTimer {
-    enum Pass: Int, CaseIterable { case shadowNear, shadowFar, scene, final }
+    enum Pass: Int, CaseIterable { case shadowNear, shadowFar, scene, final, grass, scalerIn, scalerOut }
     private static let names = ["ombre proche", "ombre lointaine", "scène", "finale"]
+    /// Scene done, then MetalFX done (see `Renderer.encode`).
+    let afterScene, aroundScaler: MTLFence
+    private let scratch: MTLBuffer
     /// Start of vertex, end of vertex, start of fragment, end of fragment.
     private static let stride = 4
 
@@ -21,6 +24,9 @@ final class PassTimer {
         guard device.supportsCounterSampling(.atStageBoundary),
               let set = device.counterSets?.first(where: { $0.name == MTLCommonCounterSet.timestamp.rawValue })
         else { return nil }
+        guard let first = device.makeFence(), let second = device.makeFence(),
+              let scratch = device.makeBuffer(length: 16, options: .storageModePrivate) else { return nil }
+        (afterScene, aroundScaler, self.scratch) = (first, second, scratch)
         let d = MTLCounterSampleBufferDescriptor()
         d.counterSet = set
         d.storageMode = .shared
@@ -44,6 +50,32 @@ final class PassTimer {
         used[slot].insert(pass.rawValue)
     }
 
+    func attach(_ descriptor: MTLComputePassDescriptor, slot: Int) {
+        guard let a = descriptor.sampleBufferAttachments[0] else { return }
+        let first = Pass.grass.rawValue * PassTimer.stride
+        a.sampleBuffer = buffers[slot]
+        a.startOfEncoderSampleIndex = first
+        a.endOfEncoderSampleIndex = first + 1
+        used[slot].insert(Pass.grass.rawValue)
+    }
+
+    /// A tiny blit whose two timestamps frame the scaler: before it (`scalerIn`)
+    /// or after it (`scalerOut`).
+    func mark(_ commands: MTLCommandBuffer, _ pass: Pass, slot: Int) {
+        let descriptor = MTLBlitPassDescriptor()
+        guard let a = descriptor.sampleBufferAttachments[0] else { return }
+        let first = pass.rawValue * PassTimer.stride
+        a.sampleBuffer = buffers[slot]
+        a.startOfEncoderSampleIndex = first
+        a.endOfEncoderSampleIndex = first + 1
+        guard let blit = commands.makeBlitCommandEncoder(descriptor: descriptor) else { return }
+        blit.waitForFence(pass == .scalerIn ? afterScene : aroundScaler)
+        blit.fill(buffer: scratch, range: 0..<16, value: 0)
+        if pass == .scalerIn { blit.updateFence(aroundScaler) }
+        blit.endEncoding()
+        used[slot].insert(pass.rawValue)
+    }
+
     /// Call from the completion handler of the frame, before its slot is reused.
     func collect(slot: Int, passes: Set<Int>) {
         let count = Pass.allCases.count * PassTimer.stride
@@ -63,12 +95,19 @@ final class PassTimer {
             }
             lock.lock()
             frames += 1
-            for pass in Pass.allCases {
+            for pass in Pass.allCases where pass.rawValue < PassTimer.names.count {
                 let name = PassTimer.names[pass.rawValue]
                 add(name + " (sommets)", at(pass, 0), at(pass, 1))
                 add(name + " (pixels)", at(pass, 2), at(pass, 3))
             }
-            add("MetalFX et attente", at(.scene, 3), at(.final, 2))
+            add("herbe (calcul)", at(.grass, 0), at(.grass, 1))
+            if passes.contains(Pass.scalerIn.rawValue) {
+                add("attente avant MetalFX", at(.scene, 3), at(.scalerIn, 1))
+                add("MetalFX", at(.scalerIn, 1), at(.scalerOut, 0))
+                add("attente avant finale", at(.scalerOut, 1), at(.final, 2))
+            } else {
+                add("attente avant finale", at(.scene, 3), at(.final, 2))
+            }
             lock.unlock()
         }
     }
