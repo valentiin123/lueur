@@ -1,0 +1,4 @@
+module CNoolumeCore {
+    header "noolume_core.h"
+    export *
+}

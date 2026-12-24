@@ -1,0 +1,124 @@
+name: engine
+
+# Metal engine: off-screen tests on the runner's GPU, simulator check, unsigned IPA.
+# Manual only: private repository, macOS minutes are billed 10x.
+on:
+  workflow_dispatch:
+    inputs:
+      record:
+        description: Write new reference images instead of comparing
+        type: boolean
+        default: false
+      simulator:
+        description: Run the app in the iPhone and iPad simulators
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.100.1"
+  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+  XCODEGEN_VERSION: "2.49.1"
+  XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+
+defaults:
+  run:
+    shell: bash # adds pipefail: a failed test must fail its step
+
+jobs:
+  engine:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Machine
+        run: |
+          mkdir -p build/out
+          { sw_vers; xcodebuild -version; uname -m; sysctl -n hw.model hw.ncpu hw.memsize
+            system_profiler SPDisplaysDataType; } | tee build/out/machine.txt
+
+      - name: Rust core
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-apple-ios --target aarch64-apple-ios-sim
+          cargo "+$RUST_VERSION" test --manifest-path core/Cargo.toml
+          cargo "+$RUST_VERSION" test --locked --manifest-path core/ffi/Cargo.toml
+          for target in aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo "+$RUST_VERSION" build --release --locked --manifest-path core/ffi/Cargo.toml --target $target
+          done
+
+      - name: Shaders and engine (macOS host)
+        run: |
+          xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
+          swift build --package-path engine --build-tests
+
+      - name: GPU capabilities
+        run: |
+          probe="$(swift build --package-path engine --show-bin-path)/noolume-probe"
+          for name in $("$probe"); do
+            perl -e 'alarm 60; exec @ARGV' "$probe" $name 2> build/out/probe-$name.err \
+              || echo "PROBE $name CRASH exit=$? $(tail -c 300 build/out/probe-$name.err)"
+          done | tee build/out/probe.txt
+          MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 "$probe" compute 2>&1 \
+            | sed 's/^/with shader validation: /' | tee -a build/out/probe.txt || true
+          find build/out -name 'probe-*.err' -empty -delete
+
+      - name: Render tests
+        env:
+          NOOLUME_RECORD: ${{ inputs.record && '1' || '0' }}
+          MTL_DEBUG_LAYER: "1"
+        run: |
+          NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
+            swift test --package-path engine 2>&1 | tee build/out/test.log
+          if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
+
+      - name: Launch image, icon and Xcode project
+        run: |
+          "$(swift build --package-path engine --show-bin-path)/noolume-render" \
+            build/scene.metallib build/out/render | tee build/out/render.txt
+          python3 scripts/make_app_assets.py build/out/render
+          curl -sfL -o build/xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  build/xcodegen.zip" | shasum -a 256 -c
+          unzip -q build/xcodegen.zip -d build
+          build/xcodegen/bin/xcodegen generate --spec app/project.yml
+
+      - name: Unsigned device app and IPA
+        run: |
+          xcodebuild -project app/Noolume.xcodeproj -target Noolume -configuration Release \
+            -sdk iphoneos SYMROOT="$PWD/build/device" OBJROOT="$PWD/build/obj" -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          P=build/device/Release-iphoneos/Noolume.app
+          mkdir -p build/ipa/Payload
+          cp -R "$P" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../out/Noolume-unsigned.ipa Payload)
+          {
+            file "$P/Noolume"
+            echo "LC_CODE_SIGNATURE: $(otool -l "$P/Noolume" | grep -c LC_CODE_SIGNATURE || true)"
+            ls "$P"
+            plutil -p "$P/Info.plist"
+          } | tee build/out/ipa-report.txt
+          lipo "$P/Noolume" -verify_arch arm64
+
+      - name: Simulator
+        if: inputs.simulator
+        run: |
+          xcodebuild -project app/Noolume.xcodeproj -target Noolume -configuration Release \
+            -sdk iphonesimulator SYMROOT="$PWD/build/sim" OBJROOT="$PWD/build/obj" -quiet \
+            CODE_SIGNING_ALLOWED=NO build
+          scripts/simulator_check.sh build/sim/Release-iphonesimulator/Noolume.app build/out
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engine
+          path: build/out
+          retention-days: 3

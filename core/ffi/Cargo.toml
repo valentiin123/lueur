@@ -1,0 +1,16 @@
+[package]
+name = "noolume-core-ffi"
+version = "0.4.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+lueur-core = { path = ".." }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
