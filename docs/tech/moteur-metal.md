@@ -1,6 +1,6 @@
 # Moteur Metal maison de Noolume
 
-État au 24/12/2026. **Aucune ligne de ce moteur n'est écrite ni mesurée.** Les budgets sont des cibles, les tailles d'effort (S < M < L < XL) sont relatives et estimées. Sources ouvertes ce jour (§10). Suite de D2 ; reprend `lecons-godot.md`.
+État au 24/12/2026. **J1a est écrit (0.5.0) mais n'est pas mesuré sur appareil** ; l'état réel et les écarts avec ce document sont dans `build-ios.md`. Les budgets sont des cibles, les tailles d'effort (S < M < L < XL) sont relatives et estimées. Sources ouvertes ce jour (§10). Suite de D2 ; reprend `lecons-godot.md`.
 
 ## 1. Choix de départ
 

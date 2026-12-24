@@ -6,7 +6,16 @@
 
 Tout vient de fichiers texte, sans Xcode à la main : Rust (`core/ffi`, bibliothèque statique), Swift et MSL (`engine/`, `app/`), projet Xcode généré par XcodeGen 2.49.1 (SHA-256 vérifié) depuis `app/project.yml`. L'icône et l'image de lancement sont rendues par le moteur à chaque build (`scripts/make_app_assets.py`).
 
-### Livré
+### Livré : 0.5.0 (J1a)
+`lueur:04-builds/noolume-0.5.0-c77a627-unsigned.ipa` (9 894 257 octets ; SHA-256 `42364b74d7c21a90eb6b86a33971aab8ccc638e63d74d047276aa56632e7d1f3`), run [51630395759](https://github.com/valentiin123/lueur/actions/runs/51630395759). Vérifié : arm64, ni signature ni profil, `com.valentiin.noolume` 0.5.0 (5), iPhone et iPad, iOS 16.0 ; 6 tests hors écran, 4 références identiques (écart 0), lancement dans les simulateurs iPhone et iPad. Dépôt resté privé.
+
+En jeu : moitié gauche = marcher, moitié droite = regarder. Le point en haut à droite ouvre le panneau : Mode (temporel / MSAA / spatial), Palier (0,5 / 1 / 1,5 M), Essai 10 min, Comparer modes, Comparer paliers. Le bilan tient sur une capture. Dans l'app Fichiers : `reglages.txt`, `journal.txt`, `bilan-*.txt`, `mesure-*.csv`. Si MetalFX temporel plante avant la première image, le lancement suivant passe en MSAA (`temporel-echec.txt`, à effacer pour réessayer).
+
+**Non prouvé sur appareil pour la 0.5.0 : tout.** En particulier MetalFX temporel (jamais exécuté : absent du runner et du simulateur ; seuls vecteurs de mouvement et jitter sont testés, par reprojection), le temps GPU à 1 M de triangles (la 0.4.0 prenait 8,94 ms pour 221 k en natif), le démarrage en 2 s (simulateur : 1,26 à 2,0 s, sans valeur pour l'iPhone), les 10 minutes sans chauffe, la mémoire, le toucher, l'iPad.
+
+Écarts avec `moteur-metal.md` : `MTKView` et non `CAMetalDisplayLink` ; tri des instances sur CPU (pas d'ICB) ; relief, herbe et plantes générés à l'exécution (pas de paquets) ; pas de `MTLBinaryArchive` ni de simulation à pas fixe ; gestes à deux zones en Swift ; pas de son ; iOS 16 conservé.
+
+### Précédent : 0.4.0
 `lueur:04-builds/noolume-0.4.0-41e4e3d-unsigned.ipa` (742 385 octets ; SHA-256 `7424b23c43f0db60795c40c71c3e364180bd3c75cb250d9d2d58dbc2eb6817ab`), run [51624034165](https://github.com/valentiin123/lueur/actions/runs/51624034165). Vérifié : arm64, ni `LC_CODE_SIGNATURE` ni `_CodeSignature` ni profil, `com.valentiin.noolume` 0.4.0 (4), iPhone et iPad, iOS 16.0, paysage.
 
 L'app : relief, eau, arbres de `core/`, boule blanche à la place du héros (silhouette non validée), ombres. Un toucher affiche FPS, pire image, temps GPU, résolution, état thermique, temps de démarrage, triangles.
