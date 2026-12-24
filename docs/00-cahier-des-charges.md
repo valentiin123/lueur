@@ -50,3 +50,7 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Décision moteur (remplace Godot)** : le jeu utilise son propre moteur Metal optimisé ; il accepte que ce soit plus long, avec beaucoup de tests et de travail, pour un meilleur résultat sans transition ensuite.
 - **Héros, les 14 versions v3 sont toutes refusées** : il veut à peu près le même héros qu'avant, avec beaucoup de poils assez longs tout autour et deux pattes : un petit personnage qui se tient debout, assez large, au pelage très stylé. Les petits yeux mignons demandés au départ restent valables.
 - **Village v1** : début encourageant, mais le niveau de détail est très insuffisant.
+- **Essai de la 0.6.0** : début encourageant, démarrage jugé suffisamment rapide. Exigences :
+  - **Réalisme** : nettement insuffisant ; très grand niveau de détail, lumière, ciel et effets très poussés, au plus près d'un jeu AAA. Le héros reste mignon.
+  - **Aucune disparition visible** : des éléments et des ombres apparaissent et disparaissent sur les côtés et au loin. Le très lointain peut être moins calculé, mais rien ne doit disparaître ni changer à vue.
+  - **Intérieurs** : chaque maison a son intérieur, avec ses éléments propres, et on peut y entrer.
