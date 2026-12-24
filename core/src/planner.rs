@@ -695,13 +695,23 @@ impl Planner {
                     // not: the shader blends one into the other.
                     let low = old == Some(4) || old == Some(9);
                     let close = if low || d <= 45.0 * k { 1 } else { 2 };
-                    let near_lod = rule.near_kit.flatten().unwrap_or(close);
+                    // Past 14 m a scanned plant casts with the mesh it replaces:
+                    // shadows must not cost more vertices than without the kit.
+                    let stand_in = old.filter(|_| kit && d > 14.0 * k);
+                    let (near_species, near_lod) = stand_in.map_or((s, rule.near_kit.flatten().unwrap_or(close)), |o| (o, close));
                     if meets(near_class, near_box, plant) {
-                        near[slot(s, near_lod)].push(*p);
+                        near[slot(near_species, near_lod)].push(match stand_in {
+                            Some(o) => {
+                                let mut c = scaled(*p, 1.0 / fit(&self.species, o, s));
+                                c.info[0] = o as f32;
+                                c
+                            }
+                            None => *p,
+                        });
                     }
                     let inner = meets(inner_class, inner_box, plant);
                     if inner {
-                        near_triangles += info.triangles[near_lod as usize];
+                        near_triangles += self.species[near_species as usize].triangles[near_lod as usize];
                     }
                     let Some(old) = old else { continue };
                     if !update_far {
@@ -1257,12 +1267,15 @@ mod tests {
             t.1 += planner.species[d.species as usize].triangles[(d.lod & 3) as usize] * d.count;
         }
         println!("scanned by (class, lod): (instances, triangles) {by_class:?}");
-        // In view, the kit replaces vertices: never more than without it.
-        let with = out.green_vertices;
+        // The kit replaces vertices: never more than without it, neither in
+        // view nor (within a fifth) in the shadow maps.
+        let (with, cast) = (out.green_vertices, out.shadow_triangles);
         planner.set_nature(false);
         planner.plan(&W, &mut out, 1, eye, &vp, &near, &light(180.0), &near, true);
         println!("scanned green vertices: {with} with, {} without", out.green_vertices);
         assert!(with <= out.green_vertices + out.green_vertices / 33, "{with} > {}", out.green_vertices);
+        println!("scanned shadow triangles: {cast} with, {} without", out.shadow_triangles);
+        assert!(cast <= out.shadow_triangles * 6 / 5, "{cast} > {}", out.shadow_triangles);
         planner.plan(&W, &mut out, 1, eye, &vp, &near, &light(180.0), &near, true);
         assert!(out.props.iter().all(|d| d.species < SPECIES));
     }
