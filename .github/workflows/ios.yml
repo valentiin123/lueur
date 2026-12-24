@@ -57,6 +57,26 @@ jobs:
           path: ~/godot-cache
           key: godot-${{ env.GODOT_VERSION }}-ios-v1
 
+      - name: Restore world assets
+        id: assets-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/asset-cache
+          key: assets-${{ hashFiles('scripts/assets.lock.json') }}
+
+      - name: Fetch CC0 world assets (SHA-256 checked)
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q pillow==13.0.0
+          /tmp/venv/bin/python scripts/fetch_assets.py
+
+      - name: Save world assets
+        if: steps.assets-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/asset-cache
+          key: assets-${{ hashFiles('scripts/assets.lock.json') }}
+
       - name: Install Rust
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal \
@@ -92,8 +112,11 @@ jobs:
           # finishing its work: ignore the status and check what it produced.
           "$GODOT" --headless --path game --import || echo "::warning::Godot --import exited with $?"
           grep -q lueur.gdextension game/.godot/extension_list.cfg
+          # A crash on exit can cut the import short: a second pass finishes it.
+          "$GODOT" --headless --path game --import || true
           "$GODOT" --headless --path game --quit-after 30 2>&1 | tee build/smoke.log
           grep -q "LUEUR_PROOF rust=OK" build/smoke.log
+          if grep -E "SCRIPT ERROR|Failed loading resource" build/smoke.log; then exit 1; fi
           "$GODOT" --headless --path game --export-release iOS ../build/ios/Lueur.ipa 2>&1 | tee build/export.log \
             || echo "::warning::Godot export exited with an error"
           test -s build/ios/Lueur.pck
