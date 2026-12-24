@@ -4,7 +4,7 @@
 
 ## 1. Intentions
 
-**Le jeu d'abord** (précisions de Valentin du 24/12, fin du cahier des charges) : la musique et les sons appartiennent à l'univers et sont complets sans aucun cours. L'apprentissage est une couche activable ; désactivé, rien ne manque à l'oreille. « Lueur » n'est pas le nom retenu (dossier et dépôt seulement). Le héros, un petit être à fourrure blanche (ni peluche ni doudou), est nommé Orlune à titre provisoire dans la direction artistique.
+**Le jeu d'abord** (précisions de Valentin du 24/12, fin du cahier des charges) : la musique et les sons appartiennent à l'univers et sont complets sans aucun cours. L'apprentissage est une couche activable ; désactivé, rien ne manque à l'oreille. Le jeu est **Noolume** ; son héros, **Pompli**, est un petit être à fourrure blanche (ni peluche ni doudou). Les porteurs de savoir sont les **Lumis**. Les sept régions de la direction artistique font foi.
 
 1. Un motif qu'on fredonne, pas une boucle qu'on subit.
 2. **Le monde s'entend** : un lieu éveillé sonne plus riche, un lieu endormi plus nu. Jamais dissonante, anxiogène ou punitive.
@@ -17,30 +17,32 @@ Couleur : « conte à la veillée ». Bois, lames (marimba, kalimba, célesta), 
 
 ### 2.1 Le motif principal
 
-Proposition à composer et écouter : en ré pentatonique majeur, **ré – fa♯ – la – mi** (montant, la neuvième reste suspendue). Au rallumage d'un lieu, il se résout **– ré**. Quatre à cinq notes, chantables, présentes dans :
+Proposition à composer et écouter : en ré pentatonique majeur, **ré – fa♯ – la – mi** (montant, la neuvième reste suspendue). Au réveil d'un Grand Vent, il se résout **– ré**. Quatre à cinq notes, chantables, présentes dans :
 
 - le premier son du lancement (le jeu démarre sans écran d'accueil) ;
-- le thème du Foyer, en entier ;
+- le thème du Creux, en entier ;
 - chaque thème de région, en variation (instrument, registre, rythme) ;
-- les stingers de rallumage, sous forme de fragments.
+- les stingers de réveil, sous forme de fragments.
 
 La mémorisation du motif vient de sa rareté et de ses retours, pas d'une diffusion continue.
 
 ### 2.2 Thèmes par région
 
-Les thèmes viennent de la géographie du monde, jamais des matières des cours. La direction artistique prévoit le Foyer central et 8 variations de biome ; on les regroupe en 6 familles sonores pour tenir le budget. Chaque région garde une graine stable (instrument soliste, transposition proche, ambiance).
+Les thèmes viennent de la géographie du monde, jamais des matières des cours. Un thème par région de la direction artistique ; chacun garde une graine stable (instrument soliste, transposition proche, ambiance). Instruments : propositions à écouter.
 
-| Id | Lieux | Couleur sonore |
+| Id | Région | Couleur sonore |
 |---|---|---|
-| `foyer` | le Foyer (arbre creux) | motif complet, kalimba, nappe chaude |
-| `glade` | bouleaux, vergers | bois, marimba, flûte en bois |
-| `springs` | sources | harpe, eau, balancement ternaire |
-| `heights` | pins, pierres levées | célesta, cordes tenues, beaucoup d'air |
-| `hollow` | champignons | lames graves, gouttes, réverbération |
-| `dunes` | dunes | cordes pincées, percussions à main |
-| `reeds` | roseaux | clarinette douce, pulsation lente |
+| `hearth` | Le Creux (départ) | motif complet, kalimba, nappe chaude |
+| `grass` | Hautes herbes | bois, marimba, flûte en bois |
+| `frost` | Pentes givrées | célesta, cloches douces, balancement ternaire de glisse |
+| `spires` | Aiguilles | cordes tenues, harmoniques, beaucoup d'air |
+| `mirror_marsh` | Marais-miroirs | clarinette douce, gouttes, pulsation lente |
+| `mushroom_wood` | Bois creux | lames graves, réverbération |
+| `sail_coast` | Côte aux voiles | cordes pincées, percussions à main |
 
-Gabarit commun : **80 BPM, 4/4, 32 mesures = 96,0 s**, tonalités voisines (ré, sol, la, si mineur). La variation ternaire de `springs` se fait à l'intérieur du temps, sans changer le BPM.
+Les essais `mus_foyer_*` et `amb_foyer_*` (`../tech/audio-essais.md`) correspondent à `hearth`.
+
+Gabarit commun : **80 BPM, 4/4, 32 mesures = 96,0 s**, tonalités voisines (ré, sol, la, si mineur). La variation ternaire de `frost` se fait à l'intérieur du temps, sans changer le BPM.
 
 ### 2.3 Couches adaptatives
 
@@ -55,14 +57,13 @@ Quatre stems par thème, même longueur à l'échantillon près, même BPM :
 
 L'« éveil » est une valeur de 0 à 1 fournie par le jeu :
 
-- **apprentissage désactivé** : il suit l'exploration et ce que le joueur a restauré ou découvert dans le lieu ;
-- **apprentissage activé** : les régions liées à des cours y ajoutent la probabilité de rappel moyenne (FSRS) fournie par le cœur. Le reste du monde garde la première règle.
+Il suit le jeu seul (exploration, découvertes, Grand Vent réveillé), de la même façon avec ou sans apprentissage, et ne redescend jamais. La mémoire n'y entre pas : l'oubli (R de FSRS) ne change que la signature et l'état du Lumi concerné, jamais la musique du lieu.
 
 Seuils à régler au jeu, avec hystérésis et rampes de 2 à 4 s. Un lieu jamais visité reçoit un éveil par défaut confortable : il ne doit pas sonner pauvre.
 
 ### 2.4 Ne pas fatiguer
 
-- **Le silence fait partie de la partition** : 2 à 4 min de musique, puis 1 à 3 min d'ambiance seule, avec reprise sur événement (découverte, rallumage).
+- **Le silence fait partie de la partition** : 2 à 4 min de musique, puis 1 à 3 min d'ambiance seule, avec reprise sur événement (découverte, réveil).
 - La mélodie se retire une boucle sur deux ; deux variantes de mélodie à terme.
 - Pas de relance immédiate du même thème après un aller-retour de frontière (délai ~60 s).
 - Musique sous les effets, sans mélodie aiguë continue ; pas de montée dramatique en boucle.
@@ -90,7 +91,7 @@ Règles qui en découlent :
 1. **Moment de rappel** (le joueur doit retrouver une réponse) : en un temps musical, `melody` et `pulse` à zéro, `bed` très bas ; option « silence total ». Pas de compte à rebours sonore.
 2. **Lecture d'un texte de cours** : musique et voix de personnages coupées, ambiance très basse.
 3. Le son récompense **après** la réponse ; il ne la souffle jamais.
-4. Chaque notion peut avoir une « signature » de 2–3 notes tirées de la gamme (hachage de son identifiant), jouée au rallumage. C'est de l'identité, **pas** une aide mnésique démontrée.
+4. Chaque notion peut avoir une « signature » de 2–3 notes tirées de la gamme (hachage de son identifiant), jouée au réveil du Lumi. C'est de l'identité, **pas** une aide mnésique démontrée.
 5. Dans le jeu et la communication : jamais « la musique fait retenir », « apprentissage inconscient » ni « fréquences ».
 
 ## 4. Effets sonores
@@ -101,7 +102,7 @@ Bus : `Master → Music, Ambience, SFX, Creatures, Voice, UI`.
 
 Cibles de mixage (convention de projet, à ajuster à l'écoute) : environ −18 LUFS intégrés, crête ≤ −1 dBTP ; lisible sur le haut-parleur d'iPhone, rien d'essentiel sous ~150 Hz.
 
-Une mauvaise réponse a un son **doux et neutre** (la lueur « hésite »), jamais un buzzer.
+Une mauvaise réponse a un son **doux et neutre** (le Lumi « hésite »), jamais un buzzer.
 
 ### 4.1 Haptique iOS
 
@@ -112,8 +113,8 @@ Recommandations Apple : haptique facultative et désactivable, cohérente avec l
 | Pas, course, ambiance | **rien** |
 | Ramasser, interagir | une impulsion légère et nette |
 | Atterrissage | impulsion douce, selon la hauteur |
-| Rallumage d'une notion | deux impulsions montantes |
-| Rallumage d'une région | vibration continue ~0,6 s en crescendo, rare |
+| Réveil d'un Lumi | deux impulsions montantes |
+| Réveil d'un Grand Vent | vibration continue ~0,6 s en crescendo, rare |
 | Réponse à revoir | une impulsion molle, unique |
 
 **Limite de Godot 4.8** : `Input.vibrate_handheld(duration_ms, amplitude)` fonctionne sur iOS [15], mais le code n'envoie qu'un événement Core Haptics **continu**, avec la seule intensité [16]. Pas d'impulsion « transient » ni de netteté. Il faut un petit pont natif (plugin iOS Swift/ObjC, ou Rust via `gdext` et les liaisons Core Haptics), à prouver comme le reste de D3. Repli : `vibrate_handheld(15, 0.4)`, à juger sur l'appareil.
@@ -146,11 +147,11 @@ Godot 4.8 stable date du 10/12/2026 [19].
 ```
 AudioStreamPlayer (bus Music)
 └─ AudioStreamInteractive        # un clip par thème chargé
-   ├─ clip "foyer":  AudioStreamSynchronized [bed, harmony, melody, pulse]
-   └─ clip "glade":  AudioStreamSynchronized [...]
+   ├─ clip "hearth":  AudioStreamSynchronized [bed, harmony, melody, pulse]
+   └─ clip "grass":  AudioStreamSynchronized [...]
 ```
 
-- Transitions : à la mesure, `FADE_CROSS` sur 4 à 8 temps, départ au début du clip cible. Appel : `get_stream_playback().switch_to_clip_by_name(&"glade")`.
+- Transitions : à la mesure, `FADE_CROSS` sur 4 à 8 temps, départ au début du clip cible. Appel : `get_stream_playback().switch_to_clip_by_name(&"grass")`.
 - À l'import de chaque Ogg : `loop`, `bpm = 80`, `beat_count = 128`, `bar_beats = 4` [2]. `Synchronized` transmet bien ces valeurs au niveau supérieur [20].
 - `set_sync_stream_volume` est relu à chaque bloc mixé, **sans lissage** [20] : faire la rampe nous-mêmes (interpolation par image) pour éviter les clics.
 - **Tous les sous-flux sont décodés même à −60 dB** [20] : un stem muet coûte autant qu'un stem audible.
@@ -186,13 +187,13 @@ CPU et batterie : 5 flux Ogg en régime courant (4 stems + ambiance), jusqu'à 9
 | Lot | Contenu | Nb | Priorité |
 |---|---|---|---|
 | Motif | partition MIDI + 3 variantes | 1 | P0 |
-| Thèmes | `mus_<region>_<stem>.ogg`, 96 s : `foyer`, `glade` d'abord | 2 × 4 | P0 |
-| Thèmes restants | `springs`, `heights`, `hollow`, `dunes`, `reeds` | 5 × 4 | P1 |
-| Stingers | découverte, éveil d'un lieu, sommeil/réveil ; avec apprentissage : rallumage d'une notion, cours prêt | ~16 | P0 : 4 |
+| Thèmes | `mus_<region>_<stem>.ogg`, 96 s : `hearth`, `grass` d'abord | 2 × 4 | P0 |
+| Thèmes restants | `frost`, `spires`, `mirror_marsh`, `mushroom_wood`, `sail_coast` | 5 × 4 | P1 |
+| Stingers | découverte, éveil d'un lieu, réveil d'un Grand Vent ; avec apprentissage : Lumi endormi ou réveillé, cours prêt | ~16 | P0 : 4 |
 | Ambiances | `amb_<region>.ogg`, 30–60 s, boucle | 7 | P0 : 2 |
 | Héros | pas (herbe, sable, pierre, eau, bois × 5), saut, atterrissage, gestes | ~40 | P0 |
 | Voix sans mots | Héros et êtres : joie, curiosité, hésitation, salut | ~20 | P1 |
-| Lumière / savoir (apprentissage activé, sauf apparition) | apparition, rappel amorcé, réussi, à revoir, rallumage, signatures | ~20 | P1 |
+| Lumis (apprentissage activé) | apparition, rappel amorcé, réussi, à revoir, réveil, signatures | ~20 | P1 |
 | Monde et interface | interagir, ramasser, ouvrir, confirmer, annuler, import prêt | ~20 | P0 |
 | Haptique | motifs `hap_*` | 6 | P1 |
 
@@ -222,7 +223,7 @@ Prix et conditions relevés le 24/12/2026 ; à relire avant toute publication. C
 - total ≈ 97 000, hors séparation de stems (coût non vérifié).
 
 **Recommandation**
-1. Musique : prototyper `foyer` avec A, et le comparer à un essai B. Valentin choisit à l'écoute. Si aucun n'est mémorable : E, au moins pour le motif et `foyer`.
+1. Musique : prototyper `hearth` avec A, et le comparer à un essai B. Valentin choisit à l'écoute. Si aucun n'est mémorable : E, au moins pour le motif et `hearth`.
 2. Effets : D pour le foley, C pour la magie, les êtres et les ambiances.
 3. Ne pas compter sur un droit d'auteur sur une musique purement générée : l'US Copyright Office juge que des prompts seuls ne suffisent pas [33]. Un motif écrit par un humain est plus défendable.
 4. Git ne reçoit que les fichiers finaux nécessaires au build. **Si le dépôt devient public pour compiler (D4), retirer d'abord les sons Sonniss et ElevenLabs** (diffusion isolée interdite), y compris de l'historique : préférer les tenir hors du dépôt dès le départ.

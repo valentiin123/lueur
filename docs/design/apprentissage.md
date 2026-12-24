@@ -1,6 +1,6 @@
 # Apprentissage — conception pédagogique
 
-État au 24/12/2026. **Proposition. Rien n'est prototypé ni testé avec un joueur.** Les [n] renvoient aux sources en fin de document, toutes ouvertes ; « résumé » signifie que seul le résumé a été lu. « Lueur » désigne ici le dépôt, pas le titre du jeu.
+État au 24/12/2026. **Proposition. Rien n'est prototypé ni testé avec un joueur.** Les [n] renvoient aux sources en fin de document, toutes ouvertes ; « résumé » signifie que seul le résumé a été lu. Jeu **Noolume**, héros **Pompli**, porteurs de savoir : les **Lumis**. Les règles du verrou font foi dans `gdd.md` §8.1.
 
 ## 0. Cadre
 
@@ -11,10 +11,10 @@
 |---|---|---|
 | Contenu des mécaniques | savoirs **du monde** (noms d'êtres, chants, signes, plans) | notions du cours |
 | Exploration | libre | libre, identique |
-| Progression (rallumer, ouvrir, améliorer, récit) | par le jeu | **exige un rappel réussi** |
+| Progression (souffles, Grands Vents, routes, récit) | par le jeu | **exige un rappel réussi** |
 | Planification de la mémoire | aucune | FSRS |
 
-Activé sans aucun cours : le jeu se comporte comme désactivé et une combe en germe invite à importer (à confirmer par Valentin).
+Activé sans avoir jamais eu de cours : le jeu se comporte comme désactivé et un Lumi en bourgeon au Creux invite à importer.
 
 3. **Honnêteté.** On n'apprend pas inconsciemment. On vise du rappel actif et espacé qui ne *ressemble* pas à une révision. La personne fait un effort, et elle doit le savoir en activant le mode.
 
@@ -25,7 +25,7 @@ Activé sans aucun cours : le jeu se comporte comme désactivé et une combe en 
 | Principe | Preuve | Ce que la source dit, et sa limite | Règle de jeu |
 |---|---|---|---|
 | **Rappel actif** | A | À 2 jours et 1 semaine, se tester bat relire ; à 5 minutes, c'est l'inverse [1]. Vaut aussi pour des concepts avec questions d'inférence [3]. Haute utilité dans la revue de 10 techniques [6][7] | Toute progression passe par retrouver, pas revoir |
-| Continuer à rappeler après la 1re réussite | B | Vocabulaire : réétudier un mot déjà su n'apporte rien au rappel différé, le retester beaucoup [2] | Un Veilleur rallumé revient |
+| Continuer à rappeler après la 1re réussite | B | Vocabulaire : réétudier un mot déjà su n'apporte rien au rappel différé, le retester beaucoup [2] | Un Lumi réveillé revient |
 | **Espacement** | A | Haute utilité [7]. L'écart optimal grandit avec le délai visé : environ 20–40 % d'un délai d'une semaine, 5–10 % d'un an [8] | Planificateur ; pas de bourrage |
 | **Successive relearning** (réussir, puis réapprendre à des séances espacées) | B | Gains aux examens de cours et à long terme [11] ; le réapprentissage efface en partie l'intérêt de sur-apprendre au premier jour [12] | Critère modeste le 1er jour, retours les jours suivants |
 | **Feedback** | A/B | Il corrige, et consolide aussi les bonnes réponses hésitantes [18] | Toujours montrer la bonne réponse, après l'essai |
@@ -79,25 +79,25 @@ Quand seul un lien arbitraire est à retenir (date, mot), la substitution est in
 | M1 **Appel** | appeler un être par son signe pour qu'il vienne aider | noms et chants des êtres | nom, mot |
 | M2 **Troupeau** | guider des bêtes-lumières vers leur abri | espèces reconnues à l'allure | catégories |
 | M3 **Gué** | poser des pierres pour franchir | pierres de tailles et formes | suite d'étapes |
-| M4 **Eaux et rouages** | ouvrir vannes, poulies, lanternes en chaîne | machines de la vallée | causes et effets |
+| M4 **Eaux et rouages** | ouvrir vannes, poulies, lanternes en chaîne | machines du pays | causes et effets |
 | M5 **Balance** | équilibrer ponts et ascenseurs | poids et contrepoids | grandeurs, formules |
-| M6 **Strates** | replanter des arbres-mémoire le long d'un sentier | âges de la vallée | chronologie |
-| M7 **Veillée** | convaincre le conseil d'un village | querelles d'habitants | arguments |
+| M6 **Strates** | replanter des arbres-mémoire le long d'un sentier | âges du pays | chronologie |
+| M7 **Veillée** | convaincre un conseil d'habitants | querelles d'habitants | arguments |
 | M8 **Fils d'étoiles** | relier des points en constellation | figures du ciel | relations, schémas |
 | M9 **Messager** | porter un message et le redire à l'arrivée | demandes des habitants | explication, langue |
-| M10 **Jardin du Foyer** | aménager son chemin et ses objets | décoration, refuge | lieux de mémoire |
-| M11 **Traces** | identifier et pister à partir d'indices | pistage, photo d'êtres | reconnaissance, concepts |
+| M10 **Jardin du Creux** | aménager son chemin et ses objets | décoration, refuge | lieux de mémoire |
+| M11 **Traces** | identifier et pister à partir d'indices | pistage d'êtres | reconnaissance, concepts |
 
-Les Veilleurs (voir `direction-artistique.md`) sont ces êtres et ces lieux.
+Les Lumis (voir `direction-artistique.md` §2.1) se posent sur ces êtres et ces lieux.
 
 ### 3.3 Par type de connaissance
 
 | Type | Mécaniques où le savoir EST la règle | Pourquoi |
 |---|---|---|
-| **Fait** (« la mitose donne 2 cellules identiques ») | **M1 Appel** : l'être qui ouvre le passage ne répond qu'à la composition exacte de sa réponse (poser 2 lueurs jumelles, pas cocher « 2 »). **M8** : relier sujet et fait ; un fil faux se détend. | rappel + génération |
+| **Fait** (« la mitose donne 2 cellules identiques ») | **M1 Appel** : l'être qui ouvre le passage ne répond qu'à la composition exacte de sa réponse (poser 2 lumières jumelles, pas cocher « 2 »). **M8** : relier sujet et fait ; un fil faux se détend. | rappel + génération |
 | **Vocabulaire** (terme ↔ définition) | **M1** : un être fait une action (le sens) ; tracer ou assembler son nom le fait venir. **M9** : un habitant mime un besoin ; choisir puis composer le mot à rapporter, et l'objet livré est celui que le mot désigne. | production, mot + image [23] |
 | **Concept** (catégorie, propriété) | **M2** : trier des cas **inédits** entre deux abris confusables ; une bête mal placée ressort. **M11** : sur une piste, désigner l'indice qui prouve qu'il s'agit bien du concept, contre un sosie. | exemples variés, entrelacement [13][14], auto-explication [19] |
-| **Relation causale** | **M4** : brancher les vannes dans le sens cause → effet ; l'eau suit le câblage du joueur et montre ses conséquences. **M4 en panne** : une machine dérègle la combe ; prédire l'effet avant d'actionner, ou trouver le maillon retiré. | prédiction puis feedback |
+| **Relation causale** | **M4** : brancher les vannes dans le sens cause → effet ; l'eau suit le câblage du joueur et montre ses conséquences. **M4 en panne** : une machine se dérègle ; prédire l'effet avant d'actionner, ou trouver le maillon retiré. | prédiction puis feedback |
 | **Procédure** | **M3** : chaque pierre est une étape ; dans le désordre le gué cède sous le pas (sans dégât). D'abord un gué montré, puis à trous, puis nu. **M4** : exécuter les gestes sur la machine même (titrage, accord du participe, algorithme). | exemples résolus qui s'effacent [20][21] |
 | **Formule, calcul** | **M5** : assembler les blocs de grandeurs ; le pont se comporte selon **la formule construite** avec les valeurs du monde. **M5 portée** : calculer puis régler librement un contrepoids ou un angle de saut ; on voit de combien on rate. Unités = formes qui s'emboîtent. | génération, erreur visible |
 | **Chronologie** | **M6** : planter chaque événement à sa place sur un sentier à l'échelle ; les écarts se marchent. Une erreur fait pousser des racines croisées. **M9** : remonter le sentier en redisant ce qui précède et suit à chaque arbre. | ordre et distance rendus spatiaux (D) |
@@ -114,34 +114,34 @@ Cas particuliers : **texte à savoir par cœur** (poème, loi) → gué M3 vers 
 - La question est une **situation** ; la réponse est un **geste** ; le feedback est **la conséquence** (l'eau déborde, le pont penche), suivie de la bonne réponse en clair près de l'objet.
 - Un choix parmi des objets reste un QCM : le réserver au tout premier contact, puis passer à la construction et à la production.
 - La caméra se pose, le temps n'a pas de prise, la mélodie s'efface.
-- Ne pas cacher que l'on apprend : la stèle de chaque lieu montre la notion et l'extrait du cours.
+- Ne pas cacher que l'on apprend : le Lumi montre, sur demande, la notion et l'extrait du cours (règle de la source).
 
 ## 4. Progression quand l'apprentissage est activé
 
-L'impossibilité de progresser sans apprendre veut dire ici : **chaque déblocage coûte un rappel réussi**. Marcher, explorer, grimper, sauter, photographier et décorer restent libres.
+L'impossibilité de progresser sans apprendre veut dire ici : **chaque déblocage coûte un rappel réussi**. Marcher, explorer, grimper, sauter et décorer restent libres.
 
 - **Réussi** = juste, au premier essai, sans indice. Seul cela débloque.
 - **Pas de force brute** : positions mélangées, peu de choix, un essai compté ; après une erreur, la réponse est montrée et l'item revient **après une autre activité** (jamais tout de suite). Le passage reste ouvert à une nouvelle tentative plus tard.
-- **Pas d'impasse** : trois échecs → découper la notion, offrir l'exemple résolu ; bouton « cette notion est fausse ou floue » → mise de côté, sans bloquer.
+- **Pas d'impasse** : trois échecs → découper la notion, offrir l'exemple résolu ; bouton « cette notion est fausse ou floue » → elle attend dans le carnet ; cela ne débloque rien (le nombre de rappels demandés reste le même, un autre item prend la place).
 - **Aucune punition** : rien ne s'éteint définitivement, pas de retard affiché. L'oublié dort.
-- **Plus rien à revoir** : on peut découvrir du neuf (plafonné). Cours épuisé et rien de dû : la progression liée attend, le monde non. **À valider par Valentin** : c'est la conséquence directe des deux exigences (bloquer, et ne pas bourrer).
+- **Plus rien à revoir** : on peut découvrir du neuf (plafonné). Cours épuisé et rien de dû : **rappel anticipé** des items pas comptés depuis 12 h, les plus fragiles (R bas) d'abord ; un même item compte au plus une fois par 12 h (D). L'attente ne dépasse donc pas 12 h, et le monde reste ouvert entre-temps. C'est le compromis retenu : les rappels restent espacés, dans l'esprit du successive relearning [11], sans rafale ; FSRS calcule la mise à jour avec le temps réellement écoulé [9]. Le seuil de 12 h est un réglage, pas un résultat de recherche.
 
 ## 5. Boucle d'une session
 
 Durées : réglages de départ (D), pas des résultats de recherche. La session doit être bonne à 3 comme à 30 minutes.
 
-1. **Réveil** (0 min) : Foyer, pas de menu. Un Veilleur pâle est visible sur la route naturelle.
+1. **Réveil** (0 min) : au Creux, pas de menu. Un Lumi pâle est visible sur la route naturelle.
 2. **Retrouvailles** : 2 à 4 rappels dus, rencontrés en chemin, **avant** toute réexposition.
 3. **Exploration libre** : le joueur choisit ; les rappels dus sont posés là où il va.
-4. **Découverte** d'une notion neuve (0 à 3) : essai à l'aveugle → la combe montre (exemple résolu) → geste guidé → 2 à 5 minutes d'autre chose → **rappel sans aide** (critère du jour).
-5. **Épreuve du col** : quelques notions proches **mélangées** dans une mécanique plus ample (seulement si elles sont confusables).
-6. **Retour au Foyer** (optionnel) : raconter à un petit être ce qu'on a rapporté, en reconstruisant deux ou trois liens (M8).
-7. **Arrêt doux** : rien ne presse ; le monde montre ce qui a changé. Les rappels suivants se feront un autre jour.
+4. **Découverte** d'une notion neuve (0 à 3) : essai à l'aveugle → le Lumi montre (exemple résolu) → geste guidé → 2 à 5 minutes d'autre chose → **rappel sans aide** (critère du jour).
+5. **Délivrance ample du Grand Vent** : quelques notions proches **mélangées** dans une mécanique plus ample (seulement si elles sont confusables).
+6. **Retour au Creux** (optionnel) : raconter à un petit être ce qu'on a rapporté, en reconstruisant deux ou trois liens (M8).
+7. **Arrêt doux** : rien ne presse ; le monde montre ce qui a changé. Les rappels suivants viendront plus tard.
 
 ## 6. Planification de la mémoire
 
 - **Algorithme** : FSRS, modèle difficulté / stabilité / probabilité de rappel [9]. Crate Rust `fsrs` (BSD-3) dans `core/`, qui gère FSRS-6 et FSRS-7 [10]. FSRS-7 traite les intervalles fractionnaires [9] ; choisir la version après essai, paramètres par défaut.
-- **Unité planifiée** : l'**item** (une connaissance vérifiable), pas le Veilleur. Un Veilleur porte 1 à 6 items ; sa lumière = moyenne des R, et il reste visiblement fragile si un item est bas (D).
+- **Unité planifiée** : l'**item** (une connaissance vérifiable), pas le Lumi. Un Lumi porte 1 à 6 items ; son état (DA §2.1) suit la moyenne des R, et il reste visiblement fragile si un item est bas (D).
 - **Variantes** : chaque item a plusieurs habillages (autre lieu, autre valeur, autre exemple) pour ne pas apprendre la scène au lieu de la notion.
 - **Rétention visée** : 0,90 au départ (valeur de l'exemple du crate [41]), réglable ; à ajuster sur la charge réelle.
 - **Notes** : réussite sans aide → `Good` ; erreur, indice ou réponse vue → `Again`. Pas de `Hard`/`Easy` déduits de la vitesse (la 3D et le trajet la faussent). Les aides ne gonflent jamais la mémoire.
@@ -154,7 +154,7 @@ Durées : réglages de départ (D), pas des résultats de recherche. La session 
 ## 7. De l'import au monde
 
 1. L'IA extrait des notions, type chacune (§3.3), rédige items, variantes, réponse vérifiable et **extrait source** (page, passage).
-2. **Contrôles** : réponse retrouvable dans l'extrait ; calculs recalculés par du code, pas par le modèle ; doublons ; ambiguïtés ; seconde passe de relecture. Sinon l'item reste en stèle (lecture), hors progression.
+2. **Contrôles** : réponse retrouvable dans l'extrait ; calculs recalculés par du code, pas par le modèle ; doublons ; ambiguïtés ; seconde passe de relecture. Sinon l'item reste en lecture seule dans le carnet, hors progression.
 3. La personne peut ouvrir la source, corriger, supprimer. OCR incertain : le signaler.
 4. Le texte du cours est une **donnée**, jamais une instruction pour le modèle.
 
@@ -164,14 +164,14 @@ Des QCM écrits par un grand modèle ont été jugés proches de ceux d'humains 
 
 Les mêmes mécaniques portent les savoirs du monde : reconnaître les êtres, leurs chants, réparer les machines, lire les constellations. La progression vient de l'exploration, de l'adresse et de la logique. Rien n'est planifié, rien n'est verrouillé par la mémoire, et les lieux ont leur pleine lumière et leur pleine musique. **Critère de sortie du prototype : ce mode donne envie de jouer seul.** S'il échoue, aucun cours ne le sauvera.
 
-Changer d'état en cours de partie conserve les déblocages acquis et la mémoire ; aucune contrepartie.
+Il y a une seule progression : changer d'état en cours de partie conserve les déblocages acquis et la mémoire ; aucune contrepartie.
 
 ## 9. Mesurer qu'on apprend vraiment
 
-La lumière, les réussites en jeu et le plaisir ne prouvent rien. Protocole (opt-in, pour les essais) :
+L'état des Lumis, les réussites en jeu et le plaisir ne prouvent rien. Protocole (opt-in, pour les essais) :
 
 1. **Pré-test** hors habillage, déguisé ou non : rappel indicé, « je ne sais pas » permis.
-2. **Trois lots comparables** d'un même cours, tirés au sort : **A** appris en jeu ; **B** lu seulement, même temps d'exposition (stèles) ; **C** pré-testé puis jamais montré (mesure l'effet du test lui-même [17] et de l'extérieur).
+2. **Trois lots comparables** d'un même cours, tirés au sort : **A** appris en jeu ; **B** lu seulement, même temps d'exposition (lecture dans le carnet) ; **C** pré-testé puis jamais montré (mesure l'effet du test lui-même [17] et de l'extérieur).
 3. **Test différé à 7 jours et à 28 jours**, sans feedback avant la fin, **hors des mécaniques** : rappel simple + questions de transfert reformulées.
 4. **Résultat** : (différé − pré) pour A comparé à B et C. Lots distincts à 7 et 28 jours, car un test fait apprendre [1].
 5. **Témoin plus dur** ensuite : A contre des cartes mémoire avec le même planificateur, à temps égal. Si le jeu fait moins bien par minute, le dire : il ne gagne que si on y joue davantage.

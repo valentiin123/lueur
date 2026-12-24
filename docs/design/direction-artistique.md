@@ -1,47 +1,18 @@
 # Direction artistique
 
-Statut : proposition v2 (24/12/2026), alignée sur les précisions de Valentin. Les noms sont à choisir par lui. Tous les budgets chiffrés sont des **cibles à mesurer sur appareil** : rien n'a été mesuré.
+Statut : proposition v2 (24/12/2026), alignée sur les précisions de Valentin. Tous les budgets chiffrés sont des **cibles à mesurer sur appareil** : rien n'a été mesuré.
 
 « Lueur » reste seulement le nom du dépôt et des dossiers. Ce n'est pas le titre.
 
 ## 1. Noms
 
-Critères : mot inventé, consonance anglaise, rien qui sonne français. Titre recommandé : **Wyndral**. Héros recommandé : **Nivvock** (utilisé ci-dessous, à remplacer d'un bloc si Valentin choisit autre chose).
-
-### 1.1 Méthode et limites
-Recherche du 24/12/2026, pour chaque candidat retenu : web, apps (API App Store US et FR), jeux (boutique Steam), marques (base USPTO, **mot exact seulement**). « 0 » veut dire « aucun résultat exact dans ces sources ».
-
-Non couverts : EUIPO, INPI et autres offices, marques voisines ou phonétiques, Google Play en recherche directe, consoles. **Ce n'est pas une recherche d'antériorité** : la faire avant toute diffusion publique.
-
-### 1.2 Cinq titres de jeu
-
-| Candidat (prononciation anglaise) | App Store | Steam | USPTO | Web |
-|---|---|---|---|---|
-| **Wyndral** (WIN-drul) | 0 | 0 | 0 | Une société new-yorkaise « Wyndral Uxsey Inc. », des listes de noms fantasy |
-| Brindlewyn (BRIN-dul-win) | 0 | 0 | 0 | Rien sous ce mot exact ; proche de patronymes et de générateurs de noms |
-| Fernwhirl (FERN-wurl) | 0 | 0 | 0 | Nom de personnage dans un wiki de jeu de rôle et des générateurs de noms ; composé de deux mots anglais |
-| Skarrow (SKA-roh) | 0 | 0 | 0 | « Skarrow9 » est un créateur de contenu jeu vidéo |
-| Thistrel (THIS-trul) | 0 | 0 | 0 | Aucun usage pertinent trouvé ; le « th » est difficile pour beaucoup de francophones |
-
-Écartés : Snowvane (vêtements de ski), Driftwyn (agence numérique), Velmora (jeux Steam et marques).
-
-### 1.3 Cinq noms de héros
-
-| Candidat | App Store | Steam | USPTO | Web |
-|---|---|---|---|---|
-| **Nivvock** (NIV-uk) | 0 | 0 | 0 | 0 |
-| Snuvvi (SNUV-ee) | 0 | 0 | 0 | 0 |
-| Sniffow (SNIF-oh) | 0 | 0 | 0 | 0 ; évoque « sniff » |
-| Pibbow (PIB-oh) | 0 | 0 | 0 | Occurrences sans rapport (forums) ; proche de « Pibby », univers de jeux amateurs |
-| Nyvvi (NIV-ee) | 0 | 0 | 0 | Seulement des chaînes sans rapport dans des textes savants |
-
-Écartés : Nivvy, Pippet, Noffy (applications existantes), Tibbin et Nibbin (titres de jeux classés en Australie), Flurrin (créature d'un autre jeu), Tovvi (plusieurs services), Mivvet (proche de la chaîne vétérinaire MiVet).
+Jeu **Noolume**, héros **Pompli**, porteurs de savoir : les **Lumis** (`../01-decisions.md`, D1 et D13). Noms doux et inventés. **Aucune recherche d'antériorité des marques** : la faire avant toute diffusion publique.
 
 ## 2. Monde : un pays à part
 
 Le monde a sa propre raison d'être et ne dépend d'aucun cours. C'est un grand pays sauvage, d'un seul tenant, qu'on parcourt librement pour le plaisir de s'y déplacer.
 
-**Prémisse (provisoire, à arbitrer avec le document de game design)** : ce pays vit au rythme de grands vents. Ils se sont tus. Nivvock parcourt les terres, réveille les vents, et chaque vent rendu change la région : herbes qui ondulent, voiles qui se tendent, nouveaux courants pour planer.
+**Prémisse (provisoire)** : ce pays vit au rythme de grands vents. Une brise court toujours, mais ses sept Grands Vents se sont assoupis, un par région. Pompli parcourt les terres, rassemble leurs souffles et les réveille ; chaque Grand Vent réveillé ajoute à sa région : herbes qui ondulent, voiles qui se tendent, nouveaux courants pour planer.
 
 | Région | Ce qu'on y voit | Ce qu'on y fait |
 |---|---|---|
@@ -56,11 +27,11 @@ Le monde a sa propre raison d'être et ne dépend d'aucun cours. C'est un grand 
 Cycle jour et nuit lent (durée provisoire : 24 min), crépuscules longs. Jamais d'horreur.
 
 ### 2.1 Apprentissage activable
-- **Désactivé** : jeu complet. Aucun élément, texte ou écran lié au savoir.
-- **Activé** : le même pays, les mêmes régions. La progression passe par le rappel actif, porté par des **échos** (petites volutes turquoise) liés à des objets déjà présents : fleurs-carillons, pierres, moulins. Aucune région n'est créée par un cours et rien du monde n'est retiré.
+- **Désactivé** : jeu complet. Aucun élément ni texte lié au savoir dans le monde ; seul l'interrupteur existe, dans la pause.
+- **Activé** : le même pays, les mêmes régions. La progression passe par le rappel actif, porté par les **Lumis** (petites volutes turquoise) liés à des objets déjà présents : fleurs-carillons, pierres, moulins. Aucune région n'est créée par un cours et rien du monde n'est retiré.
 - La façon dont la progression exige d'apprendre relève du game design.
 
-| État de l'écho | Rappel estimé R (provisoire, à aligner avec FSRS) | Couleur | Forme (lisible sans la couleur) |
+| État du Lumi | Rappel estimé R (provisoire, à aligner avec FSRS) | Couleur | Forme (lisible sans la couleur) |
 |---|---|---|---|
 | Nouveau | jamais vu | lilas `#B6A2E0` | bourgeon fermé |
 | Vif | ≥ 0,90 | turquoise `#6FD3CF` | spirale ouverte, rapide |
@@ -68,7 +39,7 @@ Cycle jour et nuit lent (durée provisoire : 24 min), crépuscules longs. Jamais
 | Pâle | 0,55–0,75 | rose `#D99AA8` | demi-spirale |
 | Endormi | < 0,55 | bleu `#6F86C9` | anneau posé, respirant |
 
-L'oubli endort un écho ; il n'assombrit ni ne dégrade le pays.
+L'oubli endort un Lumi ; il n'assombrit ni ne dégrade le pays.
 
 ## 3. Palette du monde (sRGB)
 
@@ -85,7 +56,7 @@ L'oubli endort un écho ; il n'assombrit ni ne dégrade le pays.
 | Eau | `#3F9FA8` | `#1F6F78` |
 | Neige (jamais blanche) | `#C9D6F2` | `#7C86C0` |
 
-Règle : **le blanc neutre le plus clair à l'écran est réservé au héros.** Aucun terrain ni nuage proche ne l'égale. Le turquoise vif est réservé au héros (deux petits accents), aux vents et aux échos.
+Règle : **le blanc neutre le plus clair à l'écran est réservé au héros.** Aucun terrain ni nuage proche ne l'égale. Le turquoise vif est réservé au héros (deux petits accents), aux vents et aux Lumis.
 
 ## 4. Formes et matériaux
 - Grandes formes rondes et courbées par le vent, détails regroupés, lisible sur 6 pouces.
@@ -116,10 +87,10 @@ Sources : [comparatif des renderers](https://docs.godotengine.org/en/4.8/tutoria
 3. Au plus **4 OmniLight3D sans ombre** près du joueur.
 4. Halos et rayons : cartes additives (`glow_card`), petites. Glow Godot seulement si la mesure le permet ; le jeu doit être beau sans.
 5. Brouillard de profondeur et de hauteur, couleur selon l'heure ; il masque aussi le chargement lointain.
-6. Lumière des échos et lueurs locales : petite texture vue de dessus autour du joueur (512², mise à jour aux changements), lue par les shaders via des [uniformes globaux](https://docs.godotengine.org/en/4.8/tutorials/shaders/shader_reference/shading_language.html). Aucune lumière par objet.
+6. Lumière des Lumis et halos locaux : petite texture vue de dessus autour du joueur (512², mise à jour aux changements), lue par les shaders via des [uniformes globaux](https://docs.godotengine.org/en/4.8/tutorials/shaders/shader_reference/shading_language.html). Aucune lumière par objet.
 7. Tonemap Filmic contre AgX à comparer. MSAA 2×. Étalonnage par heure du jour.
 
-## 6. Nivvock — fiche de modélisation
+## 6. Pompli — fiche de modélisation
 
 ### 6.1 Concept
 Un petit animal **sauvage** des vents, à quatre pattes, qui sait s'asseoir sur son arrière-train. Fourrure blanche, petits yeux sombres. Silhouette : dos souple en arc, pattes larges comme des raquettes, petites oreilles basses, **queue large en pagaie** (gouvernail et luge) et **voile de fourrure** entre patte avant et hanche, invisible au repos, ouverte pour planer.
@@ -175,7 +146,7 @@ La fourrure n'est jamais `#FFFFFF` ni émissive. De nuit, elle prend la couleur 
 **Choix : coques (« shells ») peu nombreuses sur le seul héros, plus des mèches modelées pour la silhouette.** À prouver par prototype sur iPhone 13.
 
 - Base opaque, couleur et dégradés peints : belle même sans coques.
-- Coques : copies de la surface velue créées dans Blender et réunies en **un seul maillage** `nivvock_fur` (couleur de sommet R = numéro de couche, G = longueur). Le shader `fur` décale chaque sommet le long de la normale et découpe les poils avec une texture de bruit en alpha scissor, avec alpha-to-coverage (MSAA 2×).
+- Coques : copies de la surface velue créées dans Blender et réunies en **un seul maillage** `pompli_fur` (couleur de sommet R = numéro de couche, G = longueur). Le shader `fur` décale chaque sommet le long de la normale et découpe les poils avec une texture de bruit en alpha scissor, avec alpha-to-coverage (MSAA 2×).
 - Pas de chaîne `next_pass` : un draw call pour toutes les couches.
 - Peignage par une texture de direction ; vent et retard de vitesse courbent les pointes (mouvement secondaire sans os).
 - Longueur : 0 sur yeux, nez, coussinets ; 5 mm museau et pieds ; 20 mm corps ; 35 mm joues, crête, queue.
@@ -191,7 +162,7 @@ La fourrure n'est jamais `#FFFFFF` ni émissive. De nuit, elle prend la couleur 
 Cible : **≤ 1,5 ms GPU** pour tout le héros sur iPhone 13 à la distance de jeu. La distance minimale de caméra est bornée pour limiter le surdessin en gros plan.
 
 ### 6.5 Maillage et textures
-- `nivvock_body` ≤ 12 000 triangles (tête 4 000, corps et pattes 5 500, queue, oreilles, voile 2 500) ; LOD1 5 000. `nivvock_fur` : surface source ≤ 5 000 triangles × 8. `nivvock_face` (yeux, nez, bouche).
+- `pompli_body` ≤ 12 000 triangles (tête 4 000, corps et pattes 5 500, queue, oreilles, voile 2 500) ; LOD1 5 000. `pompli_fur` : surface source ≤ 5 000 triangles × 8. `pompli_face` (yeux, nez, bouche).
 - 3 maillages skinnés sur la même armature, 3 matériaux.
 - Albédo 1024², normales 1024², masques 512² (longueur, direction), bruit de poils 256² répétable.
 - Boucles d'arêtes aux épaules, coudes, hanches, genoux, jarrets, colonne (≥ 8 anneaux), queue, paupières et bouche.
@@ -213,7 +184,7 @@ Contrôles non exportés : IK des quatre pattes, courbe de colonne, contrôle de
 
 Signature : **« arc et coulée »**. La colonne se ramasse puis se détend, la queue contrebalance toujours en retard, l'élan se conserve d'une figure à l'autre (course → bond → plané → glisse).
 
-30 i/s, sur place. Les noms en `-loop` sont [importés en boucle par Godot](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html). Une action par clip en NLA ; export `nivvock.glb`. Vitesses provisoires, à régler manette en main.
+30 i/s, sur place. Les noms en `-loop` sont [importés en boucle par Godot](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html). Une action par clip en NLA ; export `pompli.glb`. Vitesses provisoires, à régler manette en main.
 
 | Clip | Images | Intention | Poses et détails |
 |---|---|---|---|
@@ -271,12 +242,12 @@ Interface en points, dans les zones sûres, recalculée à chaque redimensionnem
 
 **Interface quasi absente**
 - Aucun écran d'accueil, HUD, score ni minuteur. Lancement → `wake`.
-- Pouce gauche : joystick sous le doigt. Pouce droit : toucher = sauter, maintenir en l'air = planer, glisser vers le bas = glisser ; faire glisser ailleurs = caméra. Interaction contextuelle sur l'objet.
+- Pouce gauche : joystick sous le doigt. Pouce droit : toucher = sauter, maintenir en l'air = planer, tirer vers le bas (à moins de 45° de la verticale) = glisser ou piquer ; tirer de côté = caméra, horizontale seulement. La direction tranche, jamais la vitesse (`gdd.md` §4). Interaction contextuelle sur l'objet.
 - Un seul bouton discret en haut à droite : réglages, apprentissage (activer, importer), confort, pause.
 - Confort : mouvements réduits, états lisibles par la forme, mode gaucher.
 
 ## 8. Icône
-Tête de Nivvock de trois quarts, fourrure blanche occupant les deux tiers, petits yeux et nez bien nets, pointes d'oreilles turquoise, queue en arc derrière ; fond `#4B3566` → `#171430`. Rendu depuis le vrai modèle, 1024 × 1024, sans texte, sans alpha, sans coins arrondis dessinés. Variantes sombre et teintée. Lisibilité à vérifier à 40 px ; exigences Apple à revérifier à l'export.
+Tête de Pompli de trois quarts, fourrure blanche occupant les deux tiers, petits yeux et nez bien nets, pointes d'oreilles turquoise, queue en arc derrière ; fond `#4B3566` → `#171430`. Rendu depuis le vrai modèle, 1024 × 1024, sans texte, sans alpha, sans coins arrondis dessinés. Variantes sombre et teintée. Lisibilité à vérifier à 40 px ; exigences Apple à revérifier à l'export.
 
 ## 9. Budgets — cibles à mesurer
 
@@ -300,7 +271,7 @@ Communs : héros 3 draw calls hors ombre et ≤ 37 os ; autres créatures ≤ 2 
 Moyens : monde en tuiles de 64 m chargées en arrière-plan, horizon en maillages très simplifiés, reliefs comme occulteurs ([occlusion culling](https://docs.godotengine.org/en/4.8/tutorials/3d/occlusion_culling.html)), LOD, `MultiMesh` par tuiles de 16 m, herbe limitée à 30 m, streaming de textures [4.8](https://godotengine.org/releases/4.8/) si nécessaire. Valeurs de mémoire et de batterie : objectifs choisis, pas des limites documentées d'Apple.
 
 ### 9.1 Ordre de preuve
-1. Nivvock gris avec `run`, `jump`, `glide`, `slide` dans un terrain témoin : le plaisir de bouger d'abord, validé par Valentin.
+1. Pompli gris avec `run`, `jump`, `glide`, `slide` dans un terrain témoin : le plaisir de bouger d'abord, validé par Valentin.
 2. Fourrure F2 sur iPhone 13 : coût en ms, scintillement, aspect en mouvement. Sinon repli.
 3. Tuile de monde complète avec herbe, brume, ombres, cycle jour/nuit : mesure GPU, mémoire, énergie (Xcode Instruments).
 4. Ajouter glow, MSAA, tonemap un par un.
