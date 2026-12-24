@@ -1,5 +1,7 @@
 //! Pure game logic, free of any Godot dependency.
 
+pub mod world;
+
 /// FSRS-4.5 forgetting curve constants.
 const DECAY: f64 = -0.5;
 const FACTOR: f64 = 19.0 / 81.0;

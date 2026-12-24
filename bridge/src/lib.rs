@@ -1,6 +1,7 @@
 //! GDExtension entry point: exposes `lueur-core` to Godot.
 
 mod device;
+mod worldgen;
 
 use godot::prelude::*;
 
