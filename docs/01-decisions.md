@@ -7,7 +7,7 @@ Statut : **provisoire** = à confirmer par une preuve ou une recherche ; **acté
 | D1 | Nom du jeu : à trouver (mot inventé ou anglais). « Lueur » n'est qu'un nom de dossier et de dépôt | ouvert | Refusé par Valentin le 24/12 |
 | D2 | Moteur **Godot 4.8**, renderer Mobile (Metal) | provisoire | Éditeur et scènes en texte, animation et éclairage matures, léger ; Bevy (0.20) reste moins mûr sur mobile |
 | D3 | Cœur en **Rust** (`core/`, sans dépendance à Godot), branché par `gdext` | provisoire | Testable sur le VPS ; `gdext` iOS est « très précoce » : à prouver par un prototype avant tout |
-| D4 | IPA **non signée** via GitHub Actions macOS | provisoire | Chemin le plus fiable ; dépôt privé ≈ 190 min macOS/mois sur le plan gratuit, donc builds rares et cache |
+| D4 | IPA **non signée** via GitHub Actions macOS | acté (build) | IPA produite le 24/12 (`docs/tech/build-ios.md`) ; pas encore lancée sur appareil. Quota macOS restant estimé à 90 min, non vérifié : builds rares |
 | D5 | Git pour code et petits assets ; `~/drive-lueur` pour .blend, rendus, audio brut, IPA | acté | Un dépôt git sur un montage Drive se corrompt |
 | D6 | Rendus et bake sur Colab T4 (seul GPU éligible) | acté | VPS sans GPU |
 | D7 | Clé OmniRoute saisie sur l'appareil, rangée dans le Trousseau iOS | acté | Jamais dans le dépôt ni le binaire |
