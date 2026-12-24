@@ -85,6 +85,8 @@ Une entrée par maison où l'on entre. Coordonnées du monde, sauf `mesh`, dans 
 
 Règles : charger à `load_distance` du volume ; dessiner la pièce dès que le héros est dedans, ou que sa boîte est à moins de `draw_distance` et qu'un portail est dans le champ ; la porte s'ouvre à l'approche, donc avant qu'on voie dedans ; ne jamais remplacer `backs` par la pièce tant qu'elle n'est pas chargée. Référence : `render.py`. `check.py` vérifie à pied que chaque pièce est atteignable depuis la rue.
 
+**Coût des pièces (24/12/2026, compté, non mesuré sur appareil)** : 17 pièces, 35 000 à 86 000 triangles chacune (803 000 en tout), 43,7 Mo de maillages (64 o par sommet) ; l'ensemble des maillages du village passe de 101 à 141 Mo tels qu'écrits. Le moteur ne doit charger que les pièces proches. Vues intérieures de l'aperçu : 325 000 à 708 000 triangles, ombres comprises. La grange n'a pas encore d'intérieur.
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.
