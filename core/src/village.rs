@@ -340,6 +340,16 @@ impl Site {
         for &[cx, cz, radius] in &self.circles {
             each(cx, cz, radius, &move |x, z| ((x - cx).hypot(z - cz) - radius).max(0.0));
         }
+        // Pots, sacks, mushrooms, posts, people: anything small that stands.
+        for i in &self.instances {
+            let (w, d) = (i.high[0] - i.low[0], i.high[2] - i.low[2]);
+            let ground = self.surface((i.low[0] + i.high[0]) * 0.5, (i.low[2] + i.high[2]) * 0.5);
+            let standing = ground.is_some_and(|g| (i.low[1] - g).abs() < 0.2) && i.high[1] - i.low[1] > 0.22;
+            if self.models[i.model].flags == 0 && standing && w.max(d) < 2.2 {
+                let (cx, cz, radius) = ((i.low[0] + i.high[0]) * 0.5, (i.low[2] + i.high[2]) * 0.5, w.min(d) * 0.38);
+                each(cx, cz, radius, &move |x, z| ((x - cx).hypot(z - cz) - radius).max(0.0));
+            }
+        }
         for b in &self.boxes {
             each(b.x, b.z, b.half[0].hypot(b.half[1]), &|x, z| {
                 let p = b.local(x, z);

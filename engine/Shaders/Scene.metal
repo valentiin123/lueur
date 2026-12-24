@@ -378,7 +378,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float3 top = mix(float3(0.245, 0.450, 0.060), float3(0.700, 0.500, 0.140), dry);
     float3 color = mix(base, top, pow(t, 1.15)) * (0.72 + tone.z * 0.45);
     if (kind == 1 && t > 0.66) { color = mix(float3(0.46, 0.34, 0.13), float3(0.34, 0.17, 0.13), fract(phase * 3.7)); }
-    if (kind == 2) { color *= float3(0.85, 1.05, 0.9); }
+    if (kind == 2) { color = mix(color, top * 0.85, 0.45) * float3(0.95, 1.1, 0.95); }
     color = mix(color, color * float3(0.6, 0.75, 0.7), tone.y);
     // Drifts of darker clover green and of sunny straw.
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));

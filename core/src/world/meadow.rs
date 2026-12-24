@@ -141,6 +141,7 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         } else {
             0
         };
+        let kind = if kind == 2 && village.is_some_and(|v| v.outside(x, z) <= 0.0) { 0 } else { kind };
         let tall = match kind {
             1 => tall * 1.55 + 0.12,
             2 => tall * 0.55,
