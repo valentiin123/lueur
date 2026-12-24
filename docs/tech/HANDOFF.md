@@ -6,3 +6,8 @@ Plan : (1) coût GPU : ordre de tirage (opaque avant ajouré), ciel en panorama 
 
 État : analyse faite, implémentation en cours.
 Intérieurs : aucun commit village au-delà de 76e6790 au démarrage (rien à intégrer pour l'instant).
+
+## État en cours de route
+- Fait et compilé en CI : lumière indirecte cuite, HDR, ORM + reflet spéculaire, ciel panorama, opaques d'abord.
+- Nouvelle exigence (cahier, 9125b9f) : photoréalisme. 0.8.0 ne fait qu'une étape (couleurs moins saturées) ; reste : matières photoscannées, `art/nature/` (rien de commité), arbres/rochers/montagnes sans facettes, détails au sol.
+- Intérieurs commités (1ac1416, boulangerie, auberge, moulin) : **pas intégrés au moteur** (portes, collisions, tri, lumière à faire).

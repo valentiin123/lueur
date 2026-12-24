@@ -69,7 +69,8 @@ static float3 meadow_color(float2 p, float dry, float distance, texture2d<float>
     float drift = smoothstep(0.62, 0.74, noise.sample(tiled, p / 67.0 + 0.53).g);
     float dot_ = smoothstep(0.70, 0.80, noise.sample(tiled, p / 5.3).b) * drift * smoothstep(20.0, 40.0, distance);
     float3 petal = patch.b > 0.5 ? float3(0.80, 0.78, 0.66) : float3(0.85, 0.60, 0.05);
-    return mix(c, petal, dot_ * 0.85);
+    float3 grown = mix(c, petal, dot_ * 0.6);
+    return mix(float3(dot(grown, float3(0.2126, 0.7152, 0.0722))), grown, 0.78);
 }
 
 // Contact occlusion (r) and trodden paths (g) around the player, see core/contact.rs.
@@ -753,6 +754,8 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
     float3 color;
     float layer = floor(in.layer + 0.5);
     float3 tint = in.color.rgb;
+    // Painted surfaces lean towards earth and lime: no candy colours.
+    if (layer < 50.0) { tint = mix(float3(dot(tint, float3(0.2126, 0.7152, 0.0722))), tint, 0.62) * float3(1.02, 1.0, 0.95); }
     if (layer > 101.5) {             // the room behind a window
         float warm = smoothstep(0.25, 0.45, tint.r);
         color = tint * (0.45 + warm * 0.35);
@@ -1119,7 +1122,7 @@ static float3 develop(float3 c) {
     c = saturate(float3(dot(c, float3(1.60475, -0.53108, -0.07367)), dot(c, float3(-0.10208, 1.10813, -0.00605)),
                         dot(c, float3(-0.00327, -0.07276, 1.07602))));
     float l = dot(c, float3(0.2126, 0.7152, 0.0722));
-    return saturate(mix(float3(l), c, 1.10));
+    return saturate(mix(float3(l), c, 0.92));
 }
 
 fragment float4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
