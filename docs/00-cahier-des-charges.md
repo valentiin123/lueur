@@ -62,3 +62,4 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Couleurs, 0.8.0** : les couleurs paraissent un peu trop saturées et tirent un peu vers le gris.
 - **Couleurs** (précision) : il trouve les couleurs insatisfaisantes depuis le début, pas seulement depuis la 0.8.0.
 - **Moteur soigné**  : tout optimiser à fond, sans code écrit à la va-vite ; chaque traitement est à revoir et réanalysé, sans travail refait à chaque fois ni calculs inutiles qui font chauffer. Règles : `docs/tech/regles-moteur.md`.
+- **Héros, retour sur la v5** : les pattes doivent prolonger le corps et le suivre, sans séparation nette ; le reste du corps (hors pattes) doit être un peu plus grand. Poils un peu plus longs, légèrement espacés, orientés un peu dans toutes les directions, un peu plus lumineux, et beaucoup plus mignon. Y réfléchir beaucoup. Les poils réagissent un peu au vent, sans être plaqués.
