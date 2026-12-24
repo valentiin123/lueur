@@ -33,6 +33,15 @@ try shot(best, "launch", 2532, 1170, "village")
 try shot(best, "icon", 1024, 1024, "tree")
 for view in Renderer.views.keys.sorted() { try shot(best, "view-\(view)", 1688, 780, view) }
 try shot(best, "view-ipad", 1180, 820, "village")
+// The curves side by side, on the same frames.
+for curve in ToneCurve.allCases {
+    best.tone = curve
+    for view in ["square", "tree", "village", "inn"] {
+        try shot(best, "tone-\(curve.rawValue)-\(view)", 844, 390, view)
+    }
+}
+best.tone = .neutral
+print("passes: \(best.passReport)")
 // Same picture as the phone would compute it, by mode and tier.
 for (mode, name) in [("msaa", "msaa"), ("spatial", "spatial")] {
     try shot(try renderer("mode = \(mode)"), "mode-\(name)", 2532, 1170, "village")

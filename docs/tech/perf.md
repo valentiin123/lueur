@@ -152,3 +152,17 @@ Le HUD Metal d'Apple (`MetalHudEnabled`) n'est plus activé à partir de la 0.3.
 Le mode automatique descend d'un cran après 5 s sous 52 i/s ou en chaleur « serious », jusqu'à Fluide ; il ne remonte pas. Toucher le point en haut à droite affiche FPS, 1 % bas, à-coups, GPU, CPU, triangles, chaleur et mémoire ; « Qualité » change de palier et coupe l'automatique.
 
 Compté sur le VPS (rendu logiciel, temps sans valeur) : **0,76 à 1,23 million de triangles et 230 à 390 appels de dessin**, ombres comprises, **hors passe de reflet**. C'est très au-dessus des budgets de la direction artistique (250 000 ; 130) et de 2 à 3 fois les triangles de la scène mesurée ci-dessus. **Tenir 60 i/s n'est pas acquis.**
+
+## 0.9.0 : algorithmes et coûts, écrits avant le code
+
+Mesure de départ (Valentin, iPhone 13, 0.8.0, « comparaison des paliers », 30 s par palier, chaleur « élevé », cadence tombée à 30 i/s) : GPU 25,4 / 24,8 / 26,3 ms pour 954 / 1439 / 1717 k triangles ; CPU 8,6 à 9,8 ms ; 3D 1696×782 ; 489 Mo ; démarrage 1451 ms. Les millisecondes sont probablement gonflées par la chaleur et la cadence 30. Le temps bouge à peine avec les triangles : le coût par pixel est la cible.
+
+| Traitement | Algorithme | Coût par image | Écarté |
+|---|---|---|---|
+| Courbe tonale | table 3D 48³ (`rgb10a2`, 0,4 Mo) calculée **une fois au chargement** sur le processeur, entrée en logarithme ; changer de courbe = changer de table | passe finale (≈ 3 M pixels) : 5 lectures 2D + 1 lecture 3D. Avant : 5 lectures + 5 courbes ACES (2 matrices et une fraction chacune) | courbe calculée par pixel (coût, et plus chère encore pour AgX) ; table 1D par canal (ne rend pas les matrices d'AgX) |
+| Netteté | faite en espace compressé `c/(1+max)`, réversible, puis une seule courbe | 5 lectures, quelques opérations | netteté après courbe (5 lectures de table) |
+| Brume | sortie immédiate à moins de 25 m, où la formule rendait exactement la couleur d'entrée | économise 1 lecture de panorama, 3 `exp` et 1 `pow` par pixel proche ; image identique | |
+| Pièces intérieures | plus d'ombre solaire calculée dedans (elle était ensuite annulée) | économise 7 lectures d'ombre et 2 de bruit par pixel intérieur | |
+| Temps par passe | horodatages GPU aux bornes des passes (`MTLCounterSampleBuffer`), lus une image sur 6 | 2 à 4 horodatages par passe, négligeable ; non disponible sur le GPU du runner | un command buffer par passe (perturbe le recouvrement des passes) |
+
+Non retenu pour la 0.9.0, à décider sur la mesure par passe : cible HDR en `rg11b10Float` (moitié de bande passante, risque de bandes dans le ciel), filtre d'ombre, ombre des nuages.

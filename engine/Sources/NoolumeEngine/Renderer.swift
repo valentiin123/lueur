@@ -78,6 +78,16 @@ public final class Renderer {
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private var temporalBroken = false
     private var frameNumber = 0
+    private var timer: PassTimer?
+    private var tables: [ToneCurve: MTLTexture] = [:]
+    /// Curve of the final pass; its table is made the first time it is asked.
+    public var tone = ToneCurve.neutral
+
+    /// Mean GPU time of each pass since the last reset.
+    public var passReport: String {
+        timer.map { $0.report } ?? "temps par passe : non mesurable sur ce GPU"
+    }
+    public func resetPassTimes() { timer?.reset() }
     /// Names and durations of the start-up steps (`init` and first frame), in milliseconds.
     public private(set) var setupPhases: [(String, Double)] = []
     public func note(_ name: String, ms: Double) { setupPhases.append((name, ms)) }
@@ -163,6 +173,9 @@ public final class Renderer {
         nodeCache = NodeCache(device: device)
         grassCache = GrassCache(device: device)
         pipelines[samples] = made.scene
+        timer = PassTimer(device: device, slots: Renderer.inFlight)
+        tables[tone] = tone.table(device)
+        lap("courbe tonale")
         setupPhases = phases
     }
 
@@ -410,6 +423,7 @@ public final class Renderer {
         func shadowPass(_ texture: MTLTexture, _ matrix: (inout NoolumeUniforms) -> Void,
                         _ casters: [UnsafeBufferPointer<NoolumeDraw>], _ built: UnsafeBufferPointer<NoolumeVillageDraw>) {
             let pass = MTLRenderPassDescriptor()
+            timer?.attach(pass, texture === shadowNear ? .shadowNear : .shadowFar, slot: slot)
             pass.depthAttachment.texture = texture
             pass.depthAttachment.loadAction = .clear
             pass.depthAttachment.clearDepth = 1
@@ -436,12 +450,15 @@ public final class Renderer {
             e.endEncoding()
         }
 
+        timer?.begin(slot: slot)
         shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
         if f.update_far_shadow != 0 {
             shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [nearCasters, farCasters], villageFar)
         }
 
-        guard let e = commands.makeRenderCommandEncoder(descriptor: targets.pass()) else { throw EngineError("no encoder") }
+        let scene = targets.pass()
+        timer?.attach(scene, .scene, slot: slot)
+        guard let e = commands.makeRenderCommandEncoder(descriptor: scene) else { throw EngineError("no encoder") }
         var u = f.uniforms
         let length = MemoryLayout<NoolumeUniforms>.stride
         e.setVertexBytes(&u, length: length, index: 1)
@@ -523,17 +540,26 @@ public final class Renderer {
         last.colorAttachments[0].texture = destination
         last.colorAttachments[0].loadAction = .dontCare
         last.colorAttachments[0].storeAction = .store
+        timer?.attach(last, .final, slot: slot)
+        if tables[tone] == nil { tables[tone] = tone.table(device) }
         if let e = commands.makeRenderCommandEncoder(descriptor: last) {
             e.setRenderPipelineState(screen)
             var sharpen: Float = targets.upscales ? 0.12 : (rw < width ? 0.18 : 0)
             e.setFragmentBytes(&sharpen, length: 4, index: 0)
             e.setFragmentTexture(targets.image, index: 0)
+            e.setFragmentTexture(tables[tone], index: 1)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             e.endEncoding()
         }
 
         let done = semaphore
-        commands.addCompletedHandler { _ in done.signal() }
+        // Read one frame in six: enough for a mean, and nothing allocated on the others.
+        let timed = frameNumber % 6 == 0 ? timer : nil
+        let passes = timed?.slots[slot] ?? []
+        commands.addCompletedHandler { _ in
+            timed?.collect(slot: slot, passes: passes)
+            done.signal()
+        }
         submitted = true
 
         var info = FrameInfo()
@@ -630,5 +656,9 @@ public final class Renderer {
         "square": (-11, 33, 0.25, -0.10),
         "bridge": (-10.5, 42.5, -0.55, -0.22),
         "meadow": (-6, 62, 2.3, -0.16),
+        "door": (-4.6, 24.4, 1.57, -0.12),
+        "inn": (-2.3, 24.6, 1.75, -0.22),
+        "bakery": (-15.0, 41.4, -1.57, -0.22),
+        "mill": (-24.6, 41.3, 0.05, -0.22),
     ]
 }

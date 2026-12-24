@@ -114,6 +114,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         do {
             let renderer = try made.get()
             self.renderer = renderer
+            if let saved = UserDefaults.standard.object(forKey: "tone") as? Int, let curve = ToneCurve(rawValue: saved) {
+                renderer.tone = curve
+            }
             if !renderer.settingsErrors.isEmpty { Journal.shared.log(renderer.settingsErrors) }
             Journal.shared.phase("moteur")
             if ProcessInfo.processInfo.arguments.contains("-report") {
@@ -171,6 +174,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
 
     private func act(_ action: Panel.Action) {
         guard let renderer else { return }
+        if action != .close { renderer.resetPassTimes() }
         switch action {
         case .mode:
             arm()
@@ -178,6 +182,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         case .tier: noolume_cycle(renderer.game, 1)
         case .village: noolume_cycle(renderer.game, 2)
         case .rate: noolume_cycle(renderer.game, 3)
+        case .tone:
+            renderer.tone = ToneCurve(rawValue: (renderer.tone.rawValue + 1) % ToneCurve.allCases.count) ?? .neutral
+            UserDefaults.standard.set(renderer.tone.rawValue, forKey: "tone")
         case .trial, .modes, .tiers:
             noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
             UIApplication.shared.isIdleTimerDisabled = true
@@ -343,6 +350,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         "Noolume \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
+            + "courbe \(renderer.tone.name)\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
             + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo\n"
             + "démarrage (ms) : " + Journal.shared.startupText
     }
@@ -363,6 +371,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             \(renderer.text(0))
             3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo (libre \(Journal.availableMB))
             \(renderer.text(4))
+            courbe des couleurs : \(renderer.tone.name)
+            GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
             \(renderer.settingsErrors)
             """)

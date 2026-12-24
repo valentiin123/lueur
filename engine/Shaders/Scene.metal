@@ -45,6 +45,7 @@ static float3 sky_at(float3 d, texture2d<float> sky, float lod) {
 static float3 apply_fog(float3 color, float3 world, constant Uniforms &u, texture2d<float> sky) {
     float3 v = world - u.eye.xyz;
     float distance = length(v);
+    if (distance <= 25.0) { return color; }   // nothing of the air shows yet
     float3 d = v / max(distance, 1e-3);
     float low = exp(-max(world.y, 0.0) / 55.0);
     float depth = max(distance - 25.0, 0.0) * (0.00022 + 0.00050 * low);
@@ -150,7 +151,7 @@ static float4 indirect(float3 world, float3 n, texture3d<float> volume, float4 a
 static float3 ambient_light(float3 n, float4 gi) {
     float3 sky = float3(0.40, 0.55, 0.90) * (0.62 + 0.55 * n.y) * gi.a;
     float3 ground = gi.rgb * (1.0 - 0.35 * n.y);
-    return sky * 0.90 + ground * 1.25 + float3(0.035, 0.032, 0.030);
+    return sky * 0.80 + ground * 1.15 + float3(0.035, 0.032, 0.030);
 }
 
 static float3 indoor_light(float3 albedo, float3 n, float ao, float lamp) {
@@ -764,7 +765,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
     float layer = floor(in.layer + 0.5);
     float3 tint = in.color.rgb;
     // Painted surfaces lean towards earth and lime: no candy colours.
-    if (layer < 50.0) { tint = mix(float3(dot(tint, float3(0.2126, 0.7152, 0.0722))), tint, 0.62) * float3(1.02, 1.0, 0.95); }
+    if (layer < 50.0) { tint = mix(float3(dot(tint, float3(0.2126, 0.7152, 0.0722))), tint, 0.86) * float3(1.01, 1.0, 0.97); }
     if (layer > 101.5) {             // the room behind a window
         float warm = smoothstep(0.25, 0.45, tint.r);
         color = tint * (0.45 + warm * 0.35);
@@ -820,7 +821,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             }
             bump = normalize(bump + (float3(small.r, big.a, small.a) - 0.5) * 0.9);
         }
-        float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise)
+        float lit = in.indoor > 0.5 ? 0.0 : shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise)
             * smoothstep(-0.2, 0.05, dot(n, sun));
         // Soft contact under whatever stands on the flat ground.
         if (n.y > 0.7 && (in.height < 0.14 || (in.height > 1.0 && in.height < 1.3 && layer < 12.5))) {
@@ -836,7 +837,6 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         }
         float4 gi = indirect(in.world, n, volume, area);
         if (in.indoor > 0.5) {      // no sun through the roof, no sky to mirror
-            lit = 0.0;
             gi.a = 0.0;
             color = indoor_light(base, bump, ao, in.lamp);
         } else {
@@ -899,7 +899,7 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float3 base = tex.rgb * in.color.rgb;
     float3 n = normalize(in.normal);
     float3 view = normalize(u.eye.xyz - in.world);
-    float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
+    float lit = in.indoor > 0.5 ? 0.0 : shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
     float ao = 0.35 + 0.65 * in.color.a;
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float green = step(base.r, base.g) * step(base.b, base.g);
@@ -917,7 +917,6 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     lit = mix(lit, max(lit, 0.75), low);
     facing = normalize(mix(facing, float3(0, 1, 0), low));
     ao = mix(ao, max(ao, 0.85), low);
-    if (in.indoor > 0.5) { lit = 0.0; }
     float3 color = in.indoor > 0.5 ? indoor_light(base, facing, ao, in.lamp)
         : light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
     color += base * float3(1.4, 1.6, 0.6) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao;
@@ -1131,31 +1130,37 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
 
 // ---------------------------------------------------------------- to the screen
 
-// Filmic curve (fit of the ACES output transform by S. Hill), then a light grade.
-static float3 develop(float3 c) {
-    c = float3(dot(c, float3(0.59719, 0.35458, 0.04823)), dot(c, float3(0.07600, 0.90834, 0.01566)),
-               dot(c, float3(0.02840, 0.13383, 0.83777))) * 1.55;
-    c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
-    c = saturate(float3(dot(c, float3(1.60475, -0.53108, -0.07367)), dot(c, float3(-0.10208, 1.10813, -0.00605)),
-                        dot(c, float3(-0.00327, -0.07276, 1.07602))));
-    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
-    return saturate(mix(float3(l), c, 0.92));
+// The tone curve is a table made once at start-up (`ToneTable.swift`), so the
+// choice of curve costs nothing per pixel. Its axes are the logarithm of the
+// linear colour; it holds the square root of the result.
+static float3 develop(float3 c, texture3d<float> table) {
+    constexpr sampler grid(filter::linear, address::clamp_to_edge);
+    float3 at = saturate((log2(max(c, 1.0 / 4096.0)) + 12.0) / 16.0);
+    float size = table.get_width();
+    float3 v = table.sample(grid, at * ((size - 1.0) / size) + 0.5 / size).rgb;
+    return v * v;
 }
 
+// Sharpening happens in a bounded space that can be undone exactly.
+static float3 squeeze(float3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+static float3 unsqueeze(float3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 64.0); }
+
 fragment float4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
-                                texture2d<float> image [[texture(0)]]) {
+                                texture2d<float> image [[texture(0)]], texture3d<float> table [[texture(1)]]) {
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float2 texel = 1.0 / float2(image.get_width(), image.get_height());
-    float3 c = develop(image.sample(linear, in.uv).rgb);
+    float3 c = image.sample(linear, in.uv).rgb;
     if (sharpen > 0) {
-        float3 a = develop(image.sample(linear, in.uv + float2(texel.x, 0)).rgb);
-        float3 b = develop(image.sample(linear, in.uv - float2(texel.x, 0)).rgb);
-        float3 d = develop(image.sample(linear, in.uv + float2(0, texel.y)).rgb);
-        float3 e = develop(image.sample(linear, in.uv - float2(0, texel.y)).rgb);
-        float3 low = min(c, min(min(a, b), min(d, e)));
-        float3 high = max(c, max(max(a, b), max(d, e)));
-        c = clamp(c + (c * 4 - a - b - d - e) * sharpen, low, high);
+        float3 m = squeeze(c);
+        float3 a = squeeze(image.sample(linear, in.uv + float2(texel.x, 0)).rgb);
+        float3 b = squeeze(image.sample(linear, in.uv - float2(texel.x, 0)).rgb);
+        float3 d = squeeze(image.sample(linear, in.uv + float2(0, texel.y)).rgb);
+        float3 e = squeeze(image.sample(linear, in.uv - float2(0, texel.y)).rgb);
+        float3 low = min(m, min(min(a, b), min(d, e)));
+        float3 high = max(m, max(max(a, b), max(d, e)));
+        c = unsqueeze(clamp(m + (m * 4 - a - b - d - e) * sharpen, low, high));
     }
+    c = develop(c, table);
     float2 v = in.uv - 0.5;
     c *= 1.0 - dot(v, v) * 0.22;
     // Dither against banding in the sky.
