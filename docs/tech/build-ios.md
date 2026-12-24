@@ -3,6 +3,8 @@
 État au 24/12/2026. **Rien n'a été lancé sur un iPhone ou un iPad.** L'IPA est compilée et inspectée, pas testée.
 
 ## Résultat
+- `lueur:04-builds/noolume-0.3.0-45ba040-unsigned.ipa` (49,7 Mo ; SHA-256 `d67299581296d29102cdd13f57b85c11b0078849b96fc19440902ab5e942a5e9`) : **monde** (`monde.md`), run [51615151241](https://github.com/valentiin123/lueur/actions/runs/51615151241), commit `45ba040`, 2 min 08. Vérifié : arm64 (app et extension), ni signature ni profil, `com.valentiin.noolume` 0.3.0 (3), iOS 16.0, monde et assets dans le `.pck`. Pas lancée sur appareil.
+- La CI télécharge les assets CC0 (`scripts/fetch_assets.py`) avant l'export.
 - `lueur:04-builds/lueur-0.2.0-3583725-unsigned.ipa` (Drive, 26,6 Mo ; SHA-256 `01cf3103b81aed356dfe2aee1b152746bf546bd8aa4acff24d1eb1832de86d16`) : **scène de charge**, mode d'emploi dans `docs/tech/perf.md`.
 - Run [51599923722](https://github.com/valentiin123/lueur/actions/runs/51599923722), commit `3583725`, 1 min 55 ; dépôt resté privé.
 - Vérifié : arm64 (app et extension), ni `_CodeSignature` ni profil, iOS 16.0, `MetalHudEnabled`, partage de fichiers activé, scène présente dans le `.pck`.
@@ -36,7 +38,7 @@ $G --headless --path game --quit-after 30   # attendu : LUEUR_PROOF rust=OK
 L'export iOS génère aussi le projet Xcode sous Linux (avec `ios.zip` installé), ce qui valide le preset ; l'IPA exige macOS.
 
 ## Signer
-Valentin signe lui-même avec son certificat et son profil (outil de re-signature au choix ; signer le framework puis l'app). Identifiant actuel : `com.valentiin123.lueur`. Procédure non testée ici.
+Valentin signe lui-même avec son certificat et son profil (outil de re-signature au choix ; signer le framework puis l'app). Identifiant actuel : `com.valentiin.noolume`. Procédure non testée ici.
 
 ## Appareils
 - Minimum réglé : **iOS/iPadOS 16.0, puce A12** (iPhone XR/XS). La [documentation Godot 4.8](https://docs.godotengine.org/en/4.8/about/system_requirements.html) donne iOS 16 et A12 comme minimum pour Mobile/Metal ; l'export ajoute `iphone-ipad-minimum-performance-a12`. Plus ancien : seulement avec un autre renderer, non essayé.
