@@ -1,7 +1,7 @@
 //! The land of Noolume: one height function for the whole world, in metres.
 //! Sea level is 0. The start meadow and its lake sit at the origin.
 
-use super::noise::{fbm, lerp, noise, ridged, smoothstep};
+use super::noise::{Batch, lerp, noise, ridged, smoothstep};
 
 pub const WATER_LEVEL: f32 = 0.0;
 pub const LAKE: (f32, f32) = (30.0, -48.0);
@@ -32,10 +32,21 @@ impl World {
     fn natural_height(&self, x: f32, z: f32) -> f32 {
         let s = self.seed;
         let d0 = (x * x + z * z).sqrt();
-        let detail = fbm(x / 34.0, z / 34.0, 3, s ^ 11) * 1.1
-            + noise(x / 6.5, z / 6.5, s ^ 12) * 0.14;
-        let continent = fbm(x / 1900.0, z / 1900.0, 3, s ^ 1);
-        let hills = fbm(x / 270.0, z / 270.0, 4, s ^ 2);
+        // Every independent noise is gathered and evaluated four at a time.
+        let mut b = Batch::<28>::new();
+        let fine = b.octaves::<3>(x / 34.0, z / 34.0, s ^ 11);
+        let grain = b.noise(x / 6.5, z / 6.5, s ^ 12);
+        let continent = b.octaves::<3>(x / 1900.0, z / 1900.0, s ^ 1);
+        let hills = b.octaves::<4>(x / 270.0, z / 270.0, s ^ 2);
+        let massif = b.noise(x / 1500.0, z / 1500.0, s ^ 3);
+        let gentle = b.octaves::<3>(x / 62.0, z / 62.0, s ^ 5);
+        let warp_x = b.octaves::<3>(x / 240.0, z / 240.0, s ^ 6);
+        let warp_z = b.octaves::<3>(x / 240.0, z / 240.0, s ^ 7);
+        let shore = b.octaves::<3>(x / 17.0, z / 17.0, s ^ 9);
+        b.run();
+        let detail = b.fbm::<3>(fine) * 1.1 + b.value(grain) * 0.14;
+        let continent = b.fbm::<3>(continent);
+        let hills = b.fbm::<4>(hills);
         let mut h = 14.0 + continent * 26.0 + hills * 19.0 + detail;
 
         // Mountains: scattered massifs, plus one range that frames the start view.
@@ -44,7 +55,7 @@ impl World {
             let dz = (z + 1150.0) / 420.0;
             (-(dx * dx + dz * dz)).exp()
         };
-        let massif = smoothstep(0.08, 0.5, noise(x / 1500.0, z / 1500.0, s ^ 3))
+        let massif = smoothstep(0.08, 0.5, b.value(massif))
             * smoothstep(500.0, 1100.0, d0);
         let mask = (massif + range * 1.25).min(1.0);
         if mask > 0.001 {
@@ -53,12 +64,12 @@ impl World {
         }
 
         // Sheltered start meadow, rolling gently.
-        let meadow = 3.2 + fbm(x / 62.0, z / 62.0, 3, s ^ 5) * 4.2 + detail * 0.55;
+        let meadow = 3.2 + b.fbm::<3>(gentle) * 4.2 + detail * 0.55;
         h = lerp(meadow, h, smoothstep(70.0, 260.0, d0));
 
         // Winding rivers in wide soft valleys.
-        let wx = x + fbm(x / 240.0, z / 240.0, 3, s ^ 6) * 130.0;
-        let wz = z + fbm(x / 240.0, z / 240.0, 3, s ^ 7) * 130.0;
+        let wx = x + b.fbm::<3>(warp_x) * 130.0;
+        let wz = z + b.fbm::<3>(warp_z) * 130.0;
         let river = noise(wx / 830.0 + 0.37, wz / 830.0 + 0.11, s ^ 8).abs();
         let lowland = (1.0 - mask) * smoothstep(90.0, 200.0, d0);
         let valley = smoothstep(0.2, 0.02, river) * lowland;
@@ -69,7 +80,7 @@ impl World {
         // The start lake, with an irregular shore.
         let lx = x - LAKE.0;
         let lz = z - LAKE.1;
-        let ld = (lx * lx + lz * lz).sqrt() + fbm(x / 17.0, z / 17.0, 3, s ^ 9) * 9.0;
+        let ld = (lx * lx + lz * lz).sqrt() + b.fbm::<3>(shore) * 9.0;
         h = lerp(h, h.min(0.9), smoothstep(44.0, 27.0, ld));
         h = lerp(h, -2.8 + detail * 0.2, smoothstep(31.0, 15.0, ld));
         h
@@ -87,7 +98,16 @@ impl World {
     pub fn cover(&self, x: f32, z: f32, h: f32) -> Cover {
         let s = self.seed;
         let d0 = (x * x + z * z).sqrt();
-        let woods = fbm(x / 190.0, z / 190.0, 3, s ^ 21) + fbm(x / 31.0, z / 31.0, 2, s ^ 22) * 0.22;
+        let mut b = Batch::<16>::new();
+        let wide = b.octaves::<3>(x / 190.0, z / 190.0, s ^ 21);
+        let small = b.octaves::<2>(x / 31.0, z / 31.0, s ^ 22);
+        let parched = b.octaves::<3>(x / 95.0, z / 95.0, s ^ 23);
+        let cove = b.noise(x / 11.0, z / 11.0, s ^ 27);
+        let beach = b.noise(x / 4.0, z / 4.0, s ^ 24);
+        let grit = b.noise(x / 1.3, z / 1.3, s ^ 26);
+        let cap = b.octaves::<3>(x / 70.0, z / 70.0, s ^ 25);
+        b.run();
+        let woods = b.fbm::<3>(wide) + b.fbm::<2>(small) * 0.22;
         // A grove west of the start, a clearing around the start itself.
         let grove = {
             let dx = x + 70.0;
@@ -98,11 +118,11 @@ impl World {
             * smoothstep(20.0, 48.0, d0)
             * smoothstep(0.9, 2.4, h)
             * (1.0 - smoothstep(75.0, 110.0, h));
-        let dry = smoothstep(-0.05, 0.4, fbm(x / 95.0, z / 95.0, 3, s ^ 23));
+        let dry = smoothstep(-0.05, 0.4, b.fbm::<3>(parched));
         // The beach comes and goes: wide coves, then grass down to the water.
         let sand = 1.0
-            - smoothstep(0.05, 0.75, h + noise(x / 11.0, z / 11.0, s ^ 27) * 0.9 + noise(x / 4.0, z / 4.0, s ^ 24) * 0.5 + noise(x / 1.3, z / 1.3, s ^ 26) * 0.25);
-        let snow = smoothstep(82.0, 140.0, h + fbm(x / 70.0, z / 70.0, 3, s ^ 25) * 45.0);
+            - smoothstep(0.05, 0.75, h + b.value(cove) * 0.9 + b.value(beach) * 0.5 + b.value(grit) * 0.25);
+        let snow = smoothstep(82.0, 140.0, h + b.fbm::<3>(cap) * 45.0);
         Cover {
             forest,
             dry,
