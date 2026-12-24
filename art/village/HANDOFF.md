@@ -1,19 +1,17 @@
-# Reprise des intérieurs
+# Reprise du village (v4, 24/12/2026)
 
-## Fait (commits 1ac1416 et 82064c3, check.py rc=0)
-- 17 pièces accessibles : toutes les maisons sauf la grange (`interiors.py` : boulangerie, auberge, moulin ; `homes.py` : les 14 autres).
-- Usure, taches, petit désordre (`realism.py`) ; collisions ; `placement.json` > `interiors` (civilisation.md 3.4).
-- Mousse plaquée sur le chaume, contrôlée par `check.lifted_moss` ; rayures des vitres retirées et éclat ombré dans `render.py`.
-- Rendus : Drive `02-art/rendus/village-interieurs/` (20 vues).
+## Fait
+- Rondeurs subdivisées et normales lissées de près (`mesh.segments`), désactivées au loin.
+- Patine extérieure (`weather.py`), mêmes couleurs entre niveaux (`lodcolour.py`, `check.py --colour` : pire 0,45 %).
+- `placement.json` > `light_sources` (civilisation.md 3.5) ; lampes d'enseigne.
+- Moins médiéval (à confirmer par Valentin) : lampadaire et boîte en fonte, banc public, bandeaux de pierre, colombages retirés sauf une maison.
+- Refaits après critique : lampadaire, banc, boîte aux lettres, puits, clôture, arbres. Herbe, chaume, mousse photoscannés.
+- Une planche par module (`board.py`) ; rendus : Drive `02-art/rendus/village-v4/`.
 
 ## Reste
-- Meubles sans place (lignes `interior ... no room for`) : potion (âtre), flower 1, thatch_a 1, tall, narrow 1 (étagères), stone (tonneau, coffre).
-- Grange sans intérieur (pas de battant).
-- Défauts vus sur les rendus : battants et lanternes qui masquent les vues ; contour noir sur un mur chez le berger et triangle gris au plafond de la cuisine (`h_ell`), non diagnostiqués.
-- Photoréalisme demandé : habitants, poteries, tapis, tableaux et vues par les fenêtres encore stylisés ; pas de nouvelles textures PBR ajoutées.
-- defauts-visuels.md : vitres (n° 9) à reporter dans le shader du moteur ; personnages flottants (n° 10, ombre de contact) côté moteur.
-- check.py prend plus de 25 min (VPS chargé) depuis la subdivision de `realism.py`.
+- Voir civilisation.md § 8. En premier : budget de triangles, pavés, poteaux de guirlandes (`build.dressing.pole`, à passer en fonte fine), vitrines.
+- Grange sans intérieur ; lignes `interior ... no room for` inchangées.
 
 ## Reprendre
-- venv : `uv venv -p 3.12 $TMPDIR/lueur-venv` + `numpy pillow scipy moderngl==5.12.0 glcontext`.
-- `python3 art/village/build.py` (2 à 5 min), `check.py`, `xvfb-run -a python render.py DOSSIER --views=...`, en arrière-plan.
+- venv : `uv venv -p 3.12 $TMPDIR/v` + `numpy pillow scipy moderngl==5.12.0 glcontext`.
+- `fetch_assets.py` (télécharge et construit), `build.py` (2 à 8 min), `check.py --colour` (secondes), `check.py` complet (plus de 25 min), le tout depuis une copie du dossier si l'on édite pendant ce temps.

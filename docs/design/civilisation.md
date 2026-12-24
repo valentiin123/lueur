@@ -1,9 +1,11 @@
 # Civilisation : le premier village
 
-État au 24/12/2026, version 2. Généré par `art/village/`, indépendant du moteur. **Jamais chargé dans le moteur Metal ni mesuré sur appareil.**
+État au 24/12/2026, version 4 des rendus (format `placement.json` 2). Généré par `art/village/`, indépendant du moteur. **Jamais chargé dans le moteur Metal ni mesuré sur appareil.**
 
 ## 1. Le lieu
 Un bourg habité d'environ 40 × 45 m dans un pays de collines. Entrée au sud (+Z) par une ruelle pavée, pont en arc sur un ruisseau irrégulier, place au vieil arbre à lanternes, terrasse et tourelle à horloge ; moulin à roue, grange, auberge en L, potager, verger, ruches, moutons. Au-delà : champs, bois, hameaux, moulins à vent, routes et source du ruisseau, jusqu'à 224 m du centre.
+
+**Époque (à confirmer par Valentin)** : jugée un peu trop médiévale ; formes, couleurs et charme gardés, et glissement vers un bourg du début du XXe siècle : lampadaires et boîtes aux lettres en fonte, bancs de jardin public, lampes émaillées sur les enseignes, bandeaux de pierre à la place des poutres, colombages retirés sauf sur une maison. Pas de vraies vitrines pour l'instant.
 
 - **18 bâtiments, 15 modèles** : auberge, moulin, grange, chaumières, plans en L, maisons étroites ou longues.
 - **Détail près du héros** : tuiles et pierres une à une, briques à nu, chaînes d'angle, gouttières et descentes, seuils usés, volets à lames avec ferrures, fenêtres en retrait avec pièce derrière (étagères, lampe, chat, plantes).
@@ -17,7 +19,9 @@ df -h /
 python3 art/village/fetch_assets.py      # numpy, Pillow ; télécharge, vérifie, construit
 xvfb-run -a python3 art/village/render.py DOSSIER [--tier=lean] [--stats]   # moderngl 5.12 (Python 3.12)
 ```
-Sortie dans `art/village/out/` (hors git, 131 Mo ; archive sur le Drive, `02-art/village-v2/`). Deux constructions successives sur la même machine donnent des fichiers identiques (somme des maillages, textures et placement comparée). Pas essayé en CI.
+Une planche par module : `xvfb-run -a python3 art/village/board.py DOSSIER [module ...]`.
+Rendus v4 sur le Drive : `02-art/rendus/village-v4/` (vues, `avant/`, `sobre/`, `planches/`).
+Sortie dans `art/village/out/` (hors git, environ 170 Mo ; archive sur le Drive, `02-art/village-v2/`). Deux constructions successives sur la même machine donnent des fichiers identiques (somme des maillages, textures et placement comparée). Pas essayé en CI.
 
 | Fichier | Rôle |
 |---|---|
@@ -28,6 +32,7 @@ Sortie dans `art/village/out/` (hors git, 131 Mo ; archive sur le Drive, `02-art
 | `folk.py` | habitants, animaux, objets du quotidien |
 | `build.py` | relief, village, horizon, LOD, grappes, `placement.json` |
 | `render.py` | implémentation de référence des règles (OpenGL, sans occlusion) |
+| `weather.py`, `lodcolour.py`, `board.py` | patine extérieure, couleurs entre niveaux, planches |
 
 ## 3. Format
 
@@ -48,7 +53,7 @@ Un maillage, une primitive, indices u32. Le plus gros a 115 518 sommets : au cui
 Aucun matériau glTF. Couleur opaque : `min(texture × teinte × 1,9 ; 0,92)`. Couche 102 : la teinte est la couleur de la pièce, chaude (r > 0,45) = allumée le soir. Normale : `T·n.x − cross(N,T)·n.y + N·n.z`.
 
 ### 3.2 Textures (`out/textures/`)
-- `albedo.png` (sRGB), `normal.png` : 2048², 4 × 4 couches de 512² : les 13 de la v1, puis 13 herbe, 14 chaume, 15 mousse (peintes par script).
+- `albedo.png` (sRGB), `normal.png` : 2048², 4 × 4 couches de 512² : les 13 de la v1, puis 13 herbe, 14 chaume, 15 mousse (photoscans ambientCG).
 - `foliage.png` : atlas 4 × 4 ; case 8 = feuille découpée (toute la végétation modelée), case 9 = blanc plein.
 - `lightmap.png` : lampes vues de dessus, `uv = xz / 64 + 0,5` ; R à 0,6 m, G à 2,3 m.
 
@@ -62,6 +67,7 @@ Aucun matériau glTF. Couleur opaque : `min(texture × teinte × 1,9 ; 0,92)`. C
 | `tiers` | `full` et `lean` : facteur de distance LOD, facteur de portée, nombre maximal de maisons détaillées |
 | `walks` | parcours proposés pour deux Mimos et les canards |
 | `lights`, `halos`, `smoke`, `occluders` | comme en v1 |
+| `light_sources` | ajout compatible : une entrée par lampe, même ordre et même nombre que `lights` (§ 3.5) |
 | `collision` | cercles, boîtes, terrasse, pont, `ground_height` (grille 1 m) |
 | `no_grass_grid` | grille 0,5 m : ni herbe ni terrain du monde |
 
@@ -87,6 +93,21 @@ Règles : charger à `load_distance` du volume ; dessiner la pièce dès que le 
 
 **Coût des pièces (24/12/2026, compté, non mesuré sur appareil)** : 17 pièces, 35 000 à 86 000 triangles chacune (803 000 en tout), 43,7 Mo de maillages (64 o par sommet) ; l'ensemble des maillages du village passe de 101 à 141 Mo tels qu'écrits. Le moteur ne doit charger que les pièces proches. Vues intérieures de l'aperçu : 325 000 à 708 000 triangles, ombres comprises. La grange n'a pas encore d'intérieur.
 
+### 3.5 Lumières (`light_sources`)
+| Champ | Sens |
+|---|---|
+| `position` | `[x, y, z]`, mètres, monde |
+| `color` | RVB **linéaire** |
+| `intensity` | force relative sans unité (celle de la cuisson), pas des candelas |
+| `range` | portée en mètres, atténuation `(1 − d/range)²` |
+| `type` | `street_lamp` (8), `lantern` (21), `paper_lantern` (25), `sign_lamp` (6), `window` (130) |
+| `module`, `instance` | objet porteur (`dressing` pour le décor unique) |
+
+190 sources. Elles sont destinées à la cuisson (`lightmap.png`, où seules les portées > 3 m comptent en plein) et aux halos, pas à 190 lumières dynamiques. Les surfaces émissives sont les couches 100 (verre des lampes), 101 (vitres chaudes) et 102 (pièces chaudes).
+
+### 3.6 Couleurs entre niveaux
+Le niveau lointain reprend la teinte et l'AO du niveau proche, puis sa moyenne pondérée par la surface est recalée (`lodcolour.py`). `check.py --colour` (quelques secondes) compare 106 paires (modules, sols, grappes) et échoue au-delà de 6 % d'écart linéaire sur un canal ; mesuré le 24/12 : médiane 0,00 %, pire 0,45 %. Cela compare des moyennes par objet, pas pixel à pixel.
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.
@@ -96,45 +117,41 @@ Règles : charger à `load_distance` du volume ; dessiner la pièce dès que le 
 6. À ajouter dans le moteur : occlusion, fondu tramé entre niveaux, imposteurs pour l'horizon, animation des Mimos, des animaux et de la roue.
 
 ## 5. Contenu
-2 679 instances, 163 lampes, 295 maillages. Maisons : 14 000 à 73 000 triangles au niveau proche, 900 à 4 200 au lointain. Arbres : 4 100 à 9 700 / 340 à 1 250. Mimos : 1 300 à 2 100, un seul niveau. Sol (tous secteurs, niveau proche) : 178 000 ; horizon : 64 000.
+2 675 instances, 190 lampes. Triangles par niveau : § 6.
 
 ## 6. Coûts mesurés (aperçu OpenGL, 1688 × 780, village seul)
-Triangles / appels, ombres comprises, hors halos et fumée. Comptes de géométrie seulement : aucun temps GPU. `full` = rendus livrés, `lean` = palier sobre.
+Triangles / appels, ombres comprises, hors halos et fumée. **Comptes de géométrie, aucun temps GPU ni mesure sur téléphone.** « Avant » = commit 8eb160d reconstruit et rendu le même jour.
 
-| Vue | `full` | `lean` |
-|---|---|---|
-| ruelle | 446 k / 143 | 301 k / 127 |
-| maison | 347 k / 124 | 281 k / 115 |
-| pont | 367 k / 123 | 280 k / 112 |
-| place | 360 k / 101 | 271 k / 98 |
-| marche | 360 k / 84 | 247 k / 81 |
-| terrasse | 282 k / 83 | 203 k / 76 |
-| soir | 337 k / 114 | 314 k / 110 |
-| nuit | 407 k / 138 | 258 k / 126 |
-| ensemble | 241 k / 70 | 239 k / 70 |
-| heros | 324 k / 117 | 296 k / 111 |
-| sol | 346 k / 108 | 318 k / 105 |
-| berge | 271 k / 80 | 216 k / 81 |
-| horizon | 299 k / 128 | 216 k / 112 |
-| champs | 104 k / 34 | 88 k / 30 |
+| Vue | avant `full` | après `full` | après `lean` |
+|---|---|---|---|
+| ruelle | 649 k / 160 | 700 k / 160 | 515 k / 146 |
+| maison | 624 k / 138 | 658 k / 138 | 562 k / 130 |
+| pont | 531 k / 138 | 564 k / 138 | 457 k / 128 |
+| marche | 564 k / 98 | 611 k / 97 | 452 k / 94 |
+| place | 587 k / 117 | 621 k / 116 | 482 k / 113 |
+| soir | 543 k / 132 | 583 k / 131 | 538 k / 128 |
+| nuit | non mesuré | 728 k / 154 | non mesuré |
 
-Ruelle sans LOD, hors-champ ni distances : 2 535 k / 178.
+Soit +5 à +8 % en `full`, appels inchangés. **Le budget de la v1 (≤ 250 000 triangles, ≤ 110 appels) n'est pas tenu**, et ne l'était déjà plus avant : environ 2,5 fois trop de triangles. Pour un téléphone qui chauffe, c'est le premier chantier : occlusion, imposteurs, maisons découpées par façade.
 
-**Le budget de la v1 (≤ 250 000 triangles, ≤ 110 appels) n'est pas tenu.** En `full` : 104 à 446 k et 34 à 143 appels ; en `lean` : 88 à 318 k et 30 à 126 appels. Le saut de détail demandé coûte environ deux fois la v1 (51 à 219 k). Appels par rapport au total proche, grâce aux grappes et à une ombre fusionnée : 10 à 15 appels d'ombre. Pistes : Hi-Z, maisons détaillées découpées par façade, tampons de commandes indirects.
+Niveaux : maisons 15 000 à 85 000 triangles de près, 900 à 4 300 au loin ; arbres 7 800 à 13 500 / 770 à 2 000. Sol proche 207 000, horizon 113 000, pièces 823 000 au total (chargées à la demande).
 
-**Mémoire (calculée, non mesurée)** : 1,65 M de sommets, 106 Mo tels qu'écrits (64 o), 53 Mo en 32 o, plus environ 13 Mo d'indices u32 et 14 Mo de textures ASTC. **L'ancienne cible de 35 Mo est dépassée** (environ 80 Mo).
+**Mémoire (calculée)** : maillages 152 Mo tels qu'écrits (141 avant), 1,95 M de sommets toutes pièces et niveaux compris.
 
 ## 7. Licences
 CC0 1.0, pages de licence lues le 24/12/2026 : <https://polyhaven.com/license>, <https://docs.ambientcg.com/license/>. Sommes SHA-256 dans `art/village/assets.lock.json`.
 - Poly Haven (`https://polyhaven.com/a/<nom>`) : painted_plaster_wall, sandstone_cracks, cobblestone_floor_08, clay_plaster, weathered_brown_planks, red_brick_03, rough_linen, rusty_metal_02, brown_mud_leaves_01, stone_tiles_02, bark_brown_02, stone_wall.
-- ambientCG (`https://ambientcg.com/a/<nom>`) : LeafSet014, LeafSet023, LeafSet024.
+- ambientCG (`https://ambientcg.com/a/<nom>`) : LeafSet014, LeafSet023, LeafSet024, Grass004, ThatchedRoof001A, Moss002.
 
 Tous les maillages sont modélisés par script.
 
 ## 8. Ce qui reste faible
-- Budgets de triangles, d'appels et de mémoire dépassés (§ 6) ; rien mesuré sur appareil.
-- Au-delà de 6 à 8 m, les fenêtres sont des aplats ; changement de niveau sans fondu, jamais jugé en mouvement.
-- Arbres et collines lointains très simples, visibles depuis la terrasse ou les champs.
-- Feuilles encore régulières de près, certaines semblent flotter ; descentes de gouttière raides ; quelques toits se croisent mal (annexe de la boulangerie).
-- Pavés encore assez semblables ; la v1 avait une rosace plus forte autour de l'arbre et des guirlandes plus festives.
-- Habitants et animaux immobiles, sans squelette ; pas de personnages validés par Valentin.
+- Pas une impression de photo : le rendu reste celui d'un jeu stylisé. Il évoque encore un village de conte.
+- Budgets dépassés (§ 6) ; rien mesuré sur appareil.
+- Pavés répétitifs et trop contrastés ; dominante orange au crépuscule ; flaques de lumière et ombres de contact faibles ; ciel de l'aperçu pauvre (le ciel appartient au moteur).
+- Poteaux de guirlandes en bois, massifs au premier plan ; pas de vitrines.
+- Feuillages en lames visibles de près, arbres lointains facettés.
+- Petits objets non refaits après critique (pots, paniers, outils, animaux, habitants, brouette, tas de bois, table) : planches produites mais non jugées une à une.
+- Usure extérieure cuite par sommet, donc grossière ; pas d'enduit écaillé en relief.
+- Au-delà de 6 à 8 m, fenêtres en aplats ; changement de niveau sans fondu, jamais jugé en mouvement.
+- Habitants et animaux immobiles.
