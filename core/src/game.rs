@@ -1,0 +1,451 @@
+//! One frame of the game: input or automatic walk, camera, sun cascades,
+//! temporal jitter, quality, and what to draw. The renderer only executes it.
+
+use crate::math::{M4, V3, add, dot, invert, look_at, mul, norm, orthographic, perspective_reversed, cross, scale};
+use crate::planner::{Plan, Planner};
+use crate::player::{Player, path};
+use crate::settings::{Mode, Settings};
+use crate::trial::{Governor, Hitch, Hitches, Live, Run, Sample};
+use crate::world::terrain::World;
+
+pub const SEED: u32 = 7;
+/// Half widths of the two shadow boxes, metres.
+pub const SHADOW_NEAR: f32 = 30.0;
+pub const SHADOW_FAR: f32 = 190.0;
+pub const SHADOW_SIZE: f32 = 2048.0;
+
+/// Shader constants. Only `float4x4` and `float4`, so the layout is the same in
+/// Rust, C and MSL.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Uniforms {
+    /// Jittered: what is rasterised.
+    pub view_projection: M4,
+    /// Without jitter, this frame and the previous one, for motion vectors.
+    pub current: M4,
+    pub previous: M4,
+    pub inverse: M4,
+    pub shadow_near: M4,
+    pub shadow_far: M4,
+    /// xyz, time in seconds.
+    pub eye: [f32; 4],
+    /// xyz of the previous frame, previous time.
+    pub previous_eye: [f32; 4],
+    /// Direction to the sun, exposure.
+    pub sun: [f32; 4],
+    /// Jitter in pixels, render size.
+    pub screen: [f32; 4],
+    /// Player position, wind strength.
+    pub player: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    pub dt: f32,
+    pub stick: [f32; 2],
+    /// Yaw and pitch change, radians.
+    pub look: [f32; 2],
+    /// Native size of the target.
+    pub width: u32,
+    pub height: u32,
+    pub thermal: u32,
+    pub touched: u32,
+    pub temporal_supported: u32,
+    pub spatial_supported: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    Trial,
+    Modes,
+    Tiers,
+}
+
+pub struct Settled {
+    pub uniforms: Uniforms,
+    pub mode: Mode,
+    pub tier: u32,
+    pub render_width: u32,
+    pub render_height: u32,
+    pub msaa: u32,
+    pub fps: u32,
+    pub update_far_shadow: bool,
+    pub reset_history: bool,
+    pub level: u32,
+}
+
+pub struct Game {
+    pub world: World,
+    pub settings: Settings,
+    pub errors: Vec<String>,
+    pub player: Player,
+    pub planner: Planner,
+    pub plan: Plan,
+    pub live: Live,
+    pub hitches: Hitches,
+    governor: Governor,
+    run: Option<(RunKind, Run)>,
+    pub report: String,
+    pub csv: String,
+    time: f32,
+    idle: f32,
+    frame: u64,
+    jitter_index: u32,
+    previous: Option<(M4, V3, f32)>,
+    shadow_far: M4,
+    last_slice: usize,
+    reset: bool,
+}
+
+/// Radical inverse: the Halton sequence of the temporal jitter.
+fn halton(mut i: u32, base: u32) -> f32 {
+    let (mut f, mut out) = (1.0, 0.0);
+    while i > 0 {
+        f /= base as f32;
+        out += f * (i % base) as f32;
+        i /= base;
+    }
+    out
+}
+
+/// Direction to the sun: late morning, over the left shoulder.
+pub fn sun() -> V3 {
+    norm([-0.62, 0.50, 0.30])
+}
+
+/// Sun matrix for a box centred near `focus`, moved by whole texels so that
+/// shadow edges do not crawl when walking.
+fn cascade(focus: V3, half: f32) -> M4 {
+    let sun = sun();
+    let side = norm(cross(scale(sun, -1.0), [0.0, 1.0, 0.0]));
+    let up = cross(side, scale(sun, -1.0));
+    let texel = 2.0 * half / SHADOW_SIZE;
+    let snap = |v: f32| (v / texel).floor() * texel;
+    let centre = add(add(scale(side, snap(dot(focus, side))), scale(up, snap(dot(focus, up)))), scale(sun, dot(focus, sun)));
+    let eye = add(centre, scale(sun, 400.0));
+    mul(&orthographic(half, 1.0, 900.0), &look_at(eye, centre))
+}
+
+impl Game {
+    pub fn new(settings_text: &str) -> Self {
+        let (settings, errors) = Settings::parse(settings_text);
+        let world = World { seed: SEED };
+        Self {
+            world,
+            settings,
+            errors,
+            player: Player::new(&world),
+            planner: Planner::new(),
+            plan: Plan::default(),
+            live: Live::default(),
+            hitches: Hitches::default(),
+            governor: Governor::default(),
+            run: None,
+            report: String::new(),
+            csv: String::new(),
+            time: 0.0,
+            idle: 0.0,
+            frame: 0,
+            jitter_index: 0,
+            previous: None,
+            shadow_far: [0.0; 16],
+            last_slice: 0,
+            reset: true,
+        }
+    }
+
+    pub fn running(&self) -> Option<RunKind> {
+        self.run.as_ref().map(|(k, _)| *k)
+    }
+
+    pub fn start(&mut self, kind: RunKind) {
+        let run = match kind {
+            RunKind::Trial => Run::trial(),
+            RunKind::Modes => Run::comparison(&["tempor.", "MSAA", "spatial"]),
+            RunKind::Tiers => Run::comparison(&["0,5 M", "1 M", "1,5 M"]),
+        };
+        self.run = Some((kind, run));
+        self.report.clear();
+        self.csv.clear();
+        self.reset = true;
+        self.last_slice = 0;
+    }
+
+    /// Buttons of the panel: 0 next display mode, 1 next triangle tier.
+    pub fn cycle(&mut self, what: u32) {
+        match what {
+            0 => self.settings.mode = Mode::from_index((self.settings.mode as u32 + 1) % 3),
+            _ => self.settings.tier = (self.settings.tier + 1) % 3,
+        }
+        self.reset = true;
+    }
+
+    pub fn describe(&self) -> String {
+        format!(
+            "{} · palier {} · 3D {:.0} %",
+            self.settings.mode.label(),
+            ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
+            self.settings.render_scale * 100.0
+        )
+    }
+
+    /// Report filled with made-up frames, to check its layout on a screenshot.
+    pub fn demo_report(&mut self) {
+        let mut run = Run::trial();
+        while !run.done() {
+            run.push(Sample { frame_ms: 1000.0 / 60.0, gpu_ms: 8.9, cpu_ms: 2.1, thermal: 0, triangles: 1_000_000 });
+        }
+        self.report = run.report("EXEMPLE (chiffres fictifs, mise en page seulement)");
+    }
+
+    pub fn stop(&mut self) {
+        self.run = None;
+        self.reset = true;
+    }
+
+    /// Teleports, for tests and the launch image.
+    pub fn place(&mut self, x: f32, z: f32, yaw: f32, pitch: f32) {
+        self.player.place(&self.world, x, z, yaw, pitch);
+        self.planner.reload();
+        self.reset = true;
+    }
+
+    pub fn frame(&mut self, input: &Input) -> Settled {
+        let dt = input.dt.clamp(0.0, 0.1);
+        self.time += dt;
+        self.frame += 1;
+        let level = if self.settings.adaptive { self.governor.update(input.thermal, dt) } else { 0 };
+
+        let mut mode = self.settings.mode;
+        let mut tier = self.settings.tier;
+        if let Some((kind, run)) = &self.run {
+            let (slice, t) = run.position();
+            let walk = if *kind == RunKind::Trial { run.elapsed() } else { t };
+            let (p, yaw, pitch) = path(walk);
+            self.player.place(&self.world, p[0], p[1], yaw, pitch);
+            match kind {
+                RunKind::Modes => mode = Mode::from_index(slice.min(2) as u32),
+                RunKind::Tiers => tier = slice.min(2) as u32,
+                RunKind::Trial => {}
+            }
+            if slice != self.last_slice && *kind != RunKind::Trial {
+                self.reset = true;
+                self.last_slice = slice;
+            }
+            self.idle = 0.0;
+        } else {
+            self.player.step(&self.world, dt, input.stick, input.look, self.settings.move_speed);
+            self.idle = if input.touched != 0 { 0.0 } else { self.idle + dt };
+        }
+        if mode == Mode::Temporal && input.temporal_supported == 0 {
+            mode = Mode::Msaa;
+        }
+        if mode == Mode::Spatial && input.spatial_supported == 0 {
+            mode = Mode::Msaa;
+        }
+        let tier = tier.saturating_sub(level);
+        let render = self.settings.render_scale * [1.0, 0.9, 0.8][level.min(2) as usize];
+        let size = |v: u32| (((v as f32 * render) as u32) & !1).max(64);
+        let (w, h) = (size(input.width), size(input.height));
+
+        let jitter = if mode == Mode::Temporal {
+            let phases = ((8.0 / (render * render)).ceil() as u32).max(8);
+            self.jitter_index = self.jitter_index % phases + 1;
+            [halton(self.jitter_index, 2) - 0.5, halton(self.jitter_index, 3) - 0.5]
+        } else {
+            [0.0, 0.0]
+        };
+
+        let view = self.player.view(&self.world);
+        let aspect = input.width as f32 / input.height.max(1) as f32;
+        let fov = self.settings.fov_degrees.to_radians();
+        // Very wide screens keep the same vertical field; narrow ones (iPad)
+        // see a little more height rather than less width.
+        let fov = if aspect < 1.7 { 2.0 * ((fov * 0.5).tan() * (1.7 / aspect).sqrt()).atan() } else { fov };
+        let projection = perspective_reversed(fov, aspect, 0.15, 6000.0);
+        let current = mul(&projection, &look_at(view.eye, view.target));
+        let mut jittered = projection;
+        // Third column: offsets proportional to -w, hence the signs.
+        jittered[8] -= 2.0 * jitter[0] / w as f32;
+        jittered[9] += 2.0 * jitter[1] / h as f32;
+        let view_projection = mul(&jittered, &look_at(view.eye, view.target));
+
+        let forward = norm([view.target[0] - view.eye[0], 0.0, view.target[2] - view.eye[2]]);
+        let near_focus = add(view.eye, scale(forward, SHADOW_NEAR * 0.7));
+        let far_focus = add(view.eye, scale(forward, SHADOW_FAR * 0.55));
+        let update_far = self.reset || self.frame.is_multiple_of(if level > 0 { 16 } else { 6 });
+        if update_far {
+            self.shadow_far = cascade(far_focus, SHADOW_FAR);
+        }
+
+        let reset = std::mem::take(&mut self.reset);
+        let (previous, previous_eye, previous_time) = match self.previous {
+            Some(p) if !reset => p,
+            _ => (current, view.eye, self.time),
+        };
+        self.previous = Some((current, view.eye, self.time));
+
+        self.planner.plan(
+            &self.world,
+            &mut self.plan,
+            tier,
+            view.eye,
+            &current,
+            (near_focus, SHADOW_NEAR),
+            (far_focus, SHADOW_FAR),
+        );
+
+        let idle = self.run.is_none() && self.idle > self.settings.idle_after_s;
+        let mut fps = if idle { self.settings.idle_fps } else { self.settings.fps };
+        if level >= 2 {
+            fps = fps.min(30);
+        }
+        let s = sun();
+        Settled {
+            uniforms: Uniforms {
+                view_projection,
+                current,
+                previous,
+                inverse: invert(&current),
+                shadow_near: cascade(near_focus, SHADOW_NEAR),
+                shadow_far: self.shadow_far,
+                eye: [view.eye[0], view.eye[1], view.eye[2], self.time],
+                previous_eye: [previous_eye[0], previous_eye[1], previous_eye[2], previous_time],
+                sun: [s[0], s[1], s[2], self.settings.exposure],
+                screen: [jitter[0] * self.settings.jitter_sign_x, jitter[1] * self.settings.jitter_sign_y, w as f32, h as f32],
+                player: [self.player.x, view.target[1], self.player.z, self.settings.wind],
+            },
+            mode,
+            tier,
+            render_width: w,
+            render_height: h,
+            msaa: self.settings.msaa_samples,
+            fps,
+            update_far_shadow: update_far,
+            reset_history: reset,
+            level,
+        }
+    }
+
+    /// Records a presented frame. Returns true when a run has just ended and
+    /// `report` and `csv` are ready.
+    pub fn sample(&mut self, s: Sample, hitch: Hitch) -> bool {
+        self.live.push(s);
+        self.hitches.push(hitch);
+        let Some((kind, run)) = &mut self.run else { return false };
+        run.push(s);
+        if !run.done() {
+            return false;
+        }
+        let title = match kind {
+            RunKind::Trial => format!(
+                "Essai 10 min : {}  ({}, palier {}, 3D {:.0} %)",
+                run.verdict().label(),
+                self.settings.mode.label(),
+                ["0,5 M", "1 M", "1,5 M"][self.settings.tier.min(2) as usize],
+                self.settings.render_scale * 100.0
+            ),
+            RunKind::Modes => "Comparaison des modes (30 s chacun)".to_string(),
+            RunKind::Tiers => "Comparaison des paliers (30 s chacun)".to_string(),
+        };
+        self.report = run.report(&title);
+        self.csv = run.csv();
+        self.stop();
+        true
+    }
+
+    /// Live state of the run, one line.
+    pub fn progress(&self) -> String {
+        match &self.run {
+            Some((_, run)) => {
+                let (slice, _) = run.position();
+                format!(
+                    "mesure {} ({:.0} / {:.0} s) : ne pas toucher",
+                    run.labels.get(slice).map_or("", |s| s.trim()),
+                    run.elapsed(),
+                    run.duration()
+                )
+            }
+            None => String::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::apply;
+
+    fn input() -> Input {
+        Input { dt: 1.0 / 60.0, width: 2532, height: 1170, temporal_supported: 1, spatial_supported: 1, ..Default::default() }
+    }
+
+    #[test]
+    fn jitter_moves_the_image_by_the_announced_pixels() {
+        let mut g = Game::new("");
+        for _ in 0..5 {
+            let f = g.frame(&input());
+            let u = f.uniforms;
+            let p = [1.0, f64::from(u.player[1]) as f32, -20.0];
+            let (a, b) = (apply(&u.current, p), apply(&u.view_projection, p));
+            // Texture coordinates grow to the right and downwards.
+            let dx = (b[0] / b[3] - a[0] / a[3]) * 0.5 * u.screen[2];
+            let dy = -(b[1] / b[3] - a[1] / a[3]) * 0.5 * u.screen[3];
+            assert!((dx - u.screen[0]).abs() < 0.01 && (dy - u.screen[1]).abs() < 0.01, "{dx} {dy} {:?}", u.screen);
+            assert_eq!((f.render_width, f.render_height), (1696, 782));
+        }
+    }
+
+    #[test]
+    fn unsupported_modes_fall_back_to_msaa() {
+        let mut g = Game::new("mode = temporal");
+        let mut i = input();
+        i.temporal_supported = 0;
+        let f = g.frame(&i);
+        assert_eq!(f.mode, Mode::Msaa);
+        assert_eq!(f.uniforms.screen[0], 0.0);
+    }
+
+    #[test]
+    fn heat_lowers_tier_resolution_and_rate_and_idling_lowers_rate() {
+        let mut g = Game::new("triangles = 1.5\nidle_after_s = 5");
+        let cool = g.frame(&input());
+        let mut hot = input();
+        hot.thermal = 3;
+        let f = g.frame(&hot);
+        assert_eq!((cool.tier, f.tier, f.fps), (2, 0, 30));
+        assert!(f.render_width < cool.render_width);
+        let mut g = Game::new("idle_after_s = 5");
+        let mut slow = input();
+        slow.dt = 0.1;
+        for _ in 0..60 {
+            g.frame(&slow);
+        }
+        assert_eq!(g.frame(&slow).fps, 30);
+        slow.touched = 1;
+        assert_eq!(g.frame(&slow).fps, 60);
+    }
+
+    #[test]
+    fn the_mode_comparison_runs_each_mode_and_reports() {
+        let mut g = Game::new("");
+        g.start(RunKind::Modes);
+        let mut modes = Vec::new();
+        let mut i = input();
+        i.dt = 0.1;
+        loop {
+            let f = g.frame(&i);
+            if modes.last() != Some(&f.mode) {
+                modes.push(f.mode);
+            }
+            let s = Sample { frame_ms: 100.0, gpu_ms: 5.0, cpu_ms: 1.0, thermal: 0, triangles: 1 };
+            if g.sample(s, Hitch::default()) {
+                break;
+            }
+        }
+        assert_eq!(modes, [Mode::Temporal, Mode::Msaa, Mode::Spatial]);
+        assert_eq!(g.report.lines().count(), 5);
+        assert!(g.running().is_none());
+    }
+}

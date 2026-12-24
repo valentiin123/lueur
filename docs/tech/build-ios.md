@@ -1,6 +1,6 @@
 # Compiler l'IPA iOS
 
-État au 24/12/2026. **Rien n'a été lancé sur un iPhone ou un iPad.**
+État au 24/12/2026. L'IPA Metal 0.4.0 a tourné sur un iPhone (capture de Valentin, chiffres dans `perf.md`) ; **rien n'a été vérifié sur iPad**.
 
 ## Moteur Metal (`.github/workflows/engine.yml`)
 
@@ -50,7 +50,7 @@ Non testables en CI : ce qui est marqué « non » ou « plantage », les famill
 - **Pas** de compilation Swift ni MSL, pas de rendu.
 
 ### Non prouvé sur appareil
-Lancement après signature, rendu, FPS, temps GPU, temps de démarrage (le simulateur affiche 917 ms sur iPhone et 1 107 ms sur iPad : ce n'est pas l'appareil ; la mesure utilise un autre chemin de code sur appareil, jamais exécuté), absence d'écran vide au lancement, toucher qui affiche le panneau (testé seulement avec `-stats`), zone sûre, rotation, fenêtrage iPadOS 26, état thermique.
+Vu sur iPhone (0.4.0) : lancement après signature, rendu, 59 i/s, GPU 8,94 ms, démarrage 1156 ms, chaleur nominale. Toujours non prouvé : tout sur iPad, chauffe longue, batterie, absence d'écran vide au lancement, zone sûre, rotation, fenêtrage iPadOS 26.
 
 Défauts vus sur les images : rivage en dents de scie, fines traînées d'ombre au loin, brume qui délave le fond.
 

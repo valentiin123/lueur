@@ -1,73 +1,335 @@
-//! C ABI of the game core for the Metal engine. Scene generation, camera and
-//! frame statistics live here so they can be tested on Linux.
-//! The header is `engine/Sources/CNoolumeCore/noolume_core.h`.
+//! C ABI of the game core for the Metal engine. Flat buffers per frame and per
+//! cell, never a call per object. The header is
+//! `engine/Sources/CNoolumeCore/noolume_core.h`.
+//!
+//! A `Game` belongs to one thread. `noolume_blades`, `noolume_node` and
+//! `noolume_plant` are pure and may run on any thread.
 
-pub mod camera;
-pub mod scene;
-pub mod stats;
+use std::ffi::{CStr, CString, c_char};
 
-use camera::Camera;
-use scene::{Mesh, Vertex};
+use lueur_core::game::{Game, Input, RunKind, Uniforms};
+use lueur_core::planner::{GrassDraw, PropDraw};
+use lueur_core::settings::Settings;
+use lueur_core::trial::{Hitch, Sample};
+use lueur_core::world::meadow::{self, Blade, Ground, Node, Prop};
+use lueur_core::world::{flora, noise, terrain::World};
 
-/// # Safety
-/// The returned pointer must be released once with `noolume_scene_free`.
-#[unsafe(no_mangle)]
-pub extern "C" fn noolume_scene_new(seed: u32, resolution: u32) -> *mut Mesh {
-    Box::into_raw(Box::new(scene::build(seed, resolution)))
+#[repr(C)]
+pub struct Frame {
+    pub uniforms: Uniforms,
+    pub mode: u32,
+    pub tier: u32,
+    pub render_width: u32,
+    pub render_height: u32,
+    pub msaa: u32,
+    pub fps: u32,
+    pub update_far_shadow: u32,
+    pub reset_history: u32,
+    pub level: u32,
+    pub nodes: *const Node,
+    pub node_count: u32,
+    pub grass: *const GrassDraw,
+    pub grass_count: u32,
+    pub instances: *const Prop,
+    pub instance_count: u32,
+    pub props: *const PropDraw,
+    pub prop_count: u32,
+    pub near_shadow: *const PropDraw,
+    pub near_shadow_count: u32,
+    pub far_shadow: *const PropDraw,
+    pub far_shadow_count: u32,
+    pub triangles: u32,
+    pub shadow_triangles: u32,
+    pub cells_built: u32,
 }
 
-/// # Safety
-/// `mesh` comes from `noolume_scene_new` and is not used afterwards.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_scene_free(mesh: *mut Mesh) {
-    if !mesh.is_null() {
-        drop(unsafe { Box::from_raw(mesh) });
+pub struct Handle {
+    game: Game,
+    text: CString,
+}
+
+impl Handle {
+    fn give(&mut self, s: String) -> *const c_char {
+        self.text = CString::new(s.replace('\0', " ")).unwrap_or_default();
+        self.text.as_ptr()
     }
 }
 
 /// # Safety
-/// `mesh` is a live scene and `count` is writable.
+/// `settings` is null or a NUL-terminated string. Release with `noolume_free`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_scene_vertices(
-    mesh: *const Mesh,
-    count: *mut u32,
-) -> *const Vertex {
-    let m = unsafe { &*mesh };
-    unsafe { *count = m.vertices.len() as u32 };
-    m.vertices.as_ptr()
-}
-
-/// # Safety
-/// `mesh` is a live scene and `count` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_scene_indices(mesh: *const Mesh, count: *mut u32) -> *const u32 {
-    let m = unsafe { &*mesh };
-    unsafe { *count = m.indices.len() as u32 };
-    m.indices.as_ptr()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn noolume_camera(seed: u32, time: f32, aspect: f32) -> Camera {
-    camera::at(seed, time, aspect)
-}
-
-/// # Safety
-/// `frame_ms` points to `count` readable values; both outputs are writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_frame_stats(
-    frame_ms: *const f32,
-    count: u32,
-    fps: *mut f32,
-    worst_ms: *mut f32,
-) {
-    let frames = if frame_ms.is_null() {
-        &[][..]
+pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
+    let text = if settings.is_null() {
+        String::new()
     } else {
-        unsafe { std::slice::from_raw_parts(frame_ms, count as usize) }
+        unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    let (f, w) = stats::summarize(frames);
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default() }))
+}
+
+/// # Safety
+/// `h` comes from `noolume_new` and is not used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_free(h: *mut Handle) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn noolume_settings_template() -> *const c_char {
+    static TEXT: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| CString::new(Settings::template()).unwrap_or_default()).as_ptr()
+}
+
+/// Settings that could not be read, one per line.
+///
+/// # Safety
+/// `h` is live. The string is valid until the next call on `h` returning text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_errors(h: *mut Handle) -> *const c_char {
+    let h = unsafe { &mut *h };
+    let s = h.game.errors.join("\n");
+    h.give(s)
+}
+
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_look_speed(h: *const Handle) -> f32 {
+    unsafe { &*h }.game.settings.look_speed
+}
+
+/// Advances one frame. The pointers of the result are valid until the next call.
+///
+/// # Safety
+/// `h` is live and `input` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> Frame {
+    let (h, input) = unsafe { (&mut *h, &*input) };
+    let s = h.game.frame(input);
+    let p = &h.game.plan;
+    Frame {
+        uniforms: s.uniforms,
+        mode: s.mode as u32,
+        tier: s.tier,
+        render_width: s.render_width,
+        render_height: s.render_height,
+        msaa: s.msaa,
+        fps: s.fps,
+        update_far_shadow: s.update_far_shadow.into(),
+        reset_history: s.reset_history.into(),
+        level: s.level,
+        nodes: p.nodes.as_ptr(),
+        node_count: p.nodes.len() as u32,
+        grass: p.grass.as_ptr(),
+        grass_count: p.grass.len() as u32,
+        instances: p.instances.as_ptr(),
+        instance_count: p.instances.len() as u32,
+        props: p.props.as_ptr(),
+        prop_count: p.props.len() as u32,
+        near_shadow: p.near_shadow.as_ptr(),
+        near_shadow_count: p.near_shadow.len() as u32,
+        far_shadow: p.far_shadow.as_ptr(),
+        far_shadow_count: p.far_shadow.len() as u32,
+        triangles: p.triangles,
+        shadow_triangles: p.shadow_triangles,
+        cells_built: h.game.planner.built,
+    }
+}
+
+/// Tells the planner how many blades a generated cell really holds.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_record_sown(h: *mut Handle, cx: i32, cz: i32, level: u32, count: u32) {
+    unsafe { &mut *h }.game.planner.record_sown(cx, cz, level, count);
+}
+
+/// Returns 1 when a measurement run has just ended.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_sample(h: *mut Handle, sample: Sample, hitch: Hitch) -> u32 {
+    unsafe { &mut *h }.game.sample(sample, hitch).into()
+}
+
+/// 0 ten-minute trial, 1 mode comparison, 2 tier comparison, other: stop.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_run(h: *mut Handle, kind: u32) {
+    let game = &mut unsafe { &mut *h }.game;
+    match kind {
+        0 => game.start(RunKind::Trial),
+        1 => game.start(RunKind::Modes),
+        2 => game.start(RunKind::Tiers),
+        _ => game.stop(),
+    }
+}
+
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_place(h: *mut Handle, x: f32, z: f32, yaw: f32, pitch: f32) {
+    unsafe { &mut *h }.game.place(x, z, yaw, pitch);
+}
+
+/// 0 next display mode, 1 next triangle tier.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_cycle(h: *mut Handle, what: u32) {
+    unsafe { &mut *h }.game.cycle(what);
+}
+
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_demo_report(h: *mut Handle) {
+    unsafe { &mut *h }.game.demo_report();
+}
+
+/// What: 0 live summary, 1 run progress, 2 report, 3 CSV, 4 worst frames,
+/// 5 journal lines of slow frames (drained).
+///
+/// # Safety
+/// `h` is live. The string is valid until the next call on `h` returning text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_text(h: *mut Handle, what: u32) -> *const c_char {
+    let h = unsafe { &mut *h };
+    let s = match what {
+        0 => h.game.live.summary(),
+        1 => h.game.progress(),
+        2 => h.game.report.clone(),
+        3 => h.game.csv.clone(),
+        4 => h.game.hitches.summary(),
+        6 => h.game.describe(),
+        _ => h.game.hitches.drain().join("\n"),
+    };
+    h.give(s)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn noolume_blade_capacity(level: u32) -> u32 {
+    meadow::capacity(level)
+}
+
+/// Blades of one grass cell into `out`. Returns the number written.
+///
+/// # Safety
+/// `out` has room for `noolume_blade_capacity(level)` blades.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_blades(seed: u32, cx: i32, cz: i32, level: u32, out: *mut Blade) -> u32 {
+    let blades = meadow::blades(&World { seed }, cx, cz, level);
+    unsafe { std::ptr::copy_nonoverlapping(blades.as_ptr(), out, blades.len()) };
+    blades.len() as u32
+}
+
+/// Vertices of a terrain node into `out`. Writes its lowest ground to `low`.
+///
+/// # Safety
+/// `out` has room for `NOOLUME_NODE_VERTICES` and `low` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_node(seed: u32, x: f32, z: f32, size: f32, out: *mut Ground, low: *mut f32) {
+    let (v, min, _) = meadow::node_mesh(&World { seed }, x, z, size);
     unsafe {
-        *fps = f;
-        *worst_ms = w;
+        std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len());
+        *low = min;
+    }
+}
+
+/// Indices shared by all nodes. Returns their count; writes when `out` is set.
+///
+/// # Safety
+/// `out` is null or has room for the returned count.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_node_indices(out: *mut u16) -> u32 {
+    let i = meadow::node_indices();
+    if !out.is_null() {
+        unsafe { std::ptr::copy_nonoverlapping(i.as_ptr(), out, i.len()) };
+    }
+    i.len() as u32
+}
+
+pub struct Plant(flora::Mesh);
+
+#[repr(C)]
+pub struct PlantData {
+    pub vertices: *const flora::Vertex,
+    pub vertex_count: u32,
+    pub indices: *const u32,
+    pub index_count: u32,
+    pub owner: *mut Plant,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn noolume_plant(species: u32, lod: u32) -> PlantData {
+    let owner = Box::new(Plant(flora::mesh(species, lod)));
+    PlantData {
+        vertices: owner.0.vertices.as_ptr(),
+        vertex_count: owner.0.vertices.len() as u32,
+        indices: owner.0.indices.as_ptr(),
+        index_count: owner.0.indices.len() as u32,
+        owner: Box::into_raw(owner),
+    }
+}
+
+/// # Safety
+/// `owner` comes from `noolume_plant` and is not used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_plant_free(owner: *mut Plant) {
+    if !owner.is_null() {
+        drop(unsafe { Box::from_raw(owner) });
+    }
+}
+
+/// Tileable RGBA noise of `size`² texels into `out`.
+///
+/// # Safety
+/// `out` has room for `size * size * 4` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_noise(size: u32, seed: u32, out: *mut u8) {
+    let t = noise::texture(size as usize, seed);
+    unsafe { std::ptr::copy_nonoverlapping(t.as_ptr(), out, t.len()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lueur_core::world::meadow::NODE_VERTICES;
+
+    #[test]
+    fn layouts_match_the_header() {
+        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 5 * 16);
+        assert_eq!(size_of::<Input>(), 44);
+        assert_eq!(size_of::<GrassDraw>(), 24);
+        assert_eq!(size_of::<PropDraw>(), 16);
+        assert_eq!(size_of::<Prop>(), 64);
+        assert_eq!(size_of::<Node>(), 16);
+        assert_eq!(size_of::<Blade>(), 20);
+        assert_eq!(size_of::<Ground>(), 20);
+        assert_eq!(size_of::<flora::Vertex>(), 32);
+        assert_eq!(size_of::<Sample>(), 20);
+        assert_eq!(size_of::<Hitch>(), 20);
+        assert_eq!(NODE_VERTICES, 1221);
+    }
+
+    #[test]
+    fn a_frame_through_the_c_interface() {
+        unsafe {
+            let h = noolume_new(noolume_settings_template());
+            assert!(CStr::from_ptr(noolume_errors(h)).is_empty());
+            let input = Input { dt: 0.016, width: 844, height: 390, temporal_supported: 1, ..Default::default() };
+            let f = noolume_frame(h, &input);
+            assert!(f.node_count > 0 && f.grass_count > 0 && f.prop_count > 0 && f.cells_built > 0);
+            let mut blades = vec![std::mem::zeroed::<Blade>(); noolume_blade_capacity(0) as usize];
+            assert!(noolume_blades(7, 0, 0, 0, blades.as_mut_ptr()) > 0);
+            noolume_free(h);
+        }
     }
 }

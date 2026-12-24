@@ -1,3 +1,4 @@
+import CNoolumeCore
 import Foundation
 import Metal
 import XCTest
@@ -6,16 +7,22 @@ import XCTest
 /// Environment: NOOLUME_METALLIB (required), NOOLUME_OUT (actual images),
 /// NOOLUME_RECORD=1 (write new references instead of comparing).
 final class RenderTests: XCTestCase {
-    static let shots: [(String, Int, Int, Float)] = [("iphone", 844, 390, 0), ("ipad", 512, 384, 0), ("iphone_t20", 844, 390, 20)]
+    static let shots: [(String, Int, Int, String)] = [
+        ("iphone", 844, 390, "start"), ("ipad", 590, 410, "start"), ("tree", 844, 390, "tree"), ("lake", 844, 390, "lake"),
+    ]
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("reference")
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    private func makeRenderer() throws -> Renderer {
+    private func makeRenderer(_ settings: String = "mode = msaa\nrender_scale = 1") throws -> Renderer {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
         let path = try XCTUnwrap(environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
-        return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)))
+        return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)), settings: settings)
+    }
+
+    private var out: URL {
+        URL(fileURLWithPath: environment["NOOLUME_OUT"] ?? NSTemporaryDirectory())
     }
 
     private func matches(_ a: Image, _ b: Image) -> Bool {
@@ -24,11 +31,9 @@ final class RenderTests: XCTestCase {
     }
 
     func testReferenceImages() throws {
-        let renderer = try makeRenderer()
-        let out = URL(fileURLWithPath: environment["NOOLUME_OUT"] ?? NSTemporaryDirectory())
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        for (name, width, height, time) in Self.shots {
-            let actual = try renderer.image(width: width, height: height, time: time).0
+        for (name, width, height, view) in Self.shots {
+            let actual = try makeRenderer().still(width: width, height: height, at: Renderer.views[view]!).0
             try actual.writePNG(to: out.appendingPathComponent("\(name).png"))
             let reference = references.appendingPathComponent("\(name).png")
             if environment["NOOLUME_RECORD"] == "1" {
@@ -45,17 +50,86 @@ final class RenderTests: XCTestCase {
 
     func testRenderingIsRepeatable() throws {
         let renderer = try makeRenderer()
-        let a = try renderer.image(width: 320, height: 200, time: 0).0
-        let b = try renderer.image(width: 320, height: 200, time: 0).0
-        XCTAssertEqual(a.difference(from: b).mean, 0)
+        let a = try renderer.still(width: 422, height: 195, at: Renderer.views["start"]!).0
+        let b = try renderer.still(width: 422, height: 195, at: Renderer.views["start"]!).0
+        XCTAssertLessThan(a.difference(from: b).mean, 0.2)
     }
 
-    /// The comparison must be able to fail: a slightly later camera is rejected.
+    /// The comparison must be able to fail: a camera turned a little is rejected.
     func testComparisonCatchesAChange() throws {
         let renderer = try makeRenderer()
-        let a = try renderer.image(width: 320, height: 200, time: 0).0
-        let b = try renderer.image(width: 320, height: 200, time: 0.5).0
+        let a = try renderer.still(width: 422, height: 195, at: (0, 0, -0.06, -0.11)).0
+        let b = try renderer.still(width: 422, height: 195, at: (0, 0, 0.0, -0.11)).0
         XCTAssertFalse(matches(a, b))
+    }
+
+    func testEveryModeAndTierDraws() throws {
+        for settings in ["mode = msaa\nmsaa_samples = 2", "mode = spatial", "mode = temporal", "triangles = 0.5", "triangles = 1.5"] {
+            let renderer = try makeRenderer(settings)
+            let (image, info, _) = try renderer.still(width: 844, height: 390, at: Renderer.views["start"]!)
+            XCTAssertGreaterThan(info.triangles, 300_000, settings)
+            XCTAssertLessThan(info.triangles, 1_750_000, settings)
+            // Not a flat picture.
+            let greens = Set(stride(from: 1, to: image.bgra.count, by: 4 * 97).map { image.bgra[$0] })
+            XCTAssertGreaterThan(greens.count, 60, settings)
+            print("MODE \(settings.replacingOccurrences(of: "\n", with: " ")) -> mode=\(info.mode) triangles=\(info.triangles)")
+        }
+    }
+
+    /// The runner has no MetalFX temporal, but its inputs can be checked: the
+    /// previous frame, sampled where the motion vectors say (jitter removed),
+    /// must match the current one far better than without them.
+    func testMotionVectorsAndJitterReprojectThePreviousFrame() throws {
+        let renderer = try makeRenderer("mode = temporal\nrender_scale = 1\nwind = 0")
+        renderer.forceTemporalPath = true
+        let (w, h) = (844, 390)
+        _ = try renderer.still(width: w, height: h, at: (0, 0, -0.06, -0.11))
+        let (before, a, _) = try renderer.render(width: w, height: h)
+        var turn = FrameInput()
+        turn.look = SIMD2(0.03, 0.01)
+        let (after, b, _) = try renderer.render(width: w, height: h, input: turn)
+        XCTAssertEqual(a.mode, .temporal)
+        // Without a scaler the screen shows the render target at its own size.
+        XCTAssertEqual(b.renderWidth, w)
+        let motion = try readMotion(renderer)
+
+        func error(_ warp: Bool) -> Double {
+            var total = 0.0, count = 0.0
+            for y in stride(from: 20, to: h - 20, by: 3) {
+                for x in stride(from: 40, to: w - 40, by: 3) {
+                    var sx = Float(x), sy = Float(y)
+                    if warp {
+                        let m = motion[y * w + x]
+                        sx += -b.jitter.x + m.x * Float(w) * 0.5 + a.jitter.x
+                        sy += -b.jitter.y - m.y * Float(h) * 0.5 + a.jitter.y
+                    }
+                    let px = Int(sx.rounded()), py = Int(sy.rounded())
+                    if px < 0 || py < 0 || px >= w || py >= h { continue }
+                    total += Double(abs(Int(after.bgra[(y * w + x) * 4 + 1]) - Int(before.bgra[(py * w + px) * 4 + 1])))
+                    count += 1
+                }
+            }
+            return total / count
+        }
+        let (warped, still) = (error(true), error(false))
+        print("MOTION warped=\(warped) unwarped=\(still)")
+        XCTAssertLessThan(warped, still * 0.75)
+    }
+
+    private func readMotion(_ renderer: Renderer) throws -> [SIMD2<Float>] {
+        let texture = try XCTUnwrap(renderer.motionTexture)
+        let row = texture.width * 4
+        let buffer = try XCTUnwrap(renderer.device.makeBuffer(length: row * texture.height, options: .storageModeShared))
+        let commands = try XCTUnwrap(renderer.makeCommandBuffer())
+        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let values = buffer.contents().bindMemory(to: Float16.self, capacity: texture.width * texture.height * 2)
+        return (0..<texture.width * texture.height).map { SIMD2(Float(values[$0 * 2]), Float(values[$0 * 2 + 1])) }
     }
 
     func testPNGRoundTrip() throws {

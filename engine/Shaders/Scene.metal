@@ -1,83 +1,466 @@
 #include <metal_stdlib>
 using namespace metal;
 
-struct Vertex {
-    packed_float3 position;
-    packed_float3 normal;
-    packed_float3 color;
-};
-
+// Layouts shared with core/ (see noolume_core.h).
 struct Uniforms {
-    float4x4 viewProjection;
-    float4x4 inverseViewProjection;
-    float4x4 lightViewProjection;
-    float4 eye;
-    float4 sun;
+    float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
+    float4 eye, previousEye, sun, screen, player;
+};
+struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover; };
+struct Blade { packed_float3 position; packed_uchar4 shape; packed_uchar4 tone; };
+struct Vertex { packed_float3 position; packed_float3 normal; packed_uchar4 color; packed_uchar4 extra; };
+struct Prop { float4 r0, r1, r2, info; };
+struct GrassParams { float width, segments, reach, count; };
+
+struct Surface {
+    float4 color [[color(0)]];
+    float2 motion [[color(1)]];
 };
 
-struct SceneOut {
+constexpr sampler tiled(filter::linear, mip_filter::linear, address::repeat);
+constexpr sampler compare(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+
+// ---------------------------------------------------------------- shared
+
+static float2 motion_of(float4 current, float4 previous) {
+    return previous.xy / previous.w - current.xy / current.w;
+}
+
+static float3 tone_map(float3 c) {
+    c = saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
+    // A little saturation back after the curve.
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    return saturate(mix(float3(l), c, 1.08));
+}
+
+static float3 sky_base(float3 d, float3 sun) {
+    float up = saturate(d.y);
+    float3 sky = mix(float3(0.50, 0.66, 0.84), float3(0.16, 0.36, 0.74), pow(up, 0.55));
+    sky = mix(sky, float3(0.070, 0.190, 0.55), smoothstep(0.45, 1.0, up));
+    float toward = saturate(dot(d, sun));
+    float horizon = pow(1.0 - up, 6.0);
+    sky = mix(sky, float3(0.90, 0.74, 0.56), horizon * (0.35 + 0.45 * toward));
+    return sky + float3(1.0, 0.72, 0.42) * pow(toward, 9.0) * 0.22;
+}
+
+// Distance haze, thicker low down, warmer towards the sun.
+static float3 apply_fog(float3 color, float3 world, constant Uniforms &u) {
+    float3 v = world - u.eye.xyz;
+    float distance = length(v);
+    float3 d = v / max(distance, 1e-3);
+    float low = exp(-max(world.y, 0.0) / 55.0);
+    float amount = 1.0 - exp(-max(distance - 25.0, 0.0) * (0.00035 + 0.0011 * low));
+    float3 haze = sky_base(normalize(float3(d.x, max(d.y, 0.0) * 0.3 + 0.03, d.z)), u.sun.xyz);
+    return mix(color, haze * 0.95, saturate(amount));
+}
+
+static float cloud_shade(float3 world, constant Uniforms &u, texture2d<float> noise) {
+    float2 p = (world.xz + u.sun.xz * (120.0 - world.y)) / 310.0 + u.eye.w * float2(0.0045, 0.0017);
+    float c = noise.sample(tiled, p, level(0)).r * 0.7 + noise.sample(tiled, p * 2.7, level(0)).g * 0.3;
+    return 1.0 - smoothstep(0.50, 0.70, c) * 0.55;
+}
+
+static float shadow_at(float3 world, float3 n, constant Uniforms &u,
+                       depth2d<float> near, depth2d<float> far) {
+    float4 p = u.shadowNear * float4(world + n * 0.07, 1);
+    if (all(abs(p.xy) < 0.97) && p.z < 1.0) {
+        float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        float texel = 1.0 / near.get_width();
+        float lit = near.sample_compare(compare, uv, p.z - 0.00025) * 2.0;
+        lit += near.sample_compare(compare, uv + float2(1.4, 0.5) * texel, p.z - 0.00025);
+        lit += near.sample_compare(compare, uv + float2(-1.4, -0.5) * texel, p.z - 0.00025);
+        lit += near.sample_compare(compare, uv + float2(-0.5, 1.4) * texel, p.z - 0.00025);
+        lit += near.sample_compare(compare, uv + float2(0.5, -1.4) * texel, p.z - 0.00025);
+        return lit / 6.0;
+    }
+    float4 q = u.shadowFar * float4(world + n * 0.5, 1);
+    if (all(abs(q.xy) < 1.0) && q.z < 1.0) {
+        float2 uv = float2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+        return far.sample_compare(compare, uv, q.z - 0.0008);
+    }
+    return 1.0;
+}
+
+static float3 light(float3 albedo, float3 n, float lit, float ao, constant Uniforms &u) {
+    float3 sun = u.sun.xyz;
+    float wrap = saturate((dot(n, sun) + 0.25) / 1.25);
+    float3 ambient = mix(float3(0.20, 0.19, 0.11), float3(0.36, 0.50, 0.80), n.y * 0.5 + 0.5);
+    return albedo * (float3(3.0, 2.55, 1.85) * wrap * lit + ambient * 1.05 * ao);
+}
+
+static float4 finish(float3 color, float3 world, constant Uniforms &u) {
+    color = apply_fog(color, world, u) * u.sun.w;
+    return float4(tone_map(color), 1);
+}
+
+// Slow large gusts that travel across the land, plus a local flutter.
+static float2 wind_at(float2 p, float time, float phase, float strength, texture2d<float> noise) {
+    const float2 direction = float2(0.86, 0.51);
+    float gust = noise.sample(tiled, (p - direction * time * 5.5) / 46.0, level(0)).r;
+    float wave = noise.sample(tiled, (p - direction * time * 3.2) / 13.0, level(0)).g;
+    float push = 0.10 + smoothstep(0.35, 0.75, gust) * 0.55 + (wave - 0.5) * 0.45;
+    float flutter = sin(time * 3.7 + phase * 6.283 + dot(p, direction) * 1.9) * 0.07;
+    return (direction * (push + flutter) + float2(-direction.y, direction.x) * flutter * 0.8) * strength;
+}
+
+// ---------------------------------------------------------------- ground
+
+struct GroundOut {
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float4 cover;
+    float4 current;
+    float4 previous;
+};
+
+vertex GroundOut ground_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
+                               constant Uniforms &u [[buffer(1)]]) {
+    GroundOut o;
+    o.world = float3(v[id].position);
+    o.normal = float3(char3(v[id].normal[0], v[id].normal[1], v[id].normal[2])) / 127.0;
+    o.cover = float4(uchar4(v[id].cover)) / 255.0;
+    o.position = u.viewProjection * float4(o.world, 1);
+    o.current = u.current * float4(o.world, 1);
+    o.previous = u.previous * float4(o.world, 1);
+    return o;
+}
+
+fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                 texture2d<float> noise [[texture(2)]]) {
+    float3 n = normalize(in.normal);
+    float2 p = in.world.xz;
+    float distance = length(in.world - u.eye.xyz);
+    float4 broad = noise.sample(tiled, p / 97.0);
+    float4 mid = noise.sample(tiled, p / 13.0);
+    float4 fine = noise.sample(tiled, p / 2.3);
+    float4 grain = noise.sample(tiled, p / 0.55);
+
+    float dry = saturate(in.cover.y + (broad.g - 0.5) * 0.9);
+    float3 soil = mix(float3(0.050, 0.075, 0.018), float3(0.150, 0.105, 0.040), dry);
+    soil *= 0.65 + fine.b * 0.7;
+    // Far away the ground takes the colour of the grass that is no longer drawn.
+    float3 meadow = mix(float3(0.135, 0.250, 0.040), float3(0.360, 0.265, 0.075), dry);
+    meadow *= 0.70 + mid.r * 0.45 + (fine.g - 0.5) * 0.35;
+    float3 albedo = mix(soil, meadow, smoothstep(16.0, 70.0, distance));
+    float3 forest = mix(float3(0.060, 0.050, 0.022), float3(0.075, 0.125, 0.030), smoothstep(0.4, 0.65, mid.g));
+    forest = mix(forest, float3(0.170, 0.085, 0.030), smoothstep(0.66, 0.80, fine.r));
+    albedo = mix(albedo, forest, in.cover.x * 0.85);
+    float3 sand = float3(0.50, 0.39, 0.22) * (0.75 + grain.a * 0.35 + fine.r * 0.2);
+    float pebble = smoothstep(0.62, 0.74, grain.b);
+    sand = mix(sand, float3(0.23, 0.21, 0.19), pebble * 0.8);
+    albedo = mix(albedo, sand, smoothstep(0.25, 0.75, in.cover.z + (fine.g - 0.5) * 0.5));
+    // Bare rock with strata on steep slopes.
+    float steep = smoothstep(0.20, 0.36, 1.0 - n.y + (mid.b - 0.5) * 0.14);
+    float strata = noise.sample(tiled, float2(in.world.y / 9.0, (p.x + p.y) / 140.0)).g;
+    float3 rock = mix(float3(0.135, 0.125, 0.135), float3(0.33, 0.29, 0.25), strata) * (0.7 + mid.r * 0.6);
+    albedo = mix(albedo, rock, steep);
+    float snow = smoothstep(0.35, 0.65, in.cover.w + (mid.r - 0.5) * 0.5) * (1.0 - steep * 0.7);
+    albedo = mix(albedo, float3(0.66, 0.70, 0.84), snow);
+
+    float wet = 1.0 - smoothstep(0.02, 0.28, in.world.y);
+    albedo *= 1.0 - wet * 0.45;
+
+    float2 bump = (fine.rg - 0.5) * 0.7 + (grain.rg - 0.5) * 0.5 * (1.0 - smoothstep(10.0, 30.0, distance));
+    bump += (mid.gb - 0.5) * (0.3 + steep);
+    float3 bumped = normalize(n + float3(bump.x, 0, bump.y));
+    float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
+    float ao = 1.0 - (1.0 - smoothstep(20.0, 60.0, distance)) * 0.35;
+    float3 color = light(albedo, bumped, lit, ao, u);
+
+    Surface s;
+    s.color = finish(color, in.world, u);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+vertex float4 ground_shadow_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
+                                   constant float4x4 &light [[buffer(1)]]) {
+    return light * float4(float3(v[id].position), 1);
+}
+
+// ---------------------------------------------------------------- grass
+
+struct GrassOut {
     float4 position [[position]];
     float3 world;
     float3 normal;
     float3 color;
-    float4 light;
+    float2 shade;    // height along the blade, ambient occlusion
+    float4 current;
+    float4 previous;
 };
 
-vertex float4 shadow_vertex(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]],
-                            constant Uniforms &u [[buffer(1)]]) {
-    return u.lightViewProjection * float4(float3(v[id].position), 1);
+static float3 bezier(float3 a, float3 b, float3 c, float t) {
+    return mix(mix(a, b, t), mix(b, c, t), t);
 }
 
-vertex SceneOut scene_vertex(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]],
-                             constant Uniforms &u [[buffer(1)]]) {
-    SceneOut o;
-    o.world = float3(v[id].position);
-    o.normal = float3(v[id].normal);
-    o.color = float3(v[id].color);
-    o.position = u.viewProjection * float4(o.world, 1);
-    o.light = u.lightViewProjection * float4(o.world + o.normal * 0.08, 1);
+vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                             const device Blade *blades [[buffer(0)]],
+                             constant Uniforms &u [[buffer(1)]],
+                             constant GrassParams &g [[buffer(2)]],
+                             texture2d<float> noise [[texture(2)]]) {
+    Blade blade = blades[instance];
+    float3 root = float3(blade.position);
+    float4 shape = float4(uchar4(blade.shape)) / 255.0;
+    float4 tone = float4(uchar4(blade.tone)) / 255.0;
+    uint kind = blade.shape[3];
+    float yaw = shape.x * 6.2831853;
+    float phase = tone.w;
+
+    float distance = length(root.xz - u.eye.xz);
+    float height = shape.y * 1.2;
+    height *= 1.0 - smoothstep(g.reach * 0.72, g.reach, distance);
+    // The last blades of the drawn prefix grow in instead of popping.
+    height *= 0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0));
+
+    float2 facing = float2(cos(yaw), sin(yaw));
+    float bend = 0.18 + fract(phase * 7.13) * 0.55;
+    if (kind == 1) { bend *= 0.45; }
+    if (kind == 2) { bend = 0.55 + bend * 0.6; }
+
+    // The player pushes the grass aside.
+    float2 away = root.xz - u.player.xz;
+    float near_player = 1.0 - smoothstep(0.25, 1.15, length(away));
+    float2 shove = normalize(away + float2(1e-4)) * near_player;
+
+    float segments = g.segments;
+    uint row = id / 2;
+    float t = min(float(row) / segments, 1.0);
+    float side = (id & 1) ? 1.0 : -1.0;
+    if (id >= uint(segments) * 2) { side = 0.0; t = 1.0; }
+
+    float3 points[2];
+    float3 tangent = float3(0, 1, 0);
+    float times[2] = { u.eye.w, u.previousEye.w };
+    for (int k = 0; k < 2; k++) {
+        float2 wind = wind_at(root.xz, times[k], phase, u.player.w, noise);
+        float2 lean = facing * bend + wind + shove * 1.1;
+        float l = length(lean);
+        float droop = height * max(0.25, 1.0 - 0.34 * l * l) * (1.0 - near_player * 0.45);
+        float3 tip = root + float3(lean.x * height * 0.75, droop, lean.y * height * 0.75);
+        float3 knee = root + float3(lean.x * height * 0.12, height * 0.66, lean.y * height * 0.12);
+        points[k] = bezier(root, knee, tip, t);
+        if (k == 0) { tangent = normalize(mix(knee - root, tip - knee, t)); }
+    }
+
+    float3 view = u.eye.xyz - points[0];
+    float view_distance = length(view);
+    view /= view_distance;
+    float3 across = float3(-facing.y, 0, facing.x);
+    float3 face = normalize(cross(across, tangent));
+    // Blades seen edge-on turn a little towards the eye so they do not vanish.
+    float edge = 1.0 - abs(dot(face, view));
+    float3 screen_across = normalize(cross(view, tangent) + across * 1e-3);
+    if (dot(screen_across, across) < 0) { screen_across = -screen_across; }
+    across = normalize(mix(across, screen_across, edge * 0.7));
+
+    float half_width = 0.0052 + shape.z * 0.0038;
+    float profile = 1.0 - t * t * 0.82;
+    if (kind == 1) {
+        half_width = 0.0026;
+        profile = t > 0.66 ? 1.0 + 2.6 * sin((t - 0.66) / 0.34 * 2.6) : 1.0;
+    } else if (kind == 2) {
+        half_width = 0.012 + shape.z * 0.008;
+        profile = sin(0.35 + t * 2.6);
+    }
+    half_width *= g.width * profile;
+    half_width = max(half_width, view_distance * 0.00055);
+
+    float3 offset = across * side * half_width;
+    float3 world = points[0] + offset;
+
+    float dry = saturate(tone.x + (tone.z - 0.6) * 0.5);
+    float3 base = mix(float3(0.035, 0.095, 0.012), float3(0.150, 0.100, 0.022), dry);
+    float3 top = mix(float3(0.245, 0.450, 0.060), float3(0.700, 0.500, 0.140), dry);
+    float3 color = mix(base, top, pow(t, 1.15)) * (0.72 + tone.z * 0.45);
+    if (kind == 1 && t > 0.66) { color = mix(float3(0.62, 0.47, 0.22), float3(0.44, 0.24, 0.20), fract(phase * 3.7)); }
+    if (kind == 2) { color *= float3(0.85, 1.05, 0.9); }
+    color = mix(color, color * float3(0.6, 0.75, 0.7), tone.y);
+
+    if (dot(face, view) < 0) { face = -face; }
+    GrassOut o;
+    o.world = world;
+    o.normal = normalize(mix(normalize(face + across * side * 0.55), float3(0, 1, 0), 0.42));
+    o.color = color;
+    o.shade = float2(t, mix(0.28, 1.0, saturate(t * 1.5)));
+    o.position = u.viewProjection * float4(world, 1);
+    o.current = u.current * float4(world, 1);
+    o.previous = u.previous * float4(points[1] + offset, 1);
     return o;
 }
 
-static float3 sky_color(float3 direction, float3 sun) {
-    float up = saturate(direction.y);
-    float3 sky = mix(float3(0.62, 0.74, 0.86), float3(0.12, 0.30, 0.66), pow(up, 0.55));
-    float glow = saturate(dot(direction, sun));
-    return sky + float3(1.0, 0.75, 0.45) * (pow(glow, 8.0) * 0.18 + pow(glow, 600.0) * 3.0);
-}
-
-static float3 tone_map(float3 c) {
-    return saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
-}
-
-fragment float4 scene_fragment(SceneOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                               depth2d<float> shadow [[texture(0)]]) {
-    constexpr sampler compare(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+fragment Surface grass_fragment(GrassOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                texture2d<float> noise [[texture(2)]]) {
     float3 n = normalize(in.normal);
-    float3 sun = u.sun.xyz;
-    float3 p = in.light.xyz / in.light.w;
-    float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
-    float lit = 1;
-    if (all(uv >= 0) && all(uv <= 1)) {
-        lit = 0;
-        float texel = 1.0 / shadow.get_width();
-        for (int x = -1; x <= 1; x++) {
-            for (int y = -1; y <= 1; y++) {
-                lit += shadow.sample_compare(compare, uv + float2(x, y) * texel, p.z - 0.0015);
-            }
-        }
-        lit /= 9;
-    }
+    float lit = shadow_at(in.world, float3(0, 1, 0), u, near, far) * cloud_shade(in.world, u, noise);
+    // Deep in the tuft less sun gets through.
+    float direct = lit * mix(0.35, 1.0, saturate(in.shade.x * 1.7));
+    float3 color = light(in.color, n, direct, in.shade.y, u);
     float3 view = normalize(u.eye.xyz - in.world);
-    float diffuse = saturate(dot(n, sun)) * lit;
-    float3 ambient = mix(float3(0.16, 0.13, 0.10), float3(0.32, 0.45, 0.68), n.y * 0.5 + 0.5);
-    float rim = pow(1 - saturate(dot(n, view)), 3.0) * 0.25;
-    float3 color = in.color * (float3(1.9, 1.65, 1.3) * diffuse + ambient) + rim * in.color;
-    float distance = length(u.eye.xyz - in.world);
-    float fog = 1 - exp(-distance * 0.0045);
-    color = mix(color, sky_color(-view * float3(1, 0, 1), sun), fog);
-    return float4(tone_map(color), 1);
+    float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 4.0);
+    color += in.color * float3(1.7, 1.9, 0.6) * back * in.shade.x * lit;
+    float gloss = pow(saturate(dot(n, normalize(view + u.sun.xyz))), 40.0);
+    color += float3(0.55, 0.55, 0.38) * gloss * in.shade.x * lit;
+
+    Surface s;
+    s.color = finish(color, in.world, u);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
 }
+
+// ---------------------------------------------------------------- plants and stones
+
+struct PlantOut {
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float3 color;
+    float3 extra;    // wind weight, translucency, occlusion
+    float species [[flat]];
+    float4 current;
+    float4 previous;
+};
+
+static float3 place(Prop p, float3 local) {
+    float4 v = float4(local, 1);
+    return float3(dot(p.r0, v), dot(p.r1, v), dot(p.r2, v));
+}
+
+static float3 sway(float3 world, float weight, float leaf, float time, float strength) {
+    float phase = world.x * 0.31 + world.z * 0.23;
+    float gust = 0.55 + 0.45 * sin(time * 0.7 - (world.x * 0.86 + world.z * 0.51) * 0.09);
+    float2 bend = float2(0.86, 0.51) * sin(time * 1.35 + phase) * gust * weight * weight * 0.14;
+    float3 flutter = float3(sin(time * 6.1 + world.y * 5.0 + world.x * 3.0),
+                            sin(time * 5.3 + world.x * 4.0 + world.z * 2.0),
+                            sin(time * 6.7 + world.z * 5.0)) * 0.018 * leaf * weight;
+    return world + (float3(bend.x, 0, bend.y) + flutter) * strength;
+}
+
+vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                             const device Vertex *v [[buffer(0)]],
+                             constant Uniforms &u [[buffer(1)]],
+                             const device Prop *props [[buffer(2)]]) {
+    Vertex in = v[id];
+    Prop p = props[instance];
+    float3 local = float3(in.position);
+    float3 extra = float3(uchar4(in.extra).xyz) / 255.0;
+    float3 base = place(p, local);
+    float3 world = sway(base, extra.x, extra.y, u.eye.w, u.player.w);
+    float3 before = sway(base, extra.x, extra.y, u.previousEye.w, u.player.w);
+    float3 n = float3(in.normal);
+    PlantOut o;
+    o.world = world;
+    o.normal = normalize(float3(dot(p.r0.xyz, n), dot(p.r1.xyz, n), dot(p.r2.xyz, n)));
+    float3 srgb = float3(uchar4(in.color).xyz) / 255.0;
+    o.color = pow(srgb, float3(2.2));
+    // Each plant has its own shade of green.
+    if (extra.y > 0.5) {
+        o.color *= mix(float3(0.82, 0.92, 0.9), float3(1.22, 1.08, 0.75), fract(p.info.y * 5.7));
+    }
+    o.extra = extra;
+    o.species = p.info.x;
+    o.position = u.viewProjection * float4(world, 1);
+    o.current = u.current * float4(world, 1);
+    o.previous = u.previous * float4(before, 1);
+    return o;
+}
+
+fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                texture2d<float> noise [[texture(2)]]) {
+    float3 n = normalize(in.normal);
+    float3 albedo = in.color;
+    float3 q = in.world;
+    if (in.species > 3.5 && in.species < 4.5) {
+        // Stone: speckles, veins and moss on top.
+        float a = noise.sample(tiled, q.xz / 1.7 + q.y * 0.31).g;
+        float b = noise.sample(tiled, float2(q.x + q.z, q.y * 2.0) / 0.9).b;
+        albedo *= 0.55 + a * 0.6 + b * 0.35;
+        float moss = smoothstep(0.55, 0.85, n.y + (a - 0.5) * 1.1);
+        albedo = mix(albedo, float3(0.075, 0.150, 0.025) * (0.6 + b), moss);
+        n = normalize(n + (float3(a, b, noise.sample(tiled, q.zy / 1.1).g) - 0.5) * 0.6);
+    } else if (in.extra.y < 0.5) {
+        // Bark: vertical furrows and lichen.
+        float furrow = noise.sample(tiled, float2((q.x + q.z) / 0.8, q.y / 4.5)).b;
+        albedo *= 0.5 + furrow * 1.0;
+        float lichen = smoothstep(0.6, 0.75, noise.sample(tiled, float2(q.x - q.z, q.y) / 2.9).g);
+        albedo = mix(albedo, float3(0.16, 0.22, 0.07), lichen * 0.5);
+        n = normalize(n + float3(furrow - 0.5, 0, 0.5 - furrow) * 0.9);
+    }
+    float lit = shadow_at(q, n, u, near, far) * cloud_shade(q, u, noise);
+    float ao = in.extra.z;
+    float3 color = light(albedo, n, lit * (0.35 + 0.65 * ao), ao, u);
+    float3 view = normalize(u.eye.xyz - q);
+    float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0);
+    color += albedo * float3(1.6, 1.8, 0.6) * back * in.extra.y * ao * (0.25 + 0.75 * lit);
+    Surface s;
+    s.color = finish(color, q, u);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+vertex float4 plant_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                  const device Vertex *v [[buffer(0)]],
+                                  constant float4x4 &light [[buffer(1)]],
+                                  const device Prop *props [[buffer(2)]]) {
+    return light * float4(place(props[instance], float3(v[id].position)), 1);
+}
+
+// ---------------------------------------------------------------- water
+
+struct WaterOut {
+    float4 position [[position]];
+    float3 world;
+    float depth;
+};
+
+vertex WaterOut water_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
+                             constant Uniforms &u [[buffer(1)]]) {
+    float3 p = float3(v[id].position);
+    WaterOut o;
+    o.world = float3(p.x, 0, p.z);
+    o.depth = -p.y;
+    o.position = u.viewProjection * float4(o.world, 1);
+    return o;
+}
+
+fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                               depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                               texture2d<float> noise [[texture(2)]]) {
+    float2 p = in.world.xz;
+    float t = u.eye.w;
+    float2 a = noise.sample(tiled, p / 9.0 + t * float2(0.021, 0.013)).rg;
+    float2 b = noise.sample(tiled, p / 3.1 - t * float2(0.017, 0.031)).gb;
+    float2 c = noise.sample(tiled, p / 0.9 + t * float2(-0.04, 0.05)).bg;
+    float2 slope = (a - 0.5) * 0.22 + (b - 0.5) * 0.14 + (c - 0.5) * 0.07;
+    float3 n = normalize(float3(slope.x, 1, slope.y));
+    float3 view = normalize(u.eye.xyz - in.world);
+    float3 r = reflect(-view, n);
+    r.y = abs(r.y);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(n, view)), 5.0);
+    float3 reflection = sky_base(r, u.sun.xyz);
+    // Banks and woods darken the lower reflections.
+    reflection = mix(float3(0.06, 0.11, 0.05), reflection, smoothstep(0.02, 0.16, r.y));
+    float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
+    float3 body = mix(float3(0.11, 0.30, 0.22), float3(0.008, 0.060, 0.085), saturate(depth / 1.8));
+    float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
+    float3 color = mix(body * (0.6 + 1.2 * lit), reflection, saturate(fresnel * 1.6 + 0.05));
+    float spark = pow(saturate(dot(r, u.sun.xyz)), 260.0);
+    color += float3(9.0, 7.5, 5.0) * spark * lit;
+    // Foam: a lacy line at the shore and a second one a little further out.
+    float lace = c.x * 0.6 + b.y * 0.6;
+    float foam = (1.0 - smoothstep(0.02, 0.12, depth)) * smoothstep(0.42, 0.66, lace);
+    foam += (1.0 - smoothstep(0.0, 0.05, abs(depth - 0.22 - sin(t * 0.9 + lace * 4.0) * 0.05))) * smoothstep(0.60, 0.78, lace) * 0.6;
+    color = mix(color, float3(1.1, 1.15, 1.1) * (0.5 + 0.7 * lit), saturate(foam));
+    float alpha = saturate(smoothstep(0.0, 0.35, in.depth) * 0.85 + fresnel + foam);
+    color = apply_fog(color, in.world, u) * u.sun.w;
+    return float4(tone_map(color), alpha);
+}
+
+// ---------------------------------------------------------------- sky
 
 struct SkyOut {
     float4 position [[position]];
@@ -86,11 +469,71 @@ struct SkyOut {
 
 vertex SkyOut sky_vertex(uint id [[vertex_id]]) {
     float2 p = float2((id << 1) & 2, id & 2) * 2 - 1;
-    return { float4(p, 1, 1), p };
+    return { float4(p, 0, 1), p };
 }
 
-fragment float4 sky_fragment(SkyOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
-    float4 far = u.inverseViewProjection * float4(in.ndc, 1, 1);
-    float3 direction = normalize(far.xyz / far.w - u.eye.xyz);
-    return float4(tone_map(sky_color(direction, u.sun.xyz)), 1);
+fragment Surface sky_fragment(SkyOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                              texture2d<float> noise [[texture(2)]]) {
+    // Without jitter in the matrix: a sub-pixel shift of the sky is invisible.
+    float4 point = u.inverse * float4(in.ndc, 0.5, 1);
+    float3 d = normalize(point.xyz / point.w - u.eye.xyz);
+    float3 sun = u.sun.xyz;
+    float3 color = sky_base(d, sun);
+    float toward = saturate(dot(d, sun));
+    color += float3(12.0, 9.0, 6.0) * smoothstep(0.99955, 0.9998, toward);
+
+    // Two cloud layers, lit from the sun side.
+    float2 q = d.xz / (max(d.y, 0.0) + 0.09);
+    float2 drift = u.eye.w * float2(0.0035, 0.0012);
+    float2 uv = q * 0.16 + drift;
+    float shape = noise.sample(tiled, uv * 0.55, level(0)).r * 0.55 + noise.sample(tiled, uv * 1.6, level(0)).g * 0.28
+        + noise.sample(tiled, uv * 4.7, level(0)).b * 0.12 + noise.sample(tiled, uv * 13.0, level(0)).b * 0.05;
+    float cover = smoothstep(0.50, 0.68, shape) * smoothstep(0.015, 0.12, d.y);
+    float toward_sun = noise.sample(tiled, (uv + sun.xz * 0.05) * 0.55, level(0)).r * 0.55
+        + noise.sample(tiled, (uv + sun.xz * 0.05) * 1.6, level(0)).g * 0.28 + 0.085;
+    float shade = saturate(0.55 + (shape - toward_sun) * 3.0);
+    float3 cloud = mix(float3(0.42, 0.50, 0.68), float3(1.15, 1.02, 0.86), shade);
+    cloud += float3(1.0, 0.7, 0.4) * pow(toward, 6.0) * (1.0 - cover) * 1.2;
+    color = mix(color, cloud, cover * 0.92);
+    float wisps = noise.sample(tiled, float2(uv.x * 0.5, uv.y * 3.2) + 0.37, level(0)).g;
+    color = mix(color, float3(0.92, 0.90, 0.92), smoothstep(0.55, 0.85, wisps) * 0.28 * smoothstep(0.05, 0.3, d.y));
+
+    Surface s;
+    s.color = float4(tone_map(color * u.sun.w), 1);
+    s.motion = motion_of(u.current * float4(d, 0), u.previous * float4(d, 0));
+    return s;
+}
+
+// ---------------------------------------------------------------- to the screen
+
+struct ScreenOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex ScreenOut screen_vertex(uint id [[vertex_id]]) {
+    float2 p = float2((id << 1) & 2, id & 2);
+    return { float4(p * 2 - 1, 0, 1), float2(p.x, 1 - p.y) };
+}
+
+fragment float4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
+                                texture2d<float> image [[texture(0)]]) {
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    float2 texel = 1.0 / float2(image.get_width(), image.get_height());
+    float3 c = image.sample(linear, in.uv).rgb;
+    if (sharpen > 0) {
+        float3 a = image.sample(linear, in.uv + float2(texel.x, 0)).rgb;
+        float3 b = image.sample(linear, in.uv - float2(texel.x, 0)).rgb;
+        float3 d = image.sample(linear, in.uv + float2(0, texel.y)).rgb;
+        float3 e = image.sample(linear, in.uv - float2(0, texel.y)).rgb;
+        float3 low = min(c, min(min(a, b), min(d, e)));
+        float3 high = max(c, max(max(a, b), max(d, e)));
+        c = clamp(c + (c * 4 - a - b - d - e) * sharpen, low, high);
+    }
+    float2 v = in.uv - 0.5;
+    c *= 1.0 - dot(v, v) * 0.22;
+    // Dither against banding in the sky.
+    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715))));
+    c = max(c + (noise - 0.5) / 255.0 * sqrt(max(c, 0.0)), 0.0);
+    return float4(c, 1);
 }

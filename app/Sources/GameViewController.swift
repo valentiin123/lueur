@@ -2,71 +2,89 @@ import CNoolumeCore
 import MetalKit
 import UIKit
 
-/// Milliseconds since the kernel created this process.
-private func processAgeMs() -> Double {
-    var info = kinfo_proc()
-    var size = MemoryLayout<kinfo_proc>.stride
-    var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-    guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return -1 }
-    let started = info.kp_proc.p_un.__p_starttime
-    var now = timeval()
-    gettimeofday(&now, nil)
-    return Double(now.tv_sec - started.tv_sec) * 1000 + Double(now.tv_usec - started.tv_usec) / 1000
-}
-
-/// One full-screen Metal view. A tap shows or hides the measurements.
-/// Launch arguments (simulator checks): `-stats` shows them at once,
-/// `-probe` prints the GPU capabilities.
+/// The world on the whole screen. Left part of the screen: walk; right part:
+/// look around. Launch arguments (simulator checks): `-stats` opens the panel,
+/// `-report` shows an example report, `-probe` prints the GPU capabilities.
 final class GameViewController: UIViewController, MTKViewDelegate {
     private var renderer: Renderer?
-    private let stats = UILabel()
+    private let panel = Panel()
+    private let cover = UIImageView(image: UIImage(named: "LaunchImage"))
     private var failure: String?
-    private var firstDraw: CFTimeInterval?
+
+    private var firstDraw: CFTimeInterval = 0
     private var lastDraw: CFTimeInterval = 0
     private var lastRefresh: CFTimeInterval = 0
-    private var frameMs: [Float] = []
-    private var gpuMs = 0.0
-    private var startupMs = 0.0
-    private var presented = false
+    private var gpuMs: Float = 0
+    private var frames = 0
     private var logged = false
+    private var thermal: ProcessInfo.ThermalState = .nominal
+    private var info = FrameInfo()
+
+    private var stickTouch: UITouch?
+    private var lookTouch: UITouch?
+    private var stickOrigin = CGPoint.zero
+    private var stick = SIMD2<Float>(0, 0)
+    private var look = SIMD2<Float>(0, 0)
+
+    private var metalView: MTKView { view as! MTKView }
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
 
     override func loadView() {
         let view = MTKView(frame: UIScreen.main.bounds, device: MTLCreateSystemDefaultDevice())
-        view.colorPixelFormat = Renderer.colorFormat
+        view.colorPixelFormat = Renderer.targetFormat
         view.preferredFramesPerSecond = 60
+        view.isMultipleTouchEnabled = true
         view.delegate = self
         self.view = view
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // The launch image stays until the first 3D frame is on screen.
+        cover.contentMode = .scaleAspectFill
+        cover.clipsToBounds = true
+        for v in [cover, panel] as [UIView] {
+            v.frame = view.bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(v)
+        }
+        panel.act = { [weak self] in self?.act($0) }
+        Journal.shared.phase("vue")
+
+        let settingsURL = Journal.shared.folder.appendingPathComponent("reglages.txt")
+        if !FileManager.default.fileExists(atPath: settingsURL.path) {
+            Journal.shared.write(String(cString: noolume_settings_template()), to: "reglages.txt")
+        }
         do {
-            guard let device = (view as? MTKView)?.device, let library = device.makeDefaultLibrary()
+            guard let device = metalView.device, let library = device.makeDefaultLibrary()
             else { throw EngineError("Metal indisponible") }
-            renderer = try Renderer(device: device, library: library)
+            let settings = (try? String(contentsOf: settingsURL, encoding: .utf8)) ?? ""
+            let renderer = try Renderer(device: device, library: library, settings: settings)
+            self.renderer = renderer
+            for (name, ms) in renderer.setupPhases { Journal.shared.log(String(format: "préparation %@ : %.0f ms", name, ms)) }
+            if !renderer.settingsErrors.isEmpty { Journal.shared.log(renderer.settingsErrors) }
+            Journal.shared.phase("moteur")
         } catch {
             failure = "\(error)"
+            Journal.shared.log("erreur : \(error)")
+            cover.isHidden = true
+            panel.showReport("Noolume ne peut pas démarrer :\n\(error)")
         }
 
-        stats.numberOfLines = 0
-        stats.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
-        stats.textColor = .white
-        stats.backgroundColor = UIColor(white: 0, alpha: 0.55)
-        stats.translatesAutoresizingMaskIntoConstraints = false
         let arguments = ProcessInfo.processInfo.arguments
-        stats.isHidden = !arguments.contains("-stats") && failure == nil
-        stats.text = failure
-        view.addSubview(stats)
-        NSLayoutConstraint.activate([
-            stats.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            stats.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-        ])
-        view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggleStats)))
+        if arguments.contains("-stats") { panel.open() }
+        if arguments.contains("-report"), let renderer {
+            noolume_demo_report(renderer.game)
+            panel.showReport(reportText(renderer))
+        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
 
-        if arguments.contains("-probe"), let device = (view as? MTKView)?.device {
+        if arguments.contains("-probe"), let device = metalView.device {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 for (name, _) in Probe.tests {
                     print("PROBE \(name) start")
@@ -77,74 +95,210 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
     }
 
-    @objc private func toggleStats() {
-        stats.isHidden.toggle()
+    @objc private func interrupted() {
+        // A pause is not a slow frame, and a run that was left is not valid.
+        lastDraw = 0
+        releaseTouches()
+        if let renderer, !renderer.text(1).isEmpty {
+            noolume_run(renderer.game, 99)
+            Journal.shared.log("mesure annulée : application quittée")
+            UIApplication.shared.isIdleTimerDisabled = false
+            panel.showProgress("")
+            panel.showReport("Mesure annulée : l'application a été quittée.\nLa relancer sans toucher à l'écran.")
+        }
     }
+
+    @objc private func lowMemory() {
+        Journal.shared.log("alerte mémoire : \(Journal.footprintMB) Mo utilisés")
+    }
+
+    private func act(_ action: Panel.Action) {
+        guard let renderer else { return }
+        switch action {
+        case .mode: noolume_cycle(renderer.game, 0)
+        case .tier: noolume_cycle(renderer.game, 1)
+        case .trial, .modes, .tiers:
+            noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
+            UIApplication.shared.isIdleTimerDisabled = true
+            panel.showProgress(renderer.text(1))
+        case .close: break
+        }
+        refresh(force: true)
+    }
+
+    // MARK: touches
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let point = touch.location(in: view)
+            if point.x < view.bounds.width * 0.45 {
+                if stickTouch == nil { (stickTouch, stickOrigin) = (touch, point) }
+            } else if lookTouch == nil {
+                lookTouch = touch
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let point = touch.location(in: view)
+            if touch === stickTouch {
+                stick = SIMD2(Float(point.x - stickOrigin.x), Float(stickOrigin.y - point.y)) / 55
+                let length = (stick.x * stick.x + stick.y * stick.y).squareRoot()
+                if length > 1 { stick /= length }
+            } else if touch === lookTouch {
+                let before = touch.previousLocation(in: view)
+                let speed = renderer.map { noolume_look_speed($0.game) } ?? 1
+                look += SIMD2(Float(point.x - before.x), Float(before.y - point.y)) * 0.0055 * speed
+            }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+
+    private func lift(_ touches: Set<UITouch>) {
+        for touch in touches {
+            if touch === stickTouch { (stickTouch, stick) = (nil, .zero) }
+            if touch === lookTouch { lookTouch = nil }
+        }
+    }
+
+    private func releaseTouches() {
+        (stickTouch, lookTouch, stick, look) = (nil, nil, .zero, .zero)
+    }
+
+    // MARK: frames
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let renderer, let drawable = view.currentDrawable, let commands = renderer.makeCommandBuffer() else { return }
+        let size = view.drawableSize
+        guard let renderer, size.width >= 64, size.height >= 64, let commands = renderer.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
-        if firstDraw == nil { firstDraw = now }
-        if lastDraw > 0 {
-            frameMs.append(Float((now - lastDraw) * 1000))
-            if frameMs.count > 120 { frameMs.removeFirst() }
-        }
+        let first = firstDraw == 0
+        if first { firstDraw = now }
+        let elapsed = lastDraw > 0 ? Float(now - lastDraw) : 0
         lastDraw = now
 
-        renderer.encode(into: commands, target: drawable.texture, time: Float(now - firstDraw!))
-        let first = !presented
-        presented = true
-        #if !targetEnvironment(simulator)
-        if first {
-            drawable.addPresentedHandler { [weak self] _ in
-                let age = processAgeMs()
-                DispatchQueue.main.async { self?.startupMs = age }
-            }
+        var input = FrameInput()
+        input.dt = elapsed
+        input.stick = stick
+        input.look = look
+        look = .zero
+        let state = ProcessInfo.processInfo.thermalState
+        if state != thermal {
+            thermal = state
+            Journal.shared.log("chaleur : \(state.rawValue) à \(Int(now - firstDraw)) s")
         }
-        #endif
+        input.thermal = UInt32(state.rawValue)
+        input.touched = stickTouch != nil || lookTouch != nil
+        // The very first frame waits for the whole world around the player.
+        renderer.blocking = first
+
+        var drawable: CAMetalDrawable?
+        var waited: CFTimeInterval = 0
+        let started = CACurrentMediaTime()
+        do {
+            info = try renderer.encode(into: commands, width: Int(size.width), height: Int(size.height), input: input) {
+                let before = CACurrentMediaTime()
+                drawable = view.currentDrawable
+                waited = CACurrentMediaTime() - before
+                return drawable?.texture
+            }
+        } catch {
+            if failure == nil {
+                failure = "\(error)"
+                Journal.shared.log("erreur d'image : \(error)")
+            }
+            return
+        }
+        guard let drawable else { return }
+        if first { Journal.shared.phase("monde") }
+        frames += 1
         commands.addCompletedHandler { [weak self] done in
-            let gpu = (done.gpuEndTime - done.gpuStartTime) * 1000
-            #if targetEnvironment(simulator)
-            // No presentation callback in the simulator: first GPU completion instead.
-            let age = processAgeMs()
-            #endif
+            let gpu = Float((done.gpuEndTime - done.gpuStartTime) * 1000)
+            let error = done.error?.localizedDescription
             DispatchQueue.main.async {
                 self?.gpuMs = gpu
-                #if targetEnvironment(simulator)
-                if first { self?.startupMs = age }
-                #endif
+                if let error { Journal.shared.log("erreur GPU : \(error)") }
+                if first { self?.shown() }
             }
         }
         commands.present(drawable)
         commands.commit()
+        let cpu = Float((CACurrentMediaTime() - started - waited) * 1000)
 
-        if now - lastRefresh > 0.25 {
+        if view.preferredFramesPerSecond != info.fps { view.preferredFramesPerSecond = info.fps }
+        if elapsed > 0 {
+            let ms = elapsed * 1000
+            let sample = NoolumeSample(frame_ms: ms, gpu_ms: gpuMs, cpu_ms: cpu,
+                                       thermal: UInt32(state.rawValue), triangles: UInt32(info.triangles))
+            // At a lowered rate (long pause) a long interval is not a hitch.
+            let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: info.fps < 60 && ms < 40 ? 0 : ms,
+                                     gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
+            if noolume_sample(renderer.game, sample, hitch) != 0 { finishRun(renderer) }
+        }
+        if now - lastRefresh > 0.5 {
             lastRefresh = now
-            refresh(size: drawable.texture)
+            refresh(force: false)
         }
     }
 
-    private func refresh(size texture: MTLTexture) {
-        var fps: Float = 0
-        var worst: Float = 0
-        noolume_frame_stats(frameMs, UInt32(frameMs.count), &fps, &worst)
-        let thermal: String
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: thermal = "nominal"
-        case .fair: thermal = "modéré"
-        case .serious: thermal = "élevé"
-        case .critical: thermal = "critique"
-        @unknown default: thermal = "inconnu"
+    /// The first 3D frame is done: drop the launch image.
+    private func shown() {
+        Journal.shared.phase("image")
+        cover.isHidden = true
+        cover.image = nil
+    }
+
+    private func finishRun(_ renderer: Renderer) {
+        UIApplication.shared.isIdleTimerDisabled = false
+        panel.showProgress("")
+        let text = reportText(renderer)
+        Journal.shared.log(text)
+        let stamp = Int(Date().timeIntervalSince1970)
+        Journal.shared.write(renderer.text(3), to: "mesure-\(stamp).csv")
+        Journal.shared.write(text, to: "bilan-\(stamp).txt")
+        panel.showReport(text)
+    }
+
+    private func reportText(_ renderer: Renderer) -> String {
+        "Noolume \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
+            + renderer.text(2)
+            + renderer.text(4) + "\n"
+            + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo\n"
+            + "démarrage (ms) : " + Journal.shared.startupText
+    }
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
+    private func refresh(force: Bool) {
+        guard let renderer else { return }
+        let slow = renderer.text(5)
+        if !slow.isEmpty { Journal.shared.log(slow) }
+        panel.showProgress(renderer.text(1))
+        if panel.isOpen || force {
+            let temporal = info.mode == .temporal ? "" : " (affiché : \(info.mode == .spatial ? "spatial" : "MSAA"))"
+            panel.show("""
+            Noolume \(version) · \(renderer.text(6))\(temporal)
+            \(renderer.text(0))
+            3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo (libre \(Journal.availableMB))
+            \(renderer.text(4))
+            démarrage (ms) : \(Journal.shared.startupText)
+            \(renderer.settingsErrors)
+            """)
         }
-        let text = String(format: "Noolume 0.4.0\nFPS %.0f (pire %.1f ms)\nGPU %.2f ms\nRendu %d × %d\nÉtat thermique : %@\nDémarrage %.0f ms\nTriangles %d",
-                          fps, worst, gpuMs, texture.width, texture.height, thermal, startupMs, renderer?.triangleCount ?? 0)
-        stats.text = text
-        if !logged, startupMs > 0, frameMs.count >= 100 {
+        if !logged, frames >= 30, Journal.shared.phases.contains(where: { $0.0 == "image" }) {
             logged = true
-            print("NOOLUME " + text.replacingOccurrences(of: "\n", with: " | "))
+            print("NOOLUME \(renderer.text(0)) | \(Journal.shared.startupText)")
             fflush(stdout)
         }
+    }
+
+    private var thermalName: String {
+        ["nominal", "modéré", "élevé", "critique"][min(max(thermal.rawValue, 0), 3)]
     }
 }

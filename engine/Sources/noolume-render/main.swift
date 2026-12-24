@@ -10,18 +10,32 @@ guard arguments.count == 3, let device = MTLCreateSystemDefaultDevice() else {
 }
 let out = URL(fileURLWithPath: arguments[2], isDirectory: true)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-
-var start = Date()
 let library = try device.makeLibrary(URL: URL(fileURLWithPath: arguments[1]))
-let renderer = try Renderer(device: device, library: library)
-print(String(format: "setup_ms=%.1f triangles=%d", -start.timeIntervalSinceNow * 1000, renderer.triangleCount))
+
+func renderer(_ settings: String) throws -> Renderer {
+    try Renderer(device: device, library: library, settings: settings)
+}
+
+func shot(_ r: Renderer, _ name: String, _ width: Int, _ height: Int, _ view: String) throws {
+    let start = Date()
+    let (image, info, gpu) = try r.still(width: width, height: height, at: Renderer.views[view]!)
+    print(String(format: "%@ %dx%d render=%dx%d triangles=%d wall_ms=%.1f gpu_ms=%.2f", name, width, height,
+                 info.renderWidth, info.renderHeight, info.triangles, -start.timeIntervalSinceNow * 1000, gpu))
+    try image.writePNG(to: out.appendingPathComponent("\(name).png"))
+}
 
 // The launch image is wider than any screen: aspect fill then crops the sides,
-// exactly as the camera (fixed vertical field of view) does.
-let shots: [(String, Int, Int, Float)] = [("launch", 2532, 1170, 0), ("ipad", 1024, 768, 0), ("icon", 1024, 1024, 0)]
-for (name, width, height, time) in shots {
-    start = Date()
-    let (image, gpu) = try renderer.image(width: width, height: height, time: time)
-    print(String(format: "%@ %dx%d wall_ms=%.1f gpu_ms=%.2f", name, width, height, -start.timeIntervalSinceNow * 1000, gpu))
-    try image.writePNG(to: out.appendingPathComponent("\(name).png"))
+// exactly as the camera (fixed vertical field of view) does. Full resolution.
+let best = try renderer("mode = msaa\nrender_scale = 1")
+for (name, value) in best.setupPhases { print(String(format: "setup %@ %.1f ms", name, value)) }
+try shot(best, "launch", 2532, 1170, "start")
+try shot(best, "icon", 1024, 1024, "tree")
+for view in Renderer.views.keys.sorted() { try shot(best, "view-\(view)", 1688, 780, view) }
+try shot(best, "view-ipad", 1180, 820, "start")
+// Same picture as the phone would compute it, by mode and tier.
+for (mode, name) in [("msaa", "msaa"), ("spatial", "spatial")] {
+    try shot(try renderer("mode = \(mode)"), "mode-\(name)", 2532, 1170, "start")
+}
+for (tier, name) in [("0.5", "05"), ("1.5", "15")] {
+    try shot(try renderer("triangles = \(tier)"), "tier-\(name)", 1688, 780, "start")
 }

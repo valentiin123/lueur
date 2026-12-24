@@ -1,26 +1,77 @@
-// C ABI of core/ffi. Keep in sync with core/ffi/src.
+// C ABI of core/ffi. Keep in sync with core/ffi/src/lib.rs.
 #pragma once
 #include <stdint.h>
 
-typedef struct NoolumeScene NoolumeScene;
+#define NOOLUME_SEED 7
+#define NOOLUME_NODE_VERTICES 1221
+
+typedef struct NoolumeGame NoolumeGame;
+typedef struct NoolumePlant NoolumePlant;
+
+// Column-major matrices and float4 only: same layout in Rust, C and MSL.
+typedef struct {
+    float view_projection[16], current[16], previous[16], inverse[16], shadow_near[16], shadow_far[16];
+    float eye[4], previous_eye[4], sun[4], screen[4], player[4];
+} NoolumeUniforms;
 
 typedef struct {
-    float position[3];
-    float normal[3];
-    float color[3];
-} NoolumeVertex;
+    float dt;
+    float stick[2];
+    float look[2];
+    uint32_t width, height, thermal, touched, temporal_supported;
+    uint32_t spatial_supported;
+} NoolumeInput;
+
+typedef struct { float x, z, size; uint32_t quads; } NoolumeNode;
+typedef struct { int32_t cx, cz; uint32_t level, count, segments; float width; } NoolumeGrass;
+typedef struct { float rows[12]; float info[4]; } NoolumeProp;
+typedef struct { uint32_t species, lod, first, count; } NoolumeDraw;
+typedef struct { float position[3]; uint8_t shape[4]; uint8_t tone[4]; } NoolumeBlade;
+typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4]; } NoolumeGround;
+typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t extra[4]; } NoolumeVertex;
 
 typedef struct {
-    float view_projection[16];
-    float inverse_view_projection[16];
-    float light_view_projection[16];
-    float eye[3];
-    float sun_direction[3];
-} NoolumeCamera;
+    NoolumeUniforms uniforms;
+    uint32_t mode, tier, render_width, render_height, msaa, fps, update_far_shadow, reset_history, level;
+    const NoolumeNode *nodes; uint32_t node_count;
+    const NoolumeGrass *grass; uint32_t grass_count;
+    const NoolumeProp *instances; uint32_t instance_count;
+    const NoolumeDraw *props; uint32_t prop_count;
+    const NoolumeDraw *near_shadow; uint32_t near_shadow_count;
+    const NoolumeDraw *far_shadow; uint32_t far_shadow_count;
+    uint32_t triangles, shadow_triangles, cells_built;
+} NoolumeFrame;
 
-NoolumeScene *noolume_scene_new(uint32_t seed, uint32_t resolution);
-void noolume_scene_free(NoolumeScene *scene);
-const NoolumeVertex *noolume_scene_vertices(const NoolumeScene *scene, uint32_t *count);
-const uint32_t *noolume_scene_indices(const NoolumeScene *scene, uint32_t *count);
-NoolumeCamera noolume_camera(uint32_t seed, float time, float aspect);
-void noolume_frame_stats(const float *frame_ms, uint32_t count, float *fps, float *worst_ms);
+typedef struct { float frame_ms, gpu_ms, cpu_ms; uint32_t thermal, triangles; } NoolumeSample;
+typedef struct { float at_s, frame_ms, gpu_ms, cpu_ms; uint32_t built; } NoolumeHitch;
+
+typedef struct {
+    const NoolumeVertex *vertices; uint32_t vertex_count;
+    const uint32_t *indices; uint32_t index_count;
+    NoolumePlant *owner;
+} NoolumePlantData;
+
+NoolumeGame *noolume_new(const char *settings);
+void noolume_free(NoolumeGame *game);
+const char *noolume_settings_template(void);
+const char *noolume_errors(NoolumeGame *game);
+float noolume_look_speed(const NoolumeGame *game);
+NoolumeFrame noolume_frame(NoolumeGame *game, const NoolumeInput *input);
+void noolume_record_sown(NoolumeGame *game, int32_t cx, int32_t cz, uint32_t level, uint32_t count);
+uint32_t noolume_sample(NoolumeGame *game, NoolumeSample sample, NoolumeHitch hitch);
+// 0 ten-minute trial, 1 mode comparison, 2 tier comparison, other: stop.
+void noolume_run(NoolumeGame *game, uint32_t kind);
+void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
+// 0 next display mode, 1 next triangle tier.
+void noolume_cycle(NoolumeGame *game, uint32_t what);
+void noolume_demo_report(NoolumeGame *game);
+// 0 live, 1 progress, 2 report, 3 CSV, 4 worst frames, 5 slow frame journal, 6 mode and tier.
+const char *noolume_text(NoolumeGame *game, uint32_t what);
+
+uint32_t noolume_blade_capacity(uint32_t level);
+uint32_t noolume_blades(uint32_t seed, int32_t cx, int32_t cz, uint32_t level, NoolumeBlade *out);
+void noolume_node(uint32_t seed, float x, float z, float size, NoolumeGround *out, float *low);
+uint32_t noolume_node_indices(uint16_t *out);
+NoolumePlantData noolume_plant(uint32_t species, uint32_t lod);
+void noolume_plant_free(NoolumePlant *owner);
+void noolume_noise(uint32_t size, uint32_t seed, uint8_t *out);

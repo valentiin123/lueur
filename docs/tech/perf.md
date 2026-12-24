@@ -71,6 +71,21 @@ Ce n'est pas un verdict (palier Max, essai interrompu). La ligne `Rust (ios-aarc
 
 Conséquence : environ 2 ms de marge GPU en natif (16,7 ms par image) sur une scène pauvre. Le monde détaillé rend donc la 3D en résolution réduite puis l'agrandit, et la mémoire est à surveiller (4 Go).
 
+## Moteur Metal, IPA 0.4.0 sur iPhone (24/12/2026)
+Source : capture d'écran de l'utilisateur. Première mesure du moteur Metal sur appareil.
+
+| Mesure | Valeur |
+|---|---|
+| FPS | 59 |
+| Pire image | 50,2 ms : **au-dessus du seuil de 33,4 ms**, cause et moment inconnus |
+| GPU | 8,94 ms |
+| 3D | 2532×1170 (native) |
+| Triangles | 221 042 |
+| Chaleur | nominale |
+| Démarrage | 1156 ms |
+
+La durée de l'essai n'est pas connue : **la chauffe longue n'est pas mesurée**, et ce n'est pas un verdict. À partir de la 0.5.0, la pire image est datée (démarrage : les 10 premières secondes ; ou en jeu) et chaque image de plus de 33,4 ms est journalisée avec les temps GPU/CPU et le nombre de cellules créées.
+
 ## Monde 0.3.0 (`game/world/`) : non mesuré sur appareil
 
 Godot 4.8 sur Metal, renderer Mobile : seul **MetalFX spatial** est disponible (temporel et FSR refusés, voir `moteur.md`). Il est activé si l'appareil le déclare, sinon bilinéaire.

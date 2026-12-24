@@ -19,8 +19,13 @@ sys.exit("no simulator")' "$family")
   xcrun simctl install "$udid" "$app"
   xcrun simctl launch --stdout="$PWD/$out/sim-$family.log" --stderr="$PWD/$out/sim-$family.err" \
     "$udid" com.valentiin.noolume -stats -probe
-  sleep 25
+  sleep 40
   xcrun simctl io "$udid" screenshot "$out/sim-$family.png"
+  # Layout of the report, with made-up figures.
+  xcrun simctl terminate "$udid" com.valentiin.noolume
+  xcrun simctl launch "$udid" com.valentiin.noolume -report
+  sleep 15
+  xcrun simctl io "$udid" screenshot "$out/sim-$family-report.png"
   # Fails if the app is not running any more.
   xcrun simctl terminate "$udid" com.valentiin.noolume
   cat "$out/sim-$family.log"

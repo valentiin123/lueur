@@ -1,5 +1,11 @@
-//! Pure game logic, free of any Godot dependency.
+//! Pure game logic, free of any engine or GPU dependency.
 
+pub mod game;
+pub mod math;
+pub mod planner;
+pub mod player;
+pub mod settings;
+pub mod trial;
 pub mod world;
 
 /// FSRS-4.5 forgetting curve constants.

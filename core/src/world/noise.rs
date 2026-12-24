@@ -67,6 +67,30 @@ pub fn ridged(x: f32, y: f32, octaves: u32, seed: u32) -> f32 {
     sum / norm
 }
 
+/// Tileable RGBA noise (`size`² texels) for the shaders: broad, medium and
+/// fine value noise, then white noise.
+pub fn texture(size: usize, seed: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(size * size * 4);
+    let value = |x: usize, y: usize, cells: usize, seed: u32| {
+        let (fx, fy) = (x as f32 * cells as f32 / size as f32, y as f32 * cells as f32 / size as f32);
+        let (ix, iy) = (fx as usize, fy as usize);
+        let fade = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (tx, ty) = (fade(fx.fract()), fade(fy.fract()));
+        let at = |i: usize, j: usize| (hash2((i % cells) as i32, (j % cells) as i32, seed) >> 24) as f32;
+        lerp(lerp(at(ix, iy), at(ix + 1, iy), tx), lerp(at(ix, iy + 1), at(ix + 1, iy + 1), tx), ty)
+    };
+    for y in 0..size {
+        for x in 0..size {
+            for (c, cells) in [(0, 8), (1, 24), (2, 64)] {
+                let v = value(x, y, cells, seed + c) * 0.65 + value(x, y, cells * 2, seed + c + 9) * 0.35;
+                out.push(v as u8);
+            }
+            out.push((hash2(x as i32, y as i32, seed + 7) >> 24) as u8);
+        }
+    }
+    out
+}
+
 #[inline]
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
