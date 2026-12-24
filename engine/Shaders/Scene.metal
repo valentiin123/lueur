@@ -794,7 +794,8 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float ao = 0.35 + 0.65 * in.color.a;
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float low = (1.0 - smoothstep(0.12, 0.40, in.height)) * step(base.r, base.g) * step(base.b, base.g);
-    base = mix(base, float3(0.200, 0.380, 0.060), low * 0.55);
+    base = mix(base, float3(0.230, 0.430, 0.070), low * 0.8);
+    lit = mix(lit, max(lit, 0.75), low);
     facing = normalize(mix(facing, float3(0, 1, 0), low));
     ao = mix(ao, max(ao, 0.85), low);
     float3 color = light(base, facing, lit * ao, ao, u);

@@ -14,6 +14,18 @@ const PATHS: [&[(f32, f32)]; 3] = [
     &[(-28.0, 27.0), (-38.0, 16.0), (-36.0, 0.0), (-28.0, -16.0), (-25.0, -36.0)],
 ];
 
+/// Whether a point is on one of the trodden paths.
+pub fn on_path(x: f32, z: f32) -> bool {
+    PATHS.iter().any(|path| {
+        path.windows(2).any(|pair| {
+            let ((ax, az), (bx, bz)) = (pair[0], pair[1]);
+            let (ex, ez) = (bx - ax, bz - az);
+            let t = (((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez)).clamp(0.0, 1.0);
+            (x - ax - ex * t).hypot(z - az - ez * t) < 1.1
+        })
+    })
+}
+
 struct Map<'a> {
     x0: f32,
     z0: f32,

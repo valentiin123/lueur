@@ -359,7 +359,7 @@ pub fn props(world: &World, layer: u32, cx: i32, cz: i32) -> Vec<Prop> {
         out.retain(|p| {
             let (x, z) = (p.rows[0][3], p.rows[2][3]);
             let flower = (FLOWER as f32..BUSH as f32).contains(&p.info[0]);
-            v.outside(x, z) > 2.5 || (flower && !v.bare(x, z))
+            (v.outside(x, z) > 2.5 || (flower && !v.bare(x, z))) && !(flower && crate::contact::on_path(x, z))
         });
         for p in &mut out {
             if let Some(y) = v.surface(p.rows[0][3], p.rows[2][3]) {
