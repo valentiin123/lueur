@@ -388,7 +388,35 @@ def main():
     instances.append([len(models), 0, 0, 0, 0, 1, -1])
     models.append(model([{OPAQUE: water_mesh}], 0, 0, False, 2))
 
+    # Houses one can walk into: the furnished room, the door and the fake rooms
+    # behind the windows are handled one by one by the core.
+    rooms, inner = b"", []
     col = p["collision"]
+    for r in p.get("interiors", []):
+        parts = {m: cooker.mesh(r["mesh"][k], m) for k, m in (("opaque", OPAQUE), ("foliage", FOLIAGE)) if k in r["mesh"]}
+        x, y, z, yaw = r["transform"]
+        record = len(instances)
+        instances.append([len(models), x, y, z, yaw, 1, -1])
+        models.append(model([parts], 0, 0, False, 8))
+        cx, _, cz = r["room"]["center"]
+        width, height, depth = r["room"]["size"]
+        hx, hz = width / 2, depth / 2
+        ryaw = r["room"]["yaw"]
+        walls, furniture = [], []
+        for b in r["collision"]["boxes_x_z_hx_hz_yaw"]:
+            dx, dz = b[0] - cx, b[1] - cz
+            lx, lz = math.cos(ryaw) * dx - math.sin(ryaw) * dz, math.sin(ryaw) * dx + math.cos(ryaw) * dz
+            (walls if abs(lx) > hx - 0.01 or abs(lz) > hz - 0.01 else furniture).append(b)
+        first = len(inner)
+        inner += walls + furniture
+        door = r["portals"][0]["center"]
+        occluders = r["replaces_occluders"]
+        rooms += struct.pack("<8I10f2I", record, index[r["door"]["module"], r["door"]["instance"]],
+                             index[r["backs"]["module"], r["backs"]["instance"]], first, len(walls),
+                             len(walls) + len(furniture), min(occluders), len(occluders),
+                             cx, cz, ryaw, hx, hz, r["floor_height"], height, door[0], door[2],
+                             r["door"]["open_angle"], 0, 0)
+    replaced = {i for r in p.get("interiors", []) for i in r["collision"]["replaces_boxes"]}
     terrace, bridge = col["terrace"], col["bridge"]
     meta = struct.pack("<17f", half, *terrace["rect_x0_x1_z0_z1"], terrace["height"], *terrace["stairs_x0_x1_z0_z1"],
                        bridge["half_width"], *bridge["z"], bridge["height"], p.get("water_level", 0.05),
@@ -402,7 +430,7 @@ def main():
         t = sheet.size[0] // 4
         return [sheet.crop((i % 4 * t, i // 4 * t, i % 4 * t + t, i // 4 * t + t)) for i in range(16)]
 
-    boxes = col["boxes_x_z_hx_hz_yaw"]
+    boxes = [b for i, b in enumerate(col["boxes_x_z_hx_hz_yaw"]) if i not in replaced]
     sections = [
         (b"MESH", b"".join(cooker.meshes), len(cooker.meshes)),
         (b"VERT", np.concatenate(cooker.vertices).tobytes(), cooker.vertex_count),
@@ -415,6 +443,8 @@ def main():
         (b"OCCL", b"".join(struct.pack("<7f", *o["center"], o["yaw"], *o["size"]) for o in p["occluders"]),
          len(p["occluders"])),
         (b"META", meta, 17),
+        (b"ROOM", rooms, len(p.get("interiors", []))),
+        (b"IBOX", b"".join(struct.pack("<5f", *b) for b in inner), len(inner)),
         (b"GRID", grids(p, water_points, water_tris), 1),
         (b"SMOK", b"".join(struct.pack("<3f", *s) for s in p["smoke"]), len(p["smoke"])),
         (b"TALB", texture(tool, layers("albedo.png"), 6, True, preset), 16),

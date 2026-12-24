@@ -153,6 +153,11 @@ static float3 ambient_light(float3 n, float4 gi) {
     return sky * 0.90 + ground * 1.25 + float3(0.035, 0.032, 0.030);
 }
 
+static float3 indoor_light(float3 albedo, float3 n, float ao, float lamp) {
+    float3 day = float3(0.56, 0.50, 0.45) * (0.82 + 0.18 * n.y);
+    return albedo * (day * ao + float3(1.55, 1.02, 0.58) * lamp * mix(0.35, 1.0, ao));
+}
+
 static float3 light_in(float3 albedo, float3 n, float lit, float ao, float4 gi, constant Uniforms &u) {
     float wrap = saturate((dot(n, u.sun.xyz) + 0.12) / 1.12);
     return albedo * (float3(3.75, 3.00, 2.00) * wrap * lit + ambient_light(n, gi) * ao);
@@ -701,6 +706,8 @@ struct VillageOut {
     float layer [[flat]];
     float fade [[flat]];
     float height;
+    float indoor [[flat]];  // 1: a furnished room, lit by its windows and lamps
+    float lamp;             // lamp light baked per vertex by the art scripts
     float4 current;
     float4 previous;
 };
@@ -738,6 +745,8 @@ vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance
     o.layer = float(in.extra[0]);
     o.fade = p.info.y;
     o.height = local.y;
+    o.indoor = p.info.z;
+    o.lamp = float(in.extra[2]) / 255.0 * 1.6;
     o.position = u.viewProjection * float4(world, 1);
     o.current = u.current * float4(world, 1);
     o.previous = u.previous * float4(flutter(base, sway, u.previousEye.w, u.player.w), 1);
@@ -826,7 +835,13 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             bump = normalize(mix(bump, float3(0, 1, 0), 0.7));
         }
         float4 gi = indirect(in.world, n, volume, area);
-        color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, gi, u);
+        if (in.indoor > 0.5) {      // no sun through the roof, no sky to mirror
+            lit = 0.0;
+            gi.a = 0.0;
+            color = indoor_light(base, bump, ao, in.lamp);
+        } else {
+            color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, gi, u);
+        }
         // Sun highlight and sky reflection, both widened by the roughness.
         float3 h = normalize(sun + view);
         float a2 = rough * rough * rough * rough;
@@ -902,7 +917,9 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     lit = mix(lit, max(lit, 0.75), low);
     facing = normalize(mix(facing, float3(0, 1, 0), low));
     ao = mix(ao, max(ao, 0.85), low);
-    float3 color = light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
+    if (in.indoor > 0.5) { lit = 0.0; }
+    float3 color = in.indoor > 0.5 ? indoor_light(base, facing, ao, in.lamp)
+        : light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
     color += base * float3(1.4, 1.6, 0.6) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao;
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);

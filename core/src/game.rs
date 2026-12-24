@@ -309,6 +309,7 @@ impl Game {
         };
         self.previous = Some((current, view.eye, self.time));
 
+        self.plan.hero = [self.player.x, self.player.z];
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
         self.planner.lean = self.settings.lean_village;
         let shadow_near = cascade(near_focus, SHADOW_NEAR);

@@ -42,6 +42,8 @@ pub struct PropDraw {
 
 #[derive(Default)]
 pub struct Plan {
+    /// Where the walker stands (x, z): doors open for it.
+    pub hero: [f32; 2],
     pub nodes: Vec<Node>,
     pub grass: Vec<GrassDraw>,
     pub instances: Vec<Prop>,
@@ -323,7 +325,7 @@ impl Planner {
         }
 
         if let Some(site) = village::site() {
-            site.visible(eye, view_projection, [near_light, far_light], [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
+            site.visible(eye, view_projection, [near_light, far_light], plan.hero, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
             plan.triangles += plan.village.triangles;
             plan.shadow_triangles += plan.village.shadow_triangles;
         }

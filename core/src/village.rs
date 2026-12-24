@@ -36,6 +36,17 @@ pub struct Visible {
     pub step: f32,
     /// Per instance, then per cluster.
     fades: Vec<Fade>,
+    /// Per room: how far the door is open and how far the room has taken the
+    /// place of the fake rooms behind its windows.
+    doors: Vec<RoomState>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RoomState {
+    open: f32,
+    shown: f32,
+    wanted_open: bool,
+    wanted_shown: bool,
 }
 
 /// A level hand-over or appearance runs in time, so that standing still never
@@ -101,6 +112,52 @@ impl Block {
     }
 }
 
+/// Radius against the walls of a room: its doors are only 0.72 m wide.
+const INDOOR_RADIUS: f32 = 0.2;
+/// The camera widens nothing but shortens to this inside a room.
+const ROOM_BOOM: f32 = 2.1;
+const OUT_BOOM: f32 = 5.2;
+
+/// A house one can walk into (`ROOM` and `IBOX` sections).
+struct Room {
+    /// Instances: furnished room, door leaf, fake rooms behind the windows.
+    room: usize,
+    door: usize,
+    backs: usize,
+    /// Footprint of the inside, floor and ceiling in world height.
+    inside: Block,
+    door_at: [f32; 2],
+    hinge: [f32; 3],
+    hinge_yaw: f32,
+    open_angle: f32,
+    walls: Vec<Block>,
+    furniture: Vec<Block>,
+    /// Occluders of the once solid house.
+    replaces: [usize; 2],
+}
+
+impl Room {
+    /// 0 outside, 1 well inside, continuous across the doorway.
+    fn depth_in(&self, x: f32, z: f32) -> f32 {
+        let p = self.inside.local(x, z);
+        let m = (self.inside.half[0] - p[0].abs()).min(self.inside.half[1] - p[1].abs());
+        smoothstep(-0.2, 0.45, m)
+    }
+}
+
+/// Pushes a circle out of an oriented box.
+fn push_out(b: &Block, x: &mut f32, z: &mut f32, radius: f32) {
+    let p = b.local(*x, *z);
+    let over = [b.half[0] + radius - p[0].abs(), b.half[1] + radius - p[1].abs()];
+    if over[0] > 0.0 && over[1] > 0.0 {
+        let mut push = [0.0; 2];
+        let k = usize::from(over[1] < over[0]);
+        push[k] = over[k] * p[k].signum();
+        *x += b.cos * push[0] + b.sin * push[1];
+        *z += -b.sin * push[0] + b.cos * push[1];
+    }
+}
+
 static SITE: std::sync::OnceLock<Site> = std::sync::OnceLock::new();
 
 /// The village of this process, once installed.
@@ -136,6 +193,7 @@ pub struct Site {
     occluders: Vec<Block>,
     grid: usize,
     cell: f32,
+    rooms: Vec<Room>,
     flags: Vec<u8>,
     surface: Vec<f32>,
     terrain: Vec<f32>,
@@ -223,6 +281,7 @@ impl Site {
             let (rows, low, high) = place(&meshes, models.get(model)?, pos, yaw, scale);
             Some(Instance { model, rows, cluster, low, high })
         };
+        let (b_inst, ..) = r.section(b"INST")?;
         let instances = r.records(b"INST", 32, |a| {
             instance(r.u(a)? as usize, r.floats(a + 4)?, r.f(a + 16)?, r.f(a + 20)?, r.u(a + 24)? as i32)
         })?;
@@ -266,6 +325,42 @@ impl Site {
             let [x, y, z, yaw, sx, sy, sz] = r.floats(a)?;
             Some(block(x, z, [sx * 0.5, sz * 0.5], yaw, [LEVEL + y - sy * 0.5, LEVEL + y + sy * 0.5]))
         })?;
+        // Rooms are optional: a village without any stays solid.
+        let inner = |a: usize| {
+            let [x, z, hx, hz, yaw] = r.floats(a)?;
+            Some(block(x, z, [hx, hz], yaw, [0.0, 0.0]))
+        };
+        let inner: Vec<Block> = if r.section(b"IBOX").is_some() { r.records(b"IBOX", 20, inner)? } else { Vec::new() };
+        let rooms = if r.section(b"ROOM").is_some() {
+            r.records(b"ROOM", 80, |a| {
+                let u = |k: usize| Some(r.u(a + k * 4)? as usize);
+                let [x, z, yaw, hx, hz, floor, height, door_x, door_z, open_angle] = r.floats(a + 32)?;
+                let (first, walls, all) = (u(3)?, u(4)?, u(5)?);
+                if walls > all || first + all > inner.len() || [u(0)?, u(1)?, u(2)?].iter().any(|&i| i >= instances.len()) {
+                    return None;
+                }
+                let copy = |k: usize| {
+                    let b = &inner[first + k];
+                    Block { x: b.x, z: b.z, half: b.half, sin: b.sin, cos: b.cos, height: [LEVEL + floor, LEVEL + floor + height] }
+                };
+                let door = r.floats::<5>(b_inst + u(1)? * 32 + 4)?;
+                Some(Room {
+                    room: u(0)?,
+                    door: u(1)?,
+                    backs: u(2)?,
+                    inside: block(x, z, [hx, hz], yaw, [LEVEL + floor, LEVEL + floor + height]),
+                    door_at: [door_x + ORIGIN.0, door_z + ORIGIN.1],
+                    hinge: [door[0], door[1], door[2]],
+                    hinge_yaw: door[3],
+                    open_angle,
+                    walls: (0..walls).map(copy).collect(),
+                    furniture: (walls..all).map(copy).collect(),
+                    replaces: [u(6)?, u(7)?],
+                })
+            })?
+        } else {
+            Vec::new()
+        };
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
@@ -295,6 +390,7 @@ impl Site {
             circles,
             boxes,
             occluders,
+            rooms,
         })
     }
 
@@ -362,7 +458,7 @@ impl Site {
                 each(cx, cz, radius, &move |x, z| ((x - cx).hypot(z - cz) - radius).max(0.0));
             }
         }
-        for b in &self.boxes {
+        for b in self.boxes.iter().chain(self.rooms.iter().flat_map(|r| r.walls.iter().chain(&r.furniture))) {
             each(b.x, b.z, b.half[0].hypot(b.half[1]), &|x, z| {
                 let p = b.local(x, z);
                 (p[0].abs() - b.half[0]).max(0.0).hypot((p[1].abs() - b.half[1]).max(0.0))
@@ -406,18 +502,57 @@ impl Site {
                 }
             }
             for b in &self.boxes {
-                let p = b.local(x, z);
-                let over = [b.half[0] + PLAYER_RADIUS - p[0].abs(), b.half[1] + PLAYER_RADIUS - p[1].abs()];
-                if over[0] > 0.0 && over[1] > 0.0 {
-                    let mut push = [0.0; 2];
-                    let k = usize::from(over[1] < over[0]);
-                    push[k] = over[k] * p[k].signum();
-                    x += b.cos * push[0] + b.sin * push[1];
-                    z += -b.sin * push[0] + b.cos * push[1];
+                push_out(b, &mut x, &mut z, PLAYER_RADIUS);
+            }
+            for room in &self.rooms {
+                if (room.inside.x - x).hypot(room.inside.z - z) < 8.0 {
+                    for b in room.walls.iter().chain(&room.furniture) {
+                        push_out(b, &mut x, &mut z, INDOOR_RADIUS);
+                    }
                 }
             }
         }
         (self.flag(x, z) & 2 == 0 || self.on_bridge(x, z)).then_some((x, z))
+    }
+
+    /// The room under `(x, z)` and how far inside it is (0 to 1).
+    fn room_at(&self, x: f32, z: f32) -> Option<(&Room, f32)> {
+        self.rooms.iter().map(|r| (r, r.depth_in(x, z))).find(|r| r.1 > 0.0)
+    }
+
+    /// How much indoors the walker at `(x, z)` is, 0 to 1.
+    pub fn indoors(&self, x: f32, z: f32) -> f32 {
+        self.room_at(x, z).map_or(0.0, |r| r.1)
+    }
+
+    /// Height of the eyes above the feet and the longest camera arm that stays
+    /// out of the walls, from a walker at `(x, z)` standing at `ground`.
+    pub fn camera(&self, x: f32, ground: f32, z: f32, dir: V3) -> (f32, f32) {
+        let room = self.room_at(x, z);
+        let inside = room.as_ref().map_or(0.0, |r| r.1);
+        let lift = lerp(1.25, 0.95, inside);
+        let longest = lerp(OUT_BOOM, ROOM_BOOM, inside);
+        let target = [x, ground + lift, z];
+        let solid = |p: V3| match room {
+            // Inside: the room's own walls, floor and ceiling.
+            Some((r, _)) => {
+                let inside = r.inside.local(p[0], p[2]);
+                let over = inside[0].abs() < r.inside.half[0] && inside[1].abs() < r.inside.half[1];
+                r.walls.iter().any(|b| {
+                    let q = b.local(p[0], p[2]);
+                    p[1] < b.height[1] + 0.6 && q[0].abs() < b.half[0] + 0.12 && q[1].abs() < b.half[1] + 0.12
+                }) || over && p[1] > r.inside.height[1] - 0.1
+            }
+            None => self.inside_building(p),
+        };
+        let mut d = 0.05;
+        while d < longest {
+            if solid([target[0] - dir[0] * d, target[1] - dir[1] * d, target[2] - dir[2] * d]) {
+                return (lift, (d - if inside > 0.0 { 0.1 } else { 0.35 }).max(0.05 + 0.85 * (1.0 - inside)));
+            }
+            d += 0.1;
+        }
+        (lift, longest)
     }
 
     /// Whether a point is inside a building: the camera stays out of them.
@@ -436,7 +571,11 @@ impl Site {
         if near < 3.0 {
             return false;
         }
-        self.occluders.iter().any(|b| {
+        self.occluders.iter().enumerate().any(|(n, b)| {
+            // A house one can enter is seen through: it hides nothing.
+            if self.rooms.iter().any(|r| (r.replaces[0]..r.replaces[0] + r.replaces[1]).contains(&n)) {
+                return false;
+            }
             if (b.x - eye[0]).hypot(b.z - eye[2]) > near + b.half[0].hypot(b.half[1]) {
                 return false;
             }
@@ -466,7 +605,7 @@ impl Site {
 
     /// What to draw from `eye`; `k` scales the distances with the tier, `lean`
     /// takes the sober level written in the village file.
-    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], lights: [&[f32; 16]; 2], k: f32, lean: bool, out: &mut Visible) {
+    pub fn visible(&self, eye: V3, view_projection: &[f32; 16], lights: [&[f32; 16]; 2], hero: [f32; 2], k: f32, lean: bool, out: &mut Visible) {
         let tier = self.tiers[usize::from(lean)];
         let frustum = Frustum::new(view_projection);
         // A caster is kept when its box meets the light's box, seen or not.
@@ -532,8 +671,66 @@ impl Site {
                 push(&mut main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
             }
         }
+        // Doors open before whoever comes near can look in, and the furnished
+        // room takes over from the fake one behind the windows.
+        out.doors.resize(self.rooms.len(), RoomState::default());
+        let at_once = step >= 1.0;
+        let mut special: Vec<usize> = Vec::new();
+        for (room, state) in self.rooms.iter().zip(&mut out.doors) {
+            let inside = room.depth_in(hero[0], hero[1]) > 0.0;
+            let near = (hero[0] - room.door_at[0]).hypot(hero[1] - room.door_at[1]);
+            state.wanted_open = inside || near < if state.wanted_open { 3.1 } else { 2.5 };
+            let box_ = &self.instances[room.room];
+            let far = distance_to(eye, box_.low, box_.high);
+            state.wanted_shown = inside || far < if state.wanted_shown { 10.0 } else { 9.0 };
+            let go = |v: f32, wanted: bool, s: f32| if at_once { f32::from(u8::from(wanted)) } else if wanted { (v + s).min(1.0) } else { (v - s).max(0.0) };
+            state.open = go(state.open, state.wanted_open, step * 0.55);
+            state.shown = go(state.shown, state.wanted_shown, step);
+            special.extend([room.room, room.door, room.backs]);
+            let t = state.shown;
+            let room_box = &self.instances[room.room];
+            if t > 0.0 && (seen(room_box) || seen(&self.instances[room.backs])) {
+                push(&mut main, room_box, 0, t);
+                // Marks the indoor lighting.
+                let model = &self.models[room_box.model];
+                for &mesh in model.mesh[..2].iter().filter(|&&m| m >= 0) {
+                    if let Some(p) = main[mesh as usize * 2 + usize::from(t < 1.0)].last_mut() {
+                        p.info[2] = 1.0;
+                    }
+                }
+            }
+            let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
+            let backs = &self.instances[room.backs];
+            if t < 1.0 && group(backs) < 1.0 && seen(backs) {
+                push(&mut main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
+            }
+            // The leaf swings on its hinge, which is the origin of its mesh.
+            if group(&self.instances[room.door]) < 1.0 && frustum.sphere([room.hinge[0] + ORIGIN.0, room.hinge[1] + LEVEL + 0.6, room.hinge[2] + ORIGIN.1], 1.6) {
+                let eased = state.open * state.open * (3.0 - 2.0 * state.open);
+                let (s, c) = (room.hinge_yaw + room.open_angle * eased).sin_cos();
+                let leaf = &self.instances[room.door];
+                let mut rows = leaf.rows;
+                if eased > 0.0 {
+                    (rows[0][0], rows[0][2], rows[2][0], rows[2][2]) = (c, s, -s, c);
+                }
+                push(&mut main, &Instance { model: leaf.model, rows, cluster: -1, low: leaf.low, high: leaf.high }, 0, 1.0);
+            }
+        }
         for (index, i) in self.instances.iter().enumerate() {
             let model = &self.models[i.model];
+            if special.contains(&index) {
+                if model.shadow {
+                    let (c, r) = sphere(i);
+                    let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
+                    if near_light.sphere(c, r) {
+                        push(&mut shadow, i, usize::from(has_far), 1.0);
+                    }
+                    if far_light.sphere(c, r) {
+                        push(&mut far_shadow, i, usize::from(has_far), 1.0);
+                    }
+                }
+                continue;
+            }
             let d = distance_to(eye, i.low, i.high);
             let has_far = model.mesh[2] >= 0 || model.mesh[3] >= 0;
             // Small things are never cut: past the range the village file gave
@@ -705,7 +902,7 @@ pub(crate) mod tests {
                 &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
                 &crate::math::look_at(eye, [ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]),
             );
-            s.visible(eye, &m, [&m, &m], 1.0, false, out);
+            s.visible(eye, &m, [&m, &m], [1000.0; 2], 1.0, false, out);
         };
         let house = |d: f32| [ORIGIN.0 + 5.0, LEVEL + 1.5, ORIGIN.1 + 1.0 + d];
         view(house(4.0), &mut out);
@@ -743,7 +940,14 @@ pub(crate) mod tests {
                 let c = crate::math::apply(m, p);
                 c[3] > 0.0 && c[0].abs() <= c[3] && c[1].abs() <= c[3] && c[2] >= 0.0 && c[2] <= c[3]
             });
-            if !on_screen || s.hidden(eye, i.low, i.high) {
+            if !on_screen || s.hidden(eye, i.low, i.high) || s.models[i.model].flags & 8 != 0 {
+                continue;
+            }
+            // The fake rooms give way to the furnished one, never to nothing.
+            if let Some(r) = s.rooms.iter().find(|r| r.backs == n) {
+                let both = cover(i, 0) + cover(&s.instances[r.room], 0)
+                    + usize::try_from(i.cluster).ok().and_then(|c| s.clusters.get(c)).map_or(0.0, |c| cover(&c.instance, 0));
+                assert!(both >= 0.95, "frame {when}: room behind the windows covers {both}");
                 continue;
             }
             let merged = usize::try_from(i.cluster).ok().and_then(|c| s.clusters.get(c));
@@ -774,7 +978,7 @@ pub(crate) mod tests {
                     &crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0),
                     &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]),
                 );
-                s.visible(eye, &m, [&m, &m], 0.9, lean, &mut out);
+                s.visible(eye, &m, [&m, &m], [1000.0; 2], 0.9, lean, &mut out);
                 if i % 3 == 0 {
                     assert_nothing_is_dropped(&s, eye, &m, &out, i);
                 }
@@ -790,6 +994,32 @@ pub(crate) mod tests {
                 println!("village {} {name}: median {} max {}", if lean { "lean" } else { "full" }, list[450], list[899]);
             }
             assert!(costs[0][899] > 0, "nothing of the village was drawn");
+        }
+    }
+
+    /// Every house one can enter: walk in from the street through its door.
+    #[test]
+    fn the_cooked_village_can_be_entered() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        assert!(!s.rooms.is_empty());
+        for (n, room) in s.rooms.iter().enumerate() {
+            let (cx, cz) = (room.inside.x, room.inside.z);
+            // Outward from the room through the door.
+            let p = room.inside.local(room.door_at[0], room.door_at[1]);
+            let out = if p[0].abs() - room.inside.half[0] > p[1].abs() - room.inside.half[1] { [p[0].signum(), 0.0] } else { [0.0, p[1].signum()] };
+            let out = [room.inside.cos * out[0] + room.inside.sin * out[1], -room.inside.sin * out[0] + room.inside.cos * out[1]];
+            let (mut x, mut z) = (room.door_at[0] + out[0] * 0.9, room.door_at[1] + out[1] * 0.9);
+            let mut deepest = 0.0_f32;
+            for _ in 0..200 {
+                (x, z) = s.resolve(x - out[0] * 0.03, z - out[1] * 0.03).unwrap_or((x, z));
+                deepest = deepest.max(s.indoors(x, z));
+                let dir = [-out[0], -0.1, -out[1]];
+                let (lift, arm) = s.camera(x, LEVEL, z, dir);
+                assert!(arm > 0.0 && arm <= OUT_BOOM && lift > 0.9);
+            }
+            println!("room {n}: depth {deepest:.2}, {:.2} m from the centre", (x - cx).hypot(z - cz));
+            assert!(deepest > 0.8, "room {n} is not reached ({deepest})");
         }
     }
 

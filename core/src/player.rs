@@ -15,6 +15,8 @@ pub struct Player {
     pub pitch: f32,
     velocity: [f32; 2],
     height: f32,
+    /// Length of the camera arm: cut at once by a wall, let out slowly.
+    arm: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +37,7 @@ impl Player {
         } else {
             (0.0, 0.0, -0.06, -0.11)
         };
-        Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z) }
+        Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z), arm: 5.2 }
     }
 
     /// `stick`: right and forward, each -1..1. `look`: yaw and pitch radians.
@@ -69,6 +71,8 @@ impl Player {
         }
         let ground = ground(world, self.x, self.z);
         self.height += (ground - self.height) * (1.0 - (-dt * 8.0).exp());
+        let longest = self.clear().1;
+        self.arm = if longest < self.arm { longest } else { self.arm + (longest - self.arm) * (1.0 - (-dt * 4.0).exp()) };
     }
 
     /// Jumps to a place (trial path).
@@ -76,25 +80,27 @@ impl Player {
         (self.x, self.z, self.yaw, self.pitch) = (x, z, yaw, pitch);
         self.velocity = [0.0; 2];
         self.height = ground(world, x, z);
+        self.arm = self.clear().1;
+    }
+
+    fn direction(&self) -> V3 {
+        let f = forward(self.yaw);
+        [f[0] * self.pitch.cos(), self.pitch.sin(), f[1] * self.pitch.cos()]
+    }
+
+    /// Eye height above the feet and the longest free camera arm.
+    fn clear(&self) -> (f32, f32) {
+        village::site().map_or((1.25, 5.2), |v| v.camera(self.x, self.height, self.z, self.direction()))
     }
 
     pub fn view(&self, world: &World) -> View {
-        let f = forward(self.yaw);
-        let dir = [f[0] * self.pitch.cos(), self.pitch.sin(), f[1] * self.pitch.cos()];
-        let target = [self.x, self.height + 1.25, self.z];
-        // The camera comes closer rather than entering a house.
-        let mut back = 5.2;
-        if let Some(v) = village::site() {
-            let mut d = 0.8;
-            while d < back {
-                if v.inside_building(add(target, scale(dir, -d))) {
-                    back = (d - 0.35).max(0.9);
-                }
-                d += 0.3;
-            }
-        }
-        let mut eye = add(target, scale(dir, -back));
-        eye[1] = eye[1].max(ground(world, eye[0], eye[2]).max(0.0) + 0.75);
+        let dir = self.direction();
+        let (lift, longest) = self.clear();
+        let target = [self.x, self.height + lift, self.z];
+        // The camera comes closer rather than entering a wall.
+        let mut eye = add(target, scale(dir, -longest.min(self.arm)));
+        let low = village::site().map_or(0.0, |v| v.indoors(self.x, self.z));
+        eye[1] = eye[1].max(ground(world, eye[0], eye[2]).max(0.0) + 0.75 - 0.3 * low);
         View { eye, target: add(eye, scale(dir, 5.2)) }
     }
 }
