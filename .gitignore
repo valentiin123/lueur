@@ -5,4 +5,6 @@ build/
 *.blend1
 .env
 *.key
+# Sons sous licence : jamais dans git (le dépôt peut passer public)
+game/assets/audio/
 .DS_Store
