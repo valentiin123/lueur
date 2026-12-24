@@ -1,6 +1,6 @@
 # Direction artistique
 
-Statut : proposition v2 (24/12/2026), alignée sur les précisions de Valentin. Tous les budgets chiffrés sont des **cibles à mesurer sur appareil** : rien n'a été mesuré.
+Statut : proposition v3 (24/12/2026), alignée sur les retours 0.6.0 : **monde réaliste et très détaillé, héros mignon**. Technique, coûts et étapes : `../tech/rendu-realiste.md`.
 
 « Lueur » reste seulement le nom du dépôt et des dossiers. Ce n'est pas le titre.
 
@@ -56,41 +56,37 @@ L'oubli endort un Lumi ; il n'assombrit ni ne dégrade le pays.
 | Eau | `#3F9FA8` | `#1F6F78` |
 | Neige (jamais blanche) | `#C9D6F2` | `#7C86C0` |
 
-Règle : **le blanc neutre le plus clair à l'écran est réservé au héros.** Aucun terrain ni nuage proche ne l'égale. Le turquoise vif est réservé au héros (deux petits accents), aux vents et aux Lumis.
+Ces teintes sont des **intentions de couleur à l'écran**, pas des albédos : la lumière vient désormais du ciel et du soleil calculés, les matières de textures photoscannées. L'étalonnage par heure ramène l'image vers elles sans les forcer.
 
-## 4. Formes et matériaux
-- Grandes formes rondes et courbées par le vent, détails regroupés, lisible sur 6 pouces.
+Règle : **le héros reste l'élément proche le plus lisible.** Aucun terrain proche n'est aussi clair et neutre que sa fourrure ; soleil, nuages, neige au soleil et reflets peuvent l'être plus. Le turquoise vif reste réservé au héros (deux petits accents), aux vents et aux Lumis.
+
+## 4. Style : un monde réaliste, un héros mignon
+
+Le modèle est un beau film d'animation en décor naturel : **lumière, matières et ciel crédibles**, formes un peu adoucies et composées, créature attachante au premier plan. Ni peinture mate, ni photo grise.
+
+| Sujet | On veut | On refuse |
+|---|---|---|
+| Lumière | soleil bas et chaud souvent, ombres teintées par le ciel, rebonds, contre-jour | aplats, ambiance uniforme, ombres noires |
+| Ciel | atmosphère qui change avec l'heure, nuages en volume, lointains qui bleuissent | dégradé fixe, nuages plats |
+| Matières | photoscans CC0 retouchés : relief, rugosité, usure, mousse, coulures | couleur unie teintée de bruit, motif répété visible |
+| Formes | proportions vraies, arêtes usées, bâti légèrement irrégulier et habité | cubes nets, symétrie parfaite, jouet |
+| Végétation | plusieurs étages et espèces, vraies feuilles, vent commun | touffes identiques, cartes visibles de chant |
+| Eau | transparence près du bord, reflet rasant, rive mouillée | nappe opaque unie |
+| Intérieurs | chaque maison a ses habitants, ses objets et sa lumière | pièce générique recopiée, fausse profondeur |
+
+- **Détail à trois échelles** : silhouette (lisible sur 6 pouces), objet (ce que les gens ont posé, réparé, oublié), matière (à moins de 2 m).
+- **Civilisation et nature mêlées** : chemins usés, murets envahis, jardins, outils, linge, fumée.
+- **Réalisme tempéré** : saturation un peu au-dessus du réel, jamais d'horreur ni de saleté morbide.
 - Arbres, herbes et drapeaux indiquent la direction du vent : repère sans carte.
-- Peint à la main, mat. Familles de shaders : `world_opaque`, `foliage_scissor`, `fur`, `character`, `water`, `glow_card`.
-- `world_opaque` : couleur de sommet + atlas de détail, **AO cuite en couleur de sommet**, éclairage « wrap » à deux tons.
-- Eau opaque : normales défilantes, reflet de ReflectionProbe, rive en couleur de sommet. Pas de lecture écran ni profondeur.
+- **Aucune disparition visible** : rien n'apparaît, ne disparaît ni ne change à vue ; le lointain est simplifié, jamais retiré.
 
-## 5. Lumière et effets (Godot 4.8, renderer Mobile)
+## 5. Lumière et effets (moteur Metal)
 
-### 5.1 Ce que dit la doc
-Sources : [comparatif des renderers](https://docs.godotengine.org/en/4.8/tutorials/rendering/renderers.html), [architecture interne](https://docs.godotengine.org/en/4.8/engine_details/architecture/internal_rendering_architecture.html), [resolution scaling](https://docs.godotengine.org/en/4.8/tutorials/3d/resolution_scaling.html).
-
-| Disponible en Mobile | Indisponible en Mobile |
-|---|---|
-| LightmapGI, ReflectionProbe, decals (8 par mesh chacun) | SDFGI, VoxelGI, SSIL, SSR, SSAO |
-| Brouillard de profondeur et de hauteur, glow, tonemapping | Brouillard volumétrique |
-| MSAA 3D, alpha-to-coverage, FXAA, SMAA | TAA, FSR1, FSR2 |
-| 8 omni + 8 spot par mesh | Subsurface scattering, ombres de contact |
-
-- Tampon RGB10A2 par défaut : **HDR limité**. HDR 2D désactivé, émissifs ≤ 2,0. Le blanc du héros doit garder de la marge sous l'écrêtage.
-- Glow, profondeur de champ et lecture écran/profondeur cassent les sous-passes : coûteux.
-- Pas de prépasse de profondeur ni d'instanciation automatique ([optimisation 3D](https://docs.godotengine.org/en/4.8/tutorials/performance/optimizing_3d_performance.html)) : surveiller le surdessin, végétation en `MultiMesh`.
-
-### 5.2 Recette
-1. **Une DirectionalLight3D** (soleil puis lune, couleur et angle animés), ombres temps réel jusqu'à 25 m.
-2. Ambiance par dégradé de ciel animé + AO de sommet. **Pas de lightmap du soleil** (incompatible avec le cycle jour/nuit) ; LightmapGI seulement dans les intérieurs sans cycle, si utile.
-3. Au plus **4 OmniLight3D sans ombre** près du joueur.
-4. Halos et rayons : cartes additives (`glow_card`), petites. Glow Godot seulement si la mesure le permet ; le jeu doit être beau sans.
-5. Brouillard de profondeur et de hauteur, couleur selon l'heure ; il masque aussi le chargement lointain.
-6. Lumière des Lumis et halos locaux : petite texture vue de dessus autour du joueur (512², mise à jour aux changements), lue par les shaders via des [uniformes globaux](https://docs.godotengine.org/en/4.8/tutorials/shaders/shader_reference/shading_language.html). Aucune lumière par objet.
-7. Tonemap Filmic contre AgX à comparer. MSAA 2×. Étalonnage par heure du jour.
+La recette Godot est abandonnée (`../01-decisions.md`, D2). Choix, coûts, paliers 30 et 60 i/s et limites : `../tech/rendu-realiste.md`.
 
 ## 6. Pompli — fiche de modélisation
+
+> **Fiche périmée sur la silhouette.** Le cahier des charges prime : boule de fourrure assez large, debout sur deux pattes, poils longs et stylés, petits yeux mignons. Le quadrupède ci-dessous et la fourrure en coques courtes (§6.4) sont à réécrire après validation de la silhouette ; voir `../tech/moteur-metal.md` §3.3.
 
 ### 6.1 Concept
 Un petit animal **sauvage** des vents, à quatre pattes, qui sait s'asseoir sur son arrière-train. Fourrure blanche, petits yeux sombres. Silhouette : dos souple en arc, pattes larges comme des raquettes, petites oreilles basses, **queue large en pagaie** (gouvernail et luge) et **voile de fourrure** entre patte avant et hanche, invisible au repos, ouverte pour planer.
@@ -225,7 +221,7 @@ Signature : **« arc et coulée »**. La colonne se ramasse puis se détend, la 
 
 ## 7. Caméra, écrans, interface
 
-**Caméra** : troisième personne, plongée ≈ 25°, suivi amorti qui s'élargit avec la vitesse (+6° de champ au plus, désactivable). Pas de flou de profondeur.
+**Caméra** : troisième personne, plongée ≈ 25°, suivi amorti qui s'élargit avec la vitesse (+6° de champ au plus, désactivable). Pas de flou de profondeur. Dans les intérieurs, elle se rapproche et s'abaisse sans traverser les murs ni faire disparaître une paroi à vue.
 
 **Adaptation aux écrans** (paysage, `aspect expand`) : le champ horizontal reste confortable.
 
@@ -249,29 +245,6 @@ Interface en points, dans les zones sûres, recalculée à chaque redimensionnem
 ## 8. Icône
 Tête de Pompli de trois quarts, fourrure blanche occupant les deux tiers, petits yeux et nez bien nets, pointes d'oreilles turquoise, queue en arc derrière ; fond `#4B3566` → `#171430`. Rendu depuis le vrai modèle, 1024 × 1024, sans texte, sans alpha, sans coins arrondis dessinés. Variantes sombre et teintée. Lisibilité à vérifier à 40 px ; exigences Apple à revérifier à l'export.
 
-## 9. Budgets — cibles à mesurer
+## 9. Budgets
 
-Référence : **iPhone 13 (A15, 4 Go)**. iPadOS 26 couvre aussi des modèles plus modestes, dont iPad 8e génération, mini 5 et Air 3 ([liste Apple](https://support.apple.com/en-gb/123706)) : niveau « éco », au mieux.
-
-| Poste | iPhone 13 | iPad récent | Éco (A12/A13) |
-|---|---|---|---|
-| Cadence | 60 i/s (30 à l'arrêt prolongé, en économie ou si chaud) | 60 i/s | 30 i/s |
-| GPU / CPU par image | ≤ 10 / 6 ms | ≤ 11 / 6 ms | ≤ 22 / 12 ms |
-| Échelle 3D (bilinéaire) | 0,70 (≈ 1772 × 819) | 0,55–0,65 (≤ 1,7 Mpx) | 0,55 |
-| Triangles par image, ombres et fourrure comprises | ≤ 250 000 | ≤ 250 000 | ≤ 130 000 |
-| Draw calls | ≤ 130 | ≤ 130 | ≤ 90 |
-| Fourrure | F2 | F2 | F0 |
-| Mémoire totale de l'app | ≤ 700 Mo | ≤ 800 Mo | ≤ 500 Mo |
-| Textures (ASTC) | ≤ 180 Mo | ≤ 220 Mo | ≤ 120 Mo |
-| Ombre directionnelle | 2 splits, 2048 | 2 splits, 2048 | 1 split, 1024 |
-| Particules vivantes | ≤ 600 | ≤ 600 | ≤ 250 |
-
-Communs : héros 3 draw calls hors ombre et ≤ 37 os ; autres créatures ≤ 2 000 triangles, ≤ 6 animées ensemble ; ≤ 4 omni sans ombre, 0 spot ; démarrage à froid ≤ 3 s ; batterie ≤ 12 % pour 30 min à 50 % de luminosité sur iPhone 13, sans état thermique « serious ».
-
-Moyens : monde en tuiles de 64 m chargées en arrière-plan, horizon en maillages très simplifiés, reliefs comme occulteurs ([occlusion culling](https://docs.godotengine.org/en/4.8/tutorials/3d/occlusion_culling.html)), LOD, `MultiMesh` par tuiles de 16 m, herbe limitée à 30 m, streaming de textures [4.8](https://godotengine.org/releases/4.8/) si nécessaire. Valeurs de mémoire et de batterie : objectifs choisis, pas des limites documentées d'Apple.
-
-### 9.1 Ordre de preuve
-1. Pompli gris avec `run`, `jump`, `glide`, `slide` dans un terrain témoin : le plaisir de bouger d'abord, validé par Valentin.
-2. Fourrure F2 sur iPhone 13 : coût en ms, scintillement, aspect en mouvement. Sinon repli.
-3. Tuile de monde complète avec herbe, brume, ombres, cycle jour/nuit : mesure GPU, mémoire, énergie (Xcode Instruments).
-4. Ajouter glow, MSAA, tonemap un par un.
+Référence : **iPhone 13**. Les budgets écrits pour Godot sont retirés ; paliers et coûts : `../tech/rendu-realiste.md`, seuils : `../tech/perf.md`. iPad et appareils plus modestes : `../tech/moteur-metal.md`.
