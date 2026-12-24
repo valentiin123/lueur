@@ -6,6 +6,19 @@
 
 Tout vient de fichiers texte, sans Xcode à la main : Rust (`core/ffi`, bibliothèque statique), Swift et MSL (`engine/`, `app/`), projet Xcode généré par XcodeGen 2.49.1 (SHA-256 vérifié) depuis `app/project.yml`. L'icône et l'image de lancement sont rendues par le moteur à chaque build (`scripts/make_app_assets.py`).
 
+### Livré : 0.8.0
+`lueur:04-builds/noolume-0.8.0-eb962a1-unsigned.ipa` (34 811 827 octets ; SHA-256 `3f256262fded329bd9e02d002ad5f1f0f6eb46b287e0c3158d01630b0887c866`), run 51659489755, sans `record`, avec simulateurs : 6 tests, 0 échec. Vérifié : arm64, `com.valentiin.noolume` 0.8.0 (8), iOS 16, iPhone et iPad, ni signature ni profil. Dépôt privé (vérifié).
+
+- Lumière indirecte cuite au village (`scripts/bake_light.py`, volume 128×16×128), sauf herbe et plantes du monde.
+- HDR linéaire jusqu'à MetalFX (exposition automatique), courbe tonale dans la passe finale.
+- Carte `orm.png` lue : rugosité, occlusion, reflet du soleil et du ciel.
+- Ciel : atmosphère et nuages calculés une fois au chargement, perspective aérienne.
+- Couleurs moins saturées.
+
+**Pas fait** : photoréalisme demandé (le rendu reste dessin animé), matières photoscannées, `art/nature/`, végétation en cartes, facettes, détails au sol, nouvelles ombres de contact, intérieurs.
+
+**Non prouvé sur appareil : tout**, dont temps GPU, chauffe, coût du ciel au démarrage, MetalFX temporel en HDR (jamais exécuté).
+
 ### Livré : 0.7.0
 `lueur:04-builds/noolume-0.7.0-7172e29-unsigned.ipa` (32 048 510 octets ; SHA-256 `08eb07acc5b0ce57ce68dbe0f349948192df6ad7bc3d8ac0ec4def52ccf939f9`), run [51655474129](https://github.com/valentiin123/lueur/actions/runs/51655474129), sans `record` : 6 tests hors écran, 6 références (écart nul, sauf 0,0002 sur `meadow`). Vérifié dans l'IPA : arm64, `com.valentiin.noolume` 0.7.0 (7), iOS 16, iPhone et iPad, ni signature ni profil. Dépôt resté privé.
 

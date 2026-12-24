@@ -131,6 +131,10 @@ Ceux du tableau principal restent ceux de 60 i/s. Le bilan de l'essai applique c
 
 La 0.6.0 était déjà à 15 à 17 ms de GPU. La 0.7.0 ajoute du contenu dessiné (plus de coupure par distance, village v3, médiane de 326 k triangles contre 256 k pour le village seul) et des détails dans les shaders, et ne retire aucune passe. **Le temps GPU n'a pas été profilé et a probablement augmenté.** À vérifier avec l'essai de 10 minutes sur iPhone 13.
 
+## Coût de la 0.8.0 : ni profilé ni mesuré
+
+Retiré par pixel : bruit du ciel et des nuages (une lecture de panorama), détail de paille au loin, feuillage caché mieux rejeté (opaques tirés d'abord). Ajouté : volume de lumière, carte ORM, reflet spéculaire et du ciel, développement d'image sur 5 lectures en passe finale. **Le bilan net est inconnu ; la réduction demandée n'est pas démontrée.** À faire : essai de 10 minutes sur iPhone 13.
+
 ## Monde 0.3.0 (`game/world/`) : non mesuré sur appareil
 
 Godot 4.8 sur Metal, renderer Mobile : seul **MetalFX spatial** est disponible (temporel et FSR refusés, voir `moteur.md`). Il est activé si l'appareil le déclare, sinon bilinéaire.
