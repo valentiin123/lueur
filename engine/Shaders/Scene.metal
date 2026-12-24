@@ -64,21 +64,22 @@ static float3 apply_fog(float3 color, float3 world, constant Uniforms &u, textur
 // p, so that the far-only reads are allowed inside their branch.
 static float3 meadow_color(float2 p, float2 gx, float2 gy, float4 mid, float4 patch, float4 grain,
                            float dry, float distance, texture2d<float> noise) {
-    float3 c = mix(float3(0.115, 0.230, 0.045), float3(0.285, 0.250, 0.098), dry);
-    c *= 0.68 + mid.r * 0.50 + (grain.g - 0.5) * 0.45;
-    c = mix(c, float3(0.075, 0.180, 0.040), smoothstep(0.55, 0.75, patch.r) * 0.75);
-    c = mix(c, float3(0.330, 0.360, 0.060), smoothstep(0.56, 0.72, patch.g) * 0.55);
+    // Colours in 16 bits (positions and distances stay in 32).
+    half3 c = mix(half3(0.115, 0.230, 0.045), half3(0.285, 0.250, 0.098), half(dry));
+    c *= 0.68h + half(mid.r) * 0.50h + (half(grain.g) - 0.5h) * 0.45h;
+    c = mix(c, half3(0.075, 0.180, 0.040), half(smoothstep(0.55, 0.75, patch.r) * 0.75));
+    c = mix(c, half3(0.330, 0.360, 0.060), half(smoothstep(0.56, 0.72, patch.g) * 0.55));
     // Drifts of small flowers, too far to be modelled.
     // Nothing of them under 20 m: two reads spared on the near pixels.
-    float3 grown = c;
+    half3 grown = c;
     if (distance > 20.0) {
         float drift = smoothstep(0.62, 0.74, noise.sample(tiled, p / 67.0 + 0.53, gradient2d(gx / 67.0, gy / 67.0)).g);
         float dot_ = smoothstep(0.70, 0.80, noise.sample(tiled, p / 5.3, gradient2d(gx / 5.3, gy / 5.3)).b)
             * drift * smoothstep(20.0, 40.0, distance);
-        float3 petal = patch.b > 0.5 ? float3(0.80, 0.78, 0.66) : float3(0.85, 0.60, 0.05);
-        grown = mix(c, petal, dot_ * 0.6);
+        half3 petal = patch.b > 0.5 ? half3(0.80, 0.78, 0.66) : half3(0.85, 0.60, 0.05);
+        grown = mix(c, petal, half(dot_ * 0.6));
     }
-    return mix(float3(dot(grown, float3(0.2126, 0.7152, 0.0722))), grown, 0.78);
+    return float3(mix(half3(dot(grown, half3(0.2126, 0.7152, 0.0722))), grown, 0.78h));
 }
 
 // Same, reading the noise itself; usable inside a branch.
@@ -164,21 +165,22 @@ static float4 indirect(float3 world, float3 n, texture3d<float> volume, float4 a
     return mix(open, baked, inside);
 }
 
-static float3 ambient_light(float3 n, float4 gi) {
-    float3 sky = float3(0.40, 0.55, 0.90) * (0.62 + 0.55 * n.y) * gi.a;
+// Lighting is colour: computed in 16 bits, as Apple GPUs prefer.
+static half3 ambient_light(half3 n, half4 gi) {
+    half3 sky = half3(0.40, 0.55, 0.90) * (0.62h + 0.55h * n.y) * gi.a;
     // Bounced light keeps a little of the colour it left, not all of it.
-    float3 ground = mix(float3(dot(gi.rgb, float3(0.2126, 0.7152, 0.0722))), gi.rgb, 0.6) * (1.0 - 0.35 * n.y);
-    return sky * 0.80 + ground * 1.15 + float3(0.035, 0.032, 0.030);
+    half3 ground = mix(half3(dot(gi.rgb, half3(0.2126, 0.7152, 0.0722))), gi.rgb, 0.6h) * (1.0h - 0.35h * n.y);
+    return sky * 0.80h + ground * 1.15h + half3(0.035, 0.032, 0.030);
 }
 
 static float3 indoor_light(float3 albedo, float3 n, float ao, float lamp) {
-    float3 day = float3(0.53, 0.50, 0.47) * (0.82 + 0.18 * n.y);
-    return albedo * (day * ao + float3(1.55, 1.02, 0.58) * lamp * mix(0.35, 1.0, ao));
+    half3 day = half3(0.53, 0.50, 0.47) * (0.82h + 0.18h * half(n.y));
+    return float3(half3(albedo) * (day * half(ao) + half3(1.55, 1.02, 0.58) * half(lamp) * mix(0.35h, 1.0h, half(ao))));
 }
 
 static float3 light_in(float3 albedo, float3 n, float lit, float ao, float4 gi, constant Uniforms &u) {
-    float wrap = saturate((dot(n, u.sun.xyz) + 0.12) / 1.12);
-    return albedo * (float3(3.42, 3.06, 2.55) * wrap * lit + ambient_light(n, gi) * ao);
+    half wrap = saturate((half(dot(n, u.sun.xyz)) + 0.12h) / 1.12h);
+    return float3(half3(albedo) * (half3(3.42, 3.06, 2.55) * wrap * half(lit) + ambient_light(half3(n), half4(gi)) * half(ao)));
 }
 
 static float3 light(float3 albedo, float3 n, float lit, float ao, constant Uniforms &u) {
