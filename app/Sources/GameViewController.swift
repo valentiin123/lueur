@@ -19,7 +19,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     /// For the next interval of the probe.
     private var events = CpuProbe.Events()
     private var panelMs = 0.0
-    private var slowCommands = 0
+    private var slowCommands = 0, lostFrames = 0
     private var frames = 0
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
@@ -169,6 +169,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             panel.showProgress("")
             panel.showReport("Mesure annulée : l'application a été quittée.\nLa relancer sans toucher à l'écran.")
         }
+        Journal.shared.flush()
     }
 
     @objc private func resumed() {
@@ -271,10 +272,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         // An interval of a second or more is a pause, not a frame.
         let system = CpuProbe.System.now()
         // Backgrounding clears `lastDraw`, so such a gap is a real stall.
-        if lastDraw > 0 && now - lastDraw >= 1 {
-            Journal.shared.log(String(format: "intervalle de %.0f ms hors arrière-plan à %.1f s, non compté",
-                                      (now - lastDraw) * 1000, now - firstDraw))
-        }
+        let stall = lastDraw > 0 && now - lastDraw >= 1 ? (now - lastDraw) * 1000 : 0
         let elapsed = lastDraw > 0 && now - lastDraw < 1 ? Float(now - lastDraw) : 0
         lastDraw = now
 
@@ -311,7 +309,15 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             }
             return
         }
-        guard let drawable else { return }
+        guard let drawable else {
+            // `currentDrawable` gave up: a stall that no frame will report.
+            if waited > 0.05, lostFrames < 100 {
+                lostFrames += 1
+                Journal.shared.log(String(format: "image perdue : écran attendu %.0f ms à %.1f s",
+                                          waited * 1000, now - firstDraw))
+            }
+            return
+        }
         if first { Journal.shared.phase("monde") }
         frames += 1
         let sent = CACurrentMediaTime()
@@ -359,9 +365,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: hidden ? 0 : ms,
                                      gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
             finished = noolume_sample(renderer.game, sample, hitch) != 0
-        } else {
-            // No interval to judge, but the counters must not span the gap.
-            _ = probe.interval(0, at: 0, hidden: true, system: system, events: events)
+        } else if let line = probe.gap(stall, at: now - firstDraw, system: system, events: events) {
+            Journal.shared.log(line)
         }
         // What happens from here on belongs to the next interval.
         events = []

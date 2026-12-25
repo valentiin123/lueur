@@ -122,6 +122,17 @@ struct CpuProbe {
         return String(format: "à-coup %.1f ms à %.1f s : ", ms, at) + frame.text
     }
 
+    /// A `draw` with no interval to judge: the counters restart from it. `ms`
+    /// is positive for a stall too long to be a frame, returned as a line with
+    /// the parts of the frame drawn before it.
+    mutating func gap(_ ms: Double, at: Double, system now: System, events: Events) -> String? {
+        let system = before.map { now.since($0) } ?? System()
+        before = now
+        guard ms > 0 else { return nil }
+        let frame = Worst(parts: last ?? Parts(), system: system, events: events, ms: ms, at: at)
+        return String(format: "intervalle de %.0f ms hors arrière-plan à %.1f s, non compté : ", ms, at) + frame.text
+    }
+
     mutating func keep(_ parts: Parts) {
         last = parts
         latest = parts
