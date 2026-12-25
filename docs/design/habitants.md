@@ -42,3 +42,16 @@ Avant (humains) : 4 × 32 k + 3 animaux à 16-32 k, sans niveau lointain, soit �
 
 - Trajets : calculés **hors ligne** (`scripts/bake_routines.py`, A* sur la géométrie réelle du village) et écrits dans `core/src/routines.rs`. Rien à chercher à l'exécution, aucune allocation par image.
 - Écarté : A* ou évitement à l'image (chaleur, interblocages) ; pose à fréquence réduite (saccades) ; imposteurs (changement visible) ; physique pour les objets tenus (ils sont liés à la main).
+
+## Vérifié (25/12, VPS)
+- `scripts/check_characters.py` : poses du jeu contre le glTF, écart maximal 0,78 mm (avant les dernières retouches des bras et des vêtements).
+- Tests Rust : routes jamais proches, dix minutes sans saut, cadence égale au sol parcouru, aucune allocation par image.
+- `cast_timing` : 66 µs CPU par image sur le VPS ARM. GPU non mesuré.
+
+## Reste faible (planches `02-art/rendus/habitants-v2/`, aperçu OpenGL)
+- Vêtements en bandes rigides, traversés par le corps dans certaines poses ; mains sans doigts, objets mal empoignés.
+- Occupations peu lisibles en image fixe : Mousse, Tic-Tac, Falot, entretien de Pli ; marche à peine visible chez Mousse et Tic-Tac.
+- Accessoires ambigus : sac de Farine, sacoche de Pli, linge de Clapotis.
+- Niveau lointain plus lisse ou plus pâle chez certains : l'échange à 8 m peut se voir.
+- Trajets cuits sur le village construit avant le retrait des Mimos : à recuire après reconstruction.
+- Partie Swift et Metal non compilée, jamais vue sur iPhone.

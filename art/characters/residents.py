@@ -250,7 +250,7 @@ class Kit:
         self.add(v, f, colour, bone, weights, group, normal=n)
         self.add(v - n * 0.0015, f[:, ::-1], colour, bone, weights, group, normal=-n)
 
-    def drape(self, y0, y1, a0, a1, colour, soft, gap=0.009, centre=(0, 0)):
+    def drape(self, y0, y1, a0, a1, colour, soft, gap=0.017, centre=(0, 0)):
         """Cloth lying on the body: rays towards the vertical axis find the surface."""
         rows, cols = (6, 12) if not self.lod else (4, 8)
         self.covered.append((y0, y1, a0, a1, centre))
@@ -632,7 +632,7 @@ def work(name, clip, p):
                  lean=0.05 + 0.08 * swing, head=(0.1, 0))
     elif key == ("falot", "work"):          # raises the pole to the lamp and waits for the flame
         up = smooth(p / 0.3) * smooth((1 - p) / 0.25)
-        d.update(R=v3(-0.02, 0.06 + 0.17 * up, 0.08 + 0.05 * up), L=v3(-0.08 * up, 0.04 + 0.10 * up, 0.08 * up),
+        d.update(R=v3(0.06 * up, 0.06 + 0.22 * up, 0.08 + 0.05 * up), L=v3(-0.08 * up, 0.04 + 0.10 * up, 0.08 * up),
                  tool=(0.38 * up, 0.0), head=(-0.55 * up, 0), lean=-0.06 * up)
     elif key == ("falot", "tend"):          # trims the wick
         d.update(R=v3(0.01, 0.09, 0.08), L=v3(-0.10, 0.20 + 0.012 * np.sin(4 * TAU * p), 0.11), tool=(0.75, -0.5),
@@ -651,7 +651,7 @@ def work(name, clip, p):
         d.update(L=v3(-0.02, 0.12, 0.13), R=v3(-0.07 + 0.02 * np.sin(3 * TAU * p), 0.02, -0.02 + 0.03 * np.cos(3 * TAU * p)),
                  lean=0.10, head=(0.32, -0.30 + 0.05 * s))
     elif key == ("brosse", "work"):         # sweeps from right to left
-        d.update(R=v3(0.04 + 0.075 * s, 0.085, 0.09 + 0.02 * c), L=v3(-0.11 + 0.055 * s, 0.14, 0.08),
+        d.update(R=v3(0.04 + 0.075 * s, 0.085, 0.14 + 0.02 * c), L=v3(-0.11 + 0.055 * s, 0.14, 0.13),
                  tool=(-0.48 - 0.10 * c, -0.35 * s), lean=0.16, head=(0.25, 0.22 * s))
     elif key == ("brosse", "tend"):         # leans on the broom and looks at the sky
         d.update(R=v3(-0.04, 0.09, 0.07), L=v3(-0.12, 0.08, 0.09), tool=(0.0, -0.05), head=(-0.30 * pulse, 0.45 * s), lean=-0.05)
