@@ -604,6 +604,11 @@ fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
 }
 
 impl Cast {
+    /// Which of the hero's feet are on the ground.
+    pub fn planted(&self) -> [bool; 2] {
+        self.gait.planted
+    }
+
     /// `place` turns a wished (x, z) into where a character stands, feet height
     /// included. Without a village pass `None`: the hero is alone.
     pub fn new(library: Arc<Library>, mut place: Option<&mut dyn FnMut(&str, [f32; 2]) -> V3>) -> Self {

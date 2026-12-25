@@ -1,6 +1,8 @@
 # Source of the Xcode project (XcodeGen). The .xcodeproj is never committed.
 name: Noolume
 options:
+  # The sounds are not in git: an empty folder keeps the build going without them.
+  preGenCommand: mkdir -p Generated/audio
   bundleIdPrefix: com.valentiin
   deploymentTarget:
     iOS: "16.0"
@@ -25,6 +27,11 @@ targets:
       - path: Generated/nature.nnat
         buildPhase: resources
       - path: Generated/characters.nchr
+        buildPhase: resources
+      # Sounds: not in git (scripts/audio/, docs/tech/son.md).
+      - path: Generated/audio
+        type: folder
+        optional: true
         buildPhase: resources
     info:
       path: Generated/Info.plist

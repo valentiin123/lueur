@@ -16,6 +16,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var lastRefresh: CFTimeInterval = 0
     private var gpuMs: Float = 0
     private var probe = CpuProbe()
+    private var audio: Audio?
+    private var soundOn = UserDefaults.standard.object(forKey: "sound") as? Bool ?? true
     /// For the next interval of the probe.
     private var events = CpuProbe.Events()
     private var panelMs = 0.0
@@ -154,6 +156,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         disarm()
         // Nothing is drawn nor measured in the background.
         metalView.isPaused = true
+        audio?.pause()
         // A pause is not a slow frame, and a run that was left is not valid.
         lastDraw = 0
         releaseTouches()
@@ -170,6 +173,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     @objc private func resumed() {
         lastDraw = 0
         metalView.isPaused = false
+        audio?.resume()
     }
 
     @objc private func screenshot() {
@@ -205,6 +209,10 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
             UIApplication.shared.isIdleTimerDisabled = true
             panel.showProgress(renderer.text(1))
+        case .sound:
+            soundOn.toggle()
+            audio?.setEnabled(soundOn)
+            UserDefaults.standard.set(soundOn, forKey: "sound")
         case .close: break
         }
         refresh(force: true)
@@ -319,6 +327,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
         commands.present(drawable)
         commands.commit()
+        if let audio { audio.update(noolume_sound(renderer.game, elapsed), dt: elapsed) }
         // Both waits are left out: the GPU one (in `encode`) and the screen one.
         let busy = (CACurrentMediaTime() - started - waited) * 1000 - info.gpuWaitMs
         let cpu = Float(busy)
@@ -397,6 +406,23 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         onScreen = true
         cover.isHidden = true
         cover.image = nil
+        startAudio()
+    }
+
+    /// After the first picture and off the main thread: the start is not held up.
+    private func startAudio() {
+        let began = CACurrentMediaTime()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let made = Audio(files: .main)
+            let ms = (CACurrentMediaTime() - began) * 1000
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.audio = made
+                made?.setEnabled(self.soundOn)
+                if UIApplication.shared.applicationState == .active { made?.resume() }
+                Journal.shared.log(made == nil ? "son : aucun fichier dans l'application" : String(format: "son prêt en %.0f ms", ms))
+            }
+        }
     }
 
     private func finishRun(_ renderer: Renderer) {
