@@ -4,6 +4,7 @@ every file written. Anything that differs, is missing or is extra: full build.""
 import hashlib
 import importlib.metadata
 import json
+import os
 import pathlib
 import platform
 import subprocess
@@ -15,6 +16,9 @@ import numpy as np
 WRITTEN = ("mesh/*", "placement.json", "textures/lightmap.png")
 PROBE = ("import moderngl; i = moderngl.create_standalone_context(require=330).info; "
          "print(i['GL_VENDOR'], i['GL_RENDERER'], i['GL_VERSION'], sep=' | ')")
+# variables that change what a library or the OpenGL driver computes
+VARIABLES = ("MESA_", "LIBGL_", "GALLIUM_", "__GL", "__EGL", "EGL_", "LP_", "NPY_", "OPENBLAS_", "OMP_",
+             "MKL_", "PYTHONHASHSEED")
 
 
 def _sha(path):
@@ -33,6 +37,7 @@ def environment(gl):
     return {"python": sys.version, "machine": [platform.machine(), platform.system(), list(platform.libc_ver())],
             "simd": np.show_config(mode="dicts")["SIMD Extensions"],
             "packages": sorted({"%s %s" % (d.metadata["Name"], d.version) for d in importlib.metadata.distributions()}),
+            "variables": {k: v for k, v in sorted(os.environ.items()) if k.startswith(VARIABLES)},
             "opengl": gl}
 
 
@@ -54,6 +59,12 @@ def files(root):
 def changed(before, root):
     """Names of the inputs edited, added or removed since `before = files(root)`."""
     return sorted({name for name, _ in set(before) ^ set(files(root))})
+
+
+def touched(root, since):
+    """Names of the inputs written after `since`: edited during the build, even
+    if put back, or between the import of a module and its hash."""
+    return [p.relative_to(root).as_posix() for p in inputs(root) if p.stat().st_mtime > since]
 
 
 def fingerprint(root, source, env, listed=None):

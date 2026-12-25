@@ -9,6 +9,7 @@ import numpy as np
 
 SIZE = 768
 _state = []
+required = False  # set by a build that has OpenGL: losing it must not go unnoticed
 
 
 def _context():
@@ -92,6 +93,8 @@ def strip(baked, views):
     try:
         _context()
     except Exception as error:
+        if required:
+            raise
         if not _state:
             print("hidden: no OpenGL context, nothing removed (%s)" % error)
             _state.append(None)

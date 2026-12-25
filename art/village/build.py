@@ -14,7 +14,6 @@ import contextlib
 import io
 import itertools
 import math
-import multiprocessing
 import os
 import subprocess
 import sys
@@ -22,7 +21,6 @@ import pathlib
 import random
 import shutil
 import time
-from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from PIL import Image
@@ -34,6 +32,7 @@ import houses
 import coplanar
 import hidden
 import interiors
+from jobs import parallel
 import simplify
 import stamp
 import upstairs
@@ -45,6 +44,7 @@ from kit import Piece
 from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
                   write_glb)
 
+STARTED = time.time()  # an input written after this may not be the one imported
 OUT = pathlib.Path(__file__).resolve().parent / "out"
 PLANTING = pathlib.Path(__file__).resolve().with_name("planting.json")
 ROOT = OUT.parents[2]
@@ -1507,29 +1507,6 @@ def save(name, mesh, occlusion, foliage=False, lamps=()):
     return info
 
 
-def parallel(task, items):
-    """[task(item)] on every core, in forked processes that see this module as it
-    is now. Serial where fork is not safe (macOS) or with VILLAGE_JOBS=1."""
-    workers = int(os.environ.get("VILLAGE_JOBS") or os.cpu_count() or 1)
-    if sys.platform != "linux" or workers < 2:
-        return [task(item) for item in items]
-    global TASK
-    TASK = task
-    with ProcessPoolExecutor(workers, multiprocessing.get_context("fork"), _one_thread) as pool:
-        return list(pool.map(_task, items))
-
-
-TASK = None
-
-
-def _task(item):
-    return TASK(item)
-
-
-def _one_thread():
-    os.environ["LP_NUM_THREADS"] = "1"  # one OpenGL thread per process, the pixels are the same
-
-
 BLIND = False  # a process found no OpenGL context: nothing was removed there
 
 
@@ -1738,6 +1715,7 @@ def main():
         return
     stamp.forget(OUT)  # an interrupted build leaves no stamp
     JOBS, BLIND = [], False
+    hidden.required = gl != "none"  # a process that loses OpenGL fails the build
     last = [time.time()]
 
     def lap(name):
@@ -1977,12 +1955,14 @@ def main():
     subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=True)
     lap("unfloat")
     # not stamped if the sources moved meanwhile, or if a worker lost OpenGL
-    if BLIND == (gl == "none") and digest == stamp.fingerprint(ROOT, source, env):
+    if (BLIND == (gl == "none") and not stamp.touched(ROOT, STARTED)
+            and digest == stamp.fingerprint(ROOT, source, env)):
         stamp.record(OUT, digest)
     else:
         print("village: result not stamped, it will be rebuilt next time (%s)" % (
-            "OpenGL lost in a process" if BLIND != (gl == "none") else
-            "changed during the build: %s" % ", ".join(stamp.changed(before, ROOT)[:5])))
+            "no OpenGL probe, yet OpenGL in a process" if BLIND != (gl == "none") else
+            "changed during the build: %s" % ", ".join(
+                stamp.changed(before, ROOT)[:5] or stamp.touched(ROOT, STARTED)[:5])))
 
 if __name__ == "__main__":
     main()
