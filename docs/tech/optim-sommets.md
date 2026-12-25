@@ -219,3 +219,44 @@ Si une autre branche touche cette boucle : garder `flush` avant chaque instance 
 2. `Site::visible` à profiler (piste 6).
 3. Occlusion par grappe : demande un tampon de profondeur côté CPU ou GPU, les occulteurs actuels ne gagnent rien.
 4. Grappes de 256 : −9 k sommets pour +15 tirages, à trancher avec une mesure sur appareil.
+
+## Relecture de ef1d694, 8a79de9, 289827a (règle 4, branche perf/sommets-4)
+- 289827a : correct.
+- ef1d694 / 8a79de9 : **défaut**. La doublure procédurale d'une plante scannée (au-delà de 14 m) est dessinée
+  à sa taille d'origine, mais sa boîte était testée avec la transformation réduite ou agrandie du kit : une
+  ombre visible pouvait disparaître. Corrigé (ddf23bc) ; le test, passé aussi avec le kit, échouait avant.
+
+## `Site::visible` (algorithmes écrits avant le code)
+Profil (VPS, 3 000 images, `examples/site.rs`) : 113 µs ; `hidden` 16 µs, découpe en grappes 23 µs.
+1. `hidden` : si les huit coins d'une boîte sont derrière un bâtiment, son centre l'est aussi (ombre d'un
+   convexe convexe). Le segment œil-centre doit donc passer à moins de la demi-diagonale au sol du
+   bâtiment : un produit en croix par bâtiment avant les coins (quelques opérations contre un changement de
+   repère et trois tranches). Marge 1 % + 1 cm. Sortie identique.
+2. Découpe : boîte de toutes les grappes d'un maillage, calculée au chargement. Entièrement dans le volume,
+   aucune grappe ne peut être écartée : un test au lieu d'un par grappe. Coût sinon : un test de plus.
+   Sortie identique.
+Écarté : hiérarchie sur les instances (leurs fondus doivent avancer à chaque image) ; trier moins (2 µs).
+
+### Résultat : presque rien, code non gardé
+Sortie identique à l'octet près (empreinte `a856d15c30446b9d` des tirages et instances). Meilleur de 8 séries
+(VPS chargé) : 112,9 µs avant ; 110,1 avec le seul test 1 ; 110,1 avec le seul test 2 ; 105,1 avec les deux.
+−8 µs, soit 0,05 % d'une image à 60 i/s : retiré, donc pas de test de marge ajouté. L'outil
+`cargo run --release --example site -- <village.nvil>` reste, pour comparer temps et sortie.
+Le reste est dans la boucle des 2 723 instances (fondus, sphère, copie des listes) et la découpe : gagner
+plus demanderait de la réécrire pour moins de 1 % d'une image. Temps iPhone : non mesuré.
+
+## Feuillage des arbres en grappes : non essayé
+Rien n'a été codé, l'ordre de dessin n'a donc pas changé. Plafond d'après le tableau « avant » : 19 % de
+139 k triangles hors champ, soit au mieux 26 k sur environ 900 k (3 %) avec un tri triangle par triangle ;
+des grappes en prendraient moins, pour des tirages en plus.
+
+## Où chercher maintenant
+Dernière mesure par passe (0.9.0, `optim-gpu.md`) : sommets de la scène 9,47 ms, « MetalFX et attente »
+8,56 ms (attente comprise, coût propre inconnu), pixels 3,82 ms, ombre lointaine 2,81 + 1,13, finale 2,24.
+Ces chiffres précèdent les réductions de sommets : **une nouvelle capture sur iPhone est le préalable**.
+Sans elle, candidats les plus probables : les sommets restants sans centre de pixel (25 à 46 % des plantes,
+niveaux de détail à comparer image contre image), puis les ombres. Le CPU (1,2 à 3,2 ms) n'est pas le poste.
+
+### Réunion (perf/sommets-4)
+`planner.rs` (bloc des projeteurs proches : la doublure est construite avant le test ; test étendu au kit),
+`core/examples/site.rs` (nouveau), ce document. Aucun Swift ni Metal touché (non compilés).
