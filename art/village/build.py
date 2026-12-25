@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image
 
 import flora
+import floors
 import folk
 import houses
 import interiors
@@ -1116,7 +1117,7 @@ def scatter():
     put("tree_square", *TREE, y=0)
     for a in (0.35, 1.75, 4.6):
         put("bench", TREE[0] + math.sin(a) * 1.85, TREE[1] + math.cos(a) * 1.85, a, y=0)
-    put("bench", -1.95, 6.6, E, y=0)
+    put("bench", -1.95, 7.25, E, y=0)
     put("tea", -3.2, -11.0, y=TERRACE_H)
     put("tea", 4.2, -10.8, y=TERRACE_H)
     put("tea", -2.35, 2.1, y=0)
@@ -1548,6 +1549,7 @@ def rooms(boxes):
             "collision": {"replaces_boxes": mine, "boxes_x_z_hx_hz_yaw":
                           walls + [box(*b) for b in room.blocks]},
         })
+        out[-1].update(levels=[floors.ground_level(out[-1])], stairs=[])
     return out
 
 
@@ -1787,6 +1789,7 @@ def main():
     interiors_ = rooms(boxes)
     placement = {
         "interiors": interiors_,
+        "floors": floors.RULES,
         "format": "noolume-village", "version": 2,
         "units": "metres, Y up, right handed, house fronts face +Z at yaw 0, yaw in radians about +Y",
         "half_extent": HALF, "world_extent": WORLD, "sector_size": SECTOR, "cluster_distance": CLUSTER_DISTANCE,

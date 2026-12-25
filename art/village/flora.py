@@ -324,6 +324,8 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
                              math.sin(a + side) * radius * 0.34]
                 p.o.tube([mid, (mid + tip) / 2 + [0, radius * 0.1, 0], tip], [base * 0.16, base * 0.09, 0.006], BARK,
                          linear("#a98f7c"), 5)
+    # the leader that carries the middle of the crown
+    p.o.tube([trunk[-1], clumps[0][0]], [base * 0.55, base * 0.12], BARK, linear("#a98f7c"), 6)
     for centre, r in clumps:
         count = int(r * r * (540 if lod == 0 else 80))
         if colours:

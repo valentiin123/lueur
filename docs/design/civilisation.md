@@ -108,6 +108,35 @@ Règles : charger à `load_distance` du volume ; dessiner la pièce dès que le 
 ### 3.6 Couleurs entre niveaux
 Le niveau lointain reprend la teinte et l'AO du niveau proche, puis sa moyenne pondérée par la surface est recalée (`lodcolour.py`). `check.py --colour` (quelques secondes) compare 106 paires (modules, sols, grappes) et échoue au-delà de 6 % d'écart linéaire sur un canal ; mesuré le 24/12 : médiane 0,00 %, pire 0,45 %. Cela compare des moyennes par objet, pas pixel à pixel.
 
+### 3.7 Étages, escaliers et caméra (format `floors` version 1)
+Ajout compatible avec `placement.json` 2 : clé racine `floors` (constantes) et, dans chaque entrée d'`interiors`, `levels` et `stairs`. Les anciennes clés restent valables pour le rez-de-chaussée. Mètres, monde, Y en haut ; un rectangle est `[cx, cz, hx, hz, yaw]` avec la convention de `collision`.
+
+**État au 24/12** : les 17 pièces exportent leur niveau 0 ; **aucune maison n'a encore d'étage ni d'escalier dans les données**, et grange, tour et hameaux ne sont pas visitables. L'exemple de référence à deux niveaux est `floors.sample()` (maison 4 × 4 m, une volée) : s'en servir pour les tests du moteur.
+
+| Clé de `levels[]` | Sens |
+|---|---|
+| `index` | 0 = rez-de-chaussée |
+| `floor_height`, `ceiling_height` | Y du sol et du plafond |
+| `floors` | rectangles marchables (union) ; au niveau 0, le second est le seuil de la porte |
+| `holes` | trémies, retirées des sols |
+| `walls` | boîtes pleines (murs, meubles), actives pour qui a les pieds dans `[floor_height − 0,06 ; ceiling_height − 0,06[` |
+| `rails` | garde-corps (`rail_height` 0,55 m) : bloquent le héros, **pas la caméra** |
+| `rooms` | `name`, `volume` `[cx, cy, cz, hx, hy, hz, yaw]` : boîte où la caméra reste quand le héros est dans la pièce |
+
+| Clé de `stairs[]` | Sens |
+|---|---|
+| `from`, `to` | indices de niveaux |
+| `flights` | rampes `{a: [x,y,z], b: [x,y,z], width}` : axe du bas vers le haut, hauteur linéaire (les marches sont visuelles) |
+| `landings` | paliers `{rect, height}`, facultatifs |
+
+**Règle de sol (moteur)** : le sol sous le héros est la surface (rue, `floors` hors `holes`, rampe, palier) la plus haute à au plus `step_max` (0,08 m) au-dessus de ses pieds. Plusieurs surfaces peuvent donc se superposer. La porte et son battant restent ceux de 3.4.
+
+**Depuis le moteur** : les valeurs par pièce ci-dessus sont dérivées de la collision actuelle ; le porteur de cette clé est `build.py` (`floors.ground_level`).
+
+**Constantes** (hypothèses à aligner avec le héros définitif) : rayon 0,2 m, hauteur 0,9 m (hauteur libre minimale), escalier large d'au moins 0,6 m et pentu d'au plus 40°, palier d'arrivée d'au moins 0,6 m de profondeur.
+
+**Contrôle** : `check.py --floors` (quelques secondes, aussi dans le contrôle complet) parcourt à pied depuis la rue chaque pièce de chaque niveau sur une grille de 5 cm, avec murs, trémies et hauteur libre ; le parcours n'a aucun pas à sens unique, donc on peut ressortir. Il refuse aussi les volées trop raides ou trop étroites. Il ne vérifie ni les garde-corps manquants, ni la concordance entre fenêtres et niveaux, ni la caméra.
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.

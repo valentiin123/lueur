@@ -25,6 +25,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 import build
+import floors
 import lodcolour
 from mesh import MOSS
 from render import read_glb
@@ -277,6 +278,14 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     place = json.loads((OUT / "placement.json").read_text())
     place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
+    if "--floors" in sys.argv or "--colour" not in sys.argv:
+        floors.self_test()
+        place_ = json.loads((OUT / "placement.json").read_text())
+        stuck = floors.check(place_)
+        print("floors: %d buildings, %d with levels above the ground, faults: %s" % (
+            len(place_["interiors"]), sum(len(e.get("levels", ())) > 1 for e in place_["interiors"]), stuck or "none"))
+        if "--floors" in sys.argv:
+            return 1 if stuck else 0
     colours = colour_levels(json.loads((OUT / "placement.json").read_text()))
     if "--colour" in sys.argv:
         return 1 if colours else 0
@@ -287,7 +296,7 @@ def main():
     blocked = walkable(place)
     if blocked:
         print("walk: blocked", blocked)
-    bad = len(blocked) + len(lifted) + len(colours)
+    bad = len(blocked) + len(lifted) + len(colours) + len(stuck)
     for far in (False, True):
         found, total = floating(place, far)
         solid = [f for f in found if not f["leaf"]]
