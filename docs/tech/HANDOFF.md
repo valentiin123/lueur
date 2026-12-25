@@ -8,7 +8,7 @@ Livrée : `noolum-0.12.0-e49ded7-unsigned.ipa` (Drive `04-builds/`, 121 645 158 
 - Références d'images et base de comparaison des shaders (`5a37e25`) refaites après examen d'une partie des vues ; seuils inchangés.
 
 ## Hors version
-- `fix/camera-collisions` (0186e2d) : reculs mesurés par le robot. Pas de saut ; `Player::airborne` reste faux.
+- `fix/camera-collisions` (0186e2d) : reculs mesurés par le robot. Pas de saut ; `Player::airborne` reste faux. Sans ses collisions à niveaux (`walk.rs`), le héros reste au rez-de-chaussée : escaliers et étages se voient mais ne se montent pas.
 - `perf/memoire` : non relue, non compilée.
 
 ## Reste
