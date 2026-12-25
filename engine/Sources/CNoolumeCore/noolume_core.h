@@ -151,3 +151,10 @@ typedef struct {
 // `data`: the header and models (decoded) of a file of `file_length` bytes.
 uint32_t noolume_load_characters(const uint8_t *data, size_t length, size_t file_length, NoolumeCastAssets *out);
 NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);
+// What should be heard this frame, core/src/sound.rs. Call after noolume_cast.
+typedef struct { uint32_t kind, variant; float at[3]; float gain; } NoolumeSoundEvent;
+typedef struct {
+    NoolumeSoundEvent events[6]; uint32_t event_count;
+    float music[4], ambience[4], stream_at[3], fire_at[3], listener[3], listener_yaw;
+} NoolumeSound;
+NoolumeSound noolume_sound(NoolumeGame *game, float dt);

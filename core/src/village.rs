@@ -102,6 +102,13 @@ pub struct Visible {
     unparted: bool,
 }
 
+impl Visible {
+    /// Whether door `i` is opening or open.
+    pub fn door_wanted(&self) -> impl Iterator<Item = bool> + '_ {
+        self.doors.iter().map(|d| d.wanted_open)
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct RoomState {
     open: f32,
@@ -651,6 +658,42 @@ impl Site {
     }
 
     /// How much indoors the walker at `(x, z)` is, 0 to 1.
+    /// Room the point is well inside.
+    pub fn room_index(&self, x: f32, z: f32) -> Option<usize> {
+        self.rooms.iter().position(|r| r.depth_in(x, z) > 0.5)
+    }
+
+    /// Middle of the nearest room within 8 m, where its hearth is heard from.
+    pub fn hearth_near(&self, x: f32, z: f32) -> Option<V3> {
+        let far = |r: &Room| (r.inside.x - x).hypot(r.inside.z - z);
+        let room = self.rooms.iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|r| far(r) < 8.0)?;
+        let y = self.surface(room.inside.x, room.inside.z).unwrap_or(LEVEL);
+        Some([room.inside.x, y + 0.4, room.inside.z])
+    }
+
+    /// Where door `i` stands.
+    pub fn door_position(&self, i: usize) -> V3 {
+        let [x, z] = self.rooms[i].door_at;
+        [x, self.surface(x, z).unwrap_or(LEVEL) + 1.0, z]
+    }
+
+    /// Paved or trodden ground of the village (no grass grows there).
+    pub fn paved(&self, x: f32, z: f32) -> bool {
+        self.outside(x, z) <= 0.0 && self.flag(x, z) & 1 != 0
+    }
+
+    /// Water of the village.
+    pub fn watery(&self, x: f32, z: f32) -> bool {
+        self.outside(x, z) <= 0.0 && self.flag(x, z) & 2 != 0 && !self.on_bridge(x, z)
+    }
+
+    /// A floor of planks: the terrace and the bridge.
+    pub fn planks(&self, x: f32, z: f32) -> bool {
+        let (lx, lz) = (x - ORIGIN.0, z - ORIGIN.1);
+        let [x0, x1, z0, z1, _] = self.terrace;
+        self.on_bridge(x, z) || ((x0..x1).contains(&lx) && (z0..z1).contains(&lz))
+    }
+
     pub fn indoors(&self, x: f32, z: f32) -> f32 {
         self.room_at(x, z).map_or(0.0, |r| r.1)
     }

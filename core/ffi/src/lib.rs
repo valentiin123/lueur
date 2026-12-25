@@ -6,6 +6,7 @@
 //! `noolume_plant` are pure and may run on any thread.
 
 mod cast;
+mod sound;
 
 use std::ffi::{CStr, CString, c_char};
 
@@ -167,6 +168,7 @@ pub struct Handle {
     game: Game,
     text: CString,
     cast: Option<lueur_core::character::Cast>,
+    sound: lueur_core::sound::Sound,
 }
 
 impl Handle {
@@ -185,7 +187,7 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, sound: Default::default() }))
 }
 
 /// # Safety
