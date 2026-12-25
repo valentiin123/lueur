@@ -255,10 +255,40 @@ def fights(place):
     return bad
 
 
+def blind_windows(place):
+    """Windows of the facade that the room behind walls up: {building: how many}."""
+    bad = {}
+    for room in place.get("interiors", []):
+        v, i = read_glb(OUT / room["mesh"]["opaque"]["file"])
+        x, y, z, yaw = room["transform"]
+        c, q = math.cos(yaw), math.sin(yaw)
+        tri = (v[:, :3] @ np.array([[c, 0, q], [0, 1, 0], [-q, 0, c]]).T + [x, y, z])[i.reshape(-1, 3)]
+        e1, e2 = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+        for p in room["portals"][1:]:
+            n = np.array([math.sin(p["yaw"]), 0.0, math.cos(p["yaw"])])
+            side = np.array([n[2], 0.0, -n[0]])
+            start = np.array(p["center"]) + side * p["width"] * 0.17 + [0, p["height"] * 0.13, 0] - n * 0.235
+            h = np.cross(n, e2)
+            det = (e1 * h).sum(1)
+            flat = np.abs(det) < 1e-12  # parallel to the ray: never a hit
+            det[flat] = 1.0
+            s = start - tri[:, 0]
+            u = (s * h).sum(1) / det
+            k = np.cross(s, e1)
+            w = k @ n / det
+            t = (e2 * k).sum(1) / det
+            if np.any(~flat & (u >= 0) & (w >= 0) & (u + w <= 1) & (t >= 0) & (t <= 0.07)):
+                bad[room["name"]] = bad.get(room["name"], 0) + 1
+    print("windows: walled up from inside:", bad or "none")
+    return bad
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     place = json.loads((OUT / "placement.json").read_text())
     place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
+    if "--windows" in sys.argv:
+        return 1 if blind_windows(json.loads((OUT / "placement.json").read_text())) else 0
     if "--coplanar" in sys.argv:
         return 1 if fights(json.loads((OUT / "placement.json").read_text())) else 0
     if "--floors" in sys.argv or "--colour" not in sys.argv:
@@ -285,6 +315,7 @@ def main():
     if blocked:
         print("walk: blocked", blocked)
     bad = len(blocked) + len(lifted) + len(colours) + len(stuck) + len(plain)
+    bad += len(blind_windows(json.loads((OUT / "placement.json").read_text())))
     bad += len(fights(json.loads((OUT / "placement.json").read_text())))
     for far in (False, True):
         found, total = floating(place, far)

@@ -643,6 +643,7 @@ def belfry(eave):
                     p.o.box((0.16, 1.0, 0.16), (x, eave + 1.6, z), PLANK, beam, 0.025 if fine else 0)
         p.o.lathe([(0.42, 0), (0.33, 0.1), (0.24, 0.42), (0.14, 0.56), (0.001, 0.6)], (0, eave + 1.3, 0),
                   kit.METAL, linear("#b98f4a"), 24 if fine else 8)
+        p.o.tube([(0, eave + 1.86, 0), (0, eave + 2.12, 0)], 0.03, kit.METAL, linear(kit.IRON), 8)  # the bell hangs
         p.o.box((2.4, 0.12, 2.4), (0, eave + 2.14, 0), PLANK, beam, 0.02 if fine else 0)
         p.o.lathe([(1.15, 0), (1.85, 0), (1.3, 0.45), (0.62, 1.35), (0.001, 2.3)], (0, eave + 2.18, 0), kit.CLAY,
                   linear("#5f6f86"), 32 if fine else 8)

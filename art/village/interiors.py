@@ -545,7 +545,7 @@ def mill(room, rng):
             p.o.ball(at + r @ [s * 0.016, 0.056, 0.04], (0.011, 0.012, 0.005), FLAT, linear("#e8a8a8"), 4, 7)
         p.o.tube([at + r @ v for v in ((0, 0.015, -0.04), (0.02, 0.008, -0.08), (0.0, 0.008, -0.11))], 0.004, FLAT,
                  linear("#e8a8a8"), 4)
-    room.pegs_and_tools(rng, hx - 0.02, 1.05, -0.45, -math.pi / 2)
+    room.pegs_and_tools(rng, hx - 0.02, 1.05, -0.75, -math.pi / 2)
     room.lamp(0.55, 0.45, 0.14, 1.1)
     room.lamp(-0.95, 0.15, 0.12, 0.8)
     room.mimo("mimo_cap", 0.65, 0.3, -0.5, 0.95)

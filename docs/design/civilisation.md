@@ -150,6 +150,8 @@ Pour le moteur et la caméra :
 - **Moteur, à faire** : la couche 12 n'est plus unie (lire albédo, normale et ORM comme les autres) ; pour les vitres (101), multiplier la couleur par `clamp(1 + (g/0,49 − 1) × 1,3 ; 0,75 ; 1,25)`, `g` = albédo linéaire de la couche 12 à `((x + z)/0,7 ; y/0,7)` monde (voir `render.py`). Recuire textures et maillages.
 - **Contrôle** : `check.py --surfaces` échoue si une couche utilisée par un bâtiment est presque unie (albédo, normale ou rugosité) ou si plus de 1 % de l'aire d'un maillage de bâtiment n'a pas d'UV. Avant correction : 60 fautes ; après : 0. Les vitres, verres de lampe et pièces factices (couches 100 à 102) sont hors de ce contrôle.
 
+**Fenêtres et niveaux** : `check.py --windows` échoue si la pièce mure une fenêtre de façade (portail de `interiors`). Le 25/12, il a révélé que les fenêtres des étages étaient percées à la mauvaise hauteur (corrigé dans `upstairs.py`).
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.
@@ -162,23 +164,21 @@ Pour le moteur et la caméra :
 2 675 instances, 190 lampes. Triangles par niveau : § 6.
 
 ## 6. Coûts mesurés (aperçu OpenGL, 1688 × 780, village seul)
-Triangles / appels, ombres comprises, hors halos et fumée. **Comptes de géométrie, aucun temps GPU ni mesure sur téléphone.** « Avant » = commit 8eb160d reconstruit et rendu le même jour.
+Triangles / appels, ombres comprises, hors halos et fumée. **Comptes de géométrie, aucun temps GPU ni mesure sur téléphone.** « v4 » = valeurs du 24/12 ; « v5 » = build du 25/12 (`full`). `lean` non remesuré.
 
-| Vue | avant `full` | après `full` | après `lean` |
-|---|---|---|---|
-| ruelle | 649 k / 160 | 700 k / 160 | 515 k / 146 |
-| maison | 624 k / 138 | 658 k / 138 | 562 k / 130 |
-| pont | 531 k / 138 | 564 k / 138 | 457 k / 128 |
-| marche | 564 k / 98 | 611 k / 97 | 452 k / 94 |
-| place | 587 k / 117 | 621 k / 116 | 482 k / 113 |
-| soir | 543 k / 132 | 583 k / 131 | 538 k / 128 |
-| nuit | non mesuré | 728 k / 154 | non mesuré |
+| Vue | v4 `full` | v5 `full` |
+|---|---|---|
+| ruelle | 700 k / 160 | 603 k / 161 |
+| maison | 658 k / 138 | 498 k / 137 |
+| pont | 564 k / 138 | 483 k / 137 |
+| marche | 611 k / 97 | 457 k / 93 |
+| place | 621 k / 116 | 484 k / 115 |
+| soir | 583 k / 131 | 496 k / 134 |
+| nuit | 728 k / 154 | 536 k / 153 |
 
-Soit +5 à +8 % en `full`, appels inchangés. **Le budget de la v1 (≤ 250 000 triangles, ≤ 110 appels) n'est pas tenu**, et ne l'était déjà plus avant : environ 2,5 fois trop de triangles. Pour un téléphone qui chauffe, c'est le premier chantier : occlusion, imposteurs, maisons découpées par façade.
+Soit −14 à −26 %. **Le budget (≤ 250 000 triangles, ≤ 110 appels) n'est toujours pas tenu** : environ 2 fois trop de triangles. Les plus gros postes restants sont le sol, l'horizon, les grappes et les ombres ; il faut aussi l'occlusion et les imposteurs côté moteur.
 
-Niveaux : maisons 15 000 à 85 000 triangles de près, 900 à 4 300 au loin ; arbres 7 800 à 13 500 / 770 à 2 000. Sol proche 207 000, horizon 113 000, pièces 823 000 au total (chargées à la demande).
-
-**Mémoire (calculée)** : maillages 178 Mo tels qu'écrits (141 avant la v4, 152 avant le grain de surface, § 3.8), 1,95 M de sommets toutes pièces et niveaux compris.
+**Mémoire** : maillages 154,7 Mo tels qu'écrits (178 en v4).
 
 ## 7. Licences
 CC0 1.0, pages de licence lues le 24/12/2026 : <https://polyhaven.com/license>, <https://docs.ambientcg.com/license/>. Sommes SHA-256 dans `art/village/assets.lock.json`.
