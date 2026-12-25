@@ -1037,16 +1037,34 @@ impl Site {
                 if let Some((volume, from)) = cull.filter(|_| !parts.is_empty() && !unparted) {
                     // Only foliage moves, and not in the shadow pass.
                     let pad = PART_PAD + if pass == 0 && mesh.material == 1 { SWAY } else { 0.0 };
-                    // The instances cut by the volume leave the list, one draw a run.
+                    // The instances cut by the volume leave the list, one draw a
+                    // run. In view the order of the list is kept (at equal depth
+                    // the first drawn shows), so a cut one also ends the run of
+                    // whole ones; shadows are depth only and keep one batch.
+                    let mut held = out.instances.len();
+                    let flush = |from: usize, to: usize, draws: &mut Vec<Draw>, total: &mut u32| {
+                        if to > from {
+                            draws.push(Draw { first: from as u32, count: (to - from) as u32, ..draw });
+                            *total += mesh.triangles * (to - from) as u32;
+                        }
+                    };
                     items.retain(|item| {
                         if !kept_runs(parts, &item.rows, volume, pad, from, runs) {
-                            return true;
+                            if pass != 0 {
+                                return true;
+                            }
+                            out.instances.push(*item);
+                            return false;
                         }
-                        draw.first = out.instances.len() as u32;
+                        if pass == 0 {
+                            flush(held, out.instances.len(), draws, total);
+                        }
+                        let first = out.instances.len() as u32;
                         out.instances.push(*item);
+                        held = out.instances.len();
                         let mut kept = 0;
                         for &(index_first, index_count) in runs.iter() {
-                            draws.push(Draw { index_first, index_count, ..draw });
+                            draws.push(Draw { first, index_first, index_count, ..draw });
                             kept += index_count / 3;
                         }
                         *total += kept;
@@ -1056,7 +1074,11 @@ impl Site {
                         }
                         false
                     });
+                    if pass == 0 {
+                        flush(held, out.instances.len(), draws, total);
+                    }
                 }
+                // What is left in the list: one instanced draw.
                 if !items.is_empty() {
                     *total += mesh.triangles * items.len() as u32;
                     (draw.first, draw.count, draw.index_first, draw.index_count) = (out.instances.len() as u32, items.len() as u32, 0, whole);
@@ -1335,6 +1357,7 @@ pub(crate) mod tests {
             let (mut dropped, mut checked) = (0, std::collections::HashSet::new());
             let mut whole = Visible { step: 1.0, unparted: true, ..Default::default() };
             let mut left_out = [0u64; 2];
+            let mut view_draws = 0;
             for (when, &(p, yaw, height, target, back)) in views.iter().enumerate() {
                 let f = crate::player::forward(yaw);
                 let eye = [p[0] - f[0] * back, LEVEL + height, p[1] - f[1] * back];
@@ -1363,6 +1386,21 @@ pub(crate) mod tests {
                 // Parts: what a cut mesh leaves out never shows, whatever the jitter.
                 s.visible(eye, &m, [&near, &far], &near, p, 0.9, lean, &mut whole);
                 assert_eq!(drawn(&boxed, &boxed.far_shadow), drawn(&whole, &whole.far_shadow), "view {when}: far casters, parts");
+                // At equal depth the first drawn shows: cutting keeps the order
+                // of the instances of a mesh.
+                let order = |out: &Visible, mesh: u32, flags: u32| {
+                    let mut seen: Vec<String> = out.draws.iter().filter(|d| (d.mesh, d.flags) == (mesh, flags))
+                        .flat_map(|d| out.instances[d.first as usize..(d.first + d.count) as usize].iter().map(|q| format!("{:?}{:?}", q.rows, q.info)))
+                        .collect();
+                    seen.dedup();
+                    seen
+                };
+                let listed: std::collections::BTreeSet<_> = boxed.draws.iter().map(|d| (d.mesh, d.flags)).collect();
+                for (mesh, flags) in listed {
+                    let mut all = order(&whole, mesh, flags).into_iter();
+                    assert!(order(&boxed, mesh, flags).iter().all(|q| all.any(|a| a == *q)), "view {when}: instances of mesh {mesh} out of order");
+                }
+                view_draws += boxed.draws.len();
                 // Half a pixel of jitter either way, at the smallest picture size.
                 let jittered = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]: [f32; 2]| {
                     let mut j = m;
@@ -1419,6 +1457,7 @@ pub(crate) mod tests {
                 }
             }
             println!("box test, lean {lean}: {} views, {dropped} draws dropped ({} distinct), none with a triangle in view", views.len(), checked.len());
+            println!("draws in view, lean {lean}: {:.1} a view", view_draws as f32 / views.len() as f32);
             assert!(dropped > 0, "nothing was dropped: the check is empty");
             println!("parts, lean {lean}: {} triangles left out of the view, {} of the near cascade", left_out[0], left_out[1]);
             assert!(s.parts.is_empty() || left_out[0] > 0 && left_out[1] > 0, "no part was left out: the check is empty");
