@@ -184,6 +184,7 @@ def smooth_normals(position, normal):
 
 class Cooker:
     def __init__(self, source):
+        self.solid = {}  # opaque triangles by mesh, for the camera field
         self.source = source
         self.meshes = []
         self.vertices = []
@@ -202,6 +203,8 @@ class Cooker:
         v["color"], v["extra"] = color, extra
         size = 2 if n <= 0xFFFF else 4
         self.indices += b"\0" * (-len(self.indices) % 4)
+        if material == OPAQUE:
+            self.solid[len(self.meshes)] = np.asarray(position, "f4")[np.asarray(indices).reshape(-1, 3)]
         self.meshes.append(struct.pack("<6I6f", self.vertex_count, n, len(self.indices), len(indices), size, material,
                                        *position.min(0), *position.max(0)))
         self.indices += indices.astype("<u2" if size == 2 else "<u4").tobytes()
@@ -261,6 +264,95 @@ def model(lods, lod_distance, max_distance, shadow, flags=0):
 
 def parts_of(cooker, entry):
     return {m: cooker.mesh(entry[k], m) for k, m in (("opaque", OPAQUE), ("foliage", FOLIAGE)) if k in entry}
+
+
+def field(solid, models, instances, skip):
+    """Distances to the built geometry, what the camera keeps away from
+    (`core/src/sight.rs`). Grid of 0.2 m over the village, one byte per cell in
+    steps of 2 cm: triangles are sampled every 10 cm, then one exact transform.
+    Left out: water, door leaves, fake rooms and things under 35 cm across,
+    and thin upright things, which the camera looks through."""
+    from scipy.ndimage import distance_transform_edt
+    cell, low, size = 0.2, np.array([-32.0, -1.0, -32.0]), np.array([320, 48, 320])
+    occupied = np.zeros(size[::-1], bool)
+    for n, (record, x, y, z, yaw, scale, _) in enumerate(instances):
+        mesh, flags = struct.unpack_from("<i", models[record])[0], struct.unpack_from("<I", models[record], 28)[0]
+        if n in skip or flags & 2 or mesh not in solid:
+            continue
+        c, s = math.cos(yaw) * scale, math.sin(yaw) * scale
+        t = solid[mesh] @ np.array([[c, 0, -s], [0, scale, 0], [s, 0, c]]) + (x, y, z)
+        span = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)
+        # Thin and upright (posts, trunks): dithered when in the way, not an obstacle.
+        if max(span[0], span[2]) < 0.35 or (flags == 0 and span[1] > 0.5 and max(span[0], span[2]) < 0.9):
+            continue
+        edge = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).max(1)
+        steps = np.clip(np.ceil(edge / 0.1), 1, 400).astype(int)
+        for k in np.unique(steps):
+            u = np.array([(i, j, k - i - j) for i in range(k + 1) for j in range(k + 1 - i)]) / k
+            points = np.einsum("pc,tcd->tpd", u, t[steps == k]).reshape(-1, 3)
+            at = np.floor((points - low) / cell).astype(int)
+            at = at[((at >= 0) & (at < size)).all(1)]
+            occupied[at[:, 2], at[:, 1], at[:, 0]] = True
+    far = distance_transform_edt(~occupied, sampling=cell)
+    data = np.minimum(np.round(far / 0.02), 255).astype("u1")
+    return struct.pack("<3I4f", *size, cell, *low) + data.tobytes()
+
+
+def voxels(solid, models, instances, skip):
+    """Where the built geometry is, one bit per cell of 0.1 x 0.2 x 0.1 m: the
+    middle of the walker never enters one (`core/src/walk.rs`). Same things left
+    out as the camera field."""
+    cell, low, size = np.array([0.1, 0.2, 0.1]), np.array([-32.0, -1.0, -32.0]), np.array([640, 48, 640])
+    occupied = np.zeros(size[::-1], bool)
+    for n, (record, x, y, z, yaw, scale, _) in enumerate(instances):
+        mesh, flags = struct.unpack_from("<i", models[record])[0], struct.unpack_from("<I", models[record], 28)[0]
+        if n in skip or flags & 2 or mesh not in solid:
+            continue
+        c, s = math.cos(yaw) * scale, math.sin(yaw) * scale
+        t = solid[mesh] @ np.array([[c, 0, -s], [0, scale, 0], [s, 0, c]]) + (x, y, z)
+        span = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)
+        if max(span[0], span[2]) < 0.35 or (flags == 0 and span[1] > 0.5 and max(span[0], span[2]) < 0.9):
+            continue
+        edge = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).max(1)
+        steps = np.clip(np.ceil(edge / 0.06), 1, 600).astype(int)
+        for k in np.unique(steps):
+            u = np.array([(i, j, k - i - j) for i in range(k + 1) for j in range(k + 1 - i)]) / k
+            group = t[steps == k]
+            for part in range(0, len(group), max(1, 200000 // len(u))):
+                points = np.einsum("pc,tcd->tpd", u, group[part:part + max(1, 200000 // len(u))]).reshape(-1, 3)
+                at = np.floor((points - low) / cell).astype(int)
+                at = at[((at >= 0) & (at < size)).all(1)]
+                occupied[at[:, 2], at[:, 1], at[:, 0]] = True
+    bits = np.packbits(occupied.ravel(), bitorder="little")
+    return struct.pack("<3I5f", *size, cell[0], cell[1], *low) + bits.tobytes()
+
+
+def storeys(interiors):
+    """`levels` and `stairs` of the interiors (civilisation.md, 3.7) as records
+    of 8 floats: kind, x, z, hx, hz, yaw, two heights. Kinds: 0 floor (top,
+    underside), 1 hole (floor height), 2 wall or rail (feet from, to), 3 flight
+    (high end, rise), 4 camera room (bottom, top). Walls of level 0 are already
+    in `IBOX`."""
+    out = []
+    for entry in interiors:
+        levels = sorted(entry.get("levels", []), key=lambda level: level["index"])
+        for k, level in enumerate(levels):
+            floor, ceiling = level["floor_height"], level["ceiling_height"]
+            under = levels[k - 1]["ceiling_height"] if k else floor
+            out += [(0, *r, floor, under) for r in level["floors"]]
+            out += [(1, *r, floor, 0) for r in level["holes"]]
+            walls = (level["walls"] if k else []) + level["rails"]
+            out += [(2, *r, floor - 0.06, ceiling - 0.06) for r in walls]
+            for room in level["rooms"]:
+                x, y, z, hx, hy, hz, yaw = room["volume"]
+                out.append((4, x, z, hx, hz, yaw, y - hy, y + hy))
+        for stair in entry.get("stairs", []):
+            for f in stair["flights"]:
+                (ax, ay, az), (bx, by, bz) = f["a"], f["b"]
+                out.append((3, (ax + bx) / 2, (az + bz) / 2, f["width"] / 2, math.hypot(bx - ax, bz - az) / 2,
+                            math.atan2(bx - ax, bz - az), by, by - ay))
+            out += [(0, *p["rect"], p["height"], p["height"] - 0.1) for p in stair.get("landings", [])]
+    return b"".join(struct.pack("<8f", *r) for r in out), len(out)
 
 
 def grids(placement, water_points, water_tris):
@@ -489,6 +581,11 @@ def main():
         (b"ROOM", rooms, len(p.get("interiors", []))),
         (b"IBOX", b"".join(struct.pack("<5f", *b) for b in inner), len(inner)),
         (b"GRID", grids(p, water_points, water_tris), 1),
+        (b"LEVL", *storeys(p.get("interiors", []))),
+        (b"DIST", field(cooker.solid, models, instances,
+                        {index[r[k]["module"], r[k]["instance"]] for r in p.get("interiors", []) for k in ("door", "backs")}), 1),
+        (b"SOLV", voxels(cooker.solid, models, instances,
+                        {index[r[k]["module"], r[k]["instance"]] for r in p.get("interiors", []) for k in ("door", "backs")}), 1),
         (b"SMOK", b"".join(struct.pack("<3f", *s) for s in p["smoke"]), len(p["smoke"])),
         (b"TALB", texture(tool, layers("albedo.png"), 6, True, preset), 16),
         (b"TNRM", texture(tool, layers("normal.png"), 5, False, preset), 16),

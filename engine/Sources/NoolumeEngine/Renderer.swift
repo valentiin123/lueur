@@ -15,6 +15,7 @@ public struct FrameInput {
     public var look = SIMD2<Float>(0, 0)
     public var thermal: UInt32 = 0
     public var touched = false
+    public var jump = false
     public init() {}
 }
 
@@ -472,6 +473,7 @@ public final class Renderer {
         i.height = UInt32(height)
         i.thermal = input.thermal
         i.touched = input.touched ? 1 : 0
+        i.jump = input.jump ? 1 : 0
         i.temporal_supported = (Targets.supportsTemporal(device) && !temporalBroken) || forceTemporalPath ? 1 : 0
         i.spatial_supported = Targets.supportsSpatial(device) ? 1 : 0
         var mark = DispatchTime.now().uptimeNanoseconds
@@ -792,7 +794,8 @@ public final class Renderer {
         // Opaque first, alpha tested after: the depth they leave spares the
         // shading of hidden leaves.
         for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
-            e.setRenderPipelineState(set.village)
+            // Discarding only while the view is cut open: it costs the early depth test.
+            e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.villageFade : set.village)
             drawVillage(e, d)
         }
         // Counted with the village in the triangle report.

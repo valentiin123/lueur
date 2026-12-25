@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::world::noise::smoothstep;
 use crate::math::V3;
 
 pub const MAX_BONES: usize = 32;
@@ -641,9 +642,18 @@ impl Cast {
                 };
             }
             actor.posed = true;
+            // Very close to the eye the hero is dithered away, gone at 0.35 m.
+            let mut shown = 1.0;
+            if model.role == Role::Hero {
+                let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
+                shown = smoothstep(0.35, 0.8, d);
+                if shown < 1.0 {
+                    levels = [(levels[0].0, shown), (0, 0.0)];
+                }
+            }
             let indoor = indoors(actor.at[0], actor.at[2]);
             for (level, fade) in levels {
-                if fade == 0.0 {
+                if fade == 0.0 || shown == 0.0 {
                     continue;
                 }
                 for p in &model.lods[level] {
