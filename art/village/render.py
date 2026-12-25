@@ -136,7 +136,6 @@ void main() {
         vec3 nm = texture(normal_tex, vec3(uv, layer)).rgb * 2.0 - 1.0;
         vec3 bump = normalize(t * nm.x - b * nm.y + n * max(nm.z, 0.2));
         vec3 orm = texture(orm_tex, vec3(uv, layer)).rgb;
-        if (layer > 11.5 && layer < 12.5) orm = vec3(1.0, 0.72, 0.0);   // flat paint
         float rough = clamp(orm.g, 0.25, 1.0), metal = orm.b * 0.7;
         float ao = (col.a * col.a * 0.55 + col.a * 0.45) * mix(1.0, orm.r, 0.85);
         float nl = max(dot(bump, sun_dir), 0.0);
@@ -156,6 +155,10 @@ void main() {
         vec3 fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
         c += fr * ambient(reflect(-v, bump)) * ao * (1.0 - rough * 0.6) * 1.4;
         c += base * vec3(1.0, 0.6, 0.3) * lamp_at(world) * night * 2.1 * mix(0.3, 1.0, ao) * (1.0 - indoor);
+    }
+    if (layer > 100.5) {            // old glass is never even: layer 12 grain, by world position
+        float g = texture(albedo_tex, vec3((world.x + world.z) / 0.7, world.y / 0.7, 12.0)).r;
+        c *= clamp(1.0 + (g / 0.49 - 1.0) * 1.3, 0.75, 1.25);
     }
     frag = vec4(fog(c, world), 1.0);
 }

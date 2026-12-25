@@ -1,17 +1,14 @@
 # Pompli v7 : reprise
 
-## Où on en est (24/12/2026)
+## Où on en est
 
-- Code écrit : `pompli_v7_shape.py` (œuf, bras, bouches), `pompli_v7.py` (poil, lumière, rendus), `pompli_v7_anim.py` (os en champs de poids, clips).
-- 7 itérations poil + lumière sur la variante 1 : `~/drive-lueur/02-art/rendus/pompli-v7/essais/it1..it7`.
-- Rendu final des 3 variantes en cours : `essais/final` (images fixes, silhouettes avec et sans bras, bouches).
+- Étape A faite (24-25/12) : 10 itérations, rendus finals `essais/final3` (3 variantes, silhouettes, argile, bouches, aperçu iPhone 77 176 triangles), planches `planche-01..05` et `planche-90` à la racine de `pompli-v7/`, images numérotées dans `images/`.
+- Variante retenue pour l'étape B : 2 Lanterne.
 
 ## Reste à faire
 
-1. Vérifier les rendus finals, planche numérotée, silhouettes, argile, commit et dépôt (étape A).
-2. Animations de la variante retenue (`--mode anim`), planches image par image, vidéos.
-3. Aperçu iPhone : `pompli_v7_phone.py` n'existe pas encore.
-4. `POMPLI-FOURRURE.md` : section v7.
+1. Animations `--mode anim --variants 2` (frames dans `essais/anim/`), puis `pompli_v7_video.py`.
+2. `POMPLI-FOURRURE.md` : section v7.
 
 ## Lancer un rendu
 
