@@ -1,6 +1,6 @@
 # Les habitants de Noolum
 
-Retour du 25/12 : des PNJ non humains, tous différents, à leurs occupations, sans se préoccuper du joueur. Créatures originales, aucun personnage existant repris. Ils remplacent les quatre humains et les Mimos immobiles.
+Retour du 25/12 : des PNJ non humains, tous différents, à leurs occupations, sans se préoccuper du joueur. Créatures originales, aucun personnage existant repris. Ils remplacent les quatre humains et les Mimos immobiles posés dans les rues (ceux des étals et des intérieurs restent).
 
 ## Règles de vie
 - Aucun salut, aucun regard, aucune rotation vers le joueur. Le joueur ne change rien à leur routine ; s'il est sur leur chemin, ils le poussent doucement (personne ne traverse personne).
