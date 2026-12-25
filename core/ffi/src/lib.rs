@@ -9,6 +9,7 @@ mod cast;
 
 use std::ffi::{CStr, CString, c_char};
 
+use lueur_core::planner::ground;
 use lueur_core::game::{Game, Input, RunKind, Uniforms};
 use lueur_core::pack;
 use lueur_core::planner::{GrassDraw, PropDraw};
@@ -433,11 +434,7 @@ pub unsafe extern "C" fn noolume_blades(seed: u32, cx: i32, cz: i32, level: u32,
 /// `out` has room for `NOOLUME_NODE_VERTICES` and `low` is writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn noolume_node(seed: u32, x: f32, z: f32, size: f32, out: *mut Ground, low: *mut f32) {
-    let (v, min, _) = meadow::node_mesh(&World { seed }, x, z, size);
-    unsafe {
-        std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len());
-        *low = min;
-    }
+    unsafe { *low = ground::node_into(&World { seed }, x, z, size, out) };
 }
 
 /// Indices shared by all nodes. Returns their count; writes when `out` is set.

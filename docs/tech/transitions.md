@@ -42,3 +42,34 @@ Planificateur, pire vue (palier 2) : 1 335 015 → 1 371 580 triangles (+2,7 %),
 - `core/src/planner.rs:781` : ombre d'une plante scannée, autre maillage au-delà de 14 m.
 - `core/src/village.rs:868` : pièces intérieures à 6-7 m, fondu en temps.
 - `core/src/character.rs:18` : niveaux des personnages à 3-3,5 m, fondu en 0,25 s.
+
+# fix/lointain (25/12), écrit avant le code
+
+## Cause des deux pires pas
+La part d'herbe (`share`) vaut budget / coût, et le coût comptait chaque cellule avec ses segments (3, 2, 1) : une cellule qui change de forme change le coût de 40 % d'un coup, donc la densité de **toute** l'herbe. Rejeu du test sans GPU : brins retirés ou ajoutés au pire pas 3,55 % (village, pas 3) et 2,52 % (champs, pas 7), place (`square`) 14 %. Les pixels changés de l'image 0.15 sont sur l'herbe.
+
+## Algorithmes et coût
+| Quoi | Algorithme | Coût par image | Écarté |
+|---|---|---|---|
+| Budget d'herbe | coût d'une cellule continu : segments interpolés sur 12-20 m et 32-40 m, poids continu selon sa place dans le champ (0 sphère dehors, 1 centre dedans). Le tracé ne change pas | quelques opérations par cellule (~400) | lisser seulement dans le temps (le saut reste) ; compter les 360° (moins d'herbe) |
+| Ombre des plantes scannées | de 12,6 à 15,4 m les deux maillages portent ombre, trame complémentaire sur la carte d'ombre, le filtre fait le fondu | sommets d'ombre des seules plantes de l'anneau, deux pipelines avec fragment pour elles | les réduire à l'échelle (la plante paraît rétrécir) |
+| Intérieurs | part de la pièce meublée = fonction de la distance, 7,5 à 6 m ; le temps ne reste que pour la porte | pièce et fausse pièce dessinées dans la bande | |
+| Personnages | part du niveau lointain = fonction de la distance, 2,75 à 3,75 m, sans état (l'état était partagé entre tous les personnages) | les deux niveaux dans la bande | |
+
+## Résultat (rejeu sans GPU, paquets de l'IPA 0.15.0 ; moyennes par image)
+| Parcours | Brins au pire pas | Triangles | Ombre | Dessins |
+|---|---|---|---|---|
+| village (48 pas) | 3,55 -> 0,92 % | 918 797 -> 918 623 | 482 919 -> 483 404 | 429 -> 430 |
+| champs (32 pas) | 2,52 -> 0,88 % | 966 834 -> 967 681 | 484 362 -> 485 068 | 375 -> 375 |
+| place (80 pas) | 14 -> 14 % | 808 580 -> 816 719 | 429 525 -> 429 525 | 425 -> 425 |
+
+Place, pas 9 : l'oeil de la caméra saute de 5,5 m (bras raccourci d'un coup), ce n'est pas un niveau de détail ; domaine de `fix/camera-4`, non traité.
+
+**Non mesuré** : la part d'image changée (test de marche, macOS), donc l'objectif de 1,5 %. Seuil bloquant abaissé à 2,5 % sans l'avoir exécuté. Swift et Metal **non compilés**. Les images de référence peuvent être à refaire (densité d'herbe par vue, ombres).
+
+## Relecture de la 0.15.0 (règle 4)
+- Budget d'herbe en marches : corrigé.
+- Niveau des personnages partagé entre tous (antérieur à la 0.15) : corrigé.
+- Bandes élargies : à l'arrêt dans une bande, la trame fixe reste à l'écran (cause probable du pointillé sur murs et toits, non prouvée). Non corrigé ; piste : couverture MSAA (`sample_mask`) ou trame qui change par image en mode temporel.
+- Intérieurs : en s'éloignant après avoir franchi la porte, au-delà de 7,5 m, la pièce s'efface encore en temps.
+- Image à 798 ms au simulateur : non examinée.

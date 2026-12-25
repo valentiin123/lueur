@@ -195,6 +195,34 @@ fn split(node: (f32, f32, f32), px: f32, pz: f32, out: &mut Vec<Node>) {
     }
 }
 
+/// Every leaf the quadtree can hold for a player within `reach` metres of
+/// (`px`, `pz`): a superset, whatever the way taken.
+pub(crate) fn terrain_nodes_near(px: f32, pz: f32, reach: f32, f: &mut impl FnMut(f32, f32, f32)) {
+    // The 4 x 4 roots are centred on the nearest root corner.
+    let first = |p: f32| (p / ROOT + 0.5).floor() as i32 - 2;
+    for j in first(pz - reach)..first(pz + reach) + 4 {
+        for i in first(px - reach)..first(px + reach) + 4 {
+            walk((i as f32 * ROOT, j as f32 * ROOT, ROOT), px, pz, reach, f);
+        }
+    }
+}
+
+fn walk(node: (f32, f32, f32), px: f32, pz: f32, reach: f32, f: &mut impl FnMut(f32, f32, f32)) {
+    let (x, z, size) = node;
+    let dx = (x - px).max(px - (x + size)).max(0.0);
+    let dz = (z - pz).max(pz - (z + size)).max(0.0);
+    let d = dx.hypot(dz);
+    if size <= LEAF || d + reach >= size * 0.9 {
+        f(x, z, size);
+    }
+    if size > LEAF && d - reach < size * 0.9 {
+        let h = size * 0.5;
+        for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            walk((x + i * h, z + j * h, h), px, pz, reach, f);
+        }
+    }
+}
+
 /// Quadtree covering about 3 km around the player: 1 m quads underfoot,
 /// coarser with distance.
 pub fn terrain_nodes(px: f32, pz: f32) -> Vec<Node> {
@@ -280,8 +308,22 @@ pub fn node_bounds(world: &World, node: &Node) -> Option<(f32, f32)> {
     NODE_BOUNDS.lock().ok()?.get(&bounds_key(world, node.x, node.z, node.size)).copied()
 }
 
+/// The engine has this node: its box may now drop it from the view.
+pub(crate) fn publish_bounds(world: &World, x0: f32, z0: f32, size: f32, low: f32, high: f32) {
+    if let Ok(mut all) = NODE_BOUNDS.lock() {
+        all.insert(bounds_key(world, x0, z0, size), (low, high));
+    }
+}
+
 /// Vertices of one node in world coordinates, and its lowest and highest ground.
 pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f32, f32) {
+    let (out, low, high) = node_vertices(world, x0, z0, size);
+    publish_bounds(world, x0, z0, size, low, high);
+    (out, low, high)
+}
+
+/// As `node_mesh`, without telling the planner: for meshes made ahead.
+pub(crate) fn node_vertices(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f32, f32) {
     let step = size / NODE_QUADS as f32;
     // Two samples around the node, for the normals of the coarse grid.
     let m = SIDE + 4;
@@ -345,9 +387,6 @@ pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f3
             v.coarse_height -= depth;
             out.push(v);
         }
-    }
-    if let Ok(mut all) = NODE_BOUNDS.lock() {
-        all.insert(bounds_key(world, x0, z0, size), (low, high));
     }
     (out, low, high)
 }
