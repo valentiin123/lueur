@@ -117,19 +117,15 @@ class Room:
         p.stamp(q, (dx, 0, dz), yaw)
         # ceiling: boards on joists, open above the stair
         cuts = self.stair["holes"] if self.stair else []
-        open_up = self.stair and self.stair["kind"] == "loft"      # up to the thatch
-        for a, b, c, d in [] if open_up else upstairs.cut_cells(-hx, hx, -hz, hz, cuts):
+        for a, b, c, d in upstairs.cut_cells(-hx, hx, -hz, hz, cuts):
             p.o.quad((a, top, c), (b, top, c), (b, top, d), (a, top, d), PLANK, linear("#a37c59"), 0.45,
                      normal=(0, -1, 0))
         n = max(3, int(2 * hx / 0.55))
         for i in range(n + 1):
             x = -hx + 0.05 + i * (2 * hx - 0.1) / n
-            for _, _, c, d in upstairs.cut_cells(x - 0.043, x + 0.043, -hz, hz,
-                                                 [self.stair["floor"]] if open_up else cuts):
-                tone = rng.uniform(0.85, 1.15)
-                if not open_up or i % 3 == 0:                          # tie beams only
-                    p.o.box((0.085, 0.09, d - c), (x, top - 0.045, (c + d) / 2), PLANK,
-                            linear(beam) * tone, 0.012, skip=() if open_up else ("+y",))
+            for _, _, c, d in upstairs.cut_cells(x - 0.043, x + 0.043, -hz, hz, cuts):
+                p.o.box((0.085, 0.09, d - c), (x, top - 0.045, (c + d) / 2), PLANK,
+                        linear(beam) * rng.uniform(0.85, 1.15), 0.012, skip=("+y",))
         # corner posts
         for sx in (-1, 1):
             for sz in (-1, 1):
@@ -587,7 +583,7 @@ def build(name, spec, house, k=0):
     realism.age(room.p, room.hx, room.hz, room.door, room.p.lamps)
     room.upper = None
     if got and got["kind"] == "loft":
-        room.upper = upstairs.barn_loft(room, got, spec["volumes"][0])
+        room.upper = upstairs.barn_loft(room, got)
         upstairs.steps(room.p, rng, got)
     elif got:
         upstairs.steps(room.p, rng, got)

@@ -339,10 +339,11 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
              [hx, hx + t, -hz, hz]]
     walls += [[bx - ex, bx + ex, bz - ez, bz + ez] for bx, bz, ex, ez in up.blocks]
     return {"floor": y, "eave": base + top, "ceiling": base + top + volume.get("cap", 0.0), "floors": [[-hx, hx, -hz, hz]], "holes": got["holes"],
-            "walls": walls, "rails": got["rails"], "name": "bedroom", "missed": up.missed}
+            "walls": walls, "rails": got["rails"], "name": "bedroom", "missed": up.missed,
+            "reach": y + houses.UPPER - 0.09}   # collisions stop where the flat ceiling was
 
 
-def barn_loft(room, got, volume):
+def barn_loft(room, got):
     rng = random.Random(5)
     x0, x1, z0, z1 = got["floor"]
     p = room.p
@@ -364,11 +365,6 @@ def barn_loft(room, got, volume):
                 hay * rng.uniform(0.85, 1.1), 0.09)
         blocks.append([x - 0.3 * s, x + 0.3 * s, z - 0.21 * s, z + 0.21 * s])
     ceil = room.height - 0.02
-    lining = vault(p, volume, ceil, room.hx, room.hz, linear(volume["wall"]) * 0.9, under=0.16)
-    for at, _, _ in room.p.lamps:  # no flat ceiling any more: longer cords
-        p.o.tube([(at[0], room.height - 0.03, at[2]), (at[0], lining(at[0], at[2]) - 0.02, at[2])], 0.005,
-                 kit.METAL, linear(kit.IRON), 4)
-    ceil += volume["cap"]
     return {"floor": LOFT, "ceiling": ceil, "floors": [got["floor"]], "holes": [],
             "walls": [[x0 - 0.2, x1 + 0.2, z0 - 0.2, z0], [x0 - 0.2, x0, z0, z1], [x1, x1 + 0.2, z0, z1]] + blocks,
             "rails": got["rails"], "name": "loft", "missed": []}

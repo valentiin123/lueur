@@ -1511,7 +1511,7 @@ def weld_positions(b):
             np.ones((k, 4)), np.zeros((k, 2)), idx)
 
 
-def thin_ground(b, error):
+def thin_ground(b, error, colour=simplify.COLOUR):
     """Thins the ground but not its stones: cook_village.py knows them by their
     11 or 13 vertices and varies them one by one."""
     tri = np.asarray(b[6]).reshape(-1, 3).astype(np.int64)
@@ -1522,13 +1522,13 @@ def thin_ground(b, error):
     size = np.bincount(part, minlength=len(part))[part]
     stone = np.isin(size, (11, 13))[tri[:, 0]]
     if stone.all() or not stone.any():
-        return b if stone.all() else simplify.thin(b, error)
+        return b if stone.all() else simplify.thin(b, error, colour)
 
     def only(mask):
         used, remap = np.unique(tri[mask], return_inverse=True)
         return tuple(x[used] for x in b[:6]) + (remap.reshape((-1,) + np.asarray(b[6]).shape[1:]),)
 
-    rest, stones = simplify.thin(only(~stone), error), only(stone)
+    rest, stones = simplify.thin(only(~stone), error, colour), only(stone)
     joined = tuple(np.concatenate([x, y]) for x, y in zip(rest[:6], stones[:6]))
     return joined + (np.concatenate([rest[6], stones[6] + len(rest[0])]).astype(np.asarray(b[6]).dtype),)
 
@@ -1559,7 +1559,9 @@ def lighten(name, b):
                      for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
             b = hidden.strip(b, views)
     error = 0.015 if far else 0.005 if name.startswith("ground") else 0.002
-    return coplanar.clip(thin_ground(b, error) if name.startswith("ground") else simplify.thin(b, error))
+    # far ground is flat: only the colour keeps a shaded corner from spreading over metres
+    colour = 0.09 if far else simplify.COLOUR
+    return coplanar.clip(thin_ground(b, error, colour) if name.startswith("ground") else simplify.thin(b, error))
 
 
 JOBS = None  # while main() collects them: (info to fill, arguments) of every mesh to write
@@ -1707,6 +1709,8 @@ def rooms(boxes, only=None):
             "rooms": [{"name": up["name"], "volume": [volumes[0][0], round((floor + ceil) / 2, 3), volumes[0][1],
                                                       volumes[0][2], round((ceil - floor) / 2, 3), volumes[0][3],
                                                       volumes[0][4]]}]})
+        if "reach" in up:
+            out[-1]["levels"][-1]["blocked_to"] = round(y + up["reach"], 3)
         flight = room.stair
         stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
                                                  for a, b in flight["flights"]]}

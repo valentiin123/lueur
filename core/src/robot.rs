@@ -235,6 +235,64 @@ fn robot_walks_the_cooked_village() {
     // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
     let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
 
+    // `ROBOT_ROUTE="x z y;x z;..."`: steer from point to point, say where it ends.
+    if let Ok(routes) = std::env::var("ROBOT_ROUTE") {
+        for route in routes.split('|') {
+            let (name, points) = route.split_once(':').unwrap();
+            let points: Vec<Vec<f32>> = points.split(';').map(|p| p.split(' ').map(|v| v.parse().unwrap()).collect()).collect();
+            let mut p = Player::new(&w);
+            p.restore(&w, points[0][0] + village::ORIGIN.0, points[0][2] + village::LEVEL, points[0][1] + village::ORIGIN.1, 0.0);
+            let mut reached = 0;
+            for to in &points[1..] {
+                for _ in 0..180 {
+                    let (dx, dz) = (to[0] + village::ORIGIN.0 - p.x, to[1] + village::ORIGIN.1 - p.z);
+                    if dx.hypot(dz) < 0.12 {
+                        reached += 1;
+                        break;
+                    }
+                    p.yaw = dx.atan2(-dz);
+                    p.jump(false);
+                    p.step(&w, DT, [0.0, 1.0], [0.0; 2], 1.5);
+                }
+            }
+            println!("ROUTE {name} {reached}/{} at {:.2} {:.2} y {:.2}", points.len() - 1, p.x - village::ORIGIN.0, p.z - village::ORIGIN.1, p.height - village::LEVEL);
+        }
+        return;
+    }
+    // `ROBOT_CLIMB="name:x z y:goal_y|…"`: every way from a place, on foot only and
+    // on a fine grid, until the height `goal_y` is reached (or nothing is left).
+    if let Ok(list) = std::env::var("ROBOT_CLIMB") {
+        for item in list.split('|') {
+            let mut parts = item.split(':');
+            let (name, at, goal) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap().parse::<f32>().unwrap());
+            let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();
+            let (x0, z0, y0) = (v[0] + village::ORIGIN.0, v[1] + village::ORIGIN.1, v[2] + village::LEVEL);
+            let mut p = Player::new(&w);
+            p.restore(&w, x0, y0, z0, 0.0);
+            let key = |p: &Player| ((p.x / 0.08).round() as i32, (p.z / 0.08).round() as i32, (p.height / 0.12).round() as i32);
+            let mut seen = std::collections::HashSet::from([key(&p)]);
+            let mut queue = VecDeque::from([(p.x, p.z, p.height)]);
+            let mut done = false;
+            while let Some((x, z, y)) = queue.pop_front() {
+                if (y - village::LEVEL - goal).abs() < 0.06 {
+                    done = true;
+                    break;
+                }
+                for k in 0..16 {
+                    p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_8);
+                    for _ in 0..10 {
+                        p.jump(false);
+                        p.step(&w, DT, [0.0, 1.0], [0.0; 2], 1.6);
+                    }
+                    if (p.x - x0).hypot(p.z - z0) < 5.0 && seen.insert(key(&p)) {
+                        queue.push_back((p.x, p.z, p.height));
+                    }
+                }
+            }
+            println!("CLIMB {name} {} {}", if done { "yes" } else { "NO" }, seen.len());
+        }
+        return;
+    }
     // `ROBOT_PROBE="x z y"` (village coordinates): where each move from there ends.
     if let Ok(at) = std::env::var("ROBOT_PROBE") {
         let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();

@@ -744,8 +744,8 @@ def specs():
           timber=False, rise=1.82, rounds=(0.0,), upper=1.55, cap=0.52)],
         ivy=[((1.7, 1.9), 0.0, 0.8, 2.4)])
     out["h_barn"] = dict(seed=91, volumes=[
-        V(w=3.9, d=3.8, floors=1, ground=2.5, wall="#8f6248", material=PLANK, thatch=True, door_x=0.3, door_size=(1.2, 1.7), doorc="#7a4a36", timber=False,
-          rise=1.9, plinth=0.3, chimney=False, cap=0.9)],
+        V(w=3.9, d=3.8, floors=1, ground=2.25, wall="#8f6248", material=PLANK, thatch=True, door_x=0.3, door_size=(1.2, 1.7), doorc="#7a4a36", timber=False,
+          rise=2.1, plinth=0.3, chimney=False)],
         extras=[], ivy=[((-1.95, 0.4), -math.pi / 2, 1.6, 2.0)])
     out["h_ell"] = dict(seed=17, volumes=[
         V(w=2.4, d=3.8, yaw=math.pi / 2, front=-math.pi / 2, floors=1, wall="#f3d9c0", roof="#5f9088",
@@ -774,14 +774,13 @@ def specs():
           roof="#5f6f86", belfry=True, door_size=(0.72, 1.2), door_x=0.5, doorc="#4f7d8c", timber=False,
           chimney=False, rounds=(), plinth=0.55)],
         extras=[belfry(3.6)])
-    # the rise (and the barn's walls) before the storeys grew, volume by volume
+    # the rise before the storeys grew, volume by volume
     before = {"h_bakery": [None], "h_potion": [2.1], "h_tea": [1.35], "h_flower": [None], "h_tall": [1.8],
-              "h_inn": [1.9, 1.6], "h_mill": [2.0], "h_barn": [2.1], "h_narrow": [1.75], "h_long": [1.3],
+              "h_inn": [1.9, 1.6], "h_mill": [2.0], "h_narrow": [1.75], "h_long": [1.3],
               "h_stone": [1.5], "h_tower": [None]}
     for name, rises in before.items():
         for v, rise in zip(out[name]["volumes"], rises):
             v["was"] = dict(rise=rise, upper=UPPER)
-    out["h_barn"]["volumes"][0]["was"]["ground"] = 2.25
     for name, spec in out.items():
         spec["interior"] = True
     return out

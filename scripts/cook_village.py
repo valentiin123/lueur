@@ -342,7 +342,7 @@ def storeys(interiors):
             out += [(0, *r, floor, under) for r in level["floors"]]
             out += [(1, *r, floor, 0) for r in level["holes"]]
             walls = (level["walls"] if k else []) + level["rails"]
-            out += [(2, *r, floor - 0.06, ceiling - 0.06) for r in walls]
+            out += [(2, *r, floor - 0.06, level.get("blocked_to", ceiling) - 0.06) for r in walls]
             for room in level["rooms"]:
                 x, y, z, hx, hy, hz, yaw = room["volume"]
                 out.append((4, x, z, hx, hz, yaw, y - hy, y + hy))
