@@ -13,6 +13,13 @@ FLOOR = 0.045
 EDGE = 0.24      # longest edge of a triangle, so that stains have somewhere to sit
 
 
+def edges(a, b, n):
+    """Undirected edges of vertices below `n` without repeats, and the edge of
+    each input: unique(axis=0) on the sorted pairs, through one integer each."""
+    keys, inverse = np.unique(np.minimum(a, b).astype(np.int64) * n + np.maximum(a, b), return_inverse=True)
+    return np.stack([keys // n, keys % n], 1), inverse.reshape(-1)
+
+
 def _split(part):
     """Longest-edge bisection until every edge is short."""
     attrs, idx = [np.asarray(a) for a in part[:6]], part[6]
@@ -26,8 +33,8 @@ def _split(part):
         tri = idx[long]
         rows = np.arange(len(tri))
         a, b, c = tri[rows, k], tri[rows, (k + 1) % 3], tri[rows, (k + 2) % 3]
-        pairs, inverse = np.unique(np.sort(np.stack([a, b], 1), 1), axis=0, return_inverse=True)
-        m = len(p) + inverse.reshape(-1)
+        pairs, inverse = edges(a, b, len(p))
+        m = len(p) + inverse
         attrs = [np.concatenate([x, (x[pairs[:, 0]] + x[pairs[:, 1]]) / 2]) for x in attrs]
         idx = np.concatenate([idx[~long], np.stack([a, m, c], 1), np.stack([m, b, c], 1)])
     return attrs, idx
@@ -40,10 +47,11 @@ def _noise(p, size, seed):
     f = q - i
     f = f * f * (3 - 2 * f)
     out = 0
+    sides = (1 - f).T, f.T
     for corner in range(8):
-        o = np.array([(corner >> a) & 1 for a in range(3)])
-        h = np.modf(np.abs(np.sin((i + o) @ [127.1, 311.7, 74.7]) * 43758.5453))[0]
-        out = out + h * np.prod(np.where(o, f, 1 - f), axis=1)
+        o = [(corner >> a) & 1 for a in range(3)]
+        h = np.modf(np.abs(np.sin((i + np.array(o)) @ [127.1, 311.7, 74.7]) * 43758.5453))[0]
+        out = out + h * (sides[o[0]][0] * sides[o[1]][1] * sides[o[2]][2])
     return out
 
 
@@ -169,6 +177,8 @@ def clutter(room, rng):
     verts = np.concatenate([part[0] for m in (p.o, p.f) for part in m.parts])
     area = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
     placed, want = [], int(10 + 5 * hx * hz)
+    flat = tris[:, :, [0, 2]]
+    low, high = flat.min(1), flat.max(1)
     for _ in range(want * 60):
         if len(placed) >= want:
             break
@@ -180,7 +190,10 @@ def clutter(room, rng):
         if abs(x) > hx - 0.05 or abs(z) > hz - 0.05 or any(math.hypot(x - a, z - b) < 0.095 for a, b in placed):
             continue
         r = 0.042
-        heights = [_height_at(tris, x + dx, z + dz) for dx, dz in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r))]
+        # only the triangles whose box reaches the five probes (1 mm to spare)
+        close = tris[(low[:, 0] <= x + r + 0.001) & (high[:, 0] >= x - r - 0.001)
+                     & (low[:, 1] <= z + r + 0.001) & (high[:, 1] >= z - r - 0.001)]
+        heights = [_height_at(close, x + dx, z + dz) for dx, dz in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r))]
         if any(h is None or abs(h - y) > 0.004 for h in heights):
             continue
         near = np.hypot(verts[:, 0] - x, verts[:, 2] - z) < r + 0.008

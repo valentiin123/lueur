@@ -54,7 +54,7 @@ def match(near, far, foliage):
         if key(part) in source:
             q, qn, qc, _ = source[key(part)]
             tree = cKDTree(np.concatenate([q, qn * 0.25], 1))  # a face does not take the other side's colour
-            _, k = tree.query(np.concatenate([p, n * 0.25], 1), k=min(48, len(q)))
+            _, k = tree.query(np.concatenate([p, n * 0.25], 1), k=min(48, len(q)), workers=-1)
             c = qc[k.reshape(len(p), -1)].mean(axis=1)
         done.append((p, n, t, uv, c, uv2, idx))
     # per material, then nothing is left but rounding
