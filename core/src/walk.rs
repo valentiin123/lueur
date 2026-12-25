@@ -6,8 +6,9 @@ use super::{Block, INDOOR_RADIUS, PLAYER_RADIUS, Site, push_out};
 
 /// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
-/// The same on built floors and stairs, walked in moves of 8 cm at most.
-pub const INNER_STEP: f32 = 0.1;
+/// The same on built floors and stairs: enough to get onto the side of the first
+/// steps, where a flight starts against a wall with no room in front of it.
+pub const INNER_STEP: f32 = 0.25;
 /// Highest drop walked off: beyond it an edge holds like a railing.
 const DROP: f32 = 0.35;
 /// Height of the walker, from its feet.

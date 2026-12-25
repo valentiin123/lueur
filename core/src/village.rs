@@ -465,6 +465,13 @@ impl Site {
                 model.flags == 0 && size[1] > 0.5 && (size[0].max(size[2]) < 0.9 || model.mesh[0] < 0)
             })
             .collect();
+        // A house one can enter has its own walls: a round collider of the once
+        // solid building (the tower) would shut its stairs.
+        let mut circles = circles;
+        circles.retain(|c| !rooms.iter().any(|r| {
+            let p = r.inside.local(c[0], c[1]);
+            p[0].abs() < r.inside.half[0] && p[1].abs() < r.inside.half[1]
+        }));
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
@@ -1369,9 +1376,7 @@ pub(crate) mod tests {
             }
         }
         println!("{} rooms, not reached: {missed:#?}\nno way back: {shut:#?}", s.volumes.len());
-        // Five lofts are shut by the art itself (`check.py --floors` says the
-        // same of bakery, narrow, narrow_1, mill, tower).
-        assert!(missed.len() <= 5);
+assert!(missed.is_empty() && shut.is_empty());
     }
 
     #[test]
