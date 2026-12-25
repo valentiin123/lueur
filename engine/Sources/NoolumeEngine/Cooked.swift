@@ -109,3 +109,12 @@ func astcArray(_ device: MTLDevice, header: Data, at start: Int, name: String) t
     }
     return (t, pieces)
 }
+
+/// The same texture array, from a file already whole in memory.
+func astcArray(_ device: MTLDevice, _ data: Data, at start: Int, name: String) throws -> MTLTexture {
+    let (t, pieces) = try astcArray(device, header: data.subdata(in: start..<start + 24), at: start, name: name)
+    data.withUnsafeBytes { bytes in
+        for piece in pieces { piece.use?(bytes.baseAddress! + piece.offset) }
+    }
+    return t
+}
