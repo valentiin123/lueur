@@ -74,7 +74,7 @@ Essai : `python3 scripts/pieces.py x.npk x.txt && cargo run --release --example 
 - Démarrage : non mesuré ; le verrou et les lectures du paquet faites sous lui sont à surveiller sur iPhone.
 
 ## Réunion avec `release/0.12`
-Fait dans `perf/memoire-relue` (`release/0.12` à `5a37e25`, sans conflit) : pour réunir, fusionner cette branche dans
+Fait dans `perf/memoire-relue` (`release/0.12` à `8c34611`, sans conflit) : pour réunir, fusionner cette branche dans
 `release/0.12`. `.github/workflows/engine.yml` reste celui de `release/0.12` : `make_app_assets.py` se sert de
 `sips` quand Pillow manque (Lanczos avec Pillow). Les paquets doivent être recuits pour partager les couches (le
 cache CI de nature suit `pack_assets.py`). Rejoué sur des paquets 0.12 : `pack_assets.py` (contrôles compris) puis
