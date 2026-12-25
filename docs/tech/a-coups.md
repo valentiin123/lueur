@@ -97,4 +97,4 @@ Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent
 - Swift et Metal : relus à la main, **non compilés**.
 
 ### Réunion après la 0.15.0
-`release/0.15` n'était pas dans `main` à la relecture. MERGE_NOTE
+`release/0.15` n'était pas dans `main` à la relecture. Fusion d’essai avec `1192616` : **aucun conflit** ; la 0.15 ne touche que les imposteurs dans `Scene.metal`. Tests du cœur et de la marge d’herbe passés sur l’arbre fusionné (`lockfiles` non jugé : l’extrait n’avait pas tous les fichiers). Si la 0.15 avance encore, garder des deux côtés ; dans `grass_cull`, garder `bend` avant le rejet et relancer `cargo test --test grass_cull_bound`.
