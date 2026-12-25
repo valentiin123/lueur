@@ -6,6 +6,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
+use super::ground::{self, Store};
 use super::*;
 
 /// (layer, i, j)
@@ -40,6 +41,12 @@ struct State {
     queue: Vec<(f32, Key)>,
     making: Option<Key>,
     ready: Map<Key, Cell>,
+    /// Ground nodes asked for, the nearest last, and the one being made.
+    nodes: Vec<(f32, [f32; 3])>,
+    making_node: Option<ground::Key>,
+    /// A cell and a node in turn.
+    node_turn: bool,
+    store: Store,
     quit: bool,
 }
 
@@ -71,11 +78,31 @@ fn work(shared: Shared) {
         if s.quit {
             return;
         }
-        let Some((recipe, (_, key))) = s.recipe.clone().and_then(|r| s.queue.pop().map(|k| (r, k))) else {
+        let Some(recipe) = s.recipe.clone().filter(|_| !s.queue.is_empty() || !s.nodes.is_empty()) else {
             let Ok(woken) = wake.wait(s) else { return };
             s = woken;
             continue;
         };
+        s.node_turn = !s.node_turn;
+        if !s.nodes.is_empty() && (s.node_turn || s.queue.is_empty()) {
+            let Some((_, [x, z, size])) = s.nodes.pop() else { continue };
+            s.making_node = Some(ground::key(x, z, size));
+            let store = s.store.clone();
+            drop(s);
+            let (vertices, low, high) = meadow::node_vertices(&recipe.world, x, z, size);
+            if let Ok(mut ready) = store.0.write()
+                && ready.of == (recipe.world.seed, recipe.village)
+                && ready.nodes.len() < ground::HELD
+            {
+                let seen = ready.listing;
+                ready.nodes.insert(ground::key(x, z, size), ground::Made { vertices, low, high, seen });
+            }
+            let Ok(locked) = state.lock() else { return };
+            s = locked;
+            s.making_node = None;
+            continue;
+        }
+        let Some((_, key)) = s.queue.pop() else { continue };
         s.making = Some(key);
         drop(s);
         let cell = recipe.cell(key);
@@ -105,8 +132,21 @@ struct Listed {
     village: bool,
 }
 
+/// Where the ground nodes were last listed from.
+#[derive(Clone, Copy)]
+struct Ground {
+    x: f32,
+    z: f32,
+    of: (u32, bool),
+    frame: u64,
+}
+
 pub(super) struct Ahead {
     shared: Shared,
+    pub(super) store: Store,
+    /// Frame each node was last in the plan: the engine has it.
+    pub(super) had: Map<ground::Key, u64>,
+    ground: Option<Ground>,
     thread: Option<JoinHandle<()>>,
     listed: Option<Listed>,
     /// Share of `MARGIN` used. Below one only in tests.
@@ -118,7 +158,9 @@ pub(super) struct Ahead {
 
 impl Default for Ahead {
     fn default() -> Self {
-        Self { shared: Shared::default(), thread: None, listed: None, margin: 1.0, #[cfg(test)] off: false }
+        let store = Store::default();
+        let shared: Shared = Arc::new((Mutex::new(State { store: store.clone(), ..Default::default() }), Condvar::new()));
+        Self { shared, store, had: Map::default(), ground: None, thread: None, listed: None, margin: 1.0, #[cfg(test)] off: false }
     }
 }
 
@@ -145,8 +187,10 @@ impl Ahead {
     /// so that the thread leaves the cores to the full load. Never waits.
     pub(super) fn jump(&mut self) {
         self.listed = None;
+        self.ground = None;
         if let Some(mut s) = self.try_lock() {
             s.queue.clear();
+            s.nodes.clear();
         }
     }
 
@@ -157,8 +201,10 @@ impl Ahead {
         if let Ok(mut s) = self.shared.0.lock() {
             s.recipe = None;
             s.queue.clear();
+            s.nodes.clear();
             s.ready.clear();
         }
+        self.ground = None;
     }
 }
 
@@ -191,15 +237,7 @@ impl Planner {
         if self.ahead.listed.is_some_and(|l| same_recipe(&l) && l.k == now.k && (l.x - now.x).hypot(l.z - now.z) <= step) {
             return;
         }
-        if self.ahead.thread.is_none() {
-            if let Ok(mut s) = self.ahead.shared.0.lock() {
-                s.queue.reserve(HELD);
-                s.ready.reserve(HELD * 2);
-            }
-            let shared = self.ahead.shared.clone();
-            // Without the thread every cell is made in its frame.
-            self.ahead.thread = std::thread::Builder::new().name("cells".into()).spawn(move || work(shared)).ok();
-        }
+        self.start();
         // Busy: listed at the next frame.
         let Ok(mut guard) = self.ahead.shared.0.try_lock() else { return };
         let s = &mut *guard;
@@ -259,12 +297,104 @@ impl Planner {
         }
     }
 
+    /// The thread and the room it needs, once.
+    fn start(&mut self) {
+        if self.ahead.thread.is_some() {
+            return;
+        }
+        if let Ok(mut s) = self.ahead.shared.0.lock() {
+            s.queue.reserve(HELD);
+            s.ready.reserve(HELD * 2);
+            s.nodes.reserve(ground::HELD);
+        }
+        if let Ok(mut ready) = self.ahead.store.0.write() {
+            ready.nodes.reserve(ground::HELD * 2);
+        }
+        self.ahead.store.make_current();
+        self.ahead.had.reserve(8192);
+        let shared = self.ahead.shared.clone();
+        // Without the thread all is made in its frame.
+        self.ahead.thread = std::thread::Builder::new().name("cells".into()).spawn(move || work(shared)).ok();
+    }
+
+    /// Notes the nodes of this plan, then, when the eye has moved `STEP` or
+    /// after `EVERY` frames, asks the thread for those it may need within
+    /// `REACH` that the engine does not have. Never waits, never allocates but
+    /// on the first call.
+    pub(super) fn prefetch_ground(&mut self, world: &World, eye: V3, nodes: &[Node]) {
+        #[cfg(test)]
+        if self.ahead.off {
+            return;
+        }
+        let frame = self.frame;
+        let note = |had: &mut Map<ground::Key, u64>| {
+            for n in nodes {
+                had.insert(ground::key(n.x, n.z, n.size), frame);
+            }
+        };
+        let of = (world.seed, village::site().is_some());
+        let step = ground::STEP * self.ahead.margin;
+        let listed = self.ahead.ground.is_some_and(|g| g.of == of && frame - g.frame < ground::EVERY && (g.x - eye[0]).hypot(g.z - eye[2]) <= step);
+        // Started by the cells, one frame after the first.
+        if listed || self.ahead.thread.is_none() {
+            return note(&mut self.ahead.had);
+        }
+        let Ok(mut guard) = self.ahead.shared.0.try_lock() else { return note(&mut self.ahead.had) };
+        let Ok(mut ready) = self.ahead.store.0.try_write() else { return note(&mut self.ahead.had) };
+        // The thread makes from the recipe of the cells: wait for it.
+        if guard.recipe.as_ref().is_none_or(|r| (r.world.seed, r.village) != of) {
+            return note(&mut self.ahead.had);
+        }
+        if ready.of != of {
+            ready.nodes.clear();
+            ready.of = of;
+        }
+        let had = &mut self.ahead.had;
+        had.retain(|_, seen| frame - *seen < ground::STALE);
+        // What the engine took in an earlier frame goes. Before noting this
+        // frame: the engine has yet to take what enters now.
+        ready.nodes.retain(|k, _| !had.contains_key(k));
+        note(had);
+        let reach = ground::REACH * self.ahead.margin;
+        let near = |x: f32, z: f32, size: f32| (x - eye[0]).max(eye[0] - x - size).max(0.0).hypot((z - eye[2]).max(eye[2] - z - size).max(0.0));
+        ready.listing += 1;
+        let listing = ready.listing;
+        let s = &mut *guard;
+        s.nodes.clear();
+        meadow::terrain_nodes_near(eye[0], eye[2], reach, &mut |x, z, size| {
+            let k = ground::key(x, z, size);
+            if had.contains_key(&k) {
+                return;
+            }
+            if let Some(made) = ready.nodes.get_mut(&k) {
+                made.seen = listing;
+            } else if s.making_node != Some(k) && s.nodes.len() < ground::HELD {
+                s.nodes.push((near(x, z, size), [x, z, size]));
+            }
+        });
+        // No longer needed for a while. Those of this frame are about to be taken.
+        ready.nodes.retain(|k, made| had.get(k) == Some(&frame) || listing - made.seen < ground::KEPT);
+        s.nodes.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        self.ahead.ground = Some(Ground { x: eye[0], z: eye[2], of, frame });
+        let asked = !s.nodes.is_empty();
+        drop(ready);
+        drop(guard);
+        if asked {
+            self.ahead.shared.1.notify_one();
+        }
+    }
+
+    /// The ground nodes made ahead (tests and bench).
+    pub fn ground_store(&self) -> Store {
+        self.ahead.store.clone()
+    }
+
     /// Waits until the thread has made all it was asked (tests and bench: the
     /// frame itself never waits).
     pub fn settle(&self) {
         while let Ok(s) = self.ahead.shared.0.lock() {
             // A thread that died will never empty the queue.
-            if self.ahead.thread.as_ref().is_none_or(|t| t.is_finished()) || (s.queue.is_empty() && s.making.is_none()) {
+            if self.ahead.thread.as_ref().is_none_or(|t| t.is_finished()) || (s.queue.is_empty() && s.making.is_none() && s.nodes.is_empty() && s.making_node.is_none()) {
                 return;
             }
             drop(s);
