@@ -12,7 +12,14 @@
 | Voix sans mots du héros : surprise 2, contentement 2 | 4 | idem, dont les essais du 24/12 |
 
 ## Licence et dépôt
-Formule Creator, crédits inclus, aucune dépense facturée. Conditions relues le 25/12 (music-terms du 09/10/2026, ElevenCreative du 18/12/2026) : usage dans un jeu permis ; pas de bibliothèque de sons redistribuée. Le dépôt répondait sans authentification le 25/12 (donc public) : **aucun fichier audio n'est dans git**. Ils sont sur Drive `05-son/jeu/` et vont dans `app/Generated/audio/` avant le build. La CI actuelle ne les y met pas : **une IPA construite telle quelle est muette.**
+Formule Creator, crédits inclus, aucune dépense facturée. Conditions relues le 25/12 (music-terms du 09/10/2026, ElevenCreative du 18/12/2026) : usage dans un jeu permis ; pas de bibliothèque de sons redistribuée. **Aucun fichier audio n'est dans git**, même le temps d'un build public : ElevenCreative, annexe 4 §2 (18/12/2026, https://elevenlabs.io/sound-effects-terms), interdit de mettre les effets à disposition comme fichiers isolés.
+
+## Fourniture à la CI (`scripts/audio/files.py`)
+- Les 49 fichiers sont dans un zip attaché à une **release brouillon** du dépôt : GitHub ne liste les brouillons qu'aux comptes avec droit d'écriture, dépôt public compris. **Ne jamais publier ce brouillon.**
+- `scripts/audio/lock.json` : nom de la release et SHA-256 de chaque fichier.
+- `engine.yml` : téléchargement en première étape avec le `GITHUB_TOKEN` du job (`contents: write`, aucun secret ajouté), puis contrôle du dossier `audio` de l'app. Fichier manquant, en trop ou différent : le build échoue. **Pas encore exécuté en CI.**
+- Sons changés : `python3 scripts/audio/files.py publish ~/drive-lueur/05-son/jeu`, puis commiter `lock.json`.
+- Build local : `python3 scripts/audio/files.py fetch app/Generated/audio`.
 
 ## Régénérer
 ```
@@ -32,7 +39,9 @@ python3 scripts/audio/listen.py OUT ECOUTE
 ## App (`app/Sources/Audio.swift`)
 - AVAudioEngine créé après la première image, hors du fil principal.
 - Catégorie `.ambient` : le mode silencieux coupe le jeu ; la musique d'une autre app continue et la nôtre s'efface.
-- Reprise après interruption, changement de sortie et retour au premier plan : tout repart du début, couches alignées.
+- Interruption ou changement de sortie : tout repart, couches alignées, la musique depuis le début en fondu. Retour au premier plan : reprise, et nouvelle lecture de « une autre app joue-t-elle ? ».
+- Démarrages et arrêts sur une file à part, sous un verrou que l'image ne fait qu'essayer : le fil principal n'attend jamais le matériel audio.
+- Les 4 flux de musique sont arrêtés pendant les silences et quand une autre app joue.
 - Bouton « Son » dans le panneau.
 - Pas d'allocation voulue par image ; Swift peut en faire dans les appels AVFoundation (à vérifier avec Instruments).
 
