@@ -690,8 +690,26 @@ class Pompli:
         o = np.array([(0.118, -0.45, 0.385)])
         hit = sh.march(o, np.array((0.0, 1.0, 0.0)), S, 200)[1][0]
         self.drop_at = hit + sh.normal(hit[None], S)[0] * 0.062
-        self.drop = mesh_object("drop", dv + self.drop_at, df, principled("drop", lin("8FD4FF"), 0.1, emit=0.45))
+        self.drop = mesh_object("drop", dv + self.drop_at, df, principled("drop", lin("8FD4FF"), 0.06, coat=1.0, emit=0.12))
         self.drop_v = dv
+        # squeezed "> <" eyes (effort): a second eye mesh, shown instead of the domes
+        self.chevrons = []
+        cv, cf = uv_sphere(8, 12)
+        for e in self.eyes:
+            side = 1.0 if e["c"][0] > 0 else -1.0
+            apex = np.array((-side * 0.85 * e["ew"], e["ew"] * 0.86, 0.0))
+            verts, faces = [], []
+            for up in (1, -1):
+                end = np.array((side * 0.95 * e["ew"], e["ew"] * 0.80, up * 0.62 * e["eh"]))
+                d = end - apex
+                n = np.linalg.norm(d)
+                M_ = sh.frame(d / n)
+                faces += [[i + len(verts) for i in f] for f in cf]
+                verts += list((cv * (0.0042, 0.0042, n / 2 + 0.003)) @ M_.T + (apex + end) / 2)
+            loc = np.array(verts)
+            o = mesh_object("chevron", loc @ e["M"].T + e["c"], faces, M_EYE)
+            o.visible_shadow = o.visible_diffuse = False
+            self.chevrons.append((o, loc))
         self.cache = {}
         set_normals(self.body, sh.normal(self.V, S))
         for a in self.arms:
@@ -776,6 +794,12 @@ class Pompli:
                 self.hair.data.update_tag()
         self.drop.hide_render = q["sweat"] < 0.05
         set_co(self.drop, self.drop_v * q["sweat"] + P(self.drop_at[None], q)[0] - (0, 0, 0.02 * (t * 1.3 % 1.0)))
+        squeeze = q["chevron"] > 0.5
+        for e, (o, loc) in zip(self.eyes, self.chevrons):
+            o.hide_render = not squeeze
+            set_co(o, loc @ e["M"].T + P(e["c"][None], q)[0])
+            for eye_ob, _ in e["obs"]:
+                eye_ob.hide_render = eye_ob.hide_render or squeeze
         lips, tongue = self.mouth(q["mouth"], q["mouth_size"])
         set_co(self.lips, P(lips, q))
         set_co(self.tongue, P(tongue, q))
@@ -792,7 +816,7 @@ class Pompli:
         nodes["tight"].inputs[3].default_value = 0.18 + 0.50 * lift
 
     def objects(self):
-        obs = [self.body, self.lips, self.tongue, self.drop] + [o for e in self.eyes for o, _ in e["obs"]]
+        obs = [self.body, self.lips, self.tongue, self.drop] + [o for o, _ in self.chevrons] + [o for e in self.eyes for o, _ in e["obs"]]
         for a in self.arms:
             obs += [a["skin"]] + ([a["hair"]] if "hair" in a else [])
         return obs + ([self.hair] if self.hair else [])

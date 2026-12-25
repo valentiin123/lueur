@@ -45,7 +45,7 @@ def smooth(t):
 def full(p, mouth="sourire"):
     q = dict(sq=1.0, lean_x=0.0, lean_y=0.0, roll=0.0, hop=0.0, foot_l=(0.0, 0.0), foot_r=(0.0, 0.0),
              arm_l=(REST, FWD, 0.0), arm_r=(REST, FWD, 0.0), blink=0.0, lid_curve=0.0, lid_tilt=0.0,
-             gaze=(0.0, 0.0), eye_size=1.0, mouth_size=1.0, sweat=0.0, eye_asym=0.0, blush=1.0, mouth={mouth: 1.0}, light=1.0, light_dz=0.0,
+             gaze=(0.0, 0.0), eye_size=1.0, mouth_size=1.0, sweat=0.0, eye_asym=0.0, chevron=0.0, blush=1.0, mouth={mouth: 1.0}, light=1.0, light_dz=0.0,
              light_size=1.0, light_tint=LIGHT["calme"][3], hair_lag=0.0, hair_side=0.0, hair_back=0.0, wind=0.04)
     q.update(p)
     return q
@@ -295,7 +295,7 @@ def effort(t):
     a = _on(t, 0.0, 0.45)
     shake = math.sin(2 * PI * 9 * t) * a
     return emotion("effort", t, a, sq=1 - 0.15 * a + 0.010 * shake, lean_y=-0.06 * a, lean_x=0.005 * shake,
-                   mouth={"effort": a, "sourire": 1 - a}, blink=0.86 * a, lid_curve=-0.15, lid_tilt=-0.75 * a, mouth_size=1 + 0.25 * a, sweat=a,
+                   mouth={"effort": a, "sourire": 1 - a}, blink=0.86 * a, lid_curve=-0.15, lid_tilt=-0.75 * a, mouth_size=1 + 0.25 * a, sweat=a, chevron=a,
                    blush=1 + 0.9 * a, arm_l=(REST + 52 * a, FWD + (30 + 4 * shake) * a, 0),
                    arm_r=(REST + 52 * a, FWD + (30 - 4 * shake) * a, 0), foot_l=(-0.026 * a, 0.0),
                    foot_r=(0.026 * a, 0.0))

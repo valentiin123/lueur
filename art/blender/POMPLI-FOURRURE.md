@@ -103,3 +103,46 @@ Corps 5 000, peau des bras 920, 21 000 mèches du corps et 2 400 des bras (70 20
 
 ## Écarts connus
 L'aperçu n'a ni ombrage entre poils, ni reflet de fibre, ni diffusion : poil plus plat et plus rêche que la référence. Les halos et le bloom ne sont pas reproduits dans l'aperçu. Le velours autour des yeux et de la bouche (14 000 poils courts en référence) n'existe pas en temps réel : prévoir une variation de couleur ou de longueur dans la peau.
+
+## Pompli v8 (25/12) : retour sur la v7
+
+Fichiers : `pompli_v8.py` (rendu), `pompli_v8_shape.py` (forme), `pompli_v8_anim.py` (rig, élasticité, réactions, clips), `pompli_v8_phone.py` (aperçu), `pompli_v8_boards.py`, `pompli_v8_video.py`. Rendus : `02-art/rendus/pompli-v8/` sur le Drive.
+
+### Ce qui change
+- **Jambes** : œuf coupé par le sol là où il est encore large, section carrée arrondie vers le bas (`square` 0,4, `sole_square` 0,55, congé `sole` 15 mm). Deux semelles d'environ 11 × 28 cm (à l'échelle du modèle).
+- **Bras** : pilule de rayon constant 32 mm, longueur 140 mm, une seule épaule. Variante 1 : demi-épaisseur 0,58 côté corps et 0,80 dehors ; variante 2 : ronde (1,0 / 1,0). C'est la seule différence.
+- **Lumière** : boule au centre (0 ; 0 ; 0,338), profil `exp(−(b/0,110)⁴)`, cœur plus pâle (`exp(−(b/0,048)²)`), contour translucide (ci-dessous), lumière de face réduite, halo et flaque au sol renforcés.
+- **Poil** : longueur et teinte variées par touffe (`len_var` 0,27, `hue_var` 0,045, ondes `patch` 0,20), dégradé de 0,73 (bas, un peu chaud) à 0,975 (haut).
+- **Bouche** : « sourire » au repos, 13 formes. Yeux : clignement, courbe, inclinaison, regard, taille, asymétrie, chevrons « > < » (effort, maillage séparé). Goutte de sueur (effort). Rose des joues variable.
+
+### Lumière, formule par sommet (remplace la v7)
+`b` distance du centre au rayon de vue, `d` distance au centre, `N` normale de la peau (portée par chaque mèche), `V` vers la caméra :
+
+    core = exp(−(b/0,110)⁴)        fall = exp(−(d/0,24)²)
+    rim  = (1 − |N·V|)^2,2 · exp(−(d/0,25)⁴)
+    E    = I · (0,02 + 0,84·core + 0,20·fall + 0,85·rim) · (0,80 + 0,55·t)
+    teinte = mix(bord, cœur_émotion, core), puis mix vers (1 ; 0,66 ; 0,34) par min(2·rim, 1),
+             puis vers (1 ; 0,90 ; 0,66) par 0,8·exp(−(b/0,048)²)
+
+`I` = 0,98 (× 1,08 au crépuscule). L'exposant 4 coûte un `pow` de plus qu'en v7.
+
+### Élasticité (paramètres moteur, `ELASTIC`)
+Pas fixe 1/480 s, Euler semi-implicite, `x'' = ω²(cible − x) − 2ζω x' − gain·a_verticale`, `ω = 2π·f`, accélération du saut lissée sur 50 ms.
+
+| ressort | f (Hz) | ζ | gain | effet |
+|---|---|---|---|---|
+| corps `sq` | 3,0 | 0,30 | 3,0 | écrasement / étirement, borné 0,72 à 1,22 |
+| bras (angle « écart ») | 2,4 | 0,34 | 520 °/(m/s²) | retard, borné −22° à +62° |
+| pointes du poil | 3,2 | 0,22 | 0,40 | décalage × u^1,6 |
+| pose des bras | 4,2 | 0,62 | 0 | léger dépassement |
+
+Volume : `largeur(z) = (1 + k·(cloche(z) − m)) / √(sq·(1 + k²·var))`, `k = 0,45·(1 − sq)`, `cloche = sin(πz/H)`, `m` et `var` moyenne et variance de la cloche pondérées par l'aire des sections (précalculées une fois). Volume calculé sur les sections : écart inférieur à 0,01 % de sq 0,72 à 1,22.
+
+### Aperçu « iPhone »
+77 376 triangles (corps 5 000, peau des bras 1 120, mèches 70 200, yeux 576, bouche 480). Écart avec la référence : poil plus rêche, sans ombrage entre mèches ni reflet de fibre, pas de halo ni de bloom, quasi-blanc 1,55 % de jour contre 0,14 %.
+
+### Ce qui reste faible
+- La lumière se lit mieux comme intérieure mais encore en partie comme une tache chaude sur le front.
+- Semelles arrondies aux bords, moins « carrées » de trois quarts ; épaules un peu rapportées.
+- Effort, curiosité, fierté et sommeil sont les réactions les moins nettes.
+- Fine bande horizontale dans le ciel du décor de rendu.

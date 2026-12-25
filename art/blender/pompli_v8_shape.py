@@ -158,8 +158,8 @@ def mouth_shape(kind, t):
         w, c = 0.0062, 0.0 * t
         return w, c + 0.0028 * end, c - 0.0030 * end
     if kind == "effort":
-        w, c = 0.0135, 0.0016 * np.sin(np.pi * 2.0 * t)
-        return w, c + line * 1.3, c - line * 1.3
+        w, c = 0.0140, -0.0030 * (t * t - 0.4)                  # lips pressed tight
+        return w, c + line * 1.6, c - line * 1.6
     if kind == "joie":
         w = 0.0185
         top = 0.0050 * (t * t - 0.3)
