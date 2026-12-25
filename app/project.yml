@@ -8,8 +8,8 @@ options:
     iOS: "16.0"
 settings:
   base:
-    MARKETING_VERSION: "0.17.0"
-    CURRENT_PROJECT_VERSION: "17"
+    MARKETING_VERSION: "0.18.0"
+    CURRENT_PROJECT_VERSION: "18"
     SWIFT_VERSION: "5.0"
     ARCHS: arm64
 targets:
