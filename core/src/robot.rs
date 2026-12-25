@@ -224,6 +224,15 @@ fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, sp
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+    // The village is installed for the life of the process and changes the
+    // world under the other tests: the robot takes a process of its own.
+    if std::env::var_os("ROBOT_ALONE").is_none() {
+        let name = "player::robot::robot_walks_the_cooked_village";
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"]).env("ROBOT_ALONE", "1").status().unwrap();
+        assert!(status.success(), "ROBOT failed in its own process");
+        return;
+    }
     let file = std::fs::read(path).unwrap();
     let data = crate::pack::load(&file).unwrap();
     assert!(village::install(&data));
