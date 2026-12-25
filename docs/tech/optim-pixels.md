@@ -89,3 +89,14 @@ Non compilé : Swift et Metal. D n'a pas encore été relu par un autre agent.
 
 ## Réunion avec release/0.12 et perf/memoire-relue
 `git merge perf/pixels-2`. Touchés : `Scene.metal` (`sun_through` et ses appels, eau, fin de `village_surface`, `plant_surface` / `plant_fragment` / `plant_solid_fragment`), `Renderer.swift` (`Pipelines.plantSolid`, `drawPlants`, l'appel de la passe de scène), `Caches.swift` (`Plants.Mesh.holes`), `planner.rs` (bit 2 de `lod` et deux tests). En cas de conflit : garder `plants.mesh(d.species, d.lod & 3)` partout, et un changement de pipeline par dessin là où était `setRenderPipelineState(set.plant)`.
+
+## E et F. Ombres à image identique (écrit avant le code, branche perf/pixels)
+
+**E. Projeteurs du village : boîte en plus de la sphère.** `Site::visible` gardait un projeteur dès que sa sphère (diagonale/2 + 0,5 m) touchait la cascade. On exige aussi la boîte `low`/`high`, élargie de 0,05 m. La boîte unit tous les maillages du modèle (`place`), et `village_shadow_vertex` ne déplace aucun sommet : hors boîte, chaque triangle est découpé par le GPU (volume de découpe, pas de « depth clamp »). La carte d'ombre est donc identique. Portes battantes exclues (leur boîte ne tourne pas avec elles). Le compte `shadow_triangles` (budget de l'herbe) reste celui de la sphère : rien ne change ailleurs.
+Coût : CPU, au plus un test boîte/6 plans par projeteur déjà retenu par la sphère, sans allocation ; GPU : seulement des sommets en moins.
+
+**F. Passes d'ombre : village plein avant tout `discard`.** Passes en profondeur seule, test `.less` : le résultat est le minimum des fragments non jetés, quel que soit l'ordre (une égalité écrit la même valeur). Le village plein (`flags & 3 == 0`, sans fragment) passe avant les plantes et la nature en fondu. Même nombre de dessins, au plus un changement de pipeline de plus par passe. Gain non mesuré, attendu très petit.
+
+**Non fait : plantes pleines avant les fondus dans la scène.** Une égalité exacte de profondeur entre une plante pleine et une plante en fondu ou trouée dessinée avant elle changerait de gagnant. Je ne sais pas la prouver impossible (deux plantes qui se traversent), et forcer le départage demanderait un tri par recouvrement des sphères à chaque liste. Le gain réel est aussi plus petit que l'estimation de 0,3 à 1 ms : après D, tous les autres opaques (village, nature scannée, herbe, sol) précèdent déjà les fondus ; ne restent que les pixels de plantes en fondu recouverts par des plantes pleines.
+
+**Ombres, ordre de grandeur** (capture 0.14.0) : proche 0,44 à 0,53 ms et lointaine 0,50 à 0,54 ms **quand la passe tourne** (la lointaine au plus 1 image sur 6). La piste « 0,2 à 0,4 ms par image » est donc surestimée.
