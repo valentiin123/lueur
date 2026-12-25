@@ -39,7 +39,7 @@ defaults:
 jobs:
   nature:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90 # the village alone took up to 38 min on 4 cores
     steps:
       - uses: actions/checkout@v7
 
@@ -97,7 +97,8 @@ jobs:
           v=build/venv-village/bin
           $v/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext scikit-image fast-simplification meshoptimizer==0.2.30a0
           date
-          xvfb-run -a $v/python scripts/village_woods.py fetch | tail -25
+          xvfb-run -a $v/python scripts/village_woods.py fetch 2>&1 | tee build/village.log | tail -25
+          echo "HIDDEN no-OpenGL lines: $(grep -c 'hidden: no OpenGL context' build/village.log || true)"
           date
           (cd scripts && ../$v/python test_flat_uv.py)
           xvfb-run -a $v/python scripts/test_village_woods.py 2>&1 | tail -15
