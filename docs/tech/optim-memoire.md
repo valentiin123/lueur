@@ -57,14 +57,25 @@ Essai : `python3 scripts/pieces.py x.npk x.txt && cargo run --release --example 
 
 ## Limites
 - **Swift et Metal non compilés**, pas de CI, aucune image rendue. À vérifier : compilation, images de référence
-  (elles doivent être identiques), écritures `replace` simultanées sur des couches distinctes d'une même
-  texture (supposées sûres), « mémoire (dont Metal) » et « démarrage (ms) » sur iPhone.
-- Icône : effet sur `Assets.car` non vérifié (actool).
-- Relecture par un autre agent (règle 4) **à faire**.
+  (identiques à celles de `release/0.12`), « mémoire (dont Metal) » et « démarrage (ms) » sur iPhone.
+- Icône : effet sur `Assets.car` non vérifié (actool), rendu de `sips` non vu.
+
+## Relecture (règle 4, branche `perf/memoire-relue`)
+- Corrigé : la table `ormLayers` était liée au tampon de fragment 2, où le sol et les fondus du village lisent
+  `rect` ; liée une fois pour la nature, elle l'écrasait. Elle est au tampon 6 (l'eau le relie avant de s'en servir).
+- Corrigé : écritures `replace` simultanées sur une même texture. La
+  [page Apple](https://developer.apple.com/documentation/metal/mtltexture/1515679-replaceregion) ne les garantit pas :
+  un verrou par texture ; le décodage et les textures différentes restent parallèles (comme avant la branche, un fil
+  par texture).
+- Corrigé : segment vide d'un paquet abîmé (panique, donc arrêt de l'app) ; longueurs et en-têtes de texture abîmés
+  (allocation démesurée, lecture hors du fichier des personnages).
+- Vérifié : tampons `MTLBuffer` et textures tenus jusqu'à la fin du décodage ; `Site::parse` ne lit pas les sections
+  envoyées à Metal.
+- Démarrage : non mesuré ; le verrou et les lectures du paquet faites sous lui sont à surveiller sur iPhone.
 
 ## Réunion avec `release/0.12`
-`git merge-tree` sans conflit à la date de la branche. `Characters.swift` (release) garde sa signature
-`astcArray(device, data, at:name:)`, conservée dans `Cooked.swift`. `noolume_unpack` et `unpack_into` ne sont plus
-appelés par Swift. Si le format de sommet change (branches de sommets), adapter `share_layers` / `check_layers`
-(couche à l'octet 24, pas de 28). `.github/workflows/engine.yml` : une ligne, `make_app_assets.py` lancé avec le
-Python de `build/venv` (il lui faut Pillow). Les paquets doivent être recuits (le cache CI suit `pack_assets.py`).
+Fait dans `perf/memoire-relue` (`release/0.12` à `5a37e25`, sans conflit) : pour réunir, fusionner cette branche dans
+`release/0.12`. `.github/workflows/engine.yml` reste celui de `release/0.12` : `make_app_assets.py` se sert de
+`sips` quand Pillow manque (Lanczos avec Pillow). Les paquets doivent être recuits pour partager les couches (le
+cache CI de nature suit `pack_assets.py`). Rejoué sur des paquets 0.12 : `pack_assets.py` (contrôles compris) puis
+`scatter … check`, 1400 morceaux nature et 396 village égaux ; tests Rust de `core` et `core/ffi` verts.
