@@ -375,6 +375,9 @@ struct SpeciesInfo {
 }
 
 pub struct Planner {
+    /// Tests: see `plan`.
+    pub hold: bool,
+    held: Option<V3>,
     /// The procedural species first, then one entry per scanned kit.
     species: Vec<SpeciesInfo>,
     kits: Vec<Kit>,
@@ -458,7 +461,7 @@ impl Planner {
                 info
             })
             .collect();
-        Self { species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
+        Self { hold: false, held: None, species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
             lists: Default::default(), far_triangles: 0,
             #[cfg(test)]
             every_cell: false,
@@ -868,6 +871,13 @@ impl Planner {
     #[allow(clippy::too_many_arguments)]
     pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_light: &[f32; 16], far_light: &[f32; 16], inner: &[f32; 16], update_far: bool) {
         self.frame += 1;
+        // Tests only: levels chosen from a held eye while the camera moves on,
+        // so that two pictures differ by the levels alone.
+        let eye = match self.held {
+            Some(held) if self.hold => held,
+            _ => eye,
+        };
+        self.held = Some(eye);
         let tier = tier.min(2) as usize;
         let k = [0.54, 0.85, 1.0][tier];
         let frustum = Frustum::new(view_projection);
