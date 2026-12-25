@@ -113,6 +113,28 @@ La 0.14 contient déjà 1fe843f, sans `village_woods.py`. `git merge perf/cuisso
 fait sans conflit et le test du cache passe sur l'arbre réuni (construction complète de cet arbre non
 faite). Le commit temporaire d7000f5 (village de la 0.13 en CI) doit être annulé avant.
 
-## Pistes restantes
+## Deuxième passe : `unfloat` (analyse avant code)
 
-Écriture des maillages (rendu OpenGL logiciel et `coplanar.clip`), puis `unfloat` (passes en série).
+Profil de `check.floating` sur une copie de la sortie 0.14 (machine chargée, limite 9 Go) : environ
+80 s par passe, dont `support.link` 48 s (deux fois), `build.height` + distance au ruisseau environ
+15 s, `samples` 5 s. N = 45,6 millions de points solides (portée 0,05) et 52,6 millions (feuilles,
+0,13) ; les couples distincts « demi-cellule, pièce » ne sont que **U = 8,4 et 4,8 millions**.
+
+Algorithme :
+
+1. `h = floor(2·q)` (q = point / portée). Les huit grilles décalées se déduisent exactement de `h` :
+   `floor(q) = h >> 1`, `floor(q + 0,5) = (h + 1) >> 1` (q en float32, somme en float64 exacte).
+2. Une clé entière `(h, pièce)` par point, triée et dédoublonnée **par paquets** de 2 millions. Les huit
+   grilles travaillent ensuite sur les U clés. L'ensemble des couples `(cellule, pièce)` de chaque grille
+   est le même, donc les mêmes arêtes et les mêmes composantes.
+3. Les points sont produits paquet par paquet et jamais tous gardés : un seul parcours sert aux deux
+   portées.
+4. Hauteur du terrain : calculée une fois par sommet de maillage (avant indexation) au lieu d'une fois
+   par coin de triangle ; distance au ruisseau seulement pour les points sous le niveau de l'eau.
+   Fonctions élément par élément, mêmes valeurs.
+
+Coût par passe : avant, 2 × 8 tris de N clés et environ 40 octets par point et par fil ; après, un
+tri par paquets de N clés, puis 2 × 8 tris de U clés. Mémoire des points : de O(N) à O(paquet + U).
+
+Écarté : moins de points ou grille plus grosse (résultat différent) ; mise à jour incrémentale entre
+passes (les pièces d'un module ne sont pas celles de la scène, preuve d'identité fragile).
