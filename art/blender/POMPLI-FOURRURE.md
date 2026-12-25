@@ -195,4 +195,4 @@ Clés d'écrasement du saut (temps s, sq) :
 Sur cette mesure la v9 est sous la v7 aussi, pas entre les deux : les clés v7 rebondissaient plus que la v8, dont la mollesse venait des ressorts peu amortis.
 
 ### Réactions et course
-Effort : corps plus écrasé avec poussée, bras et pieds plus engagés, gouttes projetées en arc (3, avec reflet). Fierté : torse étiré et penché en arrière, une main au cœur, trois étoiles. Sommeil : affaissement, respiration ample, « Z » montants. Course : pieds alternés, roulis 0,095, vue presque de face.
+Effort : corps plus écrasé avec poussée, bras et pieds plus engagés, 3 gouttes en éventail depuis la tempe, pointe vers la tête, avec reflet. Fierté : torse étiré et penché en arrière, bras en arrière, trois étoiles. Sommeil : affaissement, respiration ample, « Z » montants. Course : pieds alternés, roulis 0,095, vue presque de face.

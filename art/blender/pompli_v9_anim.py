@@ -331,7 +331,7 @@ def proud(t):
     return emotion("fierte", t, a, sq=1 + 0.15 * a + 0.022 * bob, lean_y=0.125 * a, roll=-0.075 * a,
                    mouth={"fier": a, "sourire": 1 - a}, mouth_size=1 + 0.55 * a, blink=0.94 * a, lid_curve=1.0,
                    lid_tilt=-0.18 * a, blush=1 + 0.6 * a, hop=0.028 * pulse(t, 0.3, 0.4), splay=0.012 * a,
-                   spark=a, arm_l=(REST + (44 + 3 * bob) * a, FWD - 40 * a, 0), arm_r=(REST - (30 + 2 * bob) * a, FWD + 92 * a, 0),
+                   spark=a, arm_l=(REST + (30 + 3 * bob) * a, FWD - 46 * a, 0), arm_r=(REST + (30 + 3 * bob) * a, FWD - 46 * a, 0),
                    foot_r=(-0.030 * a, 0.0))
 
 

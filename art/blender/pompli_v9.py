@@ -844,16 +844,18 @@ class Pompli:
                 self.hair.data.attributes["col"].data.foreach_set("color", C.astype(np.float32).ravel())
                 self.hair.data.update_tag()
         temple = P(self.drop_at[None], q)[0]
-        for ob, off, size, rise in ((self.drop, 0.0, 1.15, 0.075), (self.drop2, 0.5, 0.8, 0.115), (self.drop3, 0.27, 0.6, 0.030)):
-            ph = (t * 1.25 + off) % 1.0                        # thrown off the temple, arcs out and falls
+        # three drops fanned out from the temple: round end leading, point towards the head
+        for k, (ob, off, size, ang) in enumerate(((self.drop, 0.0, 1.15, 48), (self.drop2, 0.5, 0.85, 20), (self.drop3, 0.27, 0.7, 72))):
+            ph = (t * 1.6 + off) % 1.0
             ob.hide_render = q["sweat"] < 0.05
-            fly = np.array((0.038 + 0.095 * ph, -0.02, 0.030 + rise * ph - 0.14 * ph * ph))
-            tilt = math.atan2(-0.090, -(rise - 0.28 * ph))     # round end leads, the point trails back to the head
+            d = np.array((math.cos(math.radians(ang)), 0.0, math.sin(math.radians(ang))))
+            fly = d * (0.045 + 0.075 * ph) + np.array((0.012, -0.02, 0.0))
+            tilt = math.atan2(-d[0], -d[2])
             c, s_ = math.cos(tilt), math.sin(tilt)
             R = np.array(((c, 0, s_), (0, 1, 0), (-s_, 0, c)))
-            k_ = q["sweat"] * size * min(1.0, 0.4 + 3 * ph)
-            set_co(ob, (self.drop_v * k_) @ R.T + temple + fly)
-            g = self.drop_glints[(self.drop, self.drop2, self.drop3).index(ob)]
+            k_ = q["sweat"] * size * min(1.0, 0.45 + 3 * ph) * (1 - 0.5 * max(ph - 0.7, 0) / 0.3)
+            set_co(ob, (self.drop_v * (1, 1, 1.25) * k_) @ R.T + temple + fly)
+            g = self.drop_glints[k]
             g.hide_render = ob.hide_render
             set_co(g, self.glint_v * k_ + temple + fly + np.array((-0.004, -0.0125, 0.004)) * k_)
         for i, ob in enumerate(self.sparks):                   # pride: three twinkling stars
