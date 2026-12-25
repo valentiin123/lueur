@@ -182,17 +182,6 @@ def vertices(part, low, size):
     return out.tobytes()
 
 
-def welded(data, indices):
-    """Equal 24-byte vertices once, in order of first use; the triangles left without an area go."""
-    _, first, back = np.unique(np.frombuffer(data, "V24"), return_index=True, return_inverse=True)
-    order = np.argsort(first)
-    rank = np.empty_like(order)
-    rank[order] = np.arange(len(order))
-    faces = rank[back.ravel()][indices].reshape(-1, 3)
-    flat = (faces == np.roll(faces, 1, 1)).any(1)
-    return np.frombuffer(data, "V24")[first[order]].tobytes(), faces[~flat].reshape(-1)
-
-
 def name_bytes(name, size):
     raw = name.encode()
     assert len(raw) < size, name
@@ -257,12 +246,9 @@ def main():
             parts = []
             for (image, flags, roughness), merged in level:
                 for piece in chunks(merged):
-                    data, indices = vertices(piece, low, size), piece["indices"]
-                    if not flags & FUR:  # the engine draws a prefix of the fur: keep its order
-                        data, indices = welded(data, indices)
-                    v = put(data)
-                    i = put(indices.astype("<u2").tobytes())
-                    parts.append(struct.pack("<IIIiIf", v, i, len(indices), image, flags, roughness))
+                    v = put(vertices(piece, low, size))
+                    i = put(piece["indices"].astype("<u2").tobytes())
+                    parts.append(struct.pack("<IIIiIf", v, i, len(piece["indices"]), image, flags, roughness))
             record += struct.pack("<I", len(parts)) + b"".join(parts)
         records.append(bytes(record))
         print(name, len(bones), "bones", [a[0] for a in anims], [len(level) for level in levels], "draw groups")

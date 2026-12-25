@@ -66,7 +66,8 @@ Avant (humains) : 4 × 32 k + 3 animaux à 16-32 k, sans niveau lointain, soit �
 |---|---|---|---|
 | Fourrure lointaine | les mèches lointaines sont le premier quart des proches : le cuiseur voit que leurs octets (sommets, indices) sont un préfixe d'une partie déjà écrite et pointe dessus | cuisson O(parties²) sur ~100 parties ; rien à l'image | un champ de plus dans le format |
 | Partie commune aux deux niveaux | pendant la bande, si les deux niveaux demandent le même dessin (mêmes décalages, nombre, matière), un seul, opaque | O(parties² d'un modèle ≤ 5²) par acteur dans la bande | tramer deux fois la même géométrie |
-| Sommets identiques | à la cuisson, sommets de 24 octets égaux fusionnés (hors fourrure, dont l'ordre porte l'amincissement) ; triangles d'indices répétés retirés | cuisson O(n log n) ; mêmes triangles à l'écran | simplifier encore le maillage (changerait l'image) |
 | Niveau lointain | bande de 7 à 10 m, part tramée fonction de la distance seule | les deux maillages (hors fourrure) dans la bande | fondu en temps (se voit) ; géomorphose (pas de correspondance entre les sommets) |
+
+Essayé puis retiré : fusion des sommets identiques à la cuisson (50 sommets sur 344 550, gain nul).
 
 Appels de dessin : fusionner peau, fourrure et yeux demanderait la rugosité par sommet (changement Metal) pour ≤ 53 appels : non fait.

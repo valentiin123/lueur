@@ -252,17 +252,23 @@ def plain_segments(start, end, bounds, step):
 
 def pack_skinned(raw, step_plain):
     """Nothing is renumbered: the decoded file is the cooked one, byte for byte.
-    Each part gives a segment of vertices and one of indices (with the padding
-    up to the next part)."""
+    Each span of vertices or of indices gives a segment (with the padding up to
+    the next one). Parts may share a span, or the first bytes of it."""
     start, end, parts, textures = skinned_layout(raw)
     bounds = sorted({24, *textures, *(t + 24 for t in textures)})
     segments = plain_segments(0, start, bounds, step_plain)
-    firsts = [p[0] for p in parts] + [end - start]
-    assert not parts or parts[0][0] == 0
-    for i, (vertices, indices, count) in enumerate(parts):
-        assert vertices < indices and indices + 2 * count <= firsts[i + 1]
-        segments.append((start + vertices, indices - vertices, SKINNED, []))
-        segments.append((start + indices, firsts[i + 1] - indices, INDICES, [(0, count, 2)]))
+    spans = {}                                  # offset -> index count, 0 for vertices
+    for vertices, indices, count in parts:
+        assert spans.setdefault(vertices, 0) == 0
+        assert spans.get(indices) != 0
+        spans[indices] = max(count, spans.get(indices, 0))
+    offsets = sorted(spans) + [end - start]
+    assert not parts or offsets[0] == 0
+    for at, following in zip(offsets, offsets[1:]):
+        count = spans[at]
+        assert at + 2 * count <= following
+        kind, runs = (INDICES, [(0, count, 2)]) if count else (SKINNED, [])
+        segments.append((start + at, following - at, kind, runs))
     segments += plain_segments(end if parts else start, len(raw), bounds, step_plain)
     return seal(raw, segments, CHECKED)
 

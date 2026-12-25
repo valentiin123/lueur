@@ -10,9 +10,14 @@ use lueur_core::character::{Anim, Animator, Cast, HeroState, Library};
 struct Counting;
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
+// Only the test's own thread: the harness allocates on its thread at any time.
+thread_local!(static COUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        if COUNTED.get() {
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        }
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -135,6 +140,7 @@ fn poses_fades_routines_and_no_allocation() {
     let pli = |c: &Cast| c.positions().find(|p| p.0 == "pli").map(|p| (p.1, p.2)).unwrap();
     cast.update(1.0 / 60.0, &state, eye, &ALL, &flat, &flat);
     alone.update(1.0 / 60.0, &far, eye, &ALL, &flat, &flat);
+    COUNTED.set(true);
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     let (mut walked, mut worked) = (0.0f32, 0.0f32);
     for _ in 0..7200 {
