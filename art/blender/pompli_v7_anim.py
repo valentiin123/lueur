@@ -12,11 +12,11 @@ PI = math.pi
 # light by emotion: intensity multiplier, centre height offset (m), size multiplier, warm colour, pulse (depth, Hz)
 LIGHT = dict(
     calme=(1.00, 0.000, 1.00, (1.000, 0.905, 0.765), (0.06, 0.33)),
-    joie=(1.28, 0.012, 1.10, (1.000, 0.850, 0.640), (0.12, 2.0)),
-    surprise=(1.40, 0.025, 1.18, (1.000, 0.950, 0.870), (0.00, 1.0)),
+    joie=(1.08, 0.012, 1.10, (1.000, 0.850, 0.640), (0.12, 2.0)),
+    surprise=(1.08, 0.025, 1.18, (1.000, 0.950, 0.870), (0.00, 1.0)),
     triste=(0.55, -0.050, 0.85, (0.760, 0.840, 1.000), (0.05, 0.2)),
     sommeil=(0.45, -0.030, 0.95, (1.000, 0.780, 0.580), (0.28, 0.22)),
-    effort=(1.18, -0.012, 0.80, (1.000, 0.760, 0.520), (0.14, 5.0)),
+    effort=(1.08, -0.012, 0.80, (1.000, 0.760, 0.520), (0.14, 5.0)),
 )
 
 
@@ -133,8 +133,8 @@ def idle(t):
 def walk(t):
     w = 2 * PI * t / 0.9
     s, c = math.sin(w), math.cos(w)
-    return emotion("calme", t, foot_l=(-0.036 * c, 0.026 * max(s, 0)), foot_r=(0.036 * c, 0.026 * max(-s, 0)),
-                   roll=0.055 * s, sq=1 + 0.022 * math.cos(2 * w), hop=0.007 * abs(c), lean_y=-0.008,
+    return emotion("calme", t, foot_l=(-0.052 * c, 0.042 * max(s, 0)), foot_r=(0.052 * c, 0.042 * max(-s, 0)),
+                   roll=0.055 * s, sq=1 + 0.022 * math.cos(2 * w), hop=0.012 * abs(c), lean_y=-0.008,
                    arm_l=(28, 6 - 24 * c, 0), arm_r=(28, 6 + 24 * c, 0), hair_side=0.05 * math.sin(w - 0.8),
                    hair_lag=0.004 * math.sin(2 * w - 1.0))
 
@@ -143,15 +143,15 @@ def run(t):
     w = 2 * PI * t / 0.5
     s, c = math.sin(w), math.cos(w)
     air = abs(s) ** 1.3
-    return emotion("joie", t, 0.45, foot_l=(-0.078 * c, 0.070 * max(s, 0)), foot_r=(0.078 * c, 0.070 * max(-s, 0)),
+    return emotion("joie", t, 0.45, foot_l=(-0.095 * c, 0.092 * max(s, 0)), foot_r=(0.095 * c, 0.092 * max(-s, 0)),
                    roll=0.035 * s, sq=0.90 + 0.19 * air, hop=0.058 * air, lean_y=-0.095,
                    arm_l=(48, -20 - 55 * c, 0), arm_r=(48, -20 + 55 * c, 0), mouth={"rieuse": 1.0},
                    hair_back=-0.30, hair_lag=0.012 * math.cos(2 * w), wind=0.12, blink=0.12, lid_curve=-0.3)
 
 
 def _jump_tables():
-    sq = [(0, 1.0), (0.30, 1.0), (0.68, 0.76), (0.82, 1.22), (1.05, 1.11), (1.25, 1.02), (1.45, 1.10),
-          (1.58, 0.74), (1.78, 1.12), (2.00, 0.95), (2.20, 1.0)]
+    sq = [(0, 1.0), (0.30, 1.0), (0.68, 0.72), (0.82, 1.22), (1.05, 1.11), (1.25, 1.02), (1.45, 1.10),
+          (1.58, 0.72), (1.78, 1.12), (2.00, 0.95), (2.20, 1.0)]
     t = np.arange(0, 2.4, 1 / (FPS * 20))
     s = np.array([keys(x, sq) for x in t])
     u = np.clip((t - 0.78) / 0.76, 0, 1)
@@ -260,8 +260,8 @@ def mouths(t):
 
 CLIPS = {
     "attente": dict(pose=idle, seconds=3.0, az=16),
-    "marche": dict(pose=walk, seconds=1.8, az=58, step=1),
-    "course": dict(pose=run, seconds=1.0, az=68, step=1),
+    "marche": dict(pose=walk, seconds=1.8, az=40, step=1),
+    "course": dict(pose=run, seconds=1.0, az=52, step=1),
     "saut": dict(pose=jump, seconds=2.25, az=30, width=1.02, z=0.36, step=1),
     "joie": dict(pose=joy, seconds=1.25, az=12, width=0.88, z=0.28, step=1),
     "surprise": dict(pose=surprise, seconds=1.7, az=18),
