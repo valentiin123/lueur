@@ -128,6 +128,27 @@ fn cost() {
 
 #[test]
 fn the_uniform_is_what_the_header_declares() {
-    // `NoolumePompli`: 19 float4.
-    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 19 * 16);
+    // `NoolumePompli`: 20 float4.
+    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 20 * 16);
+}
+
+#[test]
+fn far_level_slides_without_a_step() {
+    use lueur_core::pompli::{FOLD, fold};
+    assert_eq!((fold(FOLD.0), fold(FOLD.1)), (0.0, 1.0));
+    let steps: Vec<f32> = (0..=1000).map(|i| fold(3.0 + i as f32 * 0.004)).collect();
+    assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.004));
+}
+
+#[test]
+fn hidden_face_groups_are_not_sent() {
+    use lueur_core::pompli::{Uniform, groups};
+    // SAFETY: plain floats.
+    let mut u: Uniform = unsafe { std::mem::zeroed() };
+    assert_eq!(groups(&u, 1.0), 0b000_0111);
+    u.face[0] = 1.0; // eyes shut: no glint
+    assert_eq!(groups(&u, 1.0), 0b000_0011);
+    u.props = [1.0, 1.0, 1.0, 1.0];
+    assert_eq!(groups(&u, 1.0), 0b111_1001);
+    assert_eq!(groups(&u, -1.0), 0b111_0000);
 }
