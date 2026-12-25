@@ -46,7 +46,6 @@ from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, S
                   write_glb)
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
-PLANTING = pathlib.Path(__file__).resolve().with_name("planting.json")
 ROOT = OUT.parents[2]
 HALF = 32.0           # detailed ground
 SECTOR = 16.0
@@ -169,10 +168,10 @@ def on_terrace(x, z):
     return TERRACE[0] < x < TERRACE[1] and TERRACE[2] < z < TERRACE[3]
 
 
-def house_boxes(places=None):
+def house_boxes():
     """[(x, z, half width, half depth, yaw, y, eave)] of every building volume."""
     out = []
-    for name, x, y, z, yaw in PLACES if places is None else places:
+    for name, x, y, z, yaw in PLACES:
         for cx, cz, w, d, eave in houses.footprints(SPECS[name]):
             q = rot_y(yaw) @ [cx, 0, cz]
             out.append((x + q[0], z + q[2], w / 2, d / 2, yaw, y, eave))
@@ -182,8 +181,8 @@ def house_boxes(places=None):
 BOXES = house_boxes()
 
 
-def inside_house(x, z, margin=0.0, boxes=None):
-    for cx, cz, hx, hz, yaw, *_ in BOXES if boxes is None else boxes:
+def inside_house(x, z, margin=0.0):
+    for cx, cz, hx, hz, yaw, *_ in BOXES:
         dx, dz = x - cx, z - cz
         c, s = math.cos(yaw), math.sin(yaw)
         if abs(c * dx - s * dz) < hx + margin and abs(s * dx + c * dz) < hz + margin:
@@ -1149,59 +1148,9 @@ def modules():
     return out
 
 
-def dress_house(name, x, y, z, yaw):
-    """[[model, x, y, z, yaw, scale]] against the walls of one house, from a generator of its own."""
-    rng = random.Random("house %s %.3f %.3f" % (name, x, z))
-    items = []
-
-    def put(model, q, turn, scale=1.0):
-        px, pz = x + q[0], z + q[2]
-        items.append([model, px, y if y else float(height(px, pz)), pz, turn, scale])
-
-    def clear(q, margin, water=None):
-        return not inside_house(x + q[0], z + q[2], margin) and \
-            (water is None or stream_distance(x + q[0], z + q[2]) > water)
-
-    boxes = houses.footprints(SPECS[name])
-    r = rot_y(yaw)
-    _, _, w, d, _ = boxes[0]
-    side = rng.choice([-1, 1])
-    q = r @ [side * (w / 2 + 0.36), 0, d / 2 - rng.uniform(0.5, 1.0)]
-    if clear(q, 0.1, 0.6):
-        put(rng.choice(["clutter_a", "clutter_b"]), q, yaw + side * math.pi / 2, 0.9)
-    for s in (-1, 1):
-        q = r @ [s * (w / 2 - 0.15), 0, d / 2 + 0.34]
-        if rng.random() < 0.6 and clear(q, 0.05):
-            put(rng.choice(["pots_a", "pots_b"]), q, yaw, rng.uniform(0.8, 1.05))
-    # a belt of plants hugs every wall
-    for cx, cz, bw, bd, _ in boxes:
-        for side_yaw in (0, math.pi / 2, math.pi, -math.pi / 2):
-            length, depth = (bw, bd) if side_yaw in (0, math.pi) else (bd, bw)
-            t = -length / 2
-            while t < length / 2:
-                t += rng.uniform(0.18, 0.42)
-                q = r @ (np.array([cx, 0, cz]) + rot_y(side_yaw) @ [t, 0, depth / 2 + rng.uniform(0.1, 0.24)])
-                door = any(math.dist((x + q[0], z + q[2]), dd) < 0.75 for dd in DOORS)
-                if door or not clear(q, 0.04) or stream_distance(x + q[0], z + q[2]) < 0.1:
-                    continue
-                kind = rng.choices(["tuft_a", "tuft_b", "flowers_a", "flowers_b", "flowers_c", "fern", "leaves", "shroom"],
-                                   [30, 16, 10, 10, 8, 10, 12, 2])[0]
-                put(kind, q, rng.uniform(0, 6.3), rng.uniform(0.6, 1.15))
-    q = r @ [-side * (w / 2 + 0.5), 0, -d / 2 + 0.3]
-    if clear(q, 0.2, 0.5):
-        put(rng.choice(["bush_a", "bush_b"]), q, rng.uniform(0, 6.3), rng.uniform(0.8, 1.25))
-    # a corner with a story, against a side wall
-    for turn in (side, -side):
-        q = r @ [turn * (w / 2 + 0.3), 0, d / 2 - 0.55]
-        if clear(q, 0.12, 0.6):
-            put(rng.choice(["workshop", "washing", "garden_tools", "baskets"]), q, yaw + turn * math.pi / 2)
-            break
-    return items
-
-
 def scatter():
     """Instances of every module: name -> [x, y, z, yaw, scale]."""
-    planting = json.loads(PLANTING.read_text())
+    rng = random.Random(77)
     out = {}
 
     def put(name, x, z, yaw=0.0, scale=1.0, y=None):
@@ -1236,33 +1185,144 @@ def scatter():
                          (5.2, -10.0, N, TERRACE_H)):
         put("lamp", x, z, yaw, 1.0, y)
 
-    # what stands against each house's walls: kept for the houses planting.json knows, drawn for a new one
-    kept = {tuple(h["house"]): h["items"] for h in planting["houses"]}
-    new = []
-    for house in PLACES:
-        name, x, y, z, yaw = house
-        items = kept.get((name, *(round(float(v), 3) for v in (x, y, z, yaw))))
-        if items is None:
-            new.append(house)
-            items = dress_house(*house)
-        for model, px, py, pz, turn, scale in items:
-            put(model, px, pz, turn, scale, py)
+    # everyday things against the walls
+    for i, (name, x, y, z, yaw) in enumerate(PLACES):
+        boxes = houses.footprints(SPECS[name])
+        r = rot_y(yaw)
+        _, _, w, d, _ = boxes[0]
+        side = 1 if i % 2 else -1
+        q = r @ [side * (w / 2 + 0.36), 0, d / 2 - rng.uniform(0.5, 1.0)]
+        if i % 3 != 2 and not inside_house(x + q[0], z + q[2], 0.1) and stream_distance(x + q[0], z + q[2]) > 0.6:
+            put("clutter_a" if i % 2 else "clutter_b", x + q[0], z + q[2], yaw + side * math.pi / 2, 0.9, y)
+        for s in (-1, 1):
+            q = r @ [s * (w / 2 - 0.15), 0, d / 2 + 0.34]
+            if rng.random() < 0.6 and not inside_house(x + q[0], z + q[2], 0.05):
+                put(rng.choice(["pots_a", "pots_b"]), x + q[0], z + q[2], yaw, rng.uniform(0.8, 1.05), y)
+        # a belt of plants hugs every wall
+        for cx, cz, bw, bd, _ in boxes:
+            for side_yaw in (0, math.pi / 2, math.pi, -math.pi / 2):
+                length, depth = (bw, bd) if side_yaw in (0, math.pi) else (bd, bw)
+                t = -length / 2
+                while t < length / 2:
+                    t += rng.uniform(0.18, 0.42)
+                    q = r @ (np.array([cx, 0, cz]) + rot_y(side_yaw) @ [t, 0, depth / 2 + rng.uniform(0.1, 0.24)])
+                    px, pz = x + q[0], z + q[2]
+                    door = any(math.dist((px, pz), dd) < 0.75 for dd in DOORS)
+                    if door or inside_house(px, pz, 0.04) or stream_distance(px, pz) < 0.1:
+                        continue
+                    kind = rng.choices(["tuft_a", "tuft_b", "flowers_a", "flowers_b", "flowers_c", "fern", "leaves", "shroom"],
+                                       [30, 16, 10, 10, 8, 10, 12, 2])[0]
+                    put(kind, px, pz, rng.uniform(0, 6.3), rng.uniform(0.6, 1.15), y if y else None)
+        q = r @ [-side * (w / 2 + 0.5), 0, -d / 2 + 0.3]
+        if not inside_house(x + q[0], z + q[2], 0.2) and stream_distance(x + q[0], z + q[2]) > 0.5:
+            put("bush_b" if i % 3 == 0 else "bush_a", x + q[0], z + q[2], rng.uniform(0, 6.3), rng.uniform(0.8, 1.25),
+                y if y else None)
 
+    for name, x, z, s, y in (
+            ("tree_blossom", -7.2, 13.0, 1.1, 0), ("tree_green", -7.8, 6.9, 1.0, 0), ("tree_blossom", 7.4, 12.2, 0.95, 0),
+            ("tree_green", 8.4, 20.4, 1.15, 0), ("tree_green", 15.4, -8.6, 1.2, 0), ("tree_blossom", 14.2, 2.6, 1.1, 0),
+            ("tree_green", -18.6, 5.6, 1.25, 0), ("tree_blossom", -18.4, -9.0, 1.0, 0),
+            ("tree_green", -10.0, -15.6, 0.95, TERRACE_H), ("tree_blossom", 4.6, -16.4, 0.9, TERRACE_H),
+            ("tree_green", 9.4, -15.8, 1.0, TERRACE_H), ("tree_blossom", -4.3, -16.2, 0.8, TERRACE_H),
+            ("tree_apple", -9.4, 18.4, 1.0, 0), ("tree_apple", -12.6, 20.6, 1.1, 0), ("tree_apple", -7.4, 22.0, 0.9, 0),
+            ("tree_apple", -15.8, 18.2, 1.0, 0), ("tree_green", -19.5, 14.0, 1.2, 0), ("tree_green", 18.0, 21.0, 1.2, 0),
+            ("tree_blossom", 17.4, 11.8, 1.0, 0), ("tree_green", 19.0, -0.4, 1.3, 0)):
+        put(name, x, z, rng.uniform(0, 6.3), s, y if y else None)
+    # the belt of woods and hedges that closes the village into the country
+    placed = 0
+    while placed < 46:
+        a, r = rng.uniform(0, math.tau), rng.uniform(20, 30.5)
+        x, z = r * math.cos(a) * 1.02, r * math.sin(a)
+        if free(x, z, 1.4) and road_distance(x, z) > 2.2 and stream_distance(x, z) > 1.0 and paved_distance(x, z) > 2:
+            put(rng.choice(["tree_green", "tree_green", "tree_blossom", "tree_apple"]), x, z, rng.uniform(0, 6.3),
+                rng.uniform(0.75, 1.25))
+            for _ in range(2):
+                put(rng.choice(["bush_a", "bush_b"]), x + rng.uniform(-2, 2), z + rng.uniform(-2, 2), rng.uniform(0, 6.3),
+                    rng.uniform(0.8, 1.5))
+            placed += 1
+
+    # corners with a story, each against a side or back wall
+    stories = ["workshop", "washing", "garden_tools", "baskets"]
+    k = 0
+    for i, (name, x, y, z, yaw) in enumerate(PLACES):
+        _, _, w, d, _ = houses.footprints(SPECS[name])[0]
+        r = rot_y(yaw)
+        for side in ((1, -1) if i % 2 == 0 else (-1, 1)):
+            q = r @ [side * (w / 2 + 0.3), 0, d / 2 - 0.55]
+            if not inside_house(x + q[0], z + q[2], 0.12) and stream_distance(x + q[0], z + q[2]) > 0.6:
+                put(stories[k % 4], x + q[0], z + q[2], yaw + side * math.pi / 2, 1.0, y)
+                k += 1
+                break
     put("baskets", 6.5, -3.0, W, 1.0, 0.0)
     put("baskets", 4.95, -0.2, W, 0.9, 0.0)
-    # plants, pebbles, woods and animals: frozen as they were in 0.11.0, so that no house moves them.
-    # Only the walls of a house added since take some away.
-    added = house_boxes(new)
-    for model, spots in planting["ground"].items():
-        for px, py, pz, turn, scale in spots:
-            if not inside_house(px, pz, 0.04, added):
-                put(model, px, pz, turn, scale, py)
+    # pebbles where paving meets earth and walls
+    placed = 0
+    while placed < 260:
+        x, z = rng.uniform(-19, 9), rng.uniform(-8, 24)
+        if -0.05 < paved_distance(x, z) < 0.35 and free(x, z, 0.02):
+            put("pebbles", x, z, rng.uniform(0, 6.3), rng.uniform(0.6, 1.3))
+            placed += 1
+
+    # meadow: drifts of flowers and tall grass, never evenly spread
+    for _ in range(150):
+        cx, cz = rng.uniform(-27, 27), rng.uniform(-24, 28)
+        kind = rng.choice(["flowers_a", "flowers_b", "flowers_c", "tuft_b", "tuft_b", "tuft_a", "fern"])
+        for _ in range(rng.randrange(3, 10)):
+            x, z = cx + rng.gauss(0, 0.8), cz + rng.gauss(0, 0.8)
+            if free(x, z, 0.15) and paved_distance(x, z) > 0.45 and road_distance(x, z) > 1.0:
+                put(kind if rng.random() < 0.7 else "tuft_a", x, z, rng.uniform(0, 6.3), rng.uniform(0.7, 1.4))
+    # creeping over the paving rims
+    placed = 0
+    while placed < 340:
+        x, z = rng.uniform(-19, 9), rng.uniform(-8, 24)
+        if 0.12 < paved_distance(x, z) < 0.6 and free(x, z, 0.05):
+            put(rng.choices(["tuft_a", "tuft_b", "leaves", "flowers_a"], [60, 15, 15, 10])[0], x, z, rng.uniform(0, 6.3),
+                rng.uniform(0.45, 1.0))
+            placed += 1
+    # the shore
+    for x in np.arange(-28, 28, 0.5):
+        for side in (-1, 1):
+            if abs(x) < 2.1:
+                continue
+            k = rng.random()
+            z = float(stream_z(x) + side * (stream_w(x) + rng.uniform(-0.1, 0.35)))
+            if inside_house(x, z):
+                continue
+            if k < 0.11:
+                put("reeds", x, z - side * 0.15, rng.uniform(0, 6.3), rng.uniform(0.7, 1.25))
+            elif k < 0.34:
+                put("tuft_b", x, z + side * 0.15, rng.uniform(0, 6.3), rng.uniform(0.8, 1.5))
+            elif k < 0.44:
+                put(rng.choice(["fern", "leaves", "flowers_c"]), x, z + side * 0.2, rng.uniform(0, 6.3), rng.uniform(0.6, 1.1))
+    for _ in range(48):
+        x = rng.uniform(-24, 24)
+        if abs(x) > 2.2:
+            z = float(stream_z(x) + rng.choice([-1, 1]) * stream_w(x) * rng.uniform(0.35, 0.8))
+            put("lily", x, z, rng.uniform(0, 6.3), rng.uniform(0.6, 1.3), WATER_Y + 0.006)
+    # around the old tree
+    for _ in range(70):
+        a, r = rng.uniform(0, math.tau), rng.uniform(0.45, 0.95)
+        put(rng.choices(["tuft_a", "flowers_a", "shroom", "leaves", "fern"], [55, 18, 4, 15, 8])[0],
+            TREE[0] + math.cos(a) * r, TREE[1] + math.sin(a) * r, rng.uniform(0, 6.3), rng.uniform(0.55, 1.0), 0.0)
+    for x in np.arange(-10.2, 10.3, 0.38):
+        if abs(x) > 1.5 and rng.random() < 0.75:
+            put(rng.choices(["tuft_a", "flowers_b", "fern", "leaves"], [50, 20, 15, 15])[0], x, -9.62,
+                rng.uniform(0, 6.3), rng.uniform(0.55, 0.95), TERRACE_H)
+    for _ in range(70):
+        x, z = rng.uniform(-10.2, 10.2), rng.uniform(-16.8, -13.2)
+        if not inside_house(x, z, 0.1):
+            put(rng.choice(["tuft_a", "tuft_b", "flowers_a", "flowers_c"]), x, z, rng.uniform(0, 6.3),
+                rng.uniform(0.7, 1.2), TERRACE_H)
+    for x, z in ((-5.9, 4.0), (-2.0, 11.4), (-13.9, 0.8), (-6.6, -3.9), (12.4, -7.5), (-1.9, 22.4), (-20, 10)):
+        put("shroom", x, z, rng.uniform(0, 6.3), rng.uniform(0.9, 1.4))
 
     # kitchen garden by the barn, orchard and hives by the mill
     for j in range(5):
         for i in range(3):
             put("vegetables", 6.9 + i * 1.45, 16.6 + j * 0.75, 0.0, 1.0)
     put("scarecrow", 9.9, 18.4, -0.9)
+    for x, z in ((-10.6, 21.6), (-11.4, 22.2), (-14.2, 21.6)):
+        put("beehive", x, z, rng.uniform(-0.4, 0.4))
     put("wheelbarrow", 5.6, 15.9, 0.8)
     put("wheelbarrow", -9.9, 14.2, -2.2, 0.95)
     put("woodpile", -10.9, 12.2, E)
@@ -1292,6 +1352,14 @@ def scatter():
     line((20.0, 18.6), (20.0, 24.0))
     line((-20.5, -3.9), (-17.9, -3.9))
 
+    # planted verges along the way in
+    for side in (-1, 1):
+        for z in np.arange(8.2 if side > 0 else 15.8, 22.6, 0.34):
+            x = side * rng.uniform(1.6, 2.15)
+            if free(x, z, 0.08) and paved_distance(x, z) > 0.08:
+                put(rng.choice(["flowers_a", "flowers_b", "flowers_c", "tuft_a", "leaves", "flowers_a"]), x, float(z),
+                    rng.uniform(0, 6.3), rng.uniform(0.7, 1.15))
+
     # the Mimos: (module, x, z, yaw, scale, y)
     for name, x, z, yaw, s, y in (
             ("mimo_wave", 0.85, 17.3, 0.15, 1.0, 0.0), ("mimo_baker", -1.75, 14.3, E - 0.5, 1.0, 0.0),
@@ -1309,6 +1377,10 @@ def scatter():
         for k in range(3):
             put("duckling", x - math.sin(yaw) * (0.28 + k * 0.2), zz - math.cos(yaw) * (0.28 + k * 0.2) + 0.03 * (k % 2),
                 yaw, 0.55, WATER_Y - 0.008)
+    for x, z in ((10.0, 12.2), (9.3, 13.0), (11.2, 11.9), (7.9, 14.6), (-10.2, 13.6), (8.9, 19.0)):
+        put("hen", x, z, rng.uniform(0, 6.3), rng.uniform(0.85, 1.05))
+    for x, z in ((15.6, 20.2), (17.6, 22.4), (18.4, 20.0), (-24, 16), (-22, 18.5), (-26, 19.5), (23, -6), (25, -3.5)):
+        put("sheep", x, z, rng.uniform(0, 6.3), rng.uniform(0.85, 1.1))
     put("snail", -0.9, 18.3, 1.9, 1.3, 0.04)
     put("snail", -1.25, 8.0, 0.4, 1.0, float(height(-1.25, 8.0)))
     return out
