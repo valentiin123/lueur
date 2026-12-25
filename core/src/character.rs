@@ -15,9 +15,9 @@ pub const ANIMS: usize = 8;
 const FADE: f32 = 0.15;
 /// The stand-in hero is 0.43 m in its file, asked bigger on 24/12.
 pub const HERO_SCALE: f32 = 1.6;
-const LOD_FAR: f32 = 3.5;
-const LOD_NEAR: f32 = 3.0;
-const LOD_FADE: f32 = 0.25;
+/// The far level takes over between these distances, pixel by pixel.
+const LOD_NEAR: f32 = 2.75;
+const LOD_FAR: f32 = 3.75;
 const GREET: f32 = 2.5;
 const LEAVE: f32 = 3.0;
 
@@ -403,6 +403,17 @@ impl Animator {
     }
 }
 
+/// (level, fade) of the two levels at `d` metres: a function of the distance
+/// alone, so that it never changes at once and each actor has its own.
+fn lod_levels(d: f32) -> [(usize, f32); 2] {
+    let keep = ((LOD_FAR - d) / (LOD_FAR - LOD_NEAR)).clamp(0.0, 1.0);
+    match keep {
+        1.0 => [(0, 1.0), (0, 0.0)],
+        0.0 => [(1, 1.0), (0, 0.0)],
+        _ => [(0, keep), (1, -keep)],
+    }
+}
+
 /// Shortest rotation that turns `a` onto `b`.
 fn between(a: V3, b: V3) -> [f32; 4] {
     let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
@@ -494,8 +505,6 @@ pub struct Cast {
     last: Option<V3>,
     speed: f32,
     gait: crate::gait::Gait,
-    lod: usize,
-    lod_fade: f32,
 }
 
 /// Name of the model, offset from the village origin (x, z), heading.
@@ -567,8 +576,6 @@ impl Cast {
             last: None,
             speed: 0.0,
             gait: Default::default(),
-            lod: 0,
-            lod_fade: 1.0,
         }
     }
 
@@ -688,18 +695,7 @@ impl Cast {
             let mut levels = [(0, 1.0f32), (0, 0.0)];
             if model.lods.len() > 1 {
                 let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
-                let wanted = if d > LOD_FAR { 1 } else if d < LOD_NEAR { 0 } else { self.lod };
-                if !actor.posed {
-                    (self.lod, self.lod_fade) = (wanted, 1.0);
-                } else if wanted != self.lod && self.lod_fade >= 1.0 {
-                    (self.lod, self.lod_fade) = (wanted, 0.0);
-                }
-                self.lod_fade = (self.lod_fade + dt / LOD_FADE).min(1.0);
-                levels = if self.lod_fade < 1.0 {
-                    [(self.lod, self.lod_fade), (1 - self.lod, -self.lod_fade)]
-                } else {
-                    [(self.lod, 1.0), (0, 0.0)]
-                };
+                levels = lod_levels(d);
             }
             actor.posed = true;
             let indoor = indoors(actor.at[0], actor.at[2]);
@@ -801,5 +797,22 @@ mod feet_tests {
         let (walk, run) = (still_share(&data, 0.4), still_share(&data, 4.2));
         println!("FEET still share: walk {walk} run {run}");
         assert!(walk > 0.8 && run > 0.2, "walk {walk} run {run}");
+    }
+}
+
+#[cfg(test)]
+mod level_tests {
+    #[test]
+    fn levels_follow_the_distance_without_a_jump() {
+        // A negative fade keeps what the other level leaves.
+        let far = |d: f32| {
+            let share = |f: f32| if f < 0.0 { 1.0 + f } else { f };
+            super::lod_levels(d).iter().filter(|l| l.0 == 1).map(|l| share(l.1)).sum::<f32>()
+        };
+        assert_eq!((far(2.0), far(5.0)), (0.0, 1.0));
+        for n in 0..300 {
+            let d = 2.0 + n as f32 * 0.01;
+            assert!((far(d + 0.01) - far(d)).abs() < 0.02, "{d}");
+        }
     }
 }

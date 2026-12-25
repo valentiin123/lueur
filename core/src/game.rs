@@ -5,7 +5,7 @@ use crate::math::{M4, V3, add, apply, dot, invert, look_at, mul, norm, orthograp
 use crate::planner::{Plan, Planner};
 use crate::player::{Player, path};
 use crate::settings::{Mode, Settings};
-use crate::trial::{Cause, Governor, Hitch, Hitches, Live, Run, Sample};
+use crate::trial::{Cause, Governor, Hitch, Hitches, Live, Run, Sample, thermal_name};
 use crate::water::{Actor, Water};
 use crate::world::terrain::{WATER_LEVEL, World};
 
@@ -99,6 +99,11 @@ pub struct Game {
     why: &'static str,
     /// When heat slowed the running measurement, seconds into it, and why.
     slowed_at: Option<(f32, &'static str)>,
+    /// Cadence held through a comparison, set on its first frame.
+    held: Option<u32>,
+    /// Game time when the last run ended: heat builds up from run to run.
+    last_run_end: Option<f32>,
+    rest_before_run: Option<f32>,
     run: Option<(RunKind, Run)>,
     pub report: String,
     pub csv: String,
@@ -186,6 +191,9 @@ impl Game {
             fps: 60,
             why: "auto",
             slowed_at: None,
+            held: None,
+            last_run_end: None,
+            rest_before_run: None,
             run: None,
             report: String::new(),
             csv: String::new(),
@@ -215,6 +223,8 @@ impl Game {
         };
         self.run = Some((kind, run));
         self.slowed_at = None;
+        self.held = None;
+        self.rest_before_run = self.last_run_end.map(|end| (self.time - end) as f32);
         self.report.clear();
         self.csv.clear();
         self.reset = true;
@@ -258,7 +268,10 @@ impl Game {
     }
 
     pub fn stop(&mut self) {
-        self.run = None;
+        // A cancelled run heats the phone as much as a finished one.
+        if self.run.take().is_some() {
+            self.last_run_end = Some(self.time);
+        }
         self.reset = true;
     }
 
@@ -306,12 +319,13 @@ impl Game {
         let mut tier = self.settings.tier;
         if let Some((kind, run)) = &self.run {
             let (slice, t) = run.position();
+            let variant = run.variant(slice);
             let walk = if *kind == RunKind::Trial { run.elapsed() } else { t };
             let (p, yaw, pitch) = path(walk);
             self.player.place(&self.world, p[0], p[1], yaw, pitch);
             match kind {
-                RunKind::Modes => mode = Mode::from_index(slice.min(2) as u32),
-                RunKind::Tiers => tier = slice.min(2) as u32,
+                RunKind::Modes => mode = Mode::from_index(variant as u32),
+                RunKind::Tiers => tier = variant as u32,
                 RunKind::Trial => {}
             }
             if slice != self.last_slice && *kind != RunKind::Trial {
@@ -416,6 +430,19 @@ impl Game {
             Some(Cause::Stutter) => (wanted.min(30), "auto : chaleur modérée et saccades"),
             None => (wanted, "auto"),
         };
+        // A comparison keeps the cadence of its first frame: the stutter rule
+        // would change it halfway. Real heat (serious) still lowers it.
+        let comparing = self.run.as_ref().is_some_and(|(k, _)| *k != RunKind::Trial);
+        let (fps, why) = match self.held {
+            Some(held) if comparing && heat != Some(Cause::Serious) => (held, "cadence tenue pour la comparaison"),
+            _ => (fps, why),
+        };
+        if comparing && self.held.is_none() {
+            self.held = Some(fps);
+            if let Some((_, run)) = &mut self.run {
+                run.hold(fps);
+            }
+        }
         (self.fps, self.why) = (fps, why);
         if let Some((_, run)) = &self.run
             && self.slowed_at.is_none()
@@ -480,6 +507,11 @@ impl Game {
         if let Some((at, why)) = self.slowed_at {
             title += &format!("\n30 i/s à partir de {at:.0} s ({why})");
         }
+        if *kind != RunKind::Trial {
+            // The cadence changed if it left the held one after the first frame.
+            let changed = self.slowed_at.is_some_and(|(at, _)| at > 0.0);
+            title += &comparability(run.heat.unwrap_or_default(), self.held, changed, self.rest_before_run);
+        }
         self.report = run.report(&title);
         self.csv = run.csv();
         self.stop();
@@ -490,7 +522,7 @@ impl Game {
     pub fn progress(&self) -> String {
         match &self.run {
             Some((_, run)) => {
-                let (slice, _) = run.position();
+                let slice = run.variant(run.position().0);
                 format!(
                     "mesure {} ({:.0} / {:.0} s) : ne pas toucher",
                     run.labels.get(slice).map_or("", |s| s.trim()),
@@ -501,6 +533,31 @@ impl Game {
             None => String::new(),
         }
     }
+}
+
+/// Lines of a comparison report saying whether its rows, and two captures, can
+/// be set side by side.
+fn comparability((start, max): (u32, u32), held: Option<u32>, changed: bool, rest: Option<f32>) -> String {
+    let mut out = String::new();
+    if changed {
+        out += "\nNON COMPARABLE : cadence abaissée pendant l'essai (chaleur élevée)";
+    } else if max > start {
+        out += "\nPRUDENCE : la chaleur a monté pendant l'essai (l'ordre aller-retour compense en partie)";
+    } else {
+        out += "\nlignes comparables : cadence et état thermique inchangés";
+    }
+    out += &format!("\nchaleur {} → {}", thermal_name(start), thermal_name(max));
+    match rest {
+        Some(s) => out += &format!(" · {s:.0} s de jeu après l'essai précédent"),
+        None => out += " · premier essai de la séance",
+    }
+    if held == Some(30) {
+        out += "\n30 i/s tenus : i/s et >20 % ne départagent rien";
+    }
+    if start > 0 {
+        out += "\npour comparer à une autre capture : partir téléphone froid (nominal)";
+    }
+    out
 }
 
 #[cfg(test)]
@@ -603,8 +660,67 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(modes, [Mode::Temporal, Mode::Msaa, Mode::Spatial]);
-        assert_eq!(g.report.lines().count(), 5);
+        // Forth then back, the middle variant running twice in a row.
+        assert_eq!(modes, [Mode::Temporal, Mode::Msaa, Mode::Spatial, Mode::Msaa, Mode::Temporal]);
+        assert_eq!(g.report.lines().count(), 7);
+        assert!(g.report.contains("lignes comparables"));
         assert!(g.running().is_none());
+    }
+
+    #[test]
+    fn normal_play_gets_its_cadence_back_after_a_run() {
+        let mut i = input();
+        i.dt = 0.1;
+        i.thermal = 1;
+        // A finger down: the idle rate is not what is tested.
+        i.touched = 1;
+        let slow = Sample { frame_ms: 100.0, gpu_ms: 5.0, cpu_ms: 1.0, thermal: 1, triangles: 1 };
+        // Finished, then cancelled half way (as when the app is left).
+        for finish in [true, false] {
+            let mut g = Game::new("");
+            g.start(RunKind::Modes);
+            for n in 0.. {
+                assert_eq!(g.frame(&i).fps, 60);
+                if g.sample(slow, Hitch::default()) || (!finish && n == 300) {
+                    break;
+                }
+            }
+            if !finish {
+                g.stop();
+            }
+            // Outside a run nothing is held: serious heat then nominal.
+            i.thermal = 2;
+            assert_eq!(g.frame(&i).fps, 30);
+            i.thermal = 0;
+            for _ in 0..700 {
+                g.frame(&i);
+            }
+            assert_eq!(g.frame(&i).fps, 60);
+            i.thermal = 1;
+            // The next run knows the phone was not at rest before it.
+            g.start(RunKind::Tiers);
+            assert!(g.rest_before_run.is_some());
+        }
+    }
+
+    #[test]
+    fn a_comparison_holds_its_cadence_unless_the_heat_is_serious() {
+        let mut g = Game::new("");
+        g.start(RunKind::Tiers);
+        let mut i = input();
+        i.dt = 0.1;
+        i.thermal = 1;
+        let s = |thermal| Sample { frame_ms: 100.0, gpu_ms: 5.0, cpu_ms: 1.0, thermal, triangles: 1 };
+        // Every frame is slow: the stutter rule trips, the run stays at 60.
+        for _ in 0..300 {
+            assert_eq!(g.frame(&i).fps, 60);
+            g.sample(s(1), Hitch::default());
+        }
+        i.thermal = 2;
+        assert_eq!(g.frame(&i).fps, 30);
+        while !g.sample(s(2), Hitch::default()) {
+            g.frame(&i);
+        }
+        assert!(g.report.contains("NON COMPARABLE"), "{}", g.report);
     }
 }

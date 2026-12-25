@@ -82,6 +82,7 @@ impl Plan {
         let props = |first: u32, count: u32, instances: &[Prop], h: &mut u64| {
             for p in &instances[first as usize..(first + count) as usize] {
                 p.rows.iter().flatten().for_each(|v| mix(h, v.to_bits()));
+                mix(h, p.info[2].to_bits()); // the dither of a hand-over
             }
         };
         for d in if far { &self.far_shadow } else { &self.near_shadow } {
@@ -138,6 +139,7 @@ impl Hasher for Fx {
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 
+pub mod ground;
 mod prefetch;
 
 /// What culling a plant needs, computed once when its cell is made.
@@ -432,6 +434,16 @@ fn density(distance: f32) -> f32 {
     meadow::MAX_DENSITY * (13.0 / distance.max(13.0)).powf(1.25)
 }
 
+/// Cells at the edge of the view count in part and are drawn whole: this keeps
+/// the number of blades what it was (measured on three walks of the village).
+const PARTLY_SEEN: f32 = 1.272;
+
+/// Segments of a blade as the budget counts them: `segments` without its
+/// steps, each one spread over 8 m around the distance where it happens.
+fn budget_segments(nearest: f32) -> f32 {
+    3.0 - ((nearest - 12.0) / 8.0).clamp(0.0, 1.0) - ((nearest - 32.0) / 8.0).clamp(0.0, 1.0)
+}
+
 impl Default for Planner {
     fn default() -> Self {
         Self::new()
@@ -683,10 +695,11 @@ impl Planner {
         // ones, which are then drawn without any test per pixel: two lists a
         // bucket. Each list is resized once to its own length, so that it keeps
         // its memory from one frame to the next.
-        main.resize_with(buckets * 2, Vec::new);
-        for list in [&mut near, &mut far] {
-            list.resize_with(buckets, Vec::new);
+        // The near shadow too: its hand-overs are dithered.
+        for list in [&mut main, &mut near] {
+            list.resize_with(buckets * 2, Vec::new);
         }
+        far.resize_with(buckets, Vec::new);
         let mut far_only = 0;
         // What the scanned kit adds in view over the plants it replaces.
         let (mut added_vertices, mut added_triangles) = (0.0f32, 0.0f32);
@@ -778,12 +791,26 @@ impl Planner {
                     let close = if low || d <= 45.0 * k { 1 } else { 2 };
                     // Past 14 m a scanned plant casts with the mesh it replaces:
                     // shadows must not cost more vertices than without the kit.
-                    let stand_in = old.filter(|_| kit && d > 14.0 * k);
-                    let (near_species, near_lod) = stand_in.map_or((s, rule.near_kit.flatten().unwrap_or(close)), |o| (o, close));
+                    // Both cast from 12.6 to 15.4 m, on complementary patterns
+                    // of the shadow map: the shape changes a few texels at a time.
+                    let gone = match old {
+                        Some(_) if kit => ((d - 14.0 * k * 0.9) / (14.0 * k * 0.2)).clamp(0.0, 1.0),
+                        _ => 0.0,
+                    };
+                    // The mesh of the plant itself, then its stand-in.
+                    let casts = [
+                        (gone < 1.0).then(|| (s, rule.near_kit.flatten().unwrap_or(close), None, 1.0 - gone)),
+                        old.filter(|_| gone > 0.0).map(|o| (o, close, Some(o), if gone < 1.0 { -(1.0 - gone) } else { 1.0 })),
+                    ];
+                    let inner = meets(inner_class, inner_box, plant);
+                    for (near_species, near_lod, stand_in, share) in casts.into_iter().flatten() {
+                    if inner {
+                        near_triangles += self.species[near_species as usize].triangles[near_lod as usize];
+                    }
                     if meets(near_class, near_box, plant) {
                         // What is drawn: a stand-in has the size of the plant it
                         // replaces back, and its box is tested at that size.
-                        let caster = match stand_in {
+                        let mut caster = match stand_in {
                             Some(o) => {
                                 let mut c = scaled(*p, 1.0 / fit(&self.species, o, s));
                                 c.info[0] = o as f32;
@@ -791,6 +818,7 @@ impl Planner {
                             }
                             None => *p,
                         };
+                        caster.info[2] = share;
                         // Out of the list, not out of the budget: a plant whose
                         // sphere reaches the map and whose box does not.
                         let outside = near_class != IN && near_species < SPECIES && {
@@ -800,12 +828,9 @@ impl Planner {
                         #[cfg(test)]
                         let outside = outside && !self.every_caster;
                         if !outside {
-                            near[slot(near_species, near_lod)].push(caster);
+                            near[slot(near_species, near_lod) * 2 + usize::from(share != 1.0)].push(caster);
                         }
                     }
-                    let inner = meets(inner_class, inner_box, plant);
-                    if inner {
-                        near_triangles += self.species[near_species as usize].triangles[near_lod as usize];
                     }
                     let Some(old) = old else { continue };
                     if !update_far {
@@ -839,7 +864,7 @@ impl Planner {
                 if items.is_empty() {
                     continue;
                 }
-                let (bucket, faded) = if pass == 0 { (slot / 2, slot & 1) } else { (slot, 0) };
+                let (bucket, faded) = if pass < 2 { (slot / 2, slot & 1) } else { (slot, 0) };
                 let (species, lod) = (bucket as u32 / flora::LODS, bucket as u32 % flora::LODS);
                 if pass == 0 {
                     let drawn = self.species[species as usize].triangles[lod as usize] * items.len() as u32;
@@ -847,10 +872,10 @@ impl Planner {
                     green += self.species[species as usize].vertices[lod as usize] * items.len() as u32;
                     scanned += if species >= SPECIES { drawn } else { 0 };
                 }
-                // Bit 2 of the level: instances that need the dither. Procedural
-                // plants are asked one by one: a far rock can land in the whole
-                // list while fading. Shadows never carry the bit.
-                let faded = if species >= SPECIES { faded != 0 } else { pass == 0 && items.iter().any(|p| p.info[2] < 1.0) };
+                // Bit 2 of the level: instances that need the dither. In view,
+                // procedural plants are asked one by one: a far rock can land in
+                // the whole list while fading. The far shadow never carries it.
+                let faded = if species >= SPECIES || pass != 0 { faded != 0 } else { items.iter().any(|p| p.info[2] < 1.0) };
                 let lod = lod | u32::from(faded) << 2;
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.append(items);
@@ -947,6 +972,8 @@ impl Planner {
         if !fresh {
             self.prefetch(world, eye, k);
         }
+        // Every frame, the loading one too: what the engine has is noted.
+        self.prefetch_ground(world, eye, &plan.nodes);
 
         let mut bits = [0; 53];
         for (to, from) in bits.iter_mut().zip(eye.iter().chain(view_projection).chain(near_light).chain(inner)) {
@@ -1035,7 +1062,8 @@ impl Planner {
                 }
                 let (gx, gz) = ((i as f32 + 0.5) * CELL, (j as f32 + 0.5) * CELL);
                 let ground = *heights.entry((gx.to_bits(), gz.to_bits())).or_insert_with(|| world.height(gx, gz));
-                let seen = frustum.sphere([(i as f32 + 0.5) * CELL, ground + 0.4, (j as f32 + 0.5) * CELL], CELL * 0.75 + 2.5);
+                let (centre, radius) = ([(i as f32 + 0.5) * CELL, ground + 0.4, (j as f32 + 0.5) * CELL], CELL * 0.75 + 2.5);
+                let seen = frustum.sphere(centre, radius);
                 let nearest = (d - CELL * 0.5).max(0.0);
                 let level = meadow::level_for(nearest);
                 let full = meadow::capacity(level);
@@ -1048,8 +1076,12 @@ impl Planner {
                     around.push((d, GrassDraw { cx: i, cz: j, level, count: 0, segments: 0, width: 1.0 }));
                     continue;
                 }
-                cost += blades * sown * (2 * segments - 1) as f32;
-                cost_vertices += blades * sown * (2 * segments + 1) as f32;
+                // The budget moves with the camera, never in steps: a jump of
+                // the share would add or remove blades all over the picture.
+                let counted = blades * sown * frustum.coverage(centre, radius) * PARTLY_SEEN;
+                let shape = budget_segments(nearest);
+                cost += counted * (2.0 * shape - 1.0);
+                cost_vertices += counted * (2.0 * shape + 1.0);
                 wanted.push((d, i, j, level, blades, sown, segments));
             }
         }
@@ -1108,6 +1140,17 @@ impl Planner {
 
 #[cfg(test)]
 pub(super) mod tests {
+    /// The grass budget must not step when a cell changes shape.
+    #[test]
+    fn blade_segments_are_counted_without_a_step() {
+        use super::budget_segments as s;
+        assert_eq!((s(0.0), s(26.0), s(60.0)), (3.0, 2.0, 1.0));
+        for n in 0..600 {
+            let d = n as f32 * 0.1;
+            assert!((s(d + 0.1) - s(d)).abs() < 0.02, "{d}");
+        }
+    }
+
     use super::*;
     use crate::math::{look_at, mul, orthographic, perspective_reversed};
 
