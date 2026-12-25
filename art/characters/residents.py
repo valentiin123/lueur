@@ -11,10 +11,11 @@ import os
 import sys
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 import gltf
 from animals import Body
-from outfit import Kit, grain, grip_offset, hand, leaf, occlusion
+from outfit import Kit, grain, grip_offset, hand, leaf, occlusion, skin
 from common import BUILD, blades, ellipsoid, keys, lin, mat_q, mesh_sdf, qaxis, qmat, qmul, ramp, spaced, unit
 
 TAU = 2 * np.pi
@@ -429,7 +430,7 @@ def dress(name, s, k, b, info):
                     k.tube([q(t), q(t + 0.08) + v3(-side * 0.014 * w, 0.020 * w, 0) * (1.2 - t)], (0.0036, 0.0012),
                            lin("E8D7A8"), "head", n=3)
             root = chest + v3(side * 0.045, 0.02, -rc * 0.8)
-            rows, cols = (8, 10) if not k.lod else (5, 7)
+            rows, cols = 8, 10                              # same points at both levels: the eye spots are vertex colours
             w_, col = np.zeros((rows, cols, 3)), np.zeros((rows, cols, 3))
             for i, t in enumerate(np.linspace(0, 1, rows)):
                 for j, u in enumerate(np.linspace(0, 1, cols)):
@@ -560,7 +561,7 @@ def dress(name, s, k, b, info):
             at = bone(f"bit{i}")
             k.ball(at, (size,) * 3, lin("BFE2F5"), f"bit{i}", "glints", seg=(5, 8))
         # the sheet hangs between the two hands and follows each
-        rows, cols = (9, 13) if not k.lod else (6, 9)
+        rows, cols = 9, 13 if not k.lod else 7          # same rows: the blue bands are vertex colours
         xl, xr = grip["L"][0], grip["R"][0]
         sheet = np.array([[v3(xr + (xl - xr) * u, grip["R"][1] + 0.008 - 0.155 * t - 0.020 * np.sin(np.pi * u) * (1 - t),
                               grip["R"][2] + 0.016 + 0.014 * np.sin(u * 4 * np.pi) * t) for u in np.linspace(0, 1, cols)]
@@ -672,19 +673,19 @@ def build(name, lod):
     pad = max(max(sh[3], sh[4]) for sh in b.shapes) + 0.012
     soft = 0.012
     lo, hi = pts.min(0) - pad, pts.max(0) + pad
-    fine = mesh_sdf(b.sdf, lo, hi, 0.0075, 4200)
-    v, f = fine if not lod else mesh_sdf(b.sdf, lo, hi, 0.010, 1600)
-    n = gltf.vertex_normals(v, f)
-    k.body = (v, f, n)
+    _, fine = skin(b, lo, hi, 0.0075, 4200, soft)
+    trunk, (v, f, n, w) = skin(b, lo, hi, 0.0075 if not lod else 0.010, 4200 if not lod else 1600, soft)
+    k.body = trunk
     base = colour(v, n) * (1.0 if s["fur"] is None else 0.93)
-    k.add(v, f, base * occlusion(b, v, n)[:, None], weights=b.weights(v, soft))
+    k.add(v, f, base * occlusion(b, v, n)[:, None], weights=w)
+    near_skin = cKDTree(fine[0])
     dress(name, s, k, b, info)
     if not lod:                             # the far level collapses the whole body: no holes in it
         k.drop_hidden(soft)
     head, r = info["head"], info["r"]
 
     def strands(count, length, width, stand, where, colours, comb=(0, -0.45, -1.0), jitter=0.17):
-        pos, nr = spaced(*fine, count, rng)
+        pos, nr = spaced(fine[0], fine[1], count, rng)
         keep = where(pos, nr)
         pos, nr = pos[keep], nr[keep]
         back = np.tile(v3(*comb), (len(pos), 1))
@@ -694,7 +695,7 @@ def build(name, lod):
         length *= 1 - 0.6 * ramp(r * 1.3, r * 0.5, np.linalg.norm(pos - (head + v3(0, 0, r)), axis=1))
         P, F, C, UV, N = blades(pos, nr, d, length, np.full(len(pos), width), nr * -0.25, c * 0.9,
                                np.clip(c * 1.16 + 0.008, 0, 1), rng)
-        k.add(P, F, C * np.repeat(occlusion(b, pos, nr), 5)[:, None], weights=np.repeat(b.weights(pos, soft), 5, 0), group="fur", uv=UV, normal=N)
+        k.add(P, F, C * np.repeat(occlusion(b, pos, nr), 5)[:, None], weights=np.repeat(fine[3][near_skin.query(pos)[1]], 5, 0), group="fur", uv=UV, normal=N)
 
     eyes = [head + v3(side * r * 0.4, r * 0.15, r * 0.88) for side in (-1, 1)]
     bare = {"brioche": 0.045, "sillage": info["hips"][1] * 0.75, "falot": info["hips"][1] * 0.7, "farine": 0.04,
@@ -876,7 +877,7 @@ def work(name, clip, p, info):
         d.update(R=v3(-0.075, -0.04, 0.205), L=v3(0.10 + 0.04 * pulse + 0.025 * np.sin(2 * TAU * p) * pulse, -0.04 + 0.23 * pulse,
                                                   0.17 - 0.03 * pulse), head=(-0.14 * pulse, 0.1 * pulse))
     elif key == ("tictac", "work"):         # winds the alarm clock: the key turns round and round
-        d.update(L=v3(0.055, -0.055, 0.175), R=v3(-0.060, 0.012, 0.175), tool=(TAU * 2 * p, 0, -np.pi / 2),
+        d.update(L=v3(0.065, -0.090, 0.175), R=v3(-0.055, -0.022, 0.175), tool=(TAU * 2 * p, 0, -np.pi / 2),
                  ltool=(0, -0.15, 0), head=(0.22, -0.05 + 0.04 * s), lean=0.05)
     elif key == ("tictac", "tend"):         # puts the clock to its ear and listens
         near_ = smooth(np.sin(np.pi * p) * 1.8 - 0.2)
@@ -896,7 +897,7 @@ CARRIED = {
     "brosse": dict(R=(-0.165, -0.02, 0.105), tool=(0.10, 0, 0.14)),
     "clapotis": dict(R=(-0.135, -0.025, 0.155), L=(0.135, -0.025, 0.155)),
     "farine": dict(R=(-0.085, -0.035, 0.205), L=(0.085, -0.035, 0.205)),
-    "tictac": dict(R=(-0.150, -0.06, 0.07), L=(0.070, -0.055, 0.170), tool=(0.30, 0, 0.2), ltool=(0, -0.10, 0)),
+    "tictac": dict(R=(-0.150, -0.06, 0.07), L=(0.095, -0.095, 0.170), tool=(0.30, 0, 0.2), ltool=(0, -0.10, 0)),
 }
 
 

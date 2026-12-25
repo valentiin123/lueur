@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import gltf
-from common import ellipsoid, lin, qmat, ramp, unit
+from common import ellipsoid, lin, mesh_sdf, qmat, ramp, unit
 
 TAU = 2 * np.pi
 
@@ -44,6 +44,7 @@ class Kit:
         self.b, self.lod, self.parts = b, lod, {}
         self.body = None            # (v, f, n) of the body at this level
         self.covers = []            # signed masks of the clothes, > 0 inside
+        self.whole = set()          # flat cloth, never simplified: its stripes are its colours
         self.head = None            # (centre, radius)
 
     def add(self, v, f, colour, bone=None, weights=None, group="skin", uv=None, normal=None):
@@ -120,6 +121,7 @@ class Kit:
         col = np.broadcast_to(colour, v.shape) * grain(v)[:, None]
         self.add(v, f, col, bone, weights, group, normal=n)
         self.add(v - n * 0.0015, f[:, ::-1], col * 0.8, bone, weights, group, normal=-n)
+        self.whole.update(id(x[0]) for x in self.parts[group][-2:])
 
     # clothes ----------------------------------------------------------------
     def torso_share(self, p, soft, sleeves=False):
@@ -130,7 +132,7 @@ class Kit:
 
     def garment(self, inside, colour, gap=0.007, hem=None, soft=0.012, sleeves=False, fold=0.0022):
         """Cloth cut from the body: `inside(p)` is a signed length, positive where there is cloth."""
-        v, f, n = self.body
+        v, f, n, vw = self.body
         if self.head is not None:                          # cloth stops under the chin, never on the face
             inside = lambda p, cloth=inside, at=self.head[0], far=self.head[1] * 1.10: \
                 np.minimum(cloth(p), np.linalg.norm(p - at, axis=1) - far)
@@ -168,7 +170,7 @@ class Kit:
         x, y, z = base.T
         wrinkle = fold * (np.sin(x * 140 + 2 * np.sin(y * 60)) * np.sin(z * 120 + y * 45))
         out = base + nr * (gap + (0.002 if self.lod else 0) + wrinkle)[:, None]
-        weights = self.b.weights(base, soft)
+        weights = vw[cKDTree(v).query(base)[1]]                 # the cloth moves like the skin under it
         col = colour(base) if callable(colour) else np.broadcast_to(colour, base.shape)
         ao = occlusion(self.b, out, nr)
         self.add(out, faces, col * (ao * grain(base, 1.7) * (1 + wrinkle * 60))[:, None], weights=weights, normal=nr)
@@ -217,7 +219,7 @@ class Kit:
         out = []
         for name, parts in self.parts.items():
             if self.lod and name != "fur":
-                parts = [coarse(p) for p in parts]
+                parts = [p if id(p[0]) in self.whole else coarse(p) for p in parts]
             off = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
             v, w, color, uv, normal = (np.concatenate([p[i] for p in parts]) for i in (0, 2, 3, 4, 5))
             f = np.concatenate([p[1] + o for p, o in zip(parts, off)])
@@ -248,6 +250,33 @@ def coarse(part, keep=0.42):
         return part
     near = first[cKDTree(u).query(nv)[1]]
     return np.asarray(nv, float), np.asarray(nf, int), w[near], color[near], uv[near], normal[near]
+
+
+ARM = ("arm_u", "arm_l", "hand")
+
+
+def skin(b, lo, hi, step, tris, soft):
+    """The body in separate pieces, trunk and each arm, so that no web of skin stretches from the flank
+    to a lifted hand. Returns (v, f, n, w) of the trunk and of the whole."""
+    every = b.shapes
+    arm = lambda s, side: b.names[s[0]].startswith(ARM) and b.names[s[0]].endswith(side)
+    pieces = []
+    for side, share in ((None, 0.86), (".L", 0.07), (".R", 0.07)):
+        b.shapes = [s for s in every if (not b.names[s[0]].startswith(ARM) if side is None else arm(s, side))]
+        a = np.array([q for s in b.shapes for q in (s[1], s[2])])
+        pad = max(max(s[3], s[4]) for s in b.shapes) + 0.012
+        v, f = mesh_sdf(b.sdf, a.min(0) - pad, a.max(0) + pad, step, int(tris * share))
+        w = b.weights(v, soft)
+        if side:                                     # the root of the arm stays on the chest
+            shoulder = b.heads[b.names.index("arm_u" + side)]
+            stay = np.clip(1 - np.linalg.norm(v - shoulder, axis=1) / 0.04, 0, 1) * 0.6
+            w *= (1 - stay)[:, None]
+            w[:, b.names.index("chest")] += stay
+        pieces.append((v, f, gltf.vertex_normals(v, f), w))
+    b.shapes = every
+    off = np.cumsum([0] + [len(x[0]) for x in pieces[:-1]])
+    whole = tuple(np.concatenate([x[i] + (o if i == 1 else 0) for x, o in zip(pieces, off)]) for i in range(4))
+    return pieces[0], whole
 
 
 # hands ----------------------------------------------------------------------
