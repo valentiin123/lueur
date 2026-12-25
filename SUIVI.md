@@ -12,4 +12,4 @@
 | Optimisation, vague 1 : plantes CPU (perf/plantes-cpu, ~0,1 ms), pixels (perf/pixels, pas de gain notable), taille (perf/taille, 2,4 Mo) | faits, non relus, hors 0.16 | relecture et suite lancées |
 | Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
 | Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
-| Recherche : services gratuits et offres étudiantes après Modal (GPU, machines plus puissantes, compilation iOS) ; analyse seulement, aucune inscription | en cours | 3 agents de recherche |
+| Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
