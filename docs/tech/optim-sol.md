@@ -71,7 +71,7 @@ Mémoire : 49 tuiles d'avance au plus sur le trajet du test (environ 1,2 Mo) ; b
 - La prise ne fait aucune attente, mais `publish_bounds` garde le verrou de `NODE_BOUNDS`, comme le maillage avant.
 - Le fil libère et alloue les tuiles hors de l'image ; le fil principal libère (sans allouer) celles qu'il jette.
 - Le fil fait aussi les tuiles : des cellules de plantes peuvent arriver plus souvent en retard (course loin,
-  4 sur la passe la pire contre 0 à la base, 2 ms entre les images au lieu de 16,7). Elles sont alors faites dans
+  4 sur la passe la pire contre 0 à la base ; demi-tours, 7 contre 0 ; 2 ms entre les images au lieu de 16,7). Elles sont alors faites dans
   l'image, identiques. À surveiller sur iPhone.
 - Chauffe : les tuiles préparées et jamais vues sont du travail en plus, non compté.
 
