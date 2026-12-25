@@ -21,8 +21,10 @@ const BUFFER: f32 = 0.15;
 /// picture instead. Set by the robot against the camera of `main`.
 const MIN_ARM: f32 = 1.02;
 const MIN_ARM_IN: f32 = 0.81;
-const MIN_ARM_UP: f32 = 0.35;
-const MIN_ARM_TIGHT: f32 = 0.5;
+const MIN_ARM_UP: f32 = 0.22;
+const MIN_ARM_TIGHT: f32 = 0.55;
+/// Room behind (m) under which furniture counts as against the back.
+const TIGHT_SWEEP: f32 = 0.17;
 /// Room kept under a ceiling.
 const CEILING_MARGIN: f32 = 0.6;
 /// The view is cut open when something comes this close to the sight line.
@@ -30,7 +32,7 @@ const SEEN_NEAR: f32 = 0.17;
 /// Fastest the arm lengthens and shortens, and the eye moves around the head, m/s.
 const ARM_SPEED: f32 = 9.0;
 const SHORTEN: f32 = 15.0;
-const EYE_SPEED: f32 = 24.0;
+const EYE_SPEED: f32 = 21.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -354,7 +356,7 @@ impl Player {
         // The shortest arm leaves the eye `least` metres from the walker's head,
         // wherever the focus is (ahead of them, or above).
         let upstairs = site.and_then(|v| v.surface(self.x, self.z)).is_some_and(|g| self.height > g + 0.5);
-        let room_least = if upstairs { MIN_ARM_UP } else if free < 0.2 { MIN_ARM_TIGHT } else { MIN_ARM_IN };
+        let room_least = if upstairs { MIN_ARM_UP } else if free < TIGHT_SWEEP { MIN_ARM_TIGHT } else { MIN_ARM_IN };
         let least = lerp(MIN_ARM, room_least, c.inside);
         let off = [c.focus[0] - head[0], c.focus[1] - head[1], c.focus[2] - head[2]];
         let along = off[0] * back[0] + off[1] * back[1] + off[2] * back[2];
