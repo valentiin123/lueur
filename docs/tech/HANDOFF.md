@@ -1,3 +1,20 @@
+# Passation 0.13.0
+
+Livrée : `noolum-0.13.0-6f409bd-unsigned.ipa` (Drive `04-builds/`, 116 083 438 octets), run 51743891132 vert (11 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Au simulateur, première image à 11,9 s (iPhone) et 11,5 s (iPad) : non comparable à l'appareil. Vues hors références non comparées à la 0.11.
+
+## Contenu
+- Bois autour du village remis à sa place de la 0.11.0. Cause : la maison ajoutée en 0.12 consommait des tirages du même générateur aléatoire que le bois (`art/village/build.py`, `scatter`), qui a été entièrement replanté ailleurs. Preuve : listes du planificateur (nature) identiques entre cb29f6e et e363595, listes du village différentes ; l'image `meadow` est prise depuis la vue `start` ; ses deux arbres proches (x 14,8 z -25,7 et 7,9 -24,8, repère du village) n'existaient plus.
+- Correctif hors de `art/` : `scripts/village_woods.py` (modifie `build.py` en mémoire, lit `scripts/village_woods.json`), test `scripts/test_village_woods.py` lancé en CI. À intégrer proprement dans `build.py` par l'agent d'art : un générateur séparé par zone.
+- `perf/integration-014` (mémoire au chargement, pixels, plantes pleines, personnages empaquetés), village d08111a.
+
+## Autres objets
+- Les plantes au sol (touffes, fleurs, fougères, roseaux, nénuphars) sont encore tirées après les maisons : leur disposition diffère de la 0.11. Non restauré. Comparé avant d08111a : fougères 201 (0.11) -> 129, fleurs 455 -> 465, touffes 1099 -> 1178, roseaux 20 -> 29.
+- La tour `tower` de la 0.11 est remplacée par la maison `h_tower` (changement voulu de la 0.12).
+- Références examinées pour meadow, iphone, ipad, lake, square, tree : pas d'autre disparition vue. La grande ombre au sol de `lake` en 0.12 venait d'un arbre du bois replanté ; elle n'y est plus, comme en 0.11.
+
+## À prouver sur iPhone 13
+Démarrage, préparation, pic mémoire, chauffe, i/s, textures des 8 personnages (nouveau chargement), A/B « Plantes pleines ».
+
 # Passation 0.12.0
 
 Livrée : `noolum-0.12.0-e49ded7-unsigned.ipa` (Drive `04-builds/`, 121 645 158 octets ; 0.11.0 : 130 012 406). Run 51726338044 vert : 10 tests de rendu, simulateurs iPhone et iPad. Rien n'est essayé sur appareil.
