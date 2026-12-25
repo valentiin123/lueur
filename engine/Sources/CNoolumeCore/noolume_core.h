@@ -96,3 +96,30 @@ NoolumePlantData noolume_plant(uint32_t species, uint32_t lod);
 void noolume_plant_free(NoolumePlant *owner);
 void noolume_contact(uint32_t seed, float x, float z, float size, uint32_t n, uint8_t *out);
 void noolume_noise(uint32_t size, uint32_t seed, uint8_t *out);
+
+// Characters (core/ffi/src/cast.rs).
+typedef struct {
+    uint32_t vertex_offset, index_offset, index_count; // bytes in the geometry, 16-bit indices
+    int32_t texture;                                   // -1: vertex colours only
+    uint32_t flags, palette, previous;                 // 1 unlit, 2 cut-out, 4 fur
+    float roughness;
+    float low[4], size[4];
+    float fade, indoor;
+} NoolumeCastDraw;
+
+typedef struct {
+    const float *palette; // 3 rows of 4 floats per bone, this frame then the previous one
+    uint32_t palette_floats;
+    const NoolumeCastDraw *draws;
+    uint32_t draw_count;
+    const float *blobs;   // x, y, z, radius per shadow
+    uint32_t blob_count;
+} NoolumeCastFrame;
+
+typedef struct {
+    uint32_t geometry_offset, geometry_size, texture_count;
+    uint32_t texture_offsets[64];
+} NoolumeCastAssets;
+
+uint32_t noolume_load_characters(const uint8_t *data, size_t length, NoolumeCastAssets *out);
+NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);

@@ -40,6 +40,16 @@ impl Player {
         Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z), arm: 5.2 }
     }
 
+    /// Height of the feet.
+    pub fn feet(&self) -> f32 {
+        self.height
+    }
+
+    /// No jump on this branch: fix/camera-collisions makes it `!self.grounded`.
+    pub fn airborne(&self) -> bool {
+        false
+    }
+
     /// `stick`: right and forward, each -1..1. `look`: yaw and pitch radians.
     pub fn step(&mut self, world: &World, dt: f32, stick: [f32; 2], look: [f32; 2], speed: f32) {
         self.yaw = (self.yaw + look[0]).rem_euclid(std::f32::consts::TAU);
