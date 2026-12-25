@@ -81,6 +81,11 @@ def seen(p, idx, views):
     return hit[1:]
 
 
+def blind():
+    """True once this process has failed to make an OpenGL context."""
+    return None in _state
+
+
 def strip(baked, views):
     """The mesh without what none of `views` sees. Kept whole where no OpenGL
     context can be made (a build machine without a screen)."""

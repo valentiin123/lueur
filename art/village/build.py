@@ -14,12 +14,15 @@ import contextlib
 import io
 import itertools
 import math
+import multiprocessing
+import os
 import subprocess
 import sys
 import pathlib
 import random
 import shutil
 import time
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from PIL import Image
@@ -32,6 +35,7 @@ import coplanar
 import hidden
 import interiors
 import simplify
+import stamp
 import upstairs
 import kit
 import lodcolour
@@ -43,6 +47,7 @@ from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, S
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
 PLANTING = pathlib.Path(__file__).resolve().with_name("planting.json")
+ROOT = OUT.parents[2]
 HALF = 32.0           # detailed ground
 SECTOR = 16.0
 WORLD = 224.0         # the horizon
@@ -979,6 +984,14 @@ def furnished(name):
     return FURNISHED[name]
 
 
+def _furnish(name):
+    """furnished() of one house in a worker: what it changed and what it said."""
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        done = furnished(name)
+    chosen = {k: SPECS[name][k] for k in ("flight", "stair") if k in SPECS[name]}
+    return chosen, done, said.getvalue()
+
+
 def modules():
     """name -> (builder(lod) -> Piece, has a far level, casts shadows, sight, lod distance, clustered)"""
     def single(f):
@@ -992,6 +1005,13 @@ def modules():
 
     def add(name, build, far=True, shadow=True, sight=0, near=9.0, cluster=True):
         out[name] = (build, far, shadow, sight, near, cluster)
+
+    enter = [name for name in SPECS if name in interiors.NAMES]
+    for name, (chosen, done, said) in zip(enter, parallel(_furnish, enter)):
+        SPECS[name].pop("flight", None), SPECS[name].pop("stair", None)
+        SPECS[name].update(chosen)  # the stair chosen for it
+        FURNISHED[name] = done
+        print(said, end="")
 
     for name, spec in SPECS.items():
         if name not in interiors.NAMES:
@@ -1470,7 +1490,59 @@ def lighten(name, b):
     return coplanar.clip(thin_ground(b, error) if name.startswith("ground") else simplify.thin(b, error))
 
 
+JOBS = None  # while main() collects them: (info to fill, arguments) of every mesh to write
+
+
 def save(name, mesh, occlusion, foliage=False, lamps=()):
+    """What placement.json says of the mesh written, None if there is nothing to
+    write. Inside main() the dict comes back empty and flush() fills it."""
+    if JOBS is None:
+        return write_mesh(name, mesh, occlusion, foliage, lamps)
+    if not mesh.parts:
+        return None
+    frozen = Mesh()
+    frozen.parts = list(mesh.parts)
+    info = {}
+    JOBS.append((info, (name, frozen, occlusion, foliage, lamps)))
+    return info
+
+
+def parallel(task, items):
+    """[task(item)] on every core, in forked processes that see this module as it
+    is now. Serial where fork is not safe (macOS) or with VILLAGE_JOBS=1."""
+    workers = int(os.environ.get("VILLAGE_JOBS") or os.cpu_count() or 1)
+    if sys.platform != "linux" or workers < 2:
+        return [task(item) for item in items]
+    global TASK
+    TASK = task
+    with ProcessPoolExecutor(workers, multiprocessing.get_context("fork"), _one_thread) as pool:
+        return list(pool.map(_task, items))
+
+
+TASK = None
+
+
+def _task(item):
+    return TASK(item)
+
+
+def _one_thread():
+    os.environ["LP_NUM_THREADS"] = "1"  # one OpenGL thread per process, the pixels are the same
+
+
+BLIND = False  # a process found no OpenGL context: nothing was removed there
+
+
+def flush():
+    """Writes the collected meshes, the heaviest first."""
+    global BLIND
+    order = sorted(range(len(JOBS)), key=lambda i: -JOBS[i][1][1].triangles())
+    for i, (info, blind) in zip(order, parallel(lambda i: (write_mesh(*JOBS[i][1]), hidden.blind()), order)):
+        JOBS[i][0].update(info)
+        BLIND |= blind
+
+
+def write_mesh(name, mesh, occlusion, foliage, lamps):
     b = bake(mesh, occlusion, lamps, foliage)
     if b is None:
         return None
@@ -1487,7 +1559,7 @@ def emit(name, level, piece, occlusion):
     parts = {}
     for kind, mesh, label in (("o", piece.o, "opaque"), ("f", piece.f, "foliage")):
         info = save(f"{name}_lod{level}_{kind}", mesh, occlusion, kind == "f")
-        if info:
+        if info is not None:
             parts[label] = info
     return parts
 
@@ -1551,7 +1623,7 @@ def rooms(boxes, only=None):
         lamps = [(q, rad, pw) for q, rad, pw in room.p.lamps]
         for kind, part, label in (() if only else (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage"))):
             info = save(f"in_{label_}_{kind}", part, occlusion, kind == "f", lamps)
-            if info:
+            if info is not None:
                 mesh[label] = info
         hinge = furnished(name)["levels"][0].hinge
         out.append({
@@ -1654,10 +1726,29 @@ def light_map(lamps):
 
 
 def main():
+    global JOBS, BLIND
     start = time.time()
+    source = globals().get("SOURCE") or pathlib.Path(__file__).read_text()
+    gl = stamp.opengl()
+    env = stamp.environment(gl)
+    before = stamp.files(ROOT)
+    digest = stamp.fingerprint(ROOT, source, env, before)
+    if not os.environ.get("VILLAGE_NOCACHE") and stamp.fresh(OUT, digest):
+        print("village unchanged (%s): files verified, nothing rebuilt, %.0f s" % (digest[:12], time.time() - start))
+        return
+    stamp.forget(OUT)  # an interrupted build leaves no stamp
+    JOBS, BLIND = [], False
+    last = [time.time()]
+
+    def lap(name):
+        """Where the time goes, stage by stage."""
+        now = time.time()
+        print("  %-10s %6.1f s" % (name, now - last[0]))
+        last[0] = now
     shutil.rmtree(OUT / "mesh", ignore_errors=True)
     (OUT / "mesh").mkdir(parents=True)
     mods = modules()
+    lap("interiors")
     instances = scatter()
     missing = set(instances) - set(mods)
     assert not missing, missing
@@ -1673,10 +1764,12 @@ def main():
     for name, levels in built.items():
         if name.startswith("h_") or name == "tower":
             weather.apply(levels[0])
+    lap("levels")
     # Occlusion goes into the colours now, so that a far level and a cluster show
     # what the near level shows.
     layers = lodcolour.layer_colours(OUT / "textures" / "albedo.png")
-    for name, levels in built.items():
+    def colour(name):
+        levels = built[name]
         for kind in ("o", "f"):
             pieces = [piece for piece in levels if piece is not None]
             meshes = [getattr(piece, kind) for piece in pieces]
@@ -1687,7 +1780,14 @@ def main():
                 lodcolour.match(meshes[0], meshes[1], kind == "f")
         if len([p for p in levels if p is not None]) == 2:
             lodcolour.balance(levels[0], levels[1], layers)
+        return [None if p is None else (p.o.parts, p.f.parts) for p in levels]
 
+    names = list(built)
+    for name, done in zip(names, parallel(colour, names)):
+        for piece, parts in zip(built[name], done):
+            if piece is not None:
+                piece.o.parts, piece.f.parts = parts
+    lap("colours")
     lamps, glows, smoke, sources = [], [], [], []
 
     def gather(piece, x, y, z, yaw, s, module="dressing", index=0):
@@ -1720,6 +1820,7 @@ def main():
     occlusion = Occlusion([scene] + [q.o for q in near.values()], HALF + 2)
     occlusion.floor = -0.6
 
+    lap("ground")
     kit_out = {}
     for name, (_, _, shadows, sight, lod_distance, _) in mods.items():
         if name not in built:
@@ -1728,7 +1829,6 @@ def main():
         for lod, piece in enumerate(built[name]):
             if piece is not None:
                 entry["lods"].append(emit(name, lod, piece, None))
-        lodcolour.rebalance(OUT, entry["lods"], layers)  # thinning moved the means a little
         kit_out[name] = entry
 
     # Clusters: the far level of everything that never moves, merged per sector.
@@ -1764,7 +1864,7 @@ def main():
                 if name.startswith("tree"):
                     caster.stamp(piece.f, (x, y, z), yaw, s)
         info = save("shadow_%d_%d" % key, caster, None, False)
-        if info:
+        if info is not None:
             entry["shadow"] = info
         clusters.append(entry)
 
@@ -1833,6 +1933,12 @@ def main():
     hx, hz = np.meshgrid(xs, xs)
     r3 = lambda rows: [[round(float(v), 3) for v in row] for row in rows]
     interiors_ = rooms(boxes)
+    lap("sectors")
+    flush()
+    lap("meshes")
+    JOBS = None
+    for entry in kit_out.values():
+        lodcolour.rebalance(OUT, entry["lods"], layers)  # thinning moved the means a little
     placement = {
         "interiors": interiors_,
         "floors": floors.RULES,
@@ -1868,8 +1974,15 @@ def main():
     size = sum(f.stat().st_size for f in (OUT / "mesh").glob("*.glb"))
     print("village built in %.0f s: %d instances, %d lights, %.1f Mo of meshes" % (
         time.time() - start, sum(map(len, instances.values())), len(lamps), size / 1e6))
-    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=False)
-
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=True)
+    lap("unfloat")
+    # not stamped if the sources moved meanwhile, or if a worker lost OpenGL
+    if BLIND == (gl == "none") and digest == stamp.fingerprint(ROOT, source, env):
+        stamp.record(OUT, digest)
+    else:
+        print("village: result not stamped, it will be rebuilt next time (%s)" % (
+            "OpenGL lost in a process" if BLIND != (gl == "none") else
+            "changed during the build: %s" % ", ".join(stamp.changed(before, ROOT)[:5])))
 
 if __name__ == "__main__":
     main()

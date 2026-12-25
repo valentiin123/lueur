@@ -408,17 +408,27 @@ class Occlusion:
         return out
 
     def ao(self, p, n):
+        # every direction of 4096 vertices in one query: the weights are exact in
+        # binary, so the sum does not depend on how it is grouped
+        if len(p) > 4096:
+            return np.concatenate([self.ao(p[i:i + 4096], n[i:i + 4096]) for i in range(0, len(p), 4096)])
         t = norm(np.cross(n, np.where(np.abs(n[:, 1:2]) > 0.9, [[1.0, 0, 0]], [[0, 1.0, 0]])))
         b = np.cross(n, t)
-        hit = np.zeros(len(p))
-        total = 0.0
-        dirs = [(0, 0, 1)] + [(math.cos(a) * 0.8, math.sin(a) * 0.8, 0.6) for a in np.arange(6) * math.tau / 6]
-        for dist, weight in ((0.24, 1.0), (0.48, 0.75), (0.95, 0.5)):
-            for dx, dy, dz in dirs:
-                s = p + n * 0.1 + (t * dx + b * dy + n * dz) * dist
-                hit += weight * (self.query(s) | (s[:, 1] < self.floor))
-                total += weight
-        return np.clip(1.0 - hit / total * 1.25, 0.28, 1.0)
+        dx, dy, dz, dist = AO_RAYS
+        s = (p + n * 0.1)[None] + (t[None] * dx + b[None] * dy + n[None] * dz) * dist
+        low = (self.query(s.reshape(-1, 3)) | (s[..., 1].reshape(-1) < self.floor)).reshape(len(AO_WEIGHTS), len(p))
+        return np.clip(1.0 - AO_WEIGHTS @ low / AO_WEIGHTS.sum() * 1.25, 0.28, 1.0)
+
+
+def _ao_rays():
+    """dx, dy, dz, distance (each (21, 1, 1)) and weight of the occlusion probes."""
+    dirs = [(0, 0, 1)] + [(math.cos(a) * 0.8, math.sin(a) * 0.8, 0.6) for a in np.arange(6) * math.tau / 6]
+    rows = [(*d, dist, weight) for dist, weight in ((0.24, 1.0), (0.48, 0.75), (0.95, 0.5)) for d in dirs]
+    columns = np.array(rows, float).T
+    return tuple(c.reshape(-1, 1, 1) for c in columns[:4]), columns[4]
+
+
+AO_RAYS, AO_WEIGHTS = _ao_rays()
 
 
 def lamp_light(p, n, lamps):

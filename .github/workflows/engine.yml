@@ -71,7 +71,7 @@ jobs:
           path: |
             app/Generated/village.nvil
             app/Generated/characters.nchr
-          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/test_village_planting.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'scripts/bake_light.py', 'scripts/ci_python/*.py', 'core/src/character.rs') }}
+          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/test_village_planting.py', 'scripts/test_village_stamp.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'scripts/bake_light.py', 'scripts/ci_python/*.py', 'core/src/character.rs') }}
 
       # A source host can be out of reach of one runner: what was fetched is kept.
       - name: Restore the downloaded sources
@@ -101,6 +101,7 @@ jobs:
           echo "HIDDEN no-OpenGL lines: $(grep -c 'hidden: no OpenGL context' build/village.log || true)"
           date
           (cd scripts && ../$v/python test_flat_uv.py)
+          $v/python scripts/test_village_stamp.py
           xvfb-run -a $v/python scripts/test_village_planting.py 2>&1 | tail -15
           mkdir -p app/Generated
           $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
