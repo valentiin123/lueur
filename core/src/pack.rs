@@ -4,7 +4,12 @@
 //! segment (u64 offset, u32 length, u32 stored length, u32 filter, u32 runs),
 //! then for each segment its runs (u32 offset, count, width) and a zstd frame.
 //! Segments follow one another and cover the decoded file: they are decoded in
-//! parallel, each straight into its own slice. O(bytes), once, at loading.
+//! parallel, each straight into its own slice (`unpack_into`) or into the
+//! destinations of the engine (`scatter`). O(bytes), once, at loading.
+//!
+//! `"NPK2"` is the same followed by the CRC-32 of everything before it, checked
+//! before anything is decoded: a damaged byte is always refused (the zstd
+//! checksums miss the table, the runs and the segments stored as they are).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +20,9 @@ const VERTICES: u32 = 1;
 const INDICES: u32 = 2;
 /// Kept as it is by the packer: compression gained next to nothing.
 const STORED: u32 = 3;
+/// 24 byte skinned vertices of the characters.
+const SKINNED: u32 = 4;
+const SKIN: usize = 24;
 /// Far above any cooked file: a corrupt length must not ask for all memory.
 const LIMIT: usize = 1 << 30;
 
@@ -33,9 +41,13 @@ fn u64_at(data: &[u8], at: usize) -> Option<usize> {
     usize::try_from(u64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?)).ok()
 }
 
+fn packed(data: &[u8]) -> bool {
+    matches!(data.get(..4), Some(b"NPK1" | b"NPK2"))
+}
+
 /// Length of the decoded file; `None` when `data` is not packed.
 pub fn decoded_length(data: &[u8]) -> Option<usize> {
-    if data.get(..4)? != b"NPK1" {
+    if !packed(data) {
         return None;
     }
     u64_at(data, 8).filter(|&n| n <= LIMIT)
@@ -43,6 +55,12 @@ pub fn decoded_length(data: &[u8]) -> Option<usize> {
 
 fn segments(data: &[u8]) -> Option<Vec<Segment<'_>>> {
     let total = decoded_length(data)?;
+    let data = if data.starts_with(b"NPK2") {
+        let (body, sum) = data.split_last_chunk::<4>()?;
+        (crc32fast::hash(body) == u32::from_le_bytes(*sum)).then_some(body)?
+    } else {
+        data
+    };
     let count = u32_at(data, 4)?;
     let mut body = count.checked_mul(24)?.checked_add(16)?;
     if body > data.len() {
@@ -72,7 +90,6 @@ pub fn unpack_into(data: &[u8], out: &mut [u8]) -> bool {
     if decoded_length(data) != Some(out.len()) {
         return false;
     }
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(segments.len());
     let mut rest = out;
     let mut jobs = Vec::with_capacity(segments.len());
     for s in segments {
@@ -82,18 +99,160 @@ pub fn unpack_into(data: &[u8], out: &mut [u8]) -> bool {
     }
     // Largest last, so that `pop` hands it out first.
     jobs.sort_by_key(|(s, _)| s.length);
+    parallel(jobs, |(segment, slice), context, scratch, _| decode(&segment, slice, context, scratch))
+}
+
+/// A part of the decoded file that the caller wants.
+pub struct Piece<'a> {
+    pub offset: usize,
+    pub length: usize,
+    /// Where to write it (`length` bytes); `None`: it is handed to the sink.
+    pub into: Option<&'a mut [u8]>,
+}
+
+enum Part<'a> {
+    Into(&'a mut [u8]),
+    /// A whole piece inside one segment.
+    Hand(usize),
+    /// Bytes `at..` of a piece that straddles segments.
+    Join { piece: usize, at: usize },
+}
+
+/// A piece being put together: its bytes so far and how many are missing.
+type Joined = Mutex<(Vec<u8>, usize)>;
+
+/// Decodes only the wanted pieces, on every core, without ever holding the
+/// whole decoded file: each segment is decoded once, straight into the
+/// destination when it lies in one. Pieces are sorted by offset and do not
+/// overlap. `sink(index, bytes)` is called from several threads, once for each
+/// piece without destination. A file that is not packed is read as it is.
+/// False on a damaged file or a wrong piece; destinations are then unspecified.
+pub fn scatter(data: &[u8], pieces: Vec<Piece>, sink: &(dyn Fn(usize, &[u8]) + Sync)) -> bool {
+    let packed = packed(data);
+    let total = if packed { decoded_length(data) } else { Some(data.len()) };
+    let Some(total) = total else { return false };
+    let mut end = 0;
+    for p in &pieces {
+        let Some(next) = p.offset.checked_add(p.length) else { return false };
+        let overlaps = p.length > 0 && p.offset < end;
+        if overlaps || next > total || p.into.as_ref().is_some_and(|d| d.len() != p.length) {
+            return false;
+        }
+        end = end.max(next);
+    }
+    if !packed {
+        for (i, p) in pieces.into_iter().enumerate() {
+            let bytes = &data[p.offset..p.offset + p.length];
+            match p.into {
+                Some(to) => to.copy_from_slice(bytes),
+                None => sink(i, bytes),
+            }
+        }
+        return true;
+    }
+    let Some(segments) = segments(data) else { return false };
+    let mut parts: Vec<Vec<(usize, usize, Part)>> = segments.iter().map(|_| Vec::new()).collect();
+    let joined: Vec<Joined> = pieces.iter().map(|_| Mutex::new((Vec::new(), 0))).collect();
+    let (mut first, mut start) = (0, 0);
+    for (i, p) in pieces.into_iter().enumerate() {
+        if p.length == 0 {
+            if p.into.is_none() {
+                sink(i, &[]);
+            }
+            continue;
+        }
+        while start + segments[first].length <= p.offset {
+            start += segments[first].length;
+            first += 1;
+        }
+        let (mut k, mut from, mut done, mut into) = (first, start, 0, p.into);
+        while done < p.length {
+            let inside = p.offset + done - from;
+            let n = (segments[k].length - inside).min(p.length - done);
+            let part = match into.take() {
+                Some(to) => {
+                    let (head, tail) = to.split_at_mut(n);
+                    into = Some(tail);
+                    Part::Into(head)
+                }
+                None if n == p.length => Part::Hand(i),
+                None => Part::Join { piece: i, at: done },
+            };
+            if let (Part::Join { .. }, 0, Ok(mut j)) = (&part, done, joined[i].lock()) {
+                j.1 = p.length;
+            }
+            // An empty segment (damaged file) adds nothing to the piece.
+            if n > 0 {
+                parts[k].push((inside, n, part));
+            }
+            done += n;
+            from += segments[k].length;
+            k += 1;
+        }
+    }
+    let mut jobs: Vec<_> = segments.into_iter().zip(parts).filter(|(_, p)| !p.is_empty()).collect();
+    // Largest last, so that `pop` hands it out first.
+    jobs.sort_by_key(|(s, _)| s.length);
+    parallel(jobs, |(segment, mut parts), context, scratch, whole| {
+        // The segment is one destination: decoded in place.
+        if parts.len() == 1
+            && parts[0].1 == segment.length
+            && let Part::Into(to) = &mut parts[0].2
+        {
+            return decode(&segment, to, context, scratch);
+        }
+        let bytes: &[u8] = if segment.filter == STORED {
+            (segment.frame.len() == segment.length).then_some(segment.frame)?
+        } else {
+            whole.resize(segment.length, 0);
+            decode(&segment, whole, context, scratch)?;
+            whole
+        };
+        for (inside, n, part) in parts {
+            let slice = &bytes[inside..inside + n];
+            match part {
+                Part::Into(to) => to.copy_from_slice(slice),
+                Part::Hand(i) => sink(i, slice),
+                Part::Join { piece, at } => {
+                    let complete = {
+                        let mut j = joined[piece].lock().ok()?;
+                        if j.0.is_empty() {
+                            let length = j.1;
+                            j.0.resize(length, 0);
+                        }
+                        j.0[at..at + n].copy_from_slice(slice);
+                        j.1 -= n;
+                        (j.1 == 0).then(|| std::mem::take(&mut j.0))
+                    };
+                    if let Some(all) = complete {
+                        sink(piece, &all);
+                    }
+                }
+            }
+        }
+        Some(())
+    })
+}
+
+/// Runs `run` on each job, one worker a core, with its zstd context and two
+/// buffers. False when one of them failed.
+fn parallel<J: Send>(
+    jobs: Vec<J>,
+    run: impl Fn(J, &mut zstd::bulk::Decompressor, &mut Vec<u8>, &mut Vec<u8>) -> Option<()> + Sync,
+) -> bool {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len());
     let jobs = Mutex::new(jobs);
     let good = AtomicBool::new(true);
     let work = || {
-        let mut scratch = Vec::new();
+        let (mut scratch, mut whole) = (Vec::new(), Vec::new());
         // One context a thread, not one a segment.
         let Ok(mut context) = zstd::bulk::Decompressor::new() else {
             good.store(false, Ordering::Relaxed);
             return;
         };
         loop {
-            let Some((segment, slice)) = jobs.lock().ok().and_then(|mut j| j.pop()) else { break };
-            if decode(&segment, slice, &mut context, &mut scratch).is_none() {
+            let Some(job) = jobs.lock().ok().and_then(|mut j| j.pop()) else { break };
+            if run(job, &mut context, &mut scratch, &mut whole).is_none() {
                 good.store(false, Ordering::Relaxed);
             }
         }
@@ -109,7 +268,7 @@ pub fn unpack_into(data: &[u8], out: &mut [u8]) -> bool {
 
 /// The decoded file, or `data` itself when it is not packed.
 pub fn load(data: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
-    if data.get(..4) != Some(b"NPK1") {
+    if !packed(data) {
         return Some(data.into());
     }
     // The whole table is checked before the memory is asked for.
@@ -139,8 +298,42 @@ fn decode(
     match segment.filter {
         VERTICES => vertices(scratch, out),
         INDICES => indices(scratch, segment.runs, out),
+        SKINNED => skinned(scratch, out),
         _ => None,
     }
+}
+
+/// From 24 byte planes of differences back to skinned vertices: u16 zigzag
+/// differences for bytes 0..6 and 20..24, byte differences for 6..20, then the
+/// bytes after the last whole vertex as they are. One column at a time.
+fn skinned(planes: &[u8], out: &mut [u8]) -> Option<()> {
+    let n = out.len() / SKIN;
+    if planes.len() != out.len() {
+        return None;
+    }
+    let (columns, tail) = planes.split_at(n * SKIN);
+    let (vertices, rest) = out.split_at_mut(n * SKIN);
+    rest.copy_from_slice(tail);
+    if n == 0 {
+        return Some(());
+    }
+    for k in [0, 2, 4, 20, 22] {
+        let mut word = 0u16;
+        let (low, high) = columns[k * n..(k + 2) * n].split_at(n);
+        for ((vertex, &l), &h) in vertices.chunks_exact_mut(SKIN).zip(low).zip(high) {
+            let z = u16::from_le_bytes([l, h]);
+            word = word.wrapping_add((z >> 1) ^ 0u16.wrapping_sub(z & 1));
+            vertex[k..k + 2].copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    for k in 6..20 {
+        let mut byte = 0u8;
+        for (vertex, &d) in vertices.chunks_exact_mut(SKIN).zip(&columns[k * n..(k + 1) * n]) {
+            byte = byte.wrapping_add(d);
+            vertex[k] = byte;
+        }
+    }
+    Some(())
 }
 
 /// From 28 byte planes of differences back to whole vertices: u16 zigzag
@@ -315,7 +508,128 @@ mod tests {
         assert_eq!(load(RAW).as_deref(), Some(RAW), "a raw file is read as it is");
     }
 
+    /// Characters: `tests/data/skin.*` (same command).
+    const SKIN_PACKED: &[u8] = include_bytes!("../tests/data/skin.npk");
+    const SKIN_RAW: &[u8] = include_bytes!("../tests/data/skin.raw");
+
+    #[test]
+    fn characters_decode_to_the_cooked_bytes() {
+        assert_eq!(load(SKIN_PACKED).as_deref(), Some(SKIN_RAW));
+        assert!(crate::character::Library::parse(SKIN_RAW).is_some());
+    }
+
+    /// What the engine does: the header and models alone, then the rest.
+    #[test]
+    fn the_head_of_the_characters_is_enough_to_read_them() {
+        let start = u32_at(SKIN_RAW, 16).unwrap();
+        let head = &SKIN_RAW[..start];
+        let library = crate::character::Library::parse_head(head, SKIN_RAW.len()).unwrap();
+        assert_eq!(library.geometry.0 as usize, start);
+        assert_eq!((library.models.len(), library.textures.len()), (1, 1));
+        let end = start + library.geometry.1 as usize;
+        assert!(crate::character::Library::parse_head(head, end - 1).is_none(), "geometry past the file");
+        assert!(crate::character::Library::parse_head(&head[..24], SKIN_RAW.len()).is_none(), "cut head");
+    }
+
+    #[test]
+    fn a_damaged_characters_file_is_refused() {
+        for length in 4..SKIN_PACKED.len() {
+            assert!(load(&SKIN_PACKED[..length]).is_none(), "cut at {length}");
+        }
+        let mut bad = SKIN_PACKED.to_vec();
+        for at in 0..bad.len() {
+            for bit in 0..8 {
+                bad[at] ^= 1 << bit;
+                // A damaged signature reads the file as it is: the parser refuses it.
+                let read = load(&bad);
+                assert!(read.is_none_or(|b| crate::character::Library::parse(&b).is_none()), "byte {at} bit {bit}");
+                bad[at] ^= 1 << bit;
+            }
+        }
+    }
+
     /// Every length around the blocks of sixteen, against the plain decoder.
+    /// Every cut of the sample into pieces gives the same bytes, whether they
+    /// are written or handed over, packed or not.
+    #[test]
+    fn scattered_pieces_are_the_decoded_bytes() {
+        for data in [PACKED, RAW] {
+            for (step, gap) in [(1, 0), (7, 3), (28, 0), (255, 1), (256, 0), (257, 0), (1000, 500), (RAW.len(), 0)] {
+                let mut out = vec![0; RAW.len()];
+                let mut pieces = Vec::new();
+                let (mut rest, mut at, mut taken) = (&mut out[..], 0, 0);
+                while at < RAW.len() {
+                    let length = step.min(RAW.len() - at);
+                    let (head, tail) = rest.split_at_mut(length);
+                    rest = tail;
+                    let into = (pieces.len() % 2 == 0).then_some(head);
+                    pieces.push(Piece { offset: at, length, into });
+                    taken += length;
+                    let skip = gap.min(RAW.len() - at - length);
+                    rest = &mut std::mem::take(&mut rest)[skip..];
+                    at += length + skip;
+                }
+                let spans: Vec<_> = pieces.iter().map(|p| (p.offset, p.length, p.into.is_none())).collect();
+                let handed = Mutex::new(Vec::new());
+                assert!(scatter(data, pieces, &|i, b| handed.lock().unwrap().push((i, b.to_vec()))));
+                let handed = handed.into_inner().unwrap();
+                assert_eq!(handed.len(), spans.iter().filter(|s| s.2).count());
+                for (i, bytes) in handed {
+                    assert_eq!(bytes, RAW[spans[i].0..][..spans[i].1], "step {step} piece {i}");
+                }
+                for &(at, length, handed) in &spans {
+                    if !handed {
+                        assert_eq!(out[at..at + length], RAW[at..at + length], "step {step} at {at}");
+                    }
+                }
+                assert!(taken > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_pieces_and_cut_files_are_refused() {
+        let none = |_: usize, _: &[u8]| {};
+        let piece = |offset, length| Piece { offset, length, into: None };
+        // An empty section may share its offset with the next one.
+        assert!(scatter(PACKED, vec![piece(10, 10), piece(10, 0), piece(20, 1)], &none));
+        assert!(!scatter(PACKED, vec![piece(0, RAW.len() + 1)], &none));
+        assert!(!scatter(PACKED, vec![piece(10, 10), piece(19, 1)], &none));
+        assert!(!scatter(PACKED, vec![piece(usize::MAX, 2)], &none));
+        for n in 4..PACKED.len() {
+            assert!(!scatter(&PACKED[..n], vec![piece(0, 1)], &none), "{n}");
+        }
+    }
+
+    /// A damaged table with an empty segment in the middle of a piece.
+    #[test]
+    fn an_empty_segment_does_not_panic() {
+        let mut data = b"NPK1".to_vec();
+        data.extend(3u32.to_le_bytes());
+        data.extend(8u64.to_le_bytes());
+        for (at, length) in [(0u64, 4u32), (4, 0), (4, 4)] {
+            data.extend(at.to_le_bytes());
+            for v in [length, length, STORED, 0] {
+                data.extend(v.to_le_bytes());
+            }
+        }
+        data.extend([1, 2, 3, 4, 5, 6, 7, 8]);
+        let handed = Mutex::new(Vec::new());
+        let piece = Piece { offset: 0, length: 8, into: None };
+        assert!(scatter(&data, vec![piece], &|_, b| handed.lock().unwrap().extend_from_slice(b)));
+        assert_eq!(handed.into_inner().unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn scattering_a_damaged_file_does_not_panic() {
+        for at in 0..PACKED.len() {
+            let mut bad = PACKED.to_vec();
+            bad[at] ^= 0x55;
+            let piece = Piece { offset: 0, length: RAW.len(), into: None };
+            scatter(&bad, vec![piece], &|_, _| {});
+        }
+    }
+
     #[test]
     fn blocks_and_single_vertices_agree() {
         let mut seed = 1u32;

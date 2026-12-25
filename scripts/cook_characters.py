@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 
 from cook_village import astcenc, texture
+from pack_assets import pack_file
 
 ROOT = Path(__file__).resolve().parent.parent
 # name, files by level of detail, role (0 hero, 1 villager, 2 animal)
@@ -267,6 +268,7 @@ def main():
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(out)
     print(target, f"{len(out) / 1e6:.1f} Mo, geometry {len(geometry) / 1e6:.1f} Mo, {len(textures)} textures")
+    pack_file(target)
 
 
 if __name__ == "__main__":

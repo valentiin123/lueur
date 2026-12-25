@@ -61,7 +61,12 @@ final class Journal {
     static var availableMB: Int { Int(os_proc_available_memory() / 1_048_576) }
 
     /// Memory the app uses, in megabytes.
-    static var footprintMB: Int {
+    static var footprintMB: Int { Int((vmInfo()?.phys_footprint ?? 0) / 1_048_576) }
+
+    /// Highest footprint since launch: the peak of loading stays visible.
+    static var peakMB: Int { Int((vmInfo()?.ledger_phys_footprint_peak ?? 0) / 1_048_576) }
+
+    private static func vmInfo() -> task_vm_info_data_t? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -69,6 +74,6 @@ final class Journal {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return result == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : 0
+        return result == KERN_SUCCESS ? info : nil
     }
 }

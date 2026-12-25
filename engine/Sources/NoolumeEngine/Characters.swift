@@ -23,27 +23,40 @@ final class Characters {
         // Shaders of older builds (tests) have no characters.
         guard FileManager.default.fileExists(atPath: url.path),
               library.makeFunction(name: "character_vertex") != nil else { return nil }
-        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        // Header and models first, then the geometry and the textures, each
+        // decoded straight to the GPU (packed or not, `Cooked`).
+        let cooked = try Cooked(url)
+        let top = try cooked.read(0, 24)
+        let start = Int(top.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 16, as: UInt32.self) })
+        let head = try cooked.read(0, start)
         var assets = NoolumeCastAssets()
-        let read = data.withUnsafeBytes {
-            noolume_load_characters($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &assets)
+        let read = head.withUnsafeBytes {
+            noolume_load_characters($0.bindMemory(to: UInt8.self).baseAddress, $0.count, cooked.length, &assets)
         }
         guard read != 0 else { throw EngineError("personnages : fichier illisible") }
         self.device = device
         palettes = [MTLBuffer?](repeating: nil, count: inFlight)
         shadows = [MTLBuffer?](repeating: nil, count: inFlight)
-        let buffer = data.withUnsafeBytes {
-            device.makeBuffer(bytes: $0.baseAddress! + Int(assets.geometry_offset), length: Int(assets.geometry_size),
-                              options: .storageModeShared)
-        }
-        guard let buffer else { throw EngineError("personnages : géométrie") }
+        let (buffer, piece) = try cooked.buffer(device, at: Int(assets.geometry_offset), size: Int(assets.geometry_size))
         geometry = buffer
+        var pieces = [piece]
         let offsets = withUnsafeBytes(of: assets.texture_offsets) {
-            Array($0.bindMemory(to: UInt32.self).prefix(Int(assets.texture_count)))
+            Array($0.bindMemory(to: UInt32.self).prefix(Int(assets.texture_count))).map(Int.init)
+        }
+        // Every texture header in one pass over the file.
+        var headers = Data(count: 24 * offsets.count)
+        try headers.withUnsafeMutableBytes { bytes in
+            try cooked.decode(offsets.enumerated().map {
+                Cooked.Piece(offset: $0.element, length: 24, into: bytes.baseAddress! + 24 * $0.offset)
+            })
         }
         for (i, offset) in offsets.enumerated() {
-            textures.append(try astcArray(device, data, at: Int(offset), name: "personnage \(i)"))
+            let (texture, parts) = try astcArray(device, header: headers.subdata(in: 24 * i..<24 * i + 24),
+                                                 at: offset, name: "personnage \(i)")
+            textures.append(texture)
+            pieces += parts
         }
+        try cooked.decode(pieces)
         let d = MTLTextureDescriptor()
         d.textureType = .type2DArray
         d.pixelFormat = .rgba8Unorm
