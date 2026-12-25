@@ -125,7 +125,11 @@ func astcArray(_ device: MTLDevice, header: Data, at start: Int, name: String) t
 
 /// The same texture array, from a file already whole in memory.
 func astcArray(_ device: MTLDevice, _ data: Data, at start: Int, name: String) throws -> MTLTexture {
+    guard start >= 0, start <= data.count - 24 else { throw EngineError("\(name) : fichier tronqué") }
     let (t, pieces) = try astcArray(device, header: data.subdata(in: start..<start + 24), at: start, name: name)
+    guard pieces.allSatisfy({ $0.offset + $0.length <= data.count }) else {
+        throw EngineError("\(name) : fichier tronqué")
+    }
     data.withUnsafeBytes { bytes in
         for piece in pieces { piece.use?(bytes.baseAddress! + piece.offset) }
     }

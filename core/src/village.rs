@@ -13,7 +13,7 @@ pub const ORIGIN: (f32, f32) = (-12.0, 28.0);
 pub const LEVEL: f32 = 3.2;
 const PLAYER_RADIUS: f32 = 0.28;
 
-/// One draw: a mesh of the file, `flags` = material | fading << 2.
+/// One draw: a run of the indices of a mesh, `flags` = material | fading << 2.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Draw {
@@ -21,6 +21,55 @@ pub struct Draw {
     pub flags: u32,
     pub first: u32,
     pub count: u32,
+    /// The run, in indices from the start of the mesh: all of it, or parts.
+    pub index_first: u32,
+    pub index_count: u32,
+}
+
+/// A run of triangles of a large mesh and its box, cut by the cooker.
+#[derive(Clone, Copy)]
+struct Part {
+    first: u32,
+    count: u32,
+    low: V3,
+    high: V3,
+}
+
+/// Foliage moves by at most sway (1) × wind (3) × 0.025 × √2.16 = 0.11 m
+/// (`flutter` in Scene.metal); nothing else of a cut mesh moves.
+const SWAY: f32 = 0.12;
+/// Rounding of the transforms.
+const PART_PAD: f32 = 0.02;
+/// Per metre from the eye: the view is culled without the jitter, which shifts
+/// the picture by half a pixel (0.0008 m per metre at the smallest size).
+const JITTER_PAD: f32 = 0.002;
+
+/// Runs of the parts of an instance that meet `frustum`, neighbours merged.
+/// False when every part does: the whole mesh is then drawn, instanced.
+fn kept_runs(parts: &[Part], rows: &[[f32; 4]; 3], frustum: &Frustum, pad: f32, eye: Option<V3>, runs: &mut Vec<(u32, u32)>) -> bool {
+    runs.clear();
+    let mut dropped = false;
+    for part in parts {
+        let centre: V3 = std::array::from_fn(|a| (part.low[a] + part.high[a]) * 0.5);
+        let half: V3 = std::array::from_fn(|a| (part.high[a] - part.low[a]) * 0.5);
+        let at: V3 = std::array::from_fn(|k| rows[k][0] * centre[0] + rows[k][1] * centre[1] + rows[k][2] * centre[2] + rows[k][3]);
+        let reach: V3 = std::array::from_fn(|k| (0..3).map(|a| rows[k][a].abs() * half[a]).sum());
+        let mut low: V3 = std::array::from_fn(|k| at[k] - reach[k] - pad);
+        let mut high: V3 = std::array::from_fn(|k| at[k] + reach[k] + pad);
+        if let Some(eye) = eye {
+            let jitter = distance_to(eye, low, high) * JITTER_PAD;
+            low = low.map(|v| v - jitter);
+            high = high.map(|v| v + jitter);
+        }
+        if !frustum.boxed(low, high) {
+            dropped = true;
+        } else if let Some(run) = runs.last_mut().filter(|r| r.0 + r.1 == part.first) {
+            run.1 += part.count;
+        } else {
+            runs.push((part.first, part.count));
+        }
+    }
+    dropped
 }
 
 #[derive(Default)]
@@ -31,7 +80,8 @@ pub struct Visible {
     pub instances: Vec<Prop>,
     pub triangles: u32,
     pub shadow_triangles: u32,
-    /// Triangles in view by their sphere but not by their box: not drawn.
+    /// Triangles in view by their sphere but not by their box, or in a part
+    /// out of view: not drawn.
     pub culled: u32,
     frame: u64,
     /// How far fades advance this frame (1 and more: at once).
@@ -47,6 +97,9 @@ pub struct Visible {
     /// Tests only: draw what the box test would drop, to have a reference.
     #[cfg(test)]
     unboxed: bool,
+    /// Tests only: draw every mesh whole.
+    #[cfg(test)]
+    unparted: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -71,6 +124,8 @@ struct MeshInfo {
     material: u32,
     min: V3,
     max: V3,
+    /// Its parts in `Site::parts`; empty for a mesh drawn whole.
+    parts: std::ops::Range<u32>,
 }
 
 struct Model {
@@ -122,6 +177,8 @@ struct Scratch {
     forced_far: Vec<bool>,
     swung: Vec<(usize, Instance)>,
     shades: Vec<Shade>,
+    /// Runs of the parts kept of one instance.
+    runs: Vec<(u32, u32)>,
 }
 
 struct Cluster {
@@ -226,6 +283,7 @@ pub struct Site {
     band: f32,
     tiers: [Tier; 2],
     meshes: Vec<MeshInfo>,
+    parts: Vec<Part>,
     models: Vec<Model>,
     instances: Vec<Instance>,
     clusters: Vec<Cluster>,
@@ -303,14 +361,38 @@ impl Site {
         if data.get(0..4)? != b"NVIL" || r.u(4)? != 1 {
             return None;
         }
-        let meshes = r.records(b"MESH", 48, |a| {
+        let mut meshes = r.records(b"MESH", 48, |a| {
             Some(MeshInfo {
                 triangles: r.u(a + 12)? / 3,
                 material: r.u(a + 20)?,
                 min: r.floats(a + 24)?,
                 max: r.floats(a + 36)?,
+                parts: 0..0,
             })
         })?;
+        // Absent from older cooks: every mesh is then drawn whole. Sorted by mesh.
+        let mut parts = Vec::new();
+        if r.section(b"PART").is_some() {
+            let records = r.records(b"PART", 36, |a| {
+                let part = Part { first: r.u(a + 4)?, count: r.u(a + 8)?, low: r.floats(a + 12)?, high: r.floats(a + 24)? };
+                Some((r.u(a)? as usize, part))
+            })?;
+            for (mesh, part) in records {
+                let info: &mut MeshInfo = meshes.get_mut(mesh)?;
+                if part.first.checked_add(part.count)? > info.triangles * 3 {
+                    return None;
+                }
+                let at = parts.len() as u32;
+                if info.parts.is_empty() {
+                    info.parts = at..at + 1;
+                } else if info.parts.end == at {
+                    info.parts.end += 1;
+                } else {
+                    return None;
+                }
+                parts.push(part);
+            }
+        }
         let models = r.records(b"MODL", 32, |a| {
             let mesh: [i32; 4] = [r.u(a)? as i32, r.u(a + 4)? as i32, r.u(a + 8)? as i32, r.u(a + 12)? as i32];
             if mesh.iter().any(|&m| m >= meshes.len() as i32) {
@@ -405,6 +487,13 @@ impl Site {
         } else {
             Vec::new()
         };
+        // A house one can enter has its own walls: a round collider of the once
+        // solid building (the tower) would shut its stairs (from 71df6cd).
+        let mut circles = circles;
+        circles.retain(|c| !rooms.iter().any(|r| {
+            let p = r.inside.local(c[0], c[1]);
+            p[0].abs() < r.inside.half[0] && p[1].abs() < r.inside.half[1]
+        }));
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
@@ -428,6 +517,7 @@ impl Site {
             terrain: floats(heights + cells * 4)?,
             tiers,
             meshes,
+            parts,
             models,
             instances,
             clusters,
@@ -707,7 +797,7 @@ impl Site {
         // (mesh, fading) -> instances, for the view and for the shadow.
         let slots = self.meshes.len() * 2;
         let mut scratch = std::mem::take(&mut out.scratch);
-        let Scratch { lists, merged, houses, forced_far, swung, shades } = &mut scratch;
+        let Scratch { lists, merged, houses, forced_far, swung, shades, runs } = &mut scratch;
         let [main, shadow, far_shadow] = lists;
         for list in [&mut *main, &mut *shadow, &mut *far_shadow] {
             list.resize_with(slots, Vec::new);
@@ -914,7 +1004,6 @@ impl Site {
             }
         }
         out.special = special;
-        out.culled = culled;
         out.draws.clear();
         out.shadow.clear();
         out.far_shadow.clear();
@@ -924,26 +1013,62 @@ impl Site {
         // The far cascade is redrawn one frame in six.
         let mut far_triangles = 0;
         let mut drawn_near = 0;
+        // Parts are tested for the view and the near cascade: the far one holds
+        // all of its box already (nothing to gain, measured).
+        #[cfg(test)]
+        let unparted = out.unparted;
+        #[cfg(not(test))]
+        let unparted = false;
         let passes = [
-            (main, &mut out.draws, &mut out.triangles),
-            (shadow, &mut out.shadow, &mut drawn_near),
-            (far_shadow, &mut out.far_shadow, &mut far_triangles),
+            (main, &mut out.draws, &mut out.triangles, Some((&frustum, Some(eye)))),
+            (shadow, &mut out.shadow, &mut drawn_near, Some((&near_light, None))),
+            (far_shadow, &mut out.far_shadow, &mut far_triangles, None),
         ];
-        for (lists, draws, total) in passes {
+        for (pass, (lists, draws, total, cull)) in passes.into_iter().enumerate() {
             for (slot, items) in lists.iter_mut().enumerate() {
                 if items.is_empty() {
                     continue;
                 }
                 let mesh = &self.meshes[slot / 2];
-                *total += mesh.triangles * items.len() as u32;
                 let flags = mesh.material | (slot as u32 & 1) << 2;
-                draws.push(Draw { mesh: (slot / 2) as u32, flags, first: out.instances.len() as u32, count: items.len() as u32 });
-                out.instances.append(items);
+                let whole = mesh.triangles * 3;
+                let mut draw = Draw { mesh: (slot / 2) as u32, flags, first: 0, count: 1, index_first: 0, index_count: whole };
+                let parts = &self.parts[mesh.parts.start as usize..mesh.parts.end as usize];
+                if let Some((volume, from)) = cull.filter(|_| !parts.is_empty() && !unparted) {
+                    // Only foliage moves, and not in the shadow pass.
+                    let pad = PART_PAD + if pass == 0 && mesh.material == 1 { SWAY } else { 0.0 };
+                    // The instances cut by the volume leave the list, one draw a run.
+                    items.retain(|item| {
+                        if !kept_runs(parts, &item.rows, volume, pad, from, runs) {
+                            return true;
+                        }
+                        draw.first = out.instances.len() as u32;
+                        out.instances.push(*item);
+                        let mut kept = 0;
+                        for &(index_first, index_count) in runs.iter() {
+                            draws.push(Draw { index_first, index_count, ..draw });
+                            kept += index_count / 3;
+                        }
+                        *total += kept;
+                        // Kept in the count the planner budgets with.
+                        if pass == 0 {
+                            culled += mesh.triangles - kept;
+                        }
+                        false
+                    });
+                }
+                if !items.is_empty() {
+                    *total += mesh.triangles * items.len() as u32;
+                    (draw.first, draw.count, draw.index_first, draw.index_count) = (out.instances.len() as u32, items.len() as u32, 0, whole);
+                    draws.push(draw);
+                    out.instances.append(items);
+                }
             }
         }
+        out.culled = culled;
         out.shadow_triangles += counted + far_triangles / 6;
         // Opaque first, then cut-outs, water last (it blends).
-        out.draws.sort_unstable_by_key(|d| (d.flags & 3, d.flags >> 2, d.mesh));
+        out.draws.sort_unstable_by_key(|d| (d.flags & 3, d.flags >> 2, d.mesh, d.first, d.index_first));
         out.scratch = scratch;
         debug_assert!(self.models.iter().any(|m| m.flags == 2));
     }
@@ -1156,6 +1281,20 @@ pub(crate) mod tests {
         })
     }
 
+    /// (mesh, instance) -> runs of indices drawn, in order.
+    fn runs_of(out: &Visible, list: &[Draw]) -> std::collections::BTreeMap<(u32, [u32; 16]), Vec<(u32, u32)>> {
+        let mut all = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for d in list {
+            for q in &out.instances[d.first as usize..(d.first + d.count) as usize] {
+                let mut bits = [0; 16];
+                bits.iter_mut().zip(q.rows.iter().flatten().chain(&q.info)).for_each(|(b, v)| *b = v.to_bits());
+                all.entry((d.mesh, bits)).or_default().push((d.index_first, d.index_count));
+            }
+        }
+        all.values_mut().for_each(|runs| runs.sort_unstable());
+        all
+    }
+
     /// Turns on the spot, walks the whole path and enters the houses: every (mesh, instance) the
     /// box test drops has no triangle in view, wind included, and both shadow
     /// lists are those drawn without it.
@@ -1169,8 +1308,8 @@ pub(crate) mod tests {
         let margin = 0.12;
         let mut views = Vec::new();
         // Walking, looking ahead.
-        for n in 0..300 {
-            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.3);
+        for n in 0..900 {
+            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.1);
             views.push((p, yaw, 2.0, 1.25, 5.0));
         }
         // Full turns from places along the walk, level, up and down.
@@ -1194,6 +1333,8 @@ pub(crate) mod tests {
             let mut boxed = Visible { step: 1.0, ..Default::default() };
             let mut plain = Visible { step: 1.0, unboxed: true, ..Default::default() };
             let (mut dropped, mut checked) = (0, std::collections::HashSet::new());
+            let mut whole = Visible { step: 1.0, unparted: true, ..Default::default() };
+            let mut left_out = [0u64; 2];
             for (when, &(p, yaw, height, target, back)) in views.iter().enumerate() {
                 let f = crate::player::forward(yaw);
                 let eye = [p[0] - f[0] * back, LEVEL + height, p[1] - f[1] * back];
@@ -1219,6 +1360,50 @@ pub(crate) mod tests {
                         })
                         .collect()
                 };
+                // Parts: what a cut mesh leaves out never shows, whatever the jitter.
+                s.visible(eye, &m, [&near, &far], &near, p, 0.9, lean, &mut whole);
+                assert_eq!(drawn(&boxed, &boxed.far_shadow), drawn(&whole, &whole.far_shadow), "view {when}: far casters, parts");
+                // Half a pixel of jitter either way, at the smallest picture size.
+                let jittered = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]: [f32; 2]| {
+                    let mut j = m;
+                    for c in 0..4 {
+                        j[4 * c] += x / 844.0 * m[4 * c + 3];
+                        j[4 * c + 1] += y / 390.0 * m[4 * c + 3];
+                    }
+                    planes(&j)
+                });
+                let lists = [(&boxed.draws, &whole.draws, &jittered[..]), (&boxed.shadow, &whole.shadow, &[planes(&near)][..])];
+                for (pass, (cut, full, volumes)) in lists.into_iter().enumerate() {
+                    let (cut, full) = (runs_of(&boxed, cut), runs_of(&whole, full));
+                    assert!(cut.keys().all(|k| full.contains_key(k)));
+                    for (key, runs) in &full {
+                        let kept = cut.get(key).map_or(&[][..], Vec::as_slice);
+                        assert_eq!(runs.len(), 1);
+                        let mut gaps = Vec::new();
+                        let mut at = runs[0].0;
+                        for &(first, count) in kept {
+                            assert!(first >= at, "view {when}: overlapping runs");
+                            gaps.push((at, first));
+                            at = first + count;
+                        }
+                        gaps.push((at, runs[0].0 + runs[0].1));
+                        let (mesh, bits) = key;
+                        let r: [f32; 12] = std::array::from_fn(|k| f32::from_bits(bits[k]));
+                        let world = |v: V3| -> V3 { std::array::from_fn(|k| r[4 * k] * v[0] + r[4 * k + 1] * v[1] + r[4 * k + 2] * v[2] + r[4 * k + 3]) };
+                        // Only foliage moves, and only in the view.
+                        let sway = if pass == 0 && s.meshes[*mesh as usize].material == 1 { margin } else { 0.0 };
+                        for (from, to) in gaps {
+                            for t in &meshes[*mesh as usize][from as usize / 3..to as usize / 3] {
+                                let t = t.map(world);
+                                left_out[pass] += 1;
+                                for planes in volumes {
+                                    let beyond = planes.iter().any(|p| t.iter().all(|v| p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] < -sway));
+                                    assert!(beyond || !meets(planes, t, sway), "view {when} pass {pass}: mesh {mesh} leaves out a triangle that shows: {t:?}");
+                                }
+                            }
+                        }
+                    }
+                }
                 assert_eq!(drawn(&boxed, &boxed.shadow), drawn(&plain, &plain.shadow), "view {when}: near casters");
                 assert_eq!(drawn(&boxed, &boxed.far_shadow), drawn(&plain, &plain.far_shadow), "view {when}: far casters");
                 let (kept, all) = (drawn(&boxed, &boxed.draws), drawn(&plain, &plain.draws));
@@ -1235,6 +1420,8 @@ pub(crate) mod tests {
             }
             println!("box test, lean {lean}: {} views, {dropped} draws dropped ({} distinct), none with a triangle in view", views.len(), checked.len());
             assert!(dropped > 0, "nothing was dropped: the check is empty");
+            println!("parts, lean {lean}: {} triangles left out of the view, {} of the near cascade", left_out[0], left_out[1]);
+            assert!(s.parts.is_empty() || left_out[0] > 0 && left_out[1] > 0, "no part was left out: the check is empty");
         }
     }
 
@@ -1245,7 +1432,9 @@ pub(crate) mod tests {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
         let s = Site::parse(&crate::pack::load(&std::fs::read(path).unwrap()).unwrap()).unwrap();
         for lean in [false, true] {
-            let mut out = Visible { step: 1.0, ..Default::default() };
+            // Instance by instance: a part left out is checked triangle by
+            // triangle in the test above, on these same views.
+            let mut out = Visible { step: 1.0, unparted: true, ..Default::default() };
             let mut costs: [Vec<u32>; 4] = Default::default();
             for i in 0..900 {
                 let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);
@@ -1296,6 +1485,23 @@ pub(crate) mod tests {
                 let dir = [-out[0], -0.1, -out[1]];
                 let (lift, arm) = s.camera(x, LEVEL, z, dir);
                 assert!(arm > 0.0 && arm <= OUT_BOOM && lift > 0.9);
+            }
+            // Furniture may stand in the straight line: the hero walks around it.
+            if deepest <= 0.8 {
+                let start = (room.door_at[0] + out[0] * 0.9, room.door_at[1] + out[1] * 0.9);
+                let mut seen = std::collections::HashSet::new();
+                let mut todo = vec![(0i32, 0i32)];
+                while let Some((i, j)) = todo.pop() {
+                    for k in [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)] {
+                        let (x, z) = (start.0 + k.0 as f32 * 0.1, start.1 + k.1 as f32 * 0.1);
+                        if (x - start.0).hypot(z - start.1) > 5.0 || seen.contains(&k) { continue; }
+                        if s.resolve(x, z).is_some_and(|(u, v)| (u - x).hypot(v - z) <= 0.02) {
+                            seen.insert(k);
+                            todo.push(k);
+                            deepest = deepest.max(s.indoors(x, z));
+                        }
+                    }
+                }
             }
             println!("room {n}: depth {deepest:.2}, {:.2} m from the centre", (x - cx).hypot(z - cz));
             assert!(deepest > 0.8, "room {n} is not reached ({deepest})");

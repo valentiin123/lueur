@@ -444,7 +444,8 @@ class Fitter:
         best = None
         for x in np.arange(-self.hx + 0.2, self.hx - 0.19, 0.05):
             for z in np.arange(-self.hz + 0.2, self.hz - 0.55, 0.05):
-                if any(x + 0.18 > t[0] and x - 0.18 < t[1] and z + 0.18 > t[2] and z - 0.18 < t[3] for t in self.taken):
+                m = 0.3 if self.room.stair else 0.18  # a way must stay open past the dweller
+                if any(x + m > t[0] and x - m < t[1] and z + m > t[2] and z - m < t[3] for t in self.taken):
                     continue
                 d = math.hypot(x - prefer[0], z - prefer[1])
                 if best is None or d < best[0]:
@@ -570,6 +571,15 @@ HOMES = {
         (shelves("cheese"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, R, False), (basket("apples"), 0.32, 0.32, F, False),
         (bed("#6f9a58"), 0.56, 0.93, R, False), (chest, 0.48, 0.3, B, False)],
         [pictures(2)], ("onion", "garlic", "herbs"), ["#b9654f", "#e8cfa0", "#b9654f"])],
+    "h_tower": [("#a89f8e", "flag", "mimo_clock", [
+        (workbench("clock"), 0.82, 0.36, B, False), (shelves("books"), 0.66, 0.21, L, True),
+        (chest, 0.48, 0.3, R, False), (barrel, 0.38, 0.38, B, False)],
+        [clocks(3)], (), ["#4f5a8f", "#d9a860", "#4f5a8f"])],
+    "h_barn": [("#9a7858", "flag", "mimo_shepherd", [
+        (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, B, False),
+        (workbench("wood"), 0.82, 0.48, R, False), (basket("apples"), 0.32, 0.32, B, False),
+        (basket("wool"), 0.32, 0.32, B, False), (chest, 0.48, 0.3, F, False)],
+        [], ("onion", "garlic"), [])],
     "h_stone": [("#b8ac98", "flag", "mimo_shepherd", [
         (hearth(1.55), 0.8, 0.36, B, True), (bed("#e8cfa0"), 0.56, 0.93, L, False), (shelves("cheese"), 0.66, 0.21, R, True),
         (basket("wool"), 0.32, 0.32, B, False), (basket("wool"), 0.32, 0.32, R, False), (dining(), 1.02, 0.45, R, False),
@@ -579,10 +589,16 @@ HOMES = {
 
 
 def furnish(room, rng, name, k):
+    import upstairs  # upstairs imports this module
+
     wall, floor, who, pieces, walls, herbs, rug = HOMES[name][k]
     room.rng, room.hung, room.high, room.missed = rng, [], [], []
     room.shell(rng, wall, floor)
     fit = Fitter(room)
+    if room.stair:
+        fit.taken += [list(r) for r in room.stair["taken"]]
+        fit.taken += upstairs.corridor(room.stair["foot"][0], room.stair["foot"][2])
+        room.high += [list(r) for r in room.stair["taken"]]
     for fn, width, depth, sides, tall in pieces:
         if fit.put(fn, width, depth, sides, tall) and tall:
             room.high.append(fit.taken[-1])

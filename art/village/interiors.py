@@ -16,6 +16,8 @@ import homes
 import houses
 import kit
 import realism
+import support
+import upstairs
 from kit import Piece
 from mesh import (BARK, BRICK, CLAY, FLAG, FLAT, GLOW, LINEN, METAL, PLANK, PLASTER, RUBBLE, SOIL, STONE, THATCH,
                   linear, rot_x, rot_y, rot_z)
@@ -36,14 +38,20 @@ class Room:
         # openings that lead outside (not into another wing)
         self.holes = [h for h in built.holes
                       if not any(abs(h[0] - ox) < ow / 2 and abs(h[1] - oz) < od / 2 for ox, oz, ow, od, _ in others)]
+        self.upper_holes = [h for h in getattr(built, "upper", [])
+                            if not any(abs(h[0] - ox) < ow / 2 and abs(h[1] - oz) < od / 2 for ox, oz, ow, od, _ in others)]
         self.p = Piece()
         self.blocks = []
+        self.stair = None
+        self.full = None
+        self.base = Piece()
 
     def block(self, x, z, hx, hz):
         self.blocks.append([x, z, hx, hz])
 
     def shell(self, rng, wall, floor="plank", beam=kit.BEAM):
-        p, hx, hz, top = self.p, self.hx, self.hz, self.height - 0.02
+        p, top = self.base, self.height - 0.02
+        hx, hz = self.full or (self.hx, self.hz)
         col = linear(wall)
         # floor
         if floor == "plank":
@@ -107,14 +115,17 @@ class Room:
                 q.o.tri(c, b, a, PLANK, linear(beam)) if s > 0 else q.o.tri(c, a, b, PLANK, linear(beam))
                 q.o.tri(c, a, b, PLANK, linear(beam)) if s > 0 else q.o.tri(c, b, a, PLANK, linear(beam))
         p.stamp(q, (dx, 0, dz), yaw)
-        # ceiling: boards on joists
-        p.o.quad((-hx, top, -hz), (hx, top, -hz), (hx, top, hz), (-hx, top, hz), PLANK, linear("#a37c59"), 0.45,
-                 normal=(0, -1, 0))
+        # ceiling: boards on joists, open above the stair
+        cuts = self.stair["holes"] if self.stair else []
+        for a, b, c, d in upstairs.cut_cells(-hx, hx, -hz, hz, cuts):
+            p.o.quad((a, top, c), (b, top, c), (b, top, d), (a, top, d), PLANK, linear("#a37c59"), 0.45,
+                     normal=(0, -1, 0))
         n = max(3, int(2 * hx / 0.55))
         for i in range(n + 1):
             x = -hx + 0.05 + i * (2 * hx - 0.1) / n
-            p.o.box((0.085, 0.09, 2 * hz), (x, top - 0.045, 0), PLANK, linear(beam) * rng.uniform(0.85, 1.15), 0.012,
-                    skip=("+y",))
+            for _, _, c, d in upstairs.cut_cells(x - 0.043, x + 0.043, -hz, hz, cuts):
+                p.o.box((0.085, 0.09, d - c), (x, top - 0.045, (c + d) / 2), PLANK,
+                        linear(beam) * rng.uniform(0.85, 1.15), 0.012, skip=("+y",))
         # corner posts
         for sx in (-1, 1):
             for sz in (-1, 1):
@@ -491,12 +502,12 @@ def mill(room, rng):
             rot=math.atan2(-(back + 0.34 - sz), ux - sx))
     room.block(0.45, back + 0.3, 0.55, 0.28)
     # stacked sacks, the beam scale, scoop, ladder to the loft, broom, mice
-    for i, (x, z, y) in enumerate(((hx - 0.2, -0.05, 0), (hx - 0.2, 0.28, 0), (hx - 0.21, 0.6, 0), (hx - 0.21, 0.12, 0.3),
-                                   (hx - 0.22, 0.44, 0.3), (hx - 0.23, 0.29, 0.58))):
+    for i, (x, z, y) in enumerate(((hx - 0.2, -0.6, 0), (hx - 0.2, -0.27, 0), (hx - 0.21, 0.05, 0), (hx - 0.21, -0.43, 0.3),
+                                   (hx - 0.22, -0.11, 0.3), (hx - 0.23, -0.26, 0.58))):
         p.o.ball((x, FLOOR + 0.16 + y, z), (0.19, 0.17, 0.15), LINEN, kit.tint("#cdb88c", rng), 9, 14)
         p.o.lathe([(0.05, 0), (0.025, 0.035), (0.045, 0.075), (0.001, 0.07)], (x - 0.13, FLOOR + 0.27 + y, z), LINEN,
                   linear("#c4ac7e"), 10, rot=rot_z(0.7))
-    room.block(hx - 0.22, 0.28, 0.23, 0.5)
+    room.block(hx - 0.22, -0.27, 0.23, 0.5)
     px = hx - 0.6
     p.o.tube([(px, FLOOR, -0.55), (px, 0.95, -0.55)], 0.025, PLANK, linear(kit.BEAM), 10)
     p.o.tube([(px - 0.28, 0.94, -0.55), (px + 0.28, 0.9, -0.55)], 0.014, METAL, linear(kit.IRON), 8)
@@ -537,7 +548,7 @@ def mill(room, rng):
     room.pegs_and_tools(rng, hx - 0.02, 1.05, -0.45, -math.pi / 2)
     room.lamp(0.55, 0.45, 0.14, 1.1)
     room.lamp(-0.95, 0.15, 0.12, 0.8)
-    room.mimo("mimo_cap", -0.75, 0.3, 0.5, 0.95)
+    room.mimo("mimo_cap", 0.65, 0.3, -0.5, 0.95)
 
 
 BUILDERS = {"h_bakery": bakery, "h_inn": inn, "h_mill": mill}
@@ -547,12 +558,38 @@ def build(name, spec, house, k=0):
     """The room of the k-th house of this model: same shell, its own household."""
     rng = random.Random(spec["seed"] * 101 + k * 7919)
     room = Room(spec, house)
+    got = room.stair = spec.get("flight")
     if name in BUILDERS:
+        # the builder furnishes what the stair leaves, then is moved beside it
+        full = room.full = (room.hx, room.hz)
+        dx, dz = {"back": (0, 1), "front": (0, -1), "left": (1, 0), "right": (-1, 0)}[got["wall"]]
+        room.hx, room.hz = room.hx - abs(dx) * upstairs.STRIP / 2, room.hz - abs(dz) * upstairs.STRIP / 2
         BUILDERS[name](room, rng)
+        off = np.array([dx, 0, dz]) * upstairs.STRIP / 2
+        moved = Piece()
+        moved.stamp(room.p, tuple(off))
+        room.p, room.blocks = moved, [[x + off[0], z + off[2], a, b] for x, z, a, b in room.blocks]
+        room.hx, room.hz = full
     else:
         homes.furnish(room, rng, name, k)
         if room.missed:
             print("interior %s %d: no room for %s" % (name, k, ", ".join(room.missed)))
+    room.p.stamp(room.base, (0, 0, 0))
+    keep = len(room.blocks)
+    for x0, x1, z0, z1 in (got["taken"] if got else ()):
+        room.block((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)
     realism.clutter(room, rng)
+    del room.blocks[keep:]  # nothing may wall the stair off
     realism.age(room.p, room.hx, room.hz, room.door, room.p.lamps)
+    room.upper = None
+    if got and got["kind"] == "loft":
+        room.upper = upstairs.barn_loft(room, got)
+        upstairs.steps(room.p, rng, got)
+    elif got:
+        upstairs.steps(room.p, rng, got)
+        jetty = spec["volumes"][0].get("jetty", 0.14)
+        room.upper = upstairs.room_upstairs(room, got, name, k, room.upper_holes, jetty)
+    gone = support.drop_unsupported(room.p.o, FLOOR)
+    if gone:
+        print("interior %s %d: %d unsupported triangles left out" % (name, k, gone))
     return room

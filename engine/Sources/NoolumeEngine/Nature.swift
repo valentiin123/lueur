@@ -10,6 +10,7 @@ final class Nature {
         struct Mesh: Decodable {
             let vertex, index, count, array: Int
             let wide: Bool
+            let closed: Bool?   // absent from older cooks
             let low, size: [Float]
         }
         struct Lod: Decodable { let opaque, foliage, triangles, vertices: Int }
@@ -36,6 +37,7 @@ final class Nature {
     struct Mesh {
         let vertexOffset, indexOffset, indexCount, array: Int
         let type: MTLIndexType
+        let closed: Bool
         let box: [SIMD4<Float>]
     }
     struct Kit {
@@ -76,7 +78,7 @@ final class Nature {
         indices = indexBuffer
         meshes = header.meshes.map {
             Mesh(vertexOffset: $0.vertex * Village.vertexStride, indexOffset: $0.index, indexCount: $0.count,
-                 array: $0.array, type: $0.wide ? .uint32 : .uint16,
+                 array: $0.array, type: $0.wide ? .uint32 : .uint16, closed: $0.closed ?? false,
                  box: [SIMD4($0.low[0], $0.low[1], $0.low[2], 0), SIMD4($0.size[0], $0.size[1], $0.size[2], 0)])
         }
         kits = header.kits.map { kit in

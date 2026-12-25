@@ -40,6 +40,21 @@ def class_of(name, category):
     return {"grass": TUFT, "plant": PLANT, "moss": MOSS, "rock": ROCK, "pebble": PEBBLE, "litter": LITTER}[category]
 
 
+def closed(position, tris):
+    """Whether every edge is matched by its reverse, vertices welded by place:
+    only then is the nearest face from any side a front face."""
+    _, weld = np.unique(np.round(position * 2000).astype(np.int64), axis=0, return_inverse=True)
+    t = weld.ravel()[tris.reshape(-1, 3)]
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+    edges = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    n = int(t.max(initial=0)) + 1
+    there, count = np.unique(edges[:, 0] * n + edges[:, 1], return_counts=True)
+    back, again = np.unique(edges[:, 1] * n + edges[:, 0], return_counts=True)
+    a, b, c = (position[tris.reshape(-1, 3)[:, k]] for k in range(3))
+    outward = np.einsum("ij,ij->", a, np.cross(b, c)) > 0
+    return bool(np.array_equal(there, back) and np.array_equal(count, again) and outward)
+
+
 def main():
     source, result = Path(sys.argv[1]), Path(sys.argv[2])
     catalog = json.loads((source / "catalog.json").read_text())
@@ -89,7 +104,7 @@ def main():
         tris = g["indices"]
         wide = n > 0xFFFF
         indices.extend(b"\0" * (-len(indices) % 4))
-        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide,
+        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide, "closed": closed(position, tris),
                        "low": [float(x) for x in low], "size": [float(x) for x in high - low],
                        "array": ARRAYS.index(info["array"])})
         indices.extend(tris.astype("<u4" if wide else "<u2").tobytes())

@@ -24,6 +24,8 @@ final class Village {
     /// Glows around the lamps: position and size.
     let halos: MTLBuffer?
     let haloCount: Int
+    /// The same glows, for the core.
+    let glows: [SIMD4<Float>]
     /// Centre (x, z) and half side of the built square, in the world.
     let area: SIMD4<Float>
 
@@ -134,6 +136,7 @@ final class Village {
             return SIMD4(f(0) + anchor[0], f(1) + anchor[1], f(2) + anchor[2], f(3))
         }
         haloCount = halo.count
+        self.glows = halo
         halos = halo.isEmpty ? nil : device.makeBuffer(bytes: halo, length: halo.count * 16)
         smokeCount = points.count
         smoke = points.isEmpty ? nil : device.makeBuffer(bytes: points, length: points.count * 16)

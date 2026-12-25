@@ -5,10 +5,16 @@
 - Étape A faite (24-25/12) : 10 itérations, rendus finals `essais/final3` (3 variantes, silhouettes, argile, bouches, aperçu iPhone 77 176 triangles), planches `planche-01..05` et `planche-90` à la racine de `pompli-v7/`, images numérotées dans `images/`.
 - Variante retenue pour l'étape B : 2 Lanterne.
 
-## Reste à faire
+## Étape B (25/12)
 
-1. Animations `--mode anim --variants 2` (frames dans `essais/anim/`), puis `pompli_v7_video.py`.
-2. `POMPLI-FOURRURE.md` : section v7.
+Faite sur la variante 2 : 12 vidéos et planches dans `pompli-v7/animations/` (images brutes dans `essais/anim/frames`). Intensités joie, surprise, effort ramenées à 1,08 ; pixels quasi blancs au pire 1,5 % (lumière, surprise). `POMPLI-FOURRURE.md` a sa section v7.
+
+## Faiblesses restantes
+
+- Bras peu lisibles de trois quarts et de profil ; gestes vers l'avant et rotation presque invisibles.
+- La lumière intérieure se lit en partie comme un éclairage de face.
+- Marche : alternance des pieds faible.
+- Aperçu iPhone : poil plus rêche et plus clairsemé que la référence.
 
 ## Lancer un rendu
 
@@ -17,7 +23,7 @@ Toujours avec `terminal` en arrière-plan, jamais depuis `execute_code`.
 
 ## Budget
 
-Registre au départ : 2,60 $. Limite de la tâche : 5 $.
+Registre au départ : 2,60 $, à la fin : 4,08 $ (tâche : 1,48 $ sur 5 $).
 
 ## Faiblesses vues pendant les essais
 

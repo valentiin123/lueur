@@ -24,8 +24,11 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
+
+import flat_uv
 from PIL import Image
 
+from village_parts import add_parts
 from bake_light import bake, lamps
 from pack_assets import pack_file
 
@@ -193,8 +196,8 @@ class Cooker:
         v = np.zeros(n, VERTEX)
         low, high = position.min(0), position.max(0)
         v["position"][:, :3] = np.round((position - low) / np.maximum(high - low, 1e-6) * 65535)
-        # Whole repeats carry no information: removing them keeps half floats sharp.
-        v["uv"] = uv - np.floor(uv.min(0))
+        layer = extra[:, 0].astype(int)
+        v["uv"], tangent = flat_uv.cooked(position, uv, normal, tangent, layer, indices, material == OPAQUE)
         v["normal"], v["tangent"] = unit_bytes(normal, 3), unit_bytes(tangent, 3)
         v["color"], v["extra"] = color, extra
         size = 2 if n <= 0xFFFF else 4
@@ -467,10 +470,14 @@ def main():
 
     boxes = [b for i, b in enumerate(col["boxes_x_z_hx_hz_yaw"]) if i not in replaced]
     indirect, density = bake(source, p, read_glb)
+    # Large meshes cut into parts, culled one by one (reorders their triangles).
+    vertices = np.concatenate(cooker.vertices)
+    parts = add_parts(cooker.meshes, vertices, cooker.indices)
     sections = [
         (b"MESH", b"".join(cooker.meshes), len(cooker.meshes)),
-        (b"VERT", np.concatenate(cooker.vertices).tobytes(), cooker.vertex_count),
+        (b"VERT", vertices.tobytes(), cooker.vertex_count),
         (b"INDX", bytes(cooker.indices), len(cooker.indices)),
+        (b"PART", b"".join(parts), len(parts)),
         (b"MODL", b"".join(models), len(models)),
         (b"INST", b"".join(struct.pack("<I5fiI", *i, 0) for i in instances), len(instances)),
         (b"CLUS", b"".join(struct.pack("<Ifi", *c) for c in clusters), len(clusters)),

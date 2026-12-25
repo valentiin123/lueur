@@ -32,7 +32,14 @@ typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4]; } Noolum
 typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t extra[4]; } NoolumeVertex;
 
 // flags: material (0 opaque, 1 foliage, 2 water) | fading << 2.
-typedef struct { uint32_t mesh, flags, first, count; } NoolumeVillageDraw;
+typedef struct { uint32_t mesh, flags, first, count, index_first, index_count; } NoolumeVillageDraw;
+
+// Water on the character, core/src/water.rs. Feet first in wet and film.
+typedef struct {
+    float body[4], state[4], wet[4][4], film[4][4], ripples[16][4], lamps[6][4];
+} NoolumeWaterFx;
+typedef struct { float at[4], look[4]; } NoolumePrint;
+typedef struct { float at[4], motion[4]; } NoolumeDrop;
 
 typedef struct {
     NoolumeUniforms uniforms;
@@ -48,6 +55,9 @@ typedef struct {
     const NoolumeVillageDraw *village_far; uint32_t village_far_count;
     const NoolumeProp *village_instances; uint32_t village_instance_count;
     uint32_t triangles, shadow_triangles, cells_built;
+    NoolumeWaterFx water;
+    const NoolumePrint *prints; uint32_t print_count;
+    const NoolumeDrop *drops; uint32_t drop_count;
 } NoolumeFrame;
 
 typedef struct { float frame_ms, gpu_ms, cpu_ms; uint32_t thermal, triangles; } NoolumeSample;
@@ -96,6 +106,8 @@ void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
 // 0 next display mode, 1 next triangle tier, 2 village full or lean.
 void noolume_cycle(NoolumeGame *game, uint32_t what);
 void noolume_demo_report(NoolumeGame *game);
+// Lamps the water may mirror, four floats each. At load only.
+void noolume_set_lamps(NoolumeGame *game, const float *lamps, uint32_t count);
 // 0 live, 1 progress, 2 report, 3 CSV, 4 worst frames, 5 slow frame journal, 6 mode and tier.
 const char *noolume_text(NoolumeGame *game, uint32_t what);
 
@@ -107,3 +119,30 @@ NoolumePlantData noolume_plant(uint32_t species, uint32_t lod);
 void noolume_plant_free(NoolumePlant *owner);
 void noolume_contact(uint32_t seed, float x, float z, float size, uint32_t n, uint8_t *out);
 void noolume_noise(uint32_t size, uint32_t seed, uint8_t *out);
+
+// Characters (core/ffi/src/cast.rs).
+typedef struct {
+    uint32_t vertex_offset, index_offset, index_count; // bytes in the geometry, 16-bit indices
+    int32_t texture;                                   // -1: vertex colours only
+    uint32_t flags, palette, previous;                 // 1 unlit, 2 cut-out, 4 fur
+    float roughness;
+    float low[4], size[4];
+    float fade, indoor;
+} NoolumeCastDraw;
+
+typedef struct {
+    const float *palette; // 3 rows of 4 floats per bone, this frame then the previous one
+    uint32_t palette_floats;
+    const NoolumeCastDraw *draws;
+    uint32_t draw_count;
+    const float *blobs;   // x, y, z, radius per shadow
+    uint32_t blob_count;
+} NoolumeCastFrame;
+
+typedef struct {
+    uint32_t geometry_offset, geometry_size, texture_count;
+    uint32_t texture_offsets[64];
+} NoolumeCastAssets;
+
+uint32_t noolume_load_characters(const uint8_t *data, size_t length, NoolumeCastAssets *out);
+NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);

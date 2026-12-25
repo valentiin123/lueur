@@ -1,3 +1,23 @@
+# Passation 0.11.0
+
+## Fait (branche `fix/0.11`)
+- Teinte à l'approche : imposteurs éclairés comme les feuilles (lampes comprises) ; maillages lointains sans uv désormais texturés au cook (`scripts/flat_uv.py`).
+- Fenêtres lointaines : pièce simulée dans le shader (parallaxe et dégradé) au lieu d'un aplat. Les vitres pleines (tour, lucarnes) restent opaques.
+- Petits éléments : au bout de leur portée ils rapetissent au lieu de se tramer.
+- À-coups : attribution à la bonne image (cause des 217 ms inconnue).
+- Ciel : bords des nuages adoucis près de l'horizon.
+
+- Corrigé avant livraison : `flat_uv` touchait le feuillage (pétales et feuilles de lierre disparus) ; il ne s'applique plus qu'aux maillages opaques.
+- Images de référence refaites (run 51702972248) : le run 51694644680 tournait à 889150c, celles de 0.10.0 ne correspondaient plus au village. Base de comparaison des shaders : `engine/Tests/reference/shaders-baseline`.
+- Contient le village de main (f77087d : grain sur toutes les surfaces).
+
+- Livrée : `noolum-0.11.0-cb29f6e-unsigned.ipa` (Drive `04-builds/`), run 51704977066 vert (10 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Au simulateur : image en MSAA (pas MetalFX), premier rendu ~12 s, à-coup de 633 ms sur iPad.
+- Le village fusionné ensuite depuis main (66b2f78, escaliers et étages) n'est ni dans l'IPA ni testé en CI. `fix/camera-collisions` non fusionnée (Swift non compilé).
+
+## Reste
+- Chauffe (rien de plus que main), relecture par un autre agent (règle 4), chargement au loin des ombres et des arbustes (non traité).
+- `art/village` : uv des murs de `houses.wall` décalées avec `/1.6` quelle que soit la matière (raccords visibles possibles sur argile et brique) ; textures d'enduit peu contrastées.
+
 # Passation 0.10.0
 
 IPA `noolum-0.10.0-933777f-unsigned.ipa` (Drive `04-builds/`), run record 51684906726 vert (IPA comprise). Contrôlée : Noolum, `com.valentiin.noolum`, 0.10.0 (10), ni signature ni profil.

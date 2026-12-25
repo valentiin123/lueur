@@ -10,7 +10,12 @@ terrace is north, the stream crosses at z = 9.45.
 """
 
 import json
+import contextlib
+import io
+import itertools
 import math
+import subprocess
+import sys
 import pathlib
 import random
 import shutil
@@ -23,13 +28,17 @@ import flora
 import floors
 import folk
 import houses
+import coplanar
+import hidden
 import interiors
+import simplify
+import upstairs
 import kit
 import lodcolour
 import mesh as meshlib
 import weather
 from kit import Piece
-from mesh import (COBBLE, FLAT, GLOW, GRASS, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
+from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
                   write_glb)
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
@@ -61,6 +70,7 @@ PLACES = [
     ("h_thatch_a", -19.0, 0, -1.4, E + 0.1), ("h_thatch_b", -6.9, TERRACE_H, -13.4, S + 0.14),
     ("h_narrow", -1.9, TERRACE_H, -14.8, S), ("h_flower", 6.6, TERRACE_H, -13.0, S - 0.14),
     ("h_mill", -13.2, 0, 12.7, S + 0.05), ("h_barn", 12.4, 0, 15.6, W + 0.12),
+    ("h_tower", 2.4, TERRACE_H, -13.4, -0.08),
 ]
 
 
@@ -263,7 +273,7 @@ def cobble(m, x, y, z, rx, rz, turn, colour, h=0.032, sides=6, layer=STONE, rng=
         j = (i + 1) % sides
         idx += [(0, 1 + i, 1 + j), (1 + i, 1 + sides + i, 1 + sides + j), (1 + i, 1 + sides + j, 1 + j)]
     uv = [(p[0] / 1.4, p[2] / 1.4) for p in pts]
-    shade = np.outer([1.07] + [1.0] * sides + [0.58] * sides, colour)
+    shade = np.outer([1.07] + [1.0] * sides + [0.72] * sides, colour)
     m.add(pts, nrm, (1, 0, 0), uv, shade, layer, idx)
 
 
@@ -292,14 +302,19 @@ def paving(p, rng, lod):
     while z < 23.2:
         x = -18.6 + (row % 2) * step_x * 0.5
         while x < 8.4:
-            jx, jz = x + rng.uniform(-0.035, 0.035), z + rng.uniform(-0.035, 0.035)
-            x += step_x
+            # laid by hand: stones of many lengths on courses that wander
+            stretch = 1.0 if lod else rng.choice([0.72, 0.85, 1.0, 1.0, 1.18, 1.42])
+            jx = x + step_x * (stretch - 1) / 2 + rng.uniform(-0.025, 0.025)
+            jz = z + rng.uniform(-0.03, 0.03) + (0 if lod else 0.07 * math.sin(x * 1.1 + z * 2.3) + 0.04 * math.sin(x * 2.9 - z))
+            x += step_x * stretch
             sd = float(paved_distance(jx, jz))
             if sd > 0.35 or on_terrace(jx, jz) or inside_house(jx, jz, -0.05) or stream_distance(jx, jz) < 0.25:
                 continue
             if math.dist((jx, jz), TREE) < ROSE + 0.1 or (STAIRS[0] < jx < STAIRS[1] and jz < -7.2):
                 continue
-            col = linear(rng.choice(PAVERS)) * (1.0 + 0.13 * float(noise(jx * 0.45, jz * 0.45)))
+            col = linear(rng.choice(PAVERS))
+            col = col * 0.45 + np.mean([linear(c) for c in PAVERS], axis=0) * 0.55  # one quarry
+            col = col * (1.0 + 0.13 * float(noise(jx * 0.45, jz * 0.45)))
             if lod:
                 if sd < 0.0:
                     p.o.quad((jx - 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz - 0.51),
@@ -322,7 +337,7 @@ def paving(p, rng, lod):
             col = col * (1 - green) + linear("#8ca356") * green
             col = col * (1.0 + 0.14 * w) * rng.uniform(0.9, 1.08)
             big = (1.0 + 0.16 * float(noise(jx * 1.9, jz * 1.3)) + 0.1 * w - 0.22 * edge) * rng.choice([0.82, 0.95, 1.0, 1.0, 1.12])
-            cobble(p.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big, rng.uniform(0.126, 0.148) * big,
+            cobble(p.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big * stretch, rng.uniform(0.126, 0.148) * big,
                    rng.uniform(0, 1.0), col, rng.uniform(0.022, 0.036) * (1.0 - 0.5 * w) + 0.006, sides=5, rng=rng)
             # joints: thin grass and moss where nobody treads
             if w < 0.1 and rng.random() < 0.045 + 0.3 * edge:
@@ -821,12 +836,12 @@ def ring(wedge, rng, busy):
 
 
 def horizon():
-    """Eight wedges of rolling country: terrain, fields, woods, hamlets."""
+    """Sixteen wedges (half as much drawn past the edges of the view) of rolling country: terrain, fields, woods, hamlets."""
     rng = random.Random(19)
-    wedges = [Mesh() for _ in range(8)]
+    wedges = [Mesh() for _ in range(16)]
 
     def wedge(x, z):
-        return wedges[int((math.atan2(z, x) + math.pi) / math.tau * 8) % 8]
+        return wedges[int((math.atan2(z, x) + math.pi) / math.tau * 16) % 16]
 
     n = int(2 * WORLD / SECTOR)
     for i in range(n):
@@ -925,15 +940,40 @@ def furnished(name):
     content apart (`backs`), and the room."""
     if name not in FURNISHED:
         spec = SPECS[name]
-        near = houses.build(spec, 0)
+        count = sum(p[0] == name for p in PLACES)
+        x, z, w, d, _ = houses.footprints(spec)[0]
+        hx, hz = w / 2 - interiors.WALL, d / 2 - interiors.WALL
+        top = spec["volumes"][0].get("ground", houses.GROUND) + 0.03
+        spec.pop("flight", None), spec.pop("stair", None)
+        door = houses.build(spec, 0).door
+        faults = "no stair fits"
+        for got in upstairs.candidates(name, door, hx, hz, top) if name in upstairs.PLANS else [None]:
+            # the door decides the stair, the stair decides the windows; the walk decides
+            if got:
+                spec["flight"], spec["stair"] = got, got["taken"]
+            near = houses.build(spec, 0)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                own = [interiors.build(name, spec, near, k) for k in range(count)]
+            FURNISHED[name] = {"levels": (near, None), "rooms": own}
+            faults = [f for e in rooms([], only=name) for f in floors.walk(e)] if got else []
+            del FURNISHED[name]
+            if not faults:
+                break
+        if faults:
+            raise ValueError("%s: no stair can be walked (%s)" % (name, faults))
+        print(said.getvalue(), end="")
         meshlib.SMOOTH = False
         far = houses.build(spec, 1)
         meshlib.SMOOTH = True
-        own = [interiors.build(name, spec, near, k) for k in range(sum(p[0] == name for p in PLACES))]
         room = own[0]
         backs = Piece()
         for kind in ("o", "f"):
-            setattr(backs, kind, take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02))
+            taken = take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02)
+            if room.upper and room.stair["kind"] != "loft":
+                j = spec["volumes"][0].get("jetty", 0.14)
+                taken.parts += take_inside(getattr(near, kind), room.hx + j, room.hz + j,
+                                           room.upper["ceiling"]).parts
+            setattr(backs, kind, taken)
         FURNISHED[name] = {"levels": (near, far), "backs": backs, "rooms": own}
     return FURNISHED[name]
 
@@ -960,7 +1000,6 @@ def modules():
         add(name, lambda lod, a=(near, far): a[lod], near=6.0)
         add("door_" + name, lambda lod, a=(near, far): a[lod].leaf, near=6.0)
         add("backs_" + name, lambda lod, b=furnished(name)["backs"]: b, far=False, shadow=False, near=6.0)
-    add("tower", lambda lod: kit.tower(6, lod), near=10.0)
     add("mill_wheel", houses.mill_wheel, cluster=False, shadow=False, near=14.0)
     for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
                                       ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
@@ -1113,7 +1152,6 @@ def scatter():
     put("stall_veg", 6.1, -1.9, W + 0.15, y=0)
     put("stall_potion", 4.9, 1.7, W - 0.45, y=0)
     put("well", -4.4, 1.0, y=0)
-    put("tower", 2.4, -13.4, -0.08, 1.18, TERRACE_H)
     put("tree_square", *TREE, y=0)
     for a in (0.35, 1.75, 4.6):
         put("bench", TREE[0] + math.sin(a) * 1.85, TREE[1] + math.cos(a) * 1.85, a, y=0)
@@ -1284,7 +1322,7 @@ def scatter():
     line((-6.4, 7.3), (-2.2, 7.3))
     line((2.2, 11.4), (6.0, 11.4))
     line((-9.4, 11.5), (-4.6, 11.5))
-    line((6.2, 16.0), (10.8, 16.0))
+    line((6.2, 16.0), (8.9, 16.0))
     line((2.35, 16.6), (2.35, 19.1))  # open before the door of the cottage
     line((2.35, 20.35), (2.35, 21.6))
     line((6.2, 20.6), (10.8, 20.6))
@@ -1335,8 +1373,9 @@ def dressing():
 
     def pole(x, y, z, base=None):
         base = float(height(x, z)) - 0.08 if base is None else base
-        p.o.tube([(x, base, z), (x, y + 0.14, z)], 0.045, PLANK, linear(kit.BEAM), 7)
-        p.o.ball((x, y + 0.18, z), 0.065, PLANK, linear(kit.WOOD), 4, 8)
+        p.o.tube([(x, base, z), (x, y + 0.14, z)], 0.02, METAL, linear(kit.IRON), 10)
+        p.o.tube([(x, base, z), (x, base + 0.22, z)], 0.038, METAL, linear(kit.IRON), 10)
+        p.o.ball((x, y + 0.17, z), 0.032, METAL, linear(kit.IRON), 6, 10)
 
     kit.laundry(p, rng, (-10.5, 2.3, 8.0), (-14.6, 2.35, 7.7))
     pole(-10.5, 2.3, 8.0)
@@ -1452,12 +1491,64 @@ def weld_positions(b):
             np.ones((k, 4)), np.zeros((k, 2)), idx)
 
 
+def thin_ground(b, error):
+    """Thins the ground but not its stones: cook_village.py knows them by their
+    11 or 13 vertices and varies them one by one."""
+    tri = np.asarray(b[6]).reshape(-1, 3).astype(np.int64)
+    part = np.arange(len(b[0]))
+    for _ in range(8):
+        np.minimum.at(part, tri.reshape(-1), np.repeat(part[tri].min(1), 3))
+        part = part[part]
+    size = np.bincount(part, minlength=len(part))[part]
+    stone = np.isin(size, (11, 13))[tri[:, 0]]
+    if stone.all() or not stone.any():
+        return b if stone.all() else simplify.thin(b, error)
+
+    def only(mask):
+        used, remap = np.unique(tri[mask], return_inverse=True)
+        return tuple(x[used] for x in b[:6]) + (remap.reshape((-1,) + np.asarray(b[6]).shape[1:]),)
+
+    rest, stones = simplify.thin(only(~stone), error), only(stone)
+    joined = tuple(np.concatenate([x, y]) for x, y in zip(rest[:6], stones[:6]))
+    return joined + (np.concatenate([rest[6], stones[6] + len(rest[0])]).astype(np.asarray(b[6]).dtype),)
+
+
+def lighten(name, b):
+    """What no eye can reach goes, then what changes nothing one can see."""
+    if name.startswith("shadow"):
+        return simplify.thin(b, 0.04)
+    if name.endswith("_f"):
+        return coplanar.lift(b)  # leaves are cards: thinning could lose one
+    if name.startswith("horizon"):
+        return coplanar.clip(b)
+    far = "_lod1" in name
+    module = name.rsplit("_", 2)[0]
+    if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel")):
+        if name.startswith("in_"):
+            lo, hi = b[0].min(0), b[0].max(0)
+            xs, zs = (np.linspace(lo[a] + 0.33, hi[a] - 0.33, 4) for a in (0, 2))
+            ys = [y for y in (0.3, 1.0, 1.5, 2.2, 2.9) if y < hi[1] - 0.05]
+            b = hidden.strip(b, hidden.inside([(x, y, z) for x in xs for y in ys for z in zs]))
+        elif len(b[6]) > 1500:
+            views = hidden.outside(b[0])
+            if module in interiors.NAMES:  # window frames and reveals are also seen from the room
+                x, z, w, d, _ = houses.footprints(SPECS[module])[0]
+                g = SPECS[module]["volumes"][0].get("ground", houses.GROUND)
+                views = itertools.chain(views, hidden.inside(
+                    [(x + i * (w / 2 - 0.35), y, z + j * (d / 2 - 0.35))
+                     for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
+            b = hidden.strip(b, views)
+    error = 0.015 if far else 0.005 if name.startswith("ground") else 0.002
+    return coplanar.clip(thin_ground(b, error) if name.startswith("ground") else simplify.thin(b, error))
+
+
 def save(name, mesh, occlusion, foliage=False, lamps=()):
     b = bake(mesh, occlusion, lamps, foliage)
     if b is None:
         return None
     if name.startswith("shadow"):
         b = weld_positions(b)
+    b = lighten(name, b)
     write_glb(OUT / "mesh" / f"{name}.glb", b)
     p, idx = b[0], b[6]
     return {"file": f"mesh/{name}.glb", "triangles": len(idx), "vertices": len(p),
@@ -1473,11 +1564,12 @@ def emit(name, level, piece, occlusion):
     return parts
 
 
-def rooms(boxes):
+def rooms(boxes, only=None):
     """`interiors` of placement.json. World coordinates, except the mesh, which
     is in the frame of its house (`transform`). `boxes` is the collision list."""
     out, first, seen = [], 0, {}
-    for name, x, y, z, yaw in PLACES:
+    places = PLACES if only is None else [p for p in PLACES if p[0] == only]
+    for name, x, y, z, yaw in places:
         count = len(houses.footprints(SPECS[name]))
         mine, first = list(range(first, first + count)), first + count
         if name not in interiors.NAMES:
@@ -1527,9 +1619,9 @@ def rooms(boxes):
         portals.insert(0, {"kind": "door", "center": world(dx, dh / 2, dz), "yaw": round(yaw + face, 4), "width": dw,
                            "height": dh})
         mesh = {}
-        occlusion = Occlusion([room.p.o], 4.0, 10.0)
+        occlusion = None if only else Occlusion([room.p.o], 4.0, 10.0)
         lamps = [(q, rad, pw) for q, rad, pw in room.p.lamps]
-        for kind, part, label in (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage")):
+        for kind, part, label in (() if only else (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage"))):
             info = save(f"in_{label_}_{kind}", part, occlusion, kind == "f", lamps)
             if info:
                 mesh[label] = info
@@ -1550,6 +1642,31 @@ def rooms(boxes):
                           walls + [box(*b) for b in room.blocks]},
         })
         out[-1].update(levels=[floors.ground_level(out[-1])], stairs=[])
+        up = room.upper
+        if not up:
+            continue
+
+        def area(q):
+            return box((q[0] + q[1]) / 2, (q[2] + q[3]) / 2, (q[1] - q[0]) / 2, (q[3] - q[2]) / 2)
+
+        floor, ceil = round(y + up["floor"], 3), round(y + up["ceiling"], 3)
+        volumes = [area(f) for f in up["floors"]]
+        out[-1]["levels"].append({
+            "index": 1, "floor_height": floor, "ceiling_height": ceil, "floors": volumes,
+            "holes": [area(q) for q in up["holes"]], "walls": [area(q) for q in up["walls"]],
+            "rails": [area(q) for q in up["rails"]],
+            "rooms": [{"name": up["name"], "volume": [volumes[0][0], round((floor + ceil) / 2, 3), volumes[0][1],
+                                                      volumes[0][2], round((ceil - floor) / 2, 3), volumes[0][3],
+                                                      volumes[0][4]]}]})
+        flight = room.stair
+        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
+                                                 for a, b in flight["flights"]]}
+        if flight["landing"]:
+            stair["landings"] = [{"rect": area(flight["landing"][0]), "height": round(y + flight["landing"][1], 3)}]
+        out[-1]["stairs"] = [stair]
+        if up["name"] != "loft":
+            out[-1]["portals"] += [{"kind": "window", "center": world(px, py + h / 2, pz), "yaw": round(yaw + a, 4),
+                                    "width": w, "height": h} for px, pz, py, w, h, a in room.upper_holes]
     return out
 
 
@@ -1683,6 +1800,7 @@ def main():
         for lod, piece in enumerate(built[name]):
             if piece is not None:
                 entry["lods"].append(emit(name, lod, piece, None))
+        lodcolour.rebalance(OUT, entry["lods"], layers)  # thinning moved the means a little
         kit_out[name] = entry
 
     # Clusters: the far level of everything that never moves, merged per sector.
@@ -1753,7 +1871,7 @@ def main():
     occluders = [{"center": [round(float(cx), 3), round(float(y + (eave - 0.2) / 2), 3), round(float(cz), 3)],
                   "yaw": round(yaw, 4), "size": [round(hx * 2 - 0.55, 3), round(eave - 0.2, 3), round(hz * 2 - 0.55, 3)]}
                  for cx, cz, hx, hz, yaw, y, eave in BOXES]
-    circles = [[-4.4, 1.0, 0.72], [TREE[0], TREE[1], 0.5], [2.4, -13.8, 1.05]]
+    circles = [[-4.4, 1.0, 0.72], [TREE[0], TREE[1], 0.5]]
     for name, list_ in instances.items():
         radius = {"lamp": 0.12, "beehive": 0.25, "scarecrow": 0.15, "mailbox": 0.12, "sheep": 0.3}.get(name)
         if name.startswith("tree") and name != "tree_square":
@@ -1822,6 +1940,7 @@ def main():
     size = sum(f.stat().st_size for f in (OUT / "mesh").glob("*.glb"))
     print("village built in %.0f s: %d instances, %d lights, %.1f Mo of meshes" % (
         time.time() - start, sum(map(len, instances.values())), len(lamps), size / 1e6))
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=False)
 
 
 if __name__ == "__main__":
