@@ -509,7 +509,7 @@ mod tests {
         assert_eq!(size_of::<Prop>(), 64);
         assert_eq!(size_of::<Node>(), 16);
         assert_eq!(size_of::<Blade>(), 20);
-        assert_eq!(size_of::<Ground>(), 20);
+        assert_eq!(size_of::<Ground>(), 32);
         assert_eq!(size_of::<flora::Vertex>(), 32);
         assert_eq!(size_of::<Sample>(), 20);
         assert_eq!(size_of::<Hitch>(), 20);

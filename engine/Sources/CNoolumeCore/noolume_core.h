@@ -29,7 +29,8 @@ typedef struct { int32_t cx, cz; uint32_t level, count, segments; float width; }
 typedef struct { float rows[12]; float info[4]; } NoolumeProp;
 typedef struct { uint32_t species, lod, first, count; } NoolumeDraw;
 typedef struct { float position[3]; uint8_t shape[4]; uint8_t tone[4]; } NoolumeBlade;
-typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4]; } NoolumeGround;
+typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4];
+                 float coarse_height; int8_t coarse_normal[4]; uint8_t coarse_cover[4]; } NoolumeGround;
 typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t extra[4]; } NoolumeVertex;
 
 // flags: material (0 opaque, 1 foliage, 2 water) | fading << 2.

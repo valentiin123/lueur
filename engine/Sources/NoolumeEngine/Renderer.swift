@@ -686,6 +686,8 @@ public final class Renderer {
             // `matrix` leaves the wanted light matrix in `view_projection`.
             withUnsafeBytes(of: u.view_projection) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 1) }
             e.setRenderPipelineState(groundShadow)
+            // The ground casts with the shape it is seen with.
+            withUnsafeBytes(of: f.uniforms.eye) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 3) }
             // The near cascade is drawn every frame: only its own ground.
             for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
             e.setRenderPipelineState(plantShadow)

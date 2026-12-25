@@ -1041,7 +1041,7 @@ impl Planner {
                 let full = meadow::capacity(level);
                 let blades = (density(nearest) * CELL * CELL).min(full as f32);
                 let sown = self.sown.get(&(i, j, level)).map_or(1.0, |&c| c as f32 / full as f32);
-                let segments = if nearest < 9.0 { 3 } else if nearest < 30.0 { 2 } else { 1 };
+                let segments = if nearest < 16.0 { 3 } else if nearest < 36.0 { 2 } else { 1 };
                 // Cells behind the camera are sown ahead of time, so that
                 // turning never shows a bare one.
                 if !seen {

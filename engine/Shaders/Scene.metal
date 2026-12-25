@@ -6,7 +6,8 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail;
 };
-struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover; };
+struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
+                float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
 struct Blade { packed_float3 position; packed_uchar4 shape; packed_uchar4 tone; };
 struct Vertex { packed_float3 position; packed_float3 normal; packed_uchar4 color; packed_uchar4 extra; };
 struct Prop { float4 r0, r1, r2, info; };
@@ -284,12 +285,26 @@ struct GroundOut {
     float3 previous;
 };
 
+// 0 near, 1 where the vertex stands on the parent node's grid. The quadtree
+// merges a node of side s once its parent is 1.8 s away: every vertex is then at
+// least that far, and a coarser neighbour's shared edge too (no crack).
+static float ground_morph(Ground g, float2 eye) {
+    float level = float(g.normal[3]), side = 32.0 * exp2(level);
+    if (level > 4.5) { return 0.0; }   // the roots never merge
+    return saturate((length(float3(g.position).xz - eye) - 1.2 * side) / (0.55 * side));
+}
+
 vertex GroundOut ground_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]]) {
     GroundOut o;
     o.world = float3(v[id].position);
-    o.normal = float3(char3(v[id].normal[0], v[id].normal[1], v[id].normal[2])) / 127.0;
-    o.cover = float4(uchar4(v[id].cover)) / 255.0;
+    // Towards the parent's grid before the quadtree merges this node into it:
+    // the ground never changes shape at once.
+    float k = ground_morph(v[id], u.eye.xz);
+    o.world.y = mix(o.world.y, v[id].coarseHeight, k);
+    o.normal = mix(float3(char3(v[id].normal[0], v[id].normal[1], v[id].normal[2])),
+                   float3(char3(v[id].coarseNormal[0], v[id].coarseNormal[1], v[id].coarseNormal[2])), k) / 127.0;
+    o.cover = mix(float4(uchar4(v[id].cover)), float4(uchar4(v[id].coarseCover)), k) / 255.0;
     o.position = u.viewProjection * float4(o.world, 1);
     o.current = (u.current * float4(o.world, 1)).xyw;
     o.previous = (u.previous * float4(o.world, 1)).xyw;
@@ -486,8 +501,10 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
 }
 
 vertex float4 ground_shadow_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
-                                   constant float4x4 &light [[buffer(1)]]) {
-    return light * float4(float3(v[id].position), 1);
+                                   constant float4x4 &light [[buffer(1)]], constant float4 &eye [[buffer(3)]]) {
+    float3 p = float3(v[id].position);
+    p.y = mix(p.y, v[id].coarseHeight, ground_morph(v[id], eye.xz));
+    return light * float4(p, 1);
 }
 
 // ---------------------------------------------------------------- grass
@@ -615,6 +632,14 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float t = min(float(row) / segments, 1.0);
     float side = (id & 1) ? 1.0 : -1.0;
     if (id >= uint(segments) * 2) { side = 0.0; t = 1.0; }
+    // A blade folds into the shape with one segment less before its cell is
+    // drawn with it (planner: 3 segments under 16 m, 2 under 36 m).
+    if (segments > 1.5) {
+        float2 band = segments > 2.5 ? float2(9.0, 14.0) : float2(28.0, 34.0);
+        float fold = saturate((length(root.xz - u.eye.xz) - band.x) / (band.y - band.x));
+        t = mix(t, min(float(row) / (segments - 1.0), 1.0), fold);
+        if (row == uint(segments) - 1) { side *= 1.0 - fold; }
+    }
 
     float3 points[2];
     float3 tangent = float3(0, 1, 0);
