@@ -221,7 +221,6 @@ impl Player {
         let parts = (long / 0.08).ceil();
         let (dx, dz) = (dx / parts, dz / parts);
         for _ in 0..parts as u32 {
-            let (ox, oz) = (self.x, self.z);
             let (nx, nz) = match village::site() {
                 Some(v) => v.walk(self.x, self.z, self.height, dx, dz),
                 None => (self.x + dx, self.z + dz),

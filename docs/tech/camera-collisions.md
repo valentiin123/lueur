@@ -1,6 +1,6 @@
-# Collisions et caméra (branche `fix/camera-collisions`)
+# Collisions et caméra (branche `fix/camera-2`)
 
-État au 25/12/2026. **Rien n'a été essayé sur iPhone. Les objectifs « zéro traversée » et « zéro blocage » ne sont pas atteints.** Village : art de `main` à la fusion de la 0.12.0, recuit avec ce code. `d08111a` (fenêtres des étages), arrivé ensuite, n'est ni fusionné ni testé.
+État au 25/12/2026. **Rien n'a été essayé sur iPhone. « Zéro traversée » et « zéro blocage » ne sont pas atteints** (9 traversées à la marche, 44 en saut, 1 position bloquée à la marche). Village : art avec `d08111a`, `origin/main` et `release/0.13` fusionnés.
 
 ## Fait
 - Collisions à plusieurs niveaux (`core/src/walk.rs`, format `floors` v1), linteaux de porte, voxels de la géométrie construite hors des maisons (section `SOLV`).
@@ -31,56 +31,57 @@ Algorithmes essayés, mêmes lieux (bras < 0,8 m / dans la géométrie / héros 
 Le code de départ est gardé. À régler avec l'art (plus de hauteur ou de recul à l'étage), puis à juger à l'œil avec la découpe.
 
 ## Critères et nombres
-Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si :
-- une mesure de caméra est pire que la caméra de `main` (portée dans `core/src/main_camera.rs`, mêmes lieux, mêmes images, déplacement de la branche) ;
-- saut en tournant ou en marchant, recul brusque ou caméra sous le sol : plus de 0 ;
-- géométrie, héros masqué, bras < 0,8 m ou vue gênée non découpée dépassent les valeurs atteintes ci-dessous ;
-- cellules sans retour, chutes ou pièces manquées : plus de 0 ; héros immobile : plus de 2 ; traversées : plus de 209 à la marche, 736 en saut (**plafonds de non-régression, pas l'objectif**).
+Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 1 ; traversées > 9 à la marche, 44 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
-Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
+| Déplacement | Avant | Après |
+|---|---|---|
+| Traversées à la marche / en saut | 209 / 736 | 9 / 44 |
+| Héros immobile à la marche | 2 | 1 (vers -9,47 9,50 : on en sort en sautant) |
+| Cellules sans retour, chutes | 0, 0 | 0, 0 |
+| Pièces atteintes | 33 / 33 | 33 / 33 |
 
-| Zone (vues) | Caméra | Dans la géométrie | Héros masqué | Gêné sans découpe | Bras < 0,8 m | Sauts en tournant | Sauts en marchant |
-|---|---|---|---|---|---|---|---|
-| Rue (316 368) | main | 11 622 | 23 135 | 27 817 | 87 | 5 502 | 132 |
-| Rue | branche | 10 255 | 9 636 | 42 | 9 | 0 | 0 |
-| Pièce au rez (10 998) | main | 4 225 | 2 099 | 4 863 | 3 217 | 69 | 44 |
-| Pièce au rez | branche | 3 539 | 1 973 | 0 | 3 118 | 0 | 0 |
-| Étage (14 508) | main | 4 245 | 1 587 | 4 476 | 14 181 | 0 | 0 |
-| Étage | branche | 2 665 | 1 351 | 0 | 10 260 | 0 | 0 |
+Caméra, exploration complète finale (les lieux dépendent du déplacement : ne pas comparer aux nombres d'avant) :
 
-À lire avec prudence :
-- « Géométrie » et « masqué » restent élevés : la caméra tient sa distance et compte sur la découpe, **qui est dans le shader, non compilé**. Sans elle, ces vues sont cassées.
-- À l'étage, le bras est sous 0,8 m dans 10 260 vues sur 14 508 (71 %) : mieux que `main`, mais mauvais.
-- Les longueurs ont été réglées contre ce robot et ce village.
-- Les mesures de la version précédente (696 traversées, 23 334 bras courts) portaient sur un autre village : pas de comparaison directe.
+| Zone (vues) | Caméra | Géométrie | Héros masqué | Gêné sans découpe | Bras < 0,8 m |
+|---|---|---|---|---|---|
+| Rue (316 368) | main | 11 372 | 22 689 | 27 321 | 89 |
+| Rue | branche | 9 704 | 9 150 | 45 | 11 |
+| Rez (11 934) | main | 4 531 | 2 256 | 5 231 | 3 867 |
+| Rez | branche | 3 913 | 2 241 | 0 | 3 281 |
+| Étage (13 494) | main | 4 215 | 1 495 | 4 372 | 13 201 |
+| Étage | branche | 2 358 | 941 | 0 | 9 527 (71 %) |
 
-| Déplacement | Branche |
-|---|---|
-| Pièces atteintes | 33 sur 33 |
-| Cellules sans retour (nouvel essai exhaustif, sauts compris) | 0 |
-| Héros immobile | 2 |
-| Traversées à la marche / en saut | 209 / 736 |
-| Chutes | 0 |
-
-Traversées, non résolues : sur un échantillon, presque toutes dans les maisons ou leurs portes, en saut pour la plupart. Essais écartés : sans voxels, 431 / 1 054 ; voxels au sol seulement, 236 / 1 058, 1 cellule sans retour, 1 pièce perdue. Le déplacement de `main` n'a pas été mesuré par ce robot sur ce village.
-
-Dernière exécution, code final : robot réussi ; `cargo test` de `core` hors robot, 78 + 2 réussis ; `core/ffi`, 3 réussis ; 33 pièces atteintes et retour vers la rue (grille 10 cm).
+À lieux égaux (ceux d'avant les corrections), avant → après : rue géométrie 10 255 → 10 247, masqué 9 636 → 9 631, bras 9 → 7 ; rez 3 529 → 3 533, 1 973 → 1 989, 3 118 → 3 130 ; étage 2 667 → 2 671, 1 209 → 1 196, 10 248 → 10 256. Quelques vues de plus (≤ 16) que la branche d'avant, toujours moins que `main`. Les plafonds du test sont ceux de l'exploration finale.
 
 ## Coût
-- Pas + vue (robot, VPS) : 21,7 µs (27,6 à la version précédente ; 9,7 pour l'ancien code sur l'ancien village). Ordre de grandeur, charges variables.
-- Allocations par image : non remesurées depuis la version précédente.
-- iPhone et GPU : non mesurés. La découpe ajoute un `discard` sur le village dans les images concernées.
+- Pas + vue (robot, VPS, charge variable) : 25 µs avant, 31 µs après, mêmes lieux. `landing` tourne à chaque pas, même à plat (deux `free` de plus). La sauter quand la hauteur ne change pas, avec la levée en poche et le contrôle à mi-chemin retirés, a été essayé : 20 / 32 traversées, 7 immobiles, 3 sans retour. Elle filtre donc aussi la marche.
+- iPhone et GPU : non mesurés. Allocations par image : non remesurées.
+
+## Relecture (fix/camera-2)
+- La levée de la règle des voxels en poche (`shut_in`) est sans doute presque sans effet : `landing` refuse ensuite le même pas (déduit du code, non vérifié). À simplifier.
+- Le contrôle à mi-chemin de `landing` pourrait accrocher le héros à un coin de mur (non vérifié ; à essayer au doigt).
+
+## Découpe : relecture à la main de Swift et Metal (non compilés)
+Rien d'incohérent vu à la lecture (`cut` présent dans Rust, C, Metal ; `jump` transmis). Sans la découpe, sur 341 796 vues : 15 975 dans la géométrie et 12 332 héros masqué (étage : 17 % et 7 %) sont des vues cassées.
+- Elle ne jette que le village (opaque et découpé) : ni sol, ni nature, ni eau, ni fumée.
+- Elle n'est **pas tramée** : bord net, apparition d'un coup (maintien 0,25 s). Historique du lissage temporel non vérifié.
+- Elle coûte le test de profondeur anticipé du village pendant qu'elle est active.
+
+## Réunion avec `perf/a-coups-relue` (`Renderer.swift`, un conflit)
+Garder leur `bound` et notre choix d'état (`cut` est constant sur l'image) :
+```swift
+if !villageBound { e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.villageFade : set.village) }
+drawVillage(e, d, bound: &villageBound)
+```
 
 ## Non compilé
 `app/Sources/GameViewController.swift` (saut), `engine/Sources/NoolumeEngine/Renderer.swift` (champ `jump`, découpe), `engine/Shaders/Scene.metal` (`cut`), `engine/Sources/CNoolumeCore/noolume_core.h` (`NoolumeInput` 48 octets, `NoolumeUniforms.cut`). Aucune CI ; les images de référence seront à revoir.
 
 ## Reste
-1. Traversées à zéro : faire correspondre les boîtes de collision des maisons à la géométrie dessinée (avec l'art).
-2. Les 2 positions où le héros reste immobile.
-3. Caméra à l'étage : bras court (pièces basses et étroites).
-4. Compiler et essayer sur iPhone ; juger la découpe à l'œil.
-5. Non faits de `camera-mouvement.md` : champ variable, inclinaison en pente et en chute, règles de pente, demi-tour, axe des portes, zone morte du manche, secousse, touches prédites, panneau de réglages, cadrage de conversation.
-6. Relecture par un autre agent (`regles-moteur.md` §4).
+1. 9 + 44 traversées et 1 position immobile : faire correspondre boîtes de collision et géométrie (avec l'art).
+2. Caméra à l'étage : bras court (combles bas).
+3. Compiler et essayer sur iPhone ; juger la découpe à l'œil.
+4. Non faits de `camera-mouvement.md` : champ variable, inclinaison en pente et en chute, règles de pente, demi-tour, axe des portes, zone morte du manche, secousse, touches prédites, panneau de réglages, cadrage de conversation.
 
 ## Reprise
 `export RUSTUP_HOME=$HOME/.hermes/mcp/rust/rustup CARGO_HOME=$HOME/.hermes/mcp/rust/cargo`
@@ -92,3 +93,5 @@ Cuire : `python scripts/cook_village.py <copie>/art/village/out app/Generated/vi
 Tester : `NOOLUME_VILLAGE=$PWD/app/Generated/village.nvil cargo test --release --manifest-path core/Cargo.toml -- --skip robot`
 
 Robot (environ 5 min) : même commande avec `robot -- --nocapture`. `ROBOT_SPOTS=<fichier>` garde les lieux et saute ensuite l'exploration (et donc les critères de déplacement).
+
+Diagnostic du robot : `ROBOT_MOVES=1` (déplacement seul), `ROBOT_CROSS=1` (chaque traversée), `ROBOT_PROBE="x z y"` (où mène chaque geste depuis un lieu).
