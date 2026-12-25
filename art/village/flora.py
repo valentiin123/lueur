@@ -343,5 +343,5 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
                 d = norm(np.array([rng.gauss(0, 1), rng.gauss(-0.2, 0.6), rng.gauss(0, 1)]))
                 q = centre + d * [r * 0.92, r * 0.68, r * 0.92]
                 p.o.ball(q, 0.055, FLAT, linear(fruit), 4, 7)
-                p.o.tube([q, centre + d * [r * 0.45, r * 0.34, r * 0.45]], 0.006, BARK, linear("#6b5a3c"), 3)
+                p.o.tube([q, centre + d * [r * 0.2, r * 0.15, r * 0.2]], 0.006, BARK, linear("#6b5a3c"), 3)
     return crown
