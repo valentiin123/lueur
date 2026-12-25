@@ -19,3 +19,6 @@ Relecture par un agent qui n'a écrit aucune des trois branches. VPS seulement, 
 - Tailles de l'exécutable et d'`Assets.car`. `space` (actool) : ni gain, ni pixels identiques, ni effet sur le
   décodage de l'image de lancement vérifiés ; à retirer si l'un d'eux déçoit.
 - Démarrage sur iPhone.
+
+## 0.17.0
+`ASSETCATALOG_COMPILER_OPTIMIZATION: space` retiré avant livraison : ni gain, ni pixels, ni décodage de l’image de lancement vérifiés.

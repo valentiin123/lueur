@@ -1,3 +1,17 @@
+# Passation 0.17.0
+
+Noolum, `com.valentiin.noolum`, 0.17.0 (17), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `fix/camera-4` (caméra, étages, fondu), `perf/reunion-2`, `feat/son-relu` et la refonte physique et saut (`physique-hero.md`).
+
+## Fait
+- Toucher dans le cœur (`core/src/touch.rs`, testé) : tape à droite ou doigt droit immobile, second doigt à droite, pendant que le pouce gauche dirige.
+- Contrôleur à pas fixe 1/120 s, saut selon l'appui, contacts sur la largeur du corps, habitants solides, élasticité du corps (valeurs v10, pieds non déformés).
+
+## Non prouvé ou non atteint
+- 12 traversées restantes au robot (8 à la marche, 4 en saut) ; zéro visé, non atteint. Plafonds inchangés, robot rapporté sans bloquer en CI.
+- Rayon de 0,28 m dehors (0,20 m dedans) pour un héros de 0,82 m de large : les bords du poil peuvent encore entrer dans un mur.
+- Forme v10 de Pompli non intégrée : seules les valeurs d'élasticité le sont.
+- Sensation du saut, des touches et de l'élasticité, son, chauffe et cadence : à essayer sur iPhone.
+
 # Passation 0.16.0
 
 Version 0.16.0 (16), Noolum, `com.valentiin.noolum`, ni signature ni profil. Rien n'est essayé sur appareil. Réunit `fix/lointain`, `perf/mesures-relue`, `perf/sol` (relue : cellules avant les tuiles, voir `optim-sol.md`).
