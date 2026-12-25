@@ -53,7 +53,8 @@ def load(name="build"):
     module.WOODS = HERE / "village_woods.json"
     if name != "__main__":
         sys.modules[name] = module
-    exec(compile(patched(path.read_text()), str(path), "exec"), module.__dict__)
+    module.SOURCE = patched(path.read_text())  # part of the build's fingerprint
+    exec(compile(module.SOURCE, str(path), "exec"), module.__dict__)
     return module
 
 
@@ -75,4 +76,4 @@ if __name__ == "__main__":
     if "fetch" in sys.argv[1:]:
         fetch()
     else:
-        load("__main__")
+        load().main()  # registered under its name: worker processes find it
