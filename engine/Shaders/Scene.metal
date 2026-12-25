@@ -11,6 +11,10 @@ struct Blade { packed_float3 position; packed_uchar4 shape; packed_uchar4 tone; 
 struct Vertex { packed_float3 position; packed_float3 normal; packed_uchar4 color; packed_uchar4 extra; };
 struct Prop { float4 r0, r1, r2, info; };
 struct GrassParams { float width, segments, reach, count; };
+// Water on the character (core/src/water.rs), feet first in wet and film.
+struct WaterFx { float4 body, state, wet[4], film[4], ripples[16], lamps[6]; };
+struct Print { float4 at, look; };     // position, yaw; half length, water, pitch
+struct Drop { float4 at, motion; };    // position, radius; velocity, landing height
 
 struct Surface {
     float4 color [[color(0)]];
@@ -443,6 +447,13 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
 
     float wet = 1.0 - smoothstep(0.02, 0.28, in.world.y);
     albedo *= 1.0 - wet * 0.45;
+    // Caustics: thin bright lines where two drifting fields cross.
+    if (in.world.y < -0.02) {
+        float c1 = noise.sample(tiled, p / 1.1 + u.eye.w * float2(0.031, 0.019), level(1.0)).r;
+        float c2 = noise.sample(tiled, p / 0.8 - u.eye.w * float2(0.023, 0.037), level(1.0)).g;
+        float caustic = pow(1.0 - saturate(abs(c1 - c2) * 4.0), 6.0);
+        albedo *= 1.0 + caustic * 0.7 * smoothstep(-1.2, -0.05, in.world.y);
+    }
 
     // Gullies and ledges on far rock, where the mesh is too coarse to show them.
     float massif = steep * smoothstep(120.0, 300.0, distance);
@@ -463,6 +474,13 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float3 color = light_in(albedo, bumped, lit * (1.0 - contact.x * 0.45), ao,
                             indirect(in.world, n, volume, area), u);
     color += albedo * lamp_light(in.world, bumped, volume, area) * ao;
+    // Soaked sand just above the water mirrors the sky at grazing angles.
+    if (wet > 0.0 && in.world.y > -0.01) {
+        float3 eye = normalize(u.eye.xyz - in.world);
+        float3 mirrored = reflect(-eye, n);
+        float grazing = 0.02 + 0.98 * pow(1.0 - saturate(dot(n, eye)), 5.0);
+        color += sky_at(float3(mirrored.x, abs(mirrored.y), mirrored.z), sky, 3.0) * grazing * wet * 0.6;
+    }
 
     Surface s;
     s.color = finish(color, in.world, u, sky);
@@ -503,11 +521,28 @@ struct BladeState {
     packed_half3 tint, glow_root, glow_tip;
 };
 
-kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
+// A blade stays inside the hull of its root, knee and tip, thickened by its half
+// width: out of view when all three points are beyond one plane by more than it.
+static bool blade_out(float3 root, float3 knee, float3 tip, float width, float3 eye, float4x4 viewProjection) {
+    float4x4 t = transpose(viewProjection);
+    float farthest = max(distance(eye, root), max(distance(eye, knee), distance(eye, tip)));
+    float radius = max(0.02 * width, farthest * 0.00055) * 1.01 + 0.01;
+    float4 planes[6] = { t[3] + t[0], t[3] - t[0], t[3] + t[1], t[3] - t[1], t[2], t[3] - t[2] };
+    for (int k = 0; k < 6; k++) {
+        float limit = -radius * length(planes[k].xyz);
+        if (dot(planes[k], float4(root, 1)) < limit && dot(planes[k], float4(knee, 1)) < limit
+            && dot(planes[k], float4(tip, 1)) < limit) { return true; }
+    }
+    return false;
+}
+
+// Also lists the blades in view, for an indirect draw of those alone.
+kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                           constant GrassParams &g [[buffer(2)]], constant float4 &rect [[buffer(3)]],
                           device BladeState *states [[buffer(4)]], constant float4 &area [[buffer(5)]],
                           texture2d<float> noise [[texture(2)]], texture2d<float> contacts [[texture(3)]],
-                          texture3d<float> volume [[texture(9)]], uint instance [[thread_position_in_grid]]) {
+                          texture3d<float> volume [[texture(9)]], device uint *visible [[buffer(6)]],
+                          device atomic_uint *drawn [[buffer(7)]], uint instance [[thread_position_in_grid]]) {
     if (instance >= uint(g.count)) { return; }   // whole threadgroups only (simulator)
     Blade blade = blades[instance];
     float3 root = float3(blade.position);
@@ -542,6 +577,12 @@ kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uni
     s.contact = contact.x;
     s.lean = facing * bend + wind_at(root.xz, u.eye.w, phase, u.player.w, noise);
     s.before = facing * bend + wind_at(root.xz, u.previousEye.w, phase, u.player.w, noise);
+    float l = length(s.lean);
+    float3 knee = root + float3(s.lean.x * height * 0.12, height * 0.66, s.lean.y * height * 0.12);
+    float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
+    // Unlisted blades are never drawn: the rest of their state is not needed.
+    if (blade_out(root, knee, tip, g.width, u.eye.xyz, u.viewProjection)) { return; }
+    visible[atomic_fetch_add_explicit(drawn, 1, memory_order_relaxed)] = instance;
     // Drifts of darker clover green and of sunny straw.
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));
     s.tint = half3(mix(float3(1), float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r))
@@ -549,8 +590,6 @@ kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uni
     // Cloud shade and lamp light vary little along a blade: root and tip, then
     // interpolated. (The cloud alone at the root shows: it is read along the
     // sun, so height moves it.)
-    float l = length(s.lean);
-    float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
     s.cloud = half2(cloud_shade(root, u, noise), cloud_shade(tip, u, noise));
     s.glow_root = half3(lamp_glow(root, volume, area));
     s.glow_tip = half3(lamp_glow(tip, volume, area));
@@ -561,9 +600,11 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
                              const device Blade *blades [[buffer(0)]],
                              constant Uniforms &u [[buffer(1)]],
                              constant GrassParams &g [[buffer(2)]],
-                             const device BladeState *states [[buffer(4)]]) {
-    Blade blade = blades[instance];
-    BladeState s = states[instance];
+                             const device BladeState *states [[buffer(4)]],
+                             const device uint *visible [[buffer(5)]]) {
+    uint index = visible[instance];
+    Blade blade = blades[index];
+    BladeState s = states[index];
     float3 root = float3(blade.position);
     float4 shape = float4(uchar4(blade.shape)) / 255.0;
     float4 tone = float4(uchar4(blade.tone)) / 255.0;
@@ -808,9 +849,38 @@ vertex WaterOut water_vertex(uint id [[vertex_id]], const device Ground *v [[buf
     return o;
 }
 
+// Slope of the rings spreading from steps, entries and drops.
+static float2 ripple_slope(float2 p, constant WaterFx &fx) {
+    float2 slope = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float4 ring = fx.ripples[i];
+        if (ring.w <= 0.0) { continue; }
+        float2 from = p - ring.xy;
+        float d = length(from);
+        float x = d - 0.45 * ring.z;
+        if (abs(x) > 0.35 || d < 1e-3) { continue; }
+        float height = ring.w * exp(-0.9 * ring.z) * saturate(1.0 - ring.z / 4.0) * (1.0 - abs(x) / 0.35);
+        slope += from / d * (height * 0.35 * sin(x * 40.0) / sqrt(1.0 + 4.0 * d));
+    }
+    return slope;
+}
+
+// The nearest lamps in the water: a narrow streak, stretched by the ripples.
+static float3 lamp_streaks(float3 world, float3 r, constant WaterFx &fx) {
+    float glow = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float4 lamp = fx.lamps[i];
+        if (lamp.w <= 0.0) { continue; }
+        float3 d = r - normalize(lamp.xyz - world);
+        glow += exp(-(dot(d.xz, d.xz) * 900.0 + d.y * d.y * 60.0));
+    }
+    return float3(6.0, 3.1, 1.1) * glow;
+}
+
 fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
-                               texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
+                               texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
+                               constant WaterFx &fx [[buffer(6)]]) {
     float2 p = in.world.xz;
     float t = u.eye.w;
     float2 a = noise.sample(tiled, p / 9.0 + t * float2(0.021, 0.013)).rg;
@@ -820,6 +890,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     // Breeze patches ruffle some of the surface and leave the rest glassy.
     float breeze = smoothstep(0.40, 0.66, noise.sample(tiled, p / 23.0 - t * float2(0.012, 0.007)).r);
     float2 slope = ((a - 0.5) * 0.16 + (b - 0.5) * (0.10 + 0.20 * breeze) + (c - 0.5) * (0.04 + 0.18 * breeze)) * calm;
+    slope += ripple_slope(p, fx);
     float3 n = normalize(float3(slope.x, 1, slope.y));
     float3 view = normalize(u.eye.xyz - in.world);
     float3 r = reflect(-view, n);
@@ -835,21 +906,28 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     reflection = mix(bank, reflection, smoothstep(skyline - 0.035, skyline + 0.045, r.y));
     float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
     float3 body = mix(float3(0.040, 0.150, 0.140), float3(0.004, 0.035, 0.080), smoothstep(0.0, 1.6, depth));
-    // Stones seen through the shallows, shifted by the ripples.
-    float4 bed = noise.sample(tiled, (p + slope * 1.5) / 1.3);
-    float3 stones = mix(float3(0.085, 0.095, 0.045), float3(0.27, 0.22, 0.13), smoothstep(0.35, 0.75, bed.b));
-    body = mix(stones, body, smoothstep(0.05, 0.75, depth));
     float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
-    float3 color = mix(body * (0.6 + 1.2 * lit), reflection * 0.82, min(saturate(fresnel * 1.3 + 0.03), 0.72));
+    // Beer-Lambert along the way down and back: what is left of the bed, which
+    // is the ground already drawn underneath. `color` is premultiplied.
+    float3 through = exp(-max(in.depth, 0.0) * (1.0 + 1.0 / max(view.y, 0.15)) * float3(0.90, 0.45, 0.35));
+    float left = dot(through, float3(1.0 / 3.0));
+    float mirror = min(saturate(fresnel * 1.3 + 0.03), 0.72) * smoothstep(0.0, 0.05, in.depth);
+    float3 color = body * (0.6 + 1.2 * lit) * (1.0 - left) * (1.0 - mirror) + reflection * 0.82 * mirror;
+    float alpha = 1.0 - (1.0 - mirror) * left;
+    color += lamp_streaks(in.world, r, fx) * max(fresnel, 0.06) * smoothstep(0.0, 0.05, in.depth);
     float spark = pow(saturate(dot(r, u.sun.xyz)), 260.0);
     color += float3(6.5, 3.8, 2.0) * spark * lit;
     // Foam: a lacy line at the shore and a second one a little further out.
     float lace = c.x * 0.6 + b.y * 0.6;
     float foam = (1.0 - smoothstep(0.02, 0.12, depth)) * smoothstep(0.54, 0.78, lace) * 0.65;
     foam += (1.0 - smoothstep(0.0, 0.05, abs(depth - 0.22 - sin(t * 0.9 + lace * 4.0) * 0.05))) * smoothstep(0.60, 0.78, lace) * 0.6;
+    // Churned water where the character stands in it.
+    float around_legs = length(p - fx.body.xz);
+    if (fx.state.x > 0.02) {
+        foam += (1.0 - smoothstep(0.02, 0.10, abs(around_legs - 0.26 * fx.body.w))) * smoothstep(0.50, 0.75, lace) * 0.5;
+    }
     color = mix(color, float3(0.50, 0.50, 0.58) * (0.5 + 0.7 * lit), saturate(foam));
-    // Clear over the shallows, so that the shore line stays soft.
-    float alpha = saturate(smoothstep(0.0, 0.45, in.depth) * (0.80 + fresnel) + foam);
+    alpha = mix(alpha, 1.0, saturate(foam));
     // Lily pads in the quiet water near the banks, a few in flower.
     float2 cell = p / 0.62;
     float2 id = floor(cell);
@@ -865,10 +943,123 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
                 pad = mix(float3(1.0, 0.75, 0.15), float3(0.95, 0.55, 0.68), smoothstep(0.015, 0.04, length(q))) * (0.7 + 0.6 * lit);
             }
             color = mix(color, pad * 0.45, inside);
-            alpha = max(alpha, inside);
+            alpha = mix(alpha, 1.0, inside);
         }
     }
-    return float4(finish(color, in.world, u, sky).rgb, alpha);
+    float cover = max(alpha, 1e-3);
+    return float4(finish(color / cover, in.world, u, sky).rgb * cover, alpha);
+}
+
+// ---------------------------------------------------------------- footprints and drops
+
+struct PrintOut {
+    float4 position [[position]];
+    float3 world;
+    float2 corner;
+    float water;
+};
+
+vertex PrintOut print_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                             const device Print *prints [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    Print mark = prints[instance];
+    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    float2 forward = float2(sin(mark.at.w), -cos(mark.at.w));
+    float2 right = float2(-forward.y, forward.x);
+    float2 at = right * corner.x * mark.look.x * 0.72 + forward * corner.y * mark.look.x;
+    PrintOut o;
+    o.world = mark.at.xyz + float3(at.x, 0.012 + corner.y * mark.look.x * mark.look.z, at.y);
+    o.position = u.viewProjection * float4(o.world, 1);
+    o.corner = corner;
+    o.water = mark.look.y;
+    return o;
+}
+
+// Darker ground under a film that mirrors the sky. Premultiplied.
+fragment float4 print_fragment(PrintOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                               texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
+    float ragged = noise.sample(tiled, in.world.xz * 2.3).g - 0.5;
+    float inside = 1.0 - smoothstep(0.65, 0.95, length(in.corner) + ragged * 0.7);
+    float wet = sqrt(saturate(in.water)) * inside;
+    float3 view = normalize(u.eye.xyz - in.world);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(view.y), 5.0);
+    float3 mirrored = float3(-view.x + ragged * 0.1, view.y, -view.z);
+    float shine = min(fresnel * 1.6, 0.6) * wet;
+    float3 color = sky_at(mirrored, sky, 1.0) * u.sun.w * shine;
+    return float4(color, 1.0 - (1.0 - 0.45 * wet) * (1.0 - shine));
+}
+
+struct DropOut {
+    float4 position [[position]];
+    float2 corner;
+    float3 view;
+    float3 side;
+};
+
+// A bead stretched along its fall.
+vertex DropOut drop_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                           const device Drop *drops [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    Drop bead = drops[instance];
+    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    float3 view = normalize(u.eye.xyz - bead.at.xyz);
+    float speed = length(bead.motion.xyz);
+    float3 along = bead.motion.xyz / max(speed, 1e-3);
+    float3 side = normalize(cross(along, view) + float3(1e-4, 0, 0));
+    float3 world = bead.at.xyz + side * corner.x * bead.at.w + along * corner.y * (bead.at.w + speed * 0.008);
+    DropOut o;
+    o.position = u.viewProjection * float4(world, 1);
+    o.corner = corner;
+    o.view = view;
+    o.side = side;
+    return o;
+}
+
+// Clear in the middle, bright at the rim, the sky upside down, one spark.
+fragment float4 drop_fragment(DropOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                              texture2d<float> sky [[texture(7)]]) {
+    float d = length(in.corner);
+    float inside = 1.0 - smoothstep(0.75, 1.0, d);
+    float3 through = -in.view + in.side * in.corner.x * 0.8;
+    through.y = 0.35 - in.corner.y * 0.3;
+    float spark = pow(saturate(1.0 - length(in.corner - float2(-0.35, 0.35)) * 2.5), 2.0);
+    float alpha = (0.18 + 0.5 * d * d) * inside;
+    float3 color = sky_at(through, sky, 2.0) * (0.5 + d * d) * alpha + float3(2.5, 1.7, 1.0) * spark;
+    return float4(color * u.sun.w, saturate(alpha + spark));
+}
+
+// ---------------------------------------------------------------- wet fur
+// Ready for the hero's vertex and fragment shaders: not wired, the engine has
+// no character yet. `h` is the height of the strand root in the bind pose,
+// 0 at the feet and 1 at the top, so any mesh works.
+
+// `bands` is WaterFx.wet or WaterFx.film.
+static inline float band_value(constant float4 *bands, float h) {
+    float x = clamp(h * 16.0 - 0.5, 0.0, 15.0);
+    int i = int(x);
+    int j = min(i + 1, 15);
+    return mix(bands[i >> 2][i & 3], bands[j >> 2][j & 3], x - float(i));
+}
+
+// Wet strands gather in locks: `guide` is the same point (`t` along the
+// strand) on the guide strand of the lock, chosen at cook. The strand keeps
+// its distance to its root.
+static inline float3 wet_clump(float3 root, float3 position, float3 guide, float t, float wet) {
+    float3 pulled = mix(position, guide, saturate(wet) * 0.85 * t * t) - root;
+    return root + pulled * (length(position - root) / max(length(pulled), 1e-5));
+}
+
+// Water fills the gaps of the coat: darker, a little more saturated.
+static inline float3 wet_albedo(float3 albedo, float wet) {
+    return mix(albedo, pow(albedo, float3(1.35)) * 0.75, saturate(wet));
+}
+
+// Highlight along the strand, tighter and stronger when wet, plus beads on the
+// tips of the strands that carry running water. `id`: random 0..1 per strand.
+static inline float wet_shine(float3 tangent, float3 view, float3 lamp, float t, float wet, float film, float id) {
+    float along = dot(tangent, normalize(view + lamp));
+    float lobe = pow(sqrt(saturate(1.0 - along * along)), mix(16.0, 90.0, saturate(wet)));
+    float shine = lobe * mix(0.03, 0.35, saturate(max(wet, film)));
+    float bead = step(1.0 - 0.04 * saturate(film * 2.0), id) * smoothstep(0.75, 0.9, t);
+    return shine + bead * (0.25 + 2.0 * pow(saturate(dot(view, lamp) * 0.5 + 0.5), 8.0));
 }
 
 // ---------------------------------------------------------------- village
@@ -982,6 +1173,10 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         // The sun only glints where it reaches; looked up for glinting pixels only.
         float glint = pow(saturate(dot(r, sun)), 60.0);
         if (glint > 0.004 && in.indoor < 0.5) { color += float3(2.6, 1.6, 0.9) * glint * shadow_at(in.world, n, u, near, far); }
+        // Old glass is never even: grain of the paint layer (12), by world position
+        // (`art/village/render.py`). One sample, on pane pixels only.
+        float g = albedo.sample(aniso, float2(in.world.x + in.world.z, in.world.y) / 0.7, 12).r;
+        color *= clamp(1.0 + (g / 0.49 - 1.0) * 1.3, 0.75, 1.25);
     } else if (layer > 50.0) {       // lanterns, jars
         bool flame = tint.r > 0.2 && tint.r > tint.b * 1.2;
         color = flame ? tint * 3.4 + float3(0.55, 0.26, 0.06) : tint * 0.3;
@@ -1679,4 +1874,158 @@ fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpe
     half noise = half(fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))));
     c = max(c + (noise - 0.5h) / 255.0h * sqrt(max(c, 0.0h)), 0.0h);
     return half4(c, 1);
+}
+
+// ---------------------------------------------------------------- characters
+// core/src/character.rs: 24-byte vertices, a palette of 3x4 matrices that
+// already place each character in the world. Appended here to use the shared
+// lighting; docs/tech/personnages.md.
+
+struct CharacterVertex { packed_ushort3 position; packed_char2 normal; packed_uchar4 joints, weights, color; packed_ushort2 uv; };
+struct CharacterDraw {
+    uint vertexOffset, indexOffset, indexCount;
+    int texture;
+    uint flags, palette, previous;   // flags: 1 unlit, 2 cut-out, 4 fur
+    float roughness;
+    packed_float4 low, size;
+    float fade, indoor;
+};
+struct CharacterOut {
+    float4 position [[position]];
+    float3 world, current, previous;
+    half3 normal;
+    half4 color;
+    float2 uv;
+};
+
+static float3 skinned(const device float4 *palette, uint first, uchar4 joints, float4 weights, float4 p) {
+    float4 r0 = 0, r1 = 0, r2 = 0;
+    for (int k = 0; k < 4; k++) {
+        const device float4 *m = palette + 3 * (first + joints[k]);
+        r0 += weights[k] * m[0];
+        r1 += weights[k] * m[1];
+        r2 += weights[k] * m[2];
+    }
+    return float3(dot(r0, p), dot(r1, p), dot(r2, p));
+}
+
+// Tips of the strands give way to the wind; the roots do not move.
+static float3 fur_wind(float2 uv, float time, float strength) {
+    float phase = uv.y * 6.2831853;
+    return float3(sin(time * 3.1 + phase), 0.3 * sin(time * 4.3 + phase * 2.0), cos(time * 2.6 + phase))
+        * (0.006 * strength * uv.x * uv.x);
+}
+
+vertex CharacterOut character_vertex(uint id [[vertex_id]], const device CharacterVertex *v [[buffer(0)]],
+                                     constant Uniforms &u [[buffer(1)]], const device float4 *palette [[buffer(2)]],
+                                     constant CharacterDraw &d [[buffer(4)]]) {
+    CharacterVertex in = v[id];
+    float4 low = d.low, size = d.size;
+    float4 local = float4(low.xyz + float3(ushort3(in.position)) / 65535.0 * size.xyz, 1);
+    uchar4 joints = uchar4(in.joints);
+    float4 weights = float4(uchar4(in.weights)) / 255.0;
+    float2 e = max(float2(char2(in.normal)) / 127.0, float2(-1.0));
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0) { n.xy = (1.0 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0); }
+    float3 world = skinned(palette, d.palette, joints, weights, local);
+    float3 before = skinned(palette, d.previous, joints, weights, local);
+    float2 uv = float2(ushort2(in.uv)) / 65535.0;
+    if (d.flags & 4) {
+        world += fur_wind(uv, u.eye.w, u.player.w);
+        before += fur_wind(uv, u.previousEye.w, u.player.w);
+    }
+    CharacterOut o;
+    o.world = world;
+    o.normal = half3(normalize(skinned(palette, d.palette, joints, weights, float4(n, 0))));
+    float4 c = float4(uchar4(in.color)) / 255.0;
+    o.color = half4(float4(c.rgb * c.rgb, c.a));
+    o.uv = uv;
+    o.position = u.viewProjection * float4(world, 1);
+    o.current = (u.current * float4(world, 1)).xyw;
+    o.previous = (u.previous * float4(before, 1)).xyw;
+    return o;
+}
+
+static Surface character_surface(CharacterOut in, float3 base, constant Uniforms &u, constant CharacterDraw &d,
+                                 depth2d<float> near, depth2d<float> far, texture2d<float> noise,
+                                 float4 area, texture2d<float> sky, texture3d<float> volume) {
+    float3 color = base;
+    if (!(d.flags & 1)) {
+        float3 n = normalize(float3(in.normal));
+        float3 view = normalize(u.eye.xyz - in.world);
+        // Hair and lash cards are seen from both sides.
+        if ((d.flags & 2) && dot(n, view) < 0) { n = -n; }
+        float lit = 0.0;
+        if (d.indoor > 0.5) {
+            color = indoor_light(base, n, 1.0, 0.6);
+        } else {
+            float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
+            if (turned > 0) { lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise) * turned; }
+            float4 gi = indirect(in.world, n, volume, area);
+            color = light_in(base, n, lit, 1.0, gi, u) + base * lamp_light(in.world, n, volume, area);
+            float rough = max(d.roughness, 0.08);
+            float3 h = normalize(u.sun.xyz + view);
+            float a2 = rough * rough * rough * rough;
+            float nh = saturate(dot(n, h)), lh = saturate(dot(u.sun.xyz, h));
+            float spread = nh * nh * (a2 - 1.0) + 1.0;
+            float highlight = a2 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
+            color += float3(2.60, 1.70, 1.05) * 0.04 * min(highlight, 12.0) * saturate(dot(n, u.sun.xyz)) * lit;
+            // Glossy parts only (eyes): the sky they mirror.
+            if (rough < 0.4) {
+                float mirror = 0.03 + (1.0 - rough) * (1.0 - rough) * pow(1.0 - saturate(dot(n, view)), 5.0);
+                color += sky_at(reflect(-view, n), sky, 2.0 + rough * 5.0) * mirror * gi.a;
+            }
+        }
+    }
+    Surface s;
+    s.color = finish(color, in.world, u, sky);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+#define CHARACTER_INPUTS CharacterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
+    constant CharacterDraw &d [[buffer(4)]], constant float4 &area [[buffer(5)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
+    texture2d_array<float> albedo [[texture(10)]]
+
+// No discard here: hidden surface removal stays on for the common case.
+fragment Surface character_fragment(CHARACTER_INPUTS) {
+    float3 base = float3(in.color.rgb);
+    if (d.texture >= 0) { base *= albedo.sample(aniso, in.uv, 0).rgb; }
+    return character_surface(in, base, u, d, near, far, noise, area, sky, volume);
+}
+
+// Cut-outs, and the dithered hand-over between two levels of detail.
+fragment Surface character_cut_fragment(CHARACTER_INPUTS) {
+    float3 base = float3(in.color.rgb);
+    float alpha = 1.0;
+    if (d.texture >= 0) {
+        float4 t = albedo.sample(aniso, in.uv, 0);
+        base *= t.rgb;
+        alpha = t.a;
+    }
+    if (((d.flags & 2) && alpha < 0.5) || faded(d.fade, in.position.xy)) { discard_fragment(); }
+    return character_surface(in, base, u, d, near, far, noise, area, sky, volume);
+}
+
+struct BlobOut {
+    float4 position [[position]];
+    float2 at;
+};
+
+// Soft shadow under a character: x, y, z, radius.
+vertex BlobOut blob_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                           const device float4 *blobs [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    float4 blob = blobs[instance];
+    float2 corner = float2(id & 1, id >> 1) * 2.0 - 1.0;
+    BlobOut o;
+    o.at = corner;
+    o.position = u.viewProjection * float4(blob.xyz + float3(corner.x, 0, corner.y) * blob.w + float3(0, 0.015, 0), 1);
+    return o;
+}
+
+// Blended as ground * (1 - alpha).
+fragment float4 blob_fragment(BlobOut in [[stage_in]]) {
+    return float4(0, 0, 0, 0.55 * (1.0 - smoothstep(0.25, 1.0, length(in.at))));
 }

@@ -125,6 +125,18 @@ impl Frustum {
         self.distances(c).iter().fold(true, |all, &d| all & (d > -r))
     }
 
+    /// `boxed` for a box turned by an affine transform (three rows), tighter
+    /// than the upright box around it; `pad` in metres.
+    #[inline]
+    pub fn turned(&self, rows: &[[f32; 4]; 3], centre: V3, half: V3, pad: f32) -> bool {
+        let at: V3 = std::array::from_fn(|k| rows[k][0] * centre[0] + rows[k][1] * centre[1] + rows[k][2] * centre[2] + rows[k][3]);
+        let distance = self.distances(at);
+        (0..8).fold(true, |all, p| {
+            let along = |a: usize| (self.x[p] * rows[0][a] + self.y[p] * rows[1][a] + self.z[p] * rows[2][a]).abs() * half[a];
+            all & (distance[p] + along(0) + along(1) + along(2) + pad > 0.0)
+        })
+    }
+
     /// Whether a box meets the view: for each plane, its farthest corner along
     /// the plane's normal is inside. Never rejects a box that shows.
     #[inline]

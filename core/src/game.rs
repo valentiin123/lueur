@@ -6,9 +6,12 @@ use crate::planner::{Plan, Planner};
 use crate::player::{Player, path};
 use crate::settings::{Mode, Settings};
 use crate::trial::{Cause, Governor, Hitch, Hitches, Live, Run, Sample};
-use crate::world::terrain::World;
+use crate::water::{Actor, Water};
+use crate::world::terrain::{WATER_LEVEL, World};
 
 pub const SEED: u32 = 7;
+/// Height of the character until a hero is in the engine, metres.
+pub const HERO_HEIGHT: f32 = 0.9;
 /// Half widths of the two shadow boxes, metres.
 pub const SHADOW_NEAR: f32 = 22.0;
 pub const SHADOW_FAR: f32 = 240.0;
@@ -87,6 +90,7 @@ pub struct Game {
     pub settings: Settings,
     pub errors: Vec<String>,
     pub player: Player,
+    pub water: Water,
     pub planner: Planner,
     pub plan: Plan,
     pub live: Live,
@@ -176,6 +180,7 @@ impl Game {
             settings,
             errors,
             player: Player::new(&world),
+            water: Water::new(HERO_HEIGHT),
             planner: Planner::new(),
             plan: Plan::default(),
             live: Live::default(),
@@ -318,6 +323,7 @@ impl Game {
             self.player.step(&self.world, dt, input.stick, input.look, self.settings.move_speed);
             self.idle = if input.touched != 0 { 0.0 } else { self.idle + dt };
         }
+        self.water.step(dt, Actor { at: self.player.feet(), yaw: self.player.yaw, speed: self.player.speed(), water: WATER_LEVEL });
         if mode == Mode::Temporal && input.temporal_supported == 0 {
             mode = Mode::Msaa;
         }

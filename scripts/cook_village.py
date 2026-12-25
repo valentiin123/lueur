@@ -28,7 +28,9 @@ import numpy as np
 import flat_uv
 from PIL import Image
 
+from village_parts import add_parts
 from bake_light import bake, lamps
+from pack_assets import pack_file
 
 ASTCENC = "5.7.1"
 # 28 bytes: position as fractions of the mesh box, uv as half floats.
@@ -531,10 +533,14 @@ def main():
 
     boxes = [b for i, b in enumerate(col["boxes_x_z_hx_hz_yaw"]) if i not in replaced]
     indirect, density = bake(source, p, read_glb)
+    # Large meshes cut into parts, culled one by one (reorders their triangles).
+    vertices = np.concatenate(cooker.vertices)
+    parts = add_parts(cooker.meshes, vertices, cooker.indices)
     sections = [
         (b"MESH", b"".join(cooker.meshes), len(cooker.meshes)),
-        (b"VERT", np.concatenate(cooker.vertices).tobytes(), cooker.vertex_count),
+        (b"VERT", vertices.tobytes(), cooker.vertex_count),
         (b"INDX", bytes(cooker.indices), len(cooker.indices)),
+        (b"PART", b"".join(parts), len(parts)),
         (b"MODL", b"".join(models), len(models)),
         (b"INST", b"".join(struct.pack("<I5fiI", *i, 0) for i in instances), len(instances)),
         (b"CLUS", b"".join(struct.pack("<Ifi", *c) for c in clusters), len(clusters)),
@@ -575,9 +581,11 @@ def main():
         body += data
     result.parent.mkdir(parents=True, exist_ok=True)
     result.write_bytes(struct.pack("<4s2I", b"NVIL", 1, len(sections)) + table + body)
+    raw_size = result.stat().st_size
+    pack_file(result)
     print("village v%d: %d models, %d instances, %d clusters, %d meshes, %d vertices, %.1f MB"
           % (p["version"], len(models), len(instances), len(clusters), len(cooker.meshes), cooker.vertex_count,
-             result.stat().st_size / 1e6))
+             raw_size / 1e6))
     for tag, data, count in sections:
         print("  %s %8.2f MB  %d" % (tag.decode(), len(data) / 1e6, count))
 

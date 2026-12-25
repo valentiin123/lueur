@@ -10,6 +10,7 @@ final class Nature {
         struct Mesh: Decodable {
             let vertex, index, count, array: Int
             let wide: Bool
+            let closed: Bool?   // absent from older cooks
             let low, size: [Float]
         }
         struct Lod: Decodable { let opaque, foliage, triangles, vertices: Int }
@@ -34,6 +35,7 @@ final class Nature {
     struct Mesh {
         let vertexOffset, indexOffset, indexCount, array: Int
         let type: MTLIndexType
+        let closed: Bool
         let box: [SIMD4<Float>]
     }
     struct Kit {
@@ -55,7 +57,7 @@ final class Nature {
     let described: [NoolumeKit]
 
     init(device: MTLDevice, url: URL) throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let data = try cookedData(url)
         guard data.count > 8, data.prefix(4).elementsEqual("NNAT".utf8) else { throw EngineError("nature illisible") }
         let length = data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }
         let header = try JSONDecoder().decode(Header.self, from: data.subdata(in: 8..<8 + length))
@@ -70,7 +72,7 @@ final class Nature {
         indices = try buffer(header.indices)
         meshes = header.meshes.map {
             Mesh(vertexOffset: $0.vertex * Village.vertexStride, indexOffset: $0.index, indexCount: $0.count,
-                 array: $0.array, type: $0.wide ? .uint32 : .uint16,
+                 array: $0.array, type: $0.wide ? .uint32 : .uint16, closed: $0.closed ?? false,
                  box: [SIMD4($0.low[0], $0.low[1], $0.low[2], 0), SIMD4($0.size[0], $0.size[1], $0.size[2], 0)])
         }
         kits = header.kits.map { kit in

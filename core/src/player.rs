@@ -3,10 +3,10 @@
 use crate::math::{V3, add, scale};
 use crate::world::noise::lerp;
 use crate::village::{self, ROOM_BOOM};
-use crate::world::terrain::World;
+use crate::world::terrain::{WATER_LEVEL, World};
 
-/// Ground lower than this is water: the player does not go there.
-pub const WADE: f32 = 0.35;
+/// Lowest ground the player walks on: it wades half a metre deep, no more.
+pub const WADE: f32 = -0.5;
 
 const RADIANS: f32 = std::f32::consts::PI / 180.0;
 /// Simulation step: longer frames are cut into these.
@@ -131,9 +131,24 @@ impl Player {
         p
     }
 
+    /// World position of the feet.
+    pub fn feet(&self) -> V3 {
+        [self.x, self.height, self.z]
+    }
+
     /// Height of the feet.
-    pub fn feet(&self) -> f32 {
+    pub fn foot_height(&self) -> f32 {
         self.height
+    }
+
+    /// In a jump or a fall.
+    pub fn airborne(&self) -> bool {
+        !self.grounded
+    }
+
+    /// Horizontal speed, m/s.
+    pub fn speed(&self) -> f32 {
+        self.velocity[0].hypot(self.velocity[1])
     }
 
     /// The point the camera looks at, on the walker.
@@ -172,6 +187,9 @@ impl Player {
         let f = forward(self.heading);
         let r = [-f[1], f[0]];
         let want = [(r[0] * stick[0] + f[0] * stick[1]) / l * pace, (r[1] * stick[0] + f[1] * stick[1]) / l * pace];
+        // Water holds the legs back.
+        let deep = (WATER_LEVEL - self.height).clamp(0.0, -WADE) / -WADE;
+        let want = want.map(|w| w * (1.0 - 0.45 * deep));
         // Accelerate at 14 m/s², brake at 20, half of it in the air.
         let faster = want[0].hypot(want[1]) > self.velocity[0].hypot(self.velocity[1]);
         let most = if faster { 14.0 } else { 20.0 } * if self.grounded { dt } else { dt * 0.5 };
@@ -499,8 +517,8 @@ const VILLAGE_PATH: [[f32; 2]; 10] = [
     [0.6, -4.8],
     [-4.8, -6.0],
     [-6.6, -3.2],
-    [-5.5, 1.5],
-    [0.0, 4.6],
+    [-5.5, 1.2],
+    [0.0, 4.4],
     [0.2, 16.0],
 ];
 
@@ -571,7 +589,7 @@ mod tests {
     const W: World = World { seed: 7 };
 
     #[test]
-    fn walking_never_enters_the_water() {
+    fn walking_never_goes_out_of_its_depth() {
         let mut p = Player::new(&W);
         let mut state = 12345u32;
         let mut stick = [0.0, 1.0];
@@ -583,6 +601,18 @@ mod tests {
             p.step(&W, 1.0 / 60.0, stick, [0.0, 0.0], 4.2);
             assert!(W.height(p.x, p.z) >= WADE);
         }
+    }
+
+    #[test]
+    fn walking_into_the_lake_wades() {
+        let mut p = Player::new(&W);
+        let (lx, lz) = crate::world::terrain::LAKE;
+        let yaw = (lx - p.x).atan2(-(lz - p.z));
+        p.place(&W, p.x, p.z, yaw, 0.0);
+        for _ in 0..1800 {
+            p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
+        }
+        assert!(p.feet()[1] < -0.3, "{:?}", p.feet());
     }
 
     #[test]
@@ -599,7 +629,7 @@ mod tests {
         let mut last = path(0.0).0;
         for i in 1..1200 {
             let p = path(i as f32 * 0.1).0;
-            assert!(W.height(p[0], p[1]) > WADE, "{p:?}");
+            assert!(W.height(p[0], p[1]) > 0.35, "{p:?}");
             assert!((p[0] - last[0]).hypot(p[1] - last[1]) < 0.8);
             last = p;
         }

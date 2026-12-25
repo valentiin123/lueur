@@ -77,6 +77,8 @@ public final class Renderer {
     private struct Pipelines {
         let ground, grass, plant, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
+        /// Nil with the shaders of older builds, compared with in the tests.
+        let footprint, drop: MTLRenderPipelineState?
         let natureSolid, natureFade, natureLeaf, impostor, halo: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
@@ -90,15 +92,22 @@ public final class Renderer {
     private let grassCache: GrassCache
     /// Per-blade work of the frame (nil with the shaders of older builds).
     private var grassPrepare: MTLComputePipelineState?
+    private var grassCulls = false
     private var bladeStates = [MTLBuffer?](repeating: nil, count: inFlight)
     /// Triangles of the scene pass by family: ground, grass, village, plants, scanned.
     private var load = [Int](repeating: 0, count: 5)
     private var grassVertices = 0
+    /// Per slot: the blades in view of each cell, and its indirect draw, whose
+    /// instance count the culling pass fills.
+    private var bladeLists = [MTLBuffer?](repeating: nil, count: inFlight)
+    private var grassArgs = [MTLBuffer?](repeating: nil, count: inFlight)
+    private var grassCells = [Int](repeating: 0, count: inFlight)
     private var instanceBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
     private let village: Village?
     private let contact: ContactMap
+    private let characters: Characters?
     private let villageShadow, villageLeafShadow: MTLRenderPipelineState
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let scanned: Nature?
@@ -184,8 +193,19 @@ public final class Renderer {
         // The village goes into the world before the game looks at it.
         village = try url.map { try Village(device: device, url: $0, lap: lap) }
         contact = ContactMap(device: device)
+        // Beside the village, when it was cooked (scripts/cook_characters.py).
+        characters = try url.flatMap {
+            try Characters(device: device, library: library,
+                           url: $0.deletingLastPathComponent().appendingPathComponent("characters.nchr"),
+                           sampleCounts: device.supportsTextureSampleCount(4) ? [1, 4] : [1], inFlight: Renderer.inFlight)
+        }
+        lap("personnages")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
+        // The water mirrors the nearest of the village lamps.
+        village?.glows.withUnsafeBytes { raw in
+            noolume_set_lamps(game, raw.baseAddress?.assumingMemoryBound(to: Float.self), UInt32(raw.count / 16))
+        }
         lap("cœur")
         compiling.wait()
         lap("attente des pipelines")
@@ -249,6 +269,7 @@ public final class Renderer {
         nodeCache = NodeCache(device: device)
         grassCache = GrassCache(device: device)
         grassPrepare = made.grassPrepare
+        grassCulls = made.grassCulls
         pipelines[samples] = made.scene
         timer = PassTimer(device: device, slots: Renderer.inFlight)
         tables[first] = toneTable
@@ -271,7 +292,7 @@ public final class Renderer {
 
     private static func scenePipelines(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Pipelines {
         func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false,
-                  add: Bool = false) throws -> MTLRenderPipelineState {
+                  add: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             if leaf {
@@ -295,6 +316,7 @@ public final class Renderer {
                 c.sourceAlphaBlendFactor = .one
                 c.destinationAlphaBlendFactor = .zero
                 if add { (c.sourceRGBBlendFactor, c.destinationRGBBlendFactor) = (.one, .one) }
+                if premultiplied { c.sourceRGBBlendFactor = .one }
                 d.colorAttachments[1].writeMask = []
             }
             return try device.makeRenderPipelineState(descriptor: d)
@@ -302,13 +324,18 @@ public final class Renderer {
         let made = try Pipelines(ground: make("ground_vertex", "ground_fragment"),
                                  grass: make("grass_vertex", "grass_fragment"),
                                  plant: make("plant_vertex", "plant_fragment"),
-                                 water: make("water_vertex", "water_fragment", blend: true),
+                                 water: make("water_vertex", "water_fragment", blend: true, premultiplied: true),
                                  sky: make("sky_vertex", "sky_fragment"),
                                  village: make("village_vertex", "village_fragment"),
                                  villageFade: make("village_vertex", "village_fade_fragment"),
                                  villageLeaf: make("village_vertex", "village_leaf_fragment", leaf: true),
-                                 villageWater: make("village_water_vertex", "water_fragment", blend: true),
+                                 villageWater: make("village_water_vertex", "water_fragment", blend: true,
+                                                    premultiplied: true),
                                  smoke: make("smoke_vertex", "smoke_fragment", blend: true),
+                                 footprint: library.makeFunction(name: "print_vertex") == nil ? nil
+                                     : make("print_vertex", "print_fragment", blend: true, premultiplied: true),
+                                 drop: library.makeFunction(name: "drop_vertex") == nil ? nil
+                                     : make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
                                  natureSolid: make("nature_vertex", "nature_fragment"),
                                  natureFade: make("nature_vertex", "nature_fade_fragment"),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
@@ -321,6 +348,7 @@ public final class Renderer {
     private struct Compiled {
         let groundShadow, plantShadow, villageShadow, villageLeafShadow, screen: MTLRenderPipelineState
         let grassPrepare: MTLComputePipelineState?
+        let grassCulls: Bool
         let natureShadow, natureLeafShadow: MTLRenderPipelineState
         let scene: Pipelines
     }
@@ -381,11 +409,14 @@ public final class Renderer {
         blit.vertexFunction = try function("screen_vertex")
         blit.fragmentFunction = try function("screen_fragment")
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
-        // Absent from the shaders of older builds, compared with in the tests.
-        let grassPrepare = try library.makeFunction(name: "grass_prepare").map { try device.makeComputePipelineState(function: $0) }
+        // Absent from the shaders of older builds, compared with in the tests:
+        // they prepare every blade, or none, and draw them all.
+        let culls = library.makeFunction(name: "grass_cull")
+        let grassPrepare = try (culls ?? library.makeFunction(name: "grass_prepare"))
+            .map { try device.makeComputePipelineState(function: $0) }
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
                         screen: try device.makeRenderPipelineState(descriptor: blit),
-                        grassPrepare: grassPrepare,
+                        grassPrepare: grassPrepare, grassCulls: culls != nil,
                         natureShadow: scan, natureLeafShadow: scanLeaf,
                         scene: try scenePipelines(device, library, samples: samples))
     }
@@ -493,9 +524,10 @@ public final class Renderer {
             }
             if let source = f.village_instances { villageBuffers[slot]?.contents().copyMemory(from: source, byteCount: villageBytes) }
         }
+        characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
-        grassVertices = 0
+        if !grassCulls { grassVertices = 0 }
         var inScene = false
         let villageCasters = UnsafeBufferPointer(start: f.village_shadow, count: Int(f.village_shadow_count))
 
@@ -505,9 +537,11 @@ public final class Renderer {
             e.setVertexBuffer(village.vertices, offset: mesh.vertexOffset, index: 0)
             e.setVertexBytes(mesh.box, length: 32, index: 4)
             e.setVertexBuffer(buffer, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
-            if inScene { load[2] += mesh.indexCount / 3 * Int(d.count) }
-            e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
-                                    indexBuffer: village.indices, indexBufferOffset: mesh.indexOffset, instanceCount: Int(d.count))
+            if inScene { load[2] += Int(d.index_count) / 3 * Int(d.count) }
+            // The whole mesh, or the runs of its parts in view.
+            let start = mesh.indexOffset + Int(d.index_first) * (mesh.type == .uint16 ? 2 : 4)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: Int(d.index_count), indexType: mesh.type,
+                                    indexBuffer: village.indices, indexBufferOffset: start, instanceCount: Int(d.count))
         }
 
         let props = UnsafeBufferPointer(start: f.props, count: Int(f.prop_count))
@@ -520,17 +554,23 @@ public final class Renderer {
                 e.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
                 if inScene { load[3] += mesh.count / 3 * Int(d.count) }
-                e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: .uint32,
+                e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: mesh.type,
                                         indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: Int(d.count))
             }
         }
 
         let villageFar = UnsafeBufferPointer(start: f.village_far, count: Int(f.village_far_count))
 
+        /// Closed scanned meshes: their inner side is never seen.
+        func cull(_ e: MTLRenderCommandEncoder, _ on: Bool) {
+            e.setFrontFacing(on ? .counterClockwise : .clockwise)
+            e.setCullMode(on && cullsBackFaces ? .back : .none)
+        }
+
         /// Scanned meshes of `draws`: the opaque or the cut-out part, whole or
         /// dithered ones (`faded` nil: both).
         func drawScanned(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
-                         foliage: Bool, faded: Bool?, textured: Bool) {
+                         foliage: Bool, faded: Bool?, textured: Bool, cullClosed: Bool = false) {
             guard let scanned else { return }
             var bound = -1
             for d in draws where d.species >= UInt32(Plants.species) {
@@ -547,6 +587,7 @@ public final class Renderer {
                     e.setFragmentTexture(a.normal, index: 11)
                     e.setFragmentTexture(a.orm, index: 12)
                 }
+                if cullClosed { cull(e, mesh.closed) }
                 e.setVertexBuffer(scanned.vertices, offset: mesh.vertexOffset, index: 0)
                 e.setVertexBytes(mesh.box, length: 32, index: 4)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
@@ -568,12 +609,6 @@ public final class Renderer {
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(d.count))
             }
-        }
-
-        /// Closed scanned meshes: their inner side is never seen.
-        func cull(_ e: MTLRenderCommandEncoder, _ on: Bool) {
-            e.setFrontFacing(on ? .counterClockwise : .clockwise)
-            e.setCullMode(on && cullsBackFaces ? .back : .none)
         }
 
         func shadowPass(_ texture: MTLTexture, _ matrix: (inout NoolumeUniforms) -> Void,
@@ -598,7 +633,12 @@ public final class Renderer {
             for list in casters { drawPlants(e, list) }
             if let scanned {
                 e.setRenderPipelineState(natureShadow)
-                for list in casters { drawScanned(e, list, foliage: false, faded: nil, textured: false) }
+                // Closed meshes only (cooked flag): their face towards the sun is
+                // always the nearest. An open scan would lose some of its shadow.
+                for list in casters {
+                    drawScanned(e, list, foliage: false, faded: nil, textured: false, cullClosed: true)
+                }
+                cull(e, false)
                 e.setRenderPipelineState(natureLeafShadow)
                 for list in casters { drawScanned(e, list, foliage: true, faded: nil, textured: true) }
             }
@@ -633,9 +673,10 @@ public final class Renderer {
             cells.append((buffer, GrassParams(width: draw.width, segments: Float(draw.segments), reach: reach,
                                               count: Float(count)), blades * bladeStateStride))
             blades += count
-            grassVertices += count * (Int(draw.segments) * 2 + 1)
+            if !grassCulls { grassVertices += count * (Int(draw.segments) * 2 + 1) }
             load[1] += count * (Int(draw.segments) * 2 - 1)
         }
+        if blades == 0 { grassVertices = 0 }
         if let grassPrepare, blades > 0 {
             if (bladeStates[slot]?.length ?? 0) < blades * bladeStateStride {
                 bladeStates[slot] = device.makeBuffer(length: blades * bladeStateStride * 5 / 4, options: .storageModePrivate)
@@ -645,6 +686,26 @@ public final class Renderer {
             guard let states = bladeStates[slot], let c = commands.makeComputeCommandEncoder(descriptor: pass)
             else { throw EngineError("no grass pass") }
             c.setComputePipelineState(grassPrepare)
+            if grassCulls {
+                if (bladeLists[slot]?.length ?? 0) < blades * 4 {
+                    bladeLists[slot] = device.makeBuffer(length: blades * 5, options: .storageModePrivate)
+                }
+                if (grassArgs[slot]?.length ?? 0) < cells.count * 16 {
+                    grassArgs[slot] = device.makeBuffer(length: max(cells.count * 24, 4096), options: .storageModeShared)
+                    grassCells[slot] = 0
+                }
+                guard let args = grassArgs[slot], bladeLists[slot] != nil else { throw EngineError("no grass list") }
+                let words = args.contents().assumingMemoryBound(to: UInt32.self)
+                // The frame that last used this slot is over: what it drew, for the panel.
+                if grassCells[slot] > 0 {
+                    grassVertices = (0..<grassCells[slot]).reduce(0) { $0 + Int(words[$1 * 4]) * Int(words[$1 * 4 + 1]) }
+                }
+                grassCells[slot] = cells.count
+                for (i, cell) in cells.enumerated() {
+                    (words[i * 4], words[i * 4 + 1]) = (UInt32(cell.params.segments) * 2 + 1, 0)
+                    (words[i * 4 + 2], words[i * 4 + 3]) = (0, 0)
+                }
+            }
             var u = f.uniforms
             c.setBytes(&u, length: MemoryLayout<NoolumeUniforms>.stride, index: 1)
             c.setBytes(&rect, length: 16, index: 3)
@@ -652,8 +713,13 @@ public final class Renderer {
             c.setTexture(noise, index: 2)
             c.setTexture(contact.texture, index: 3)
             c.setTexture(village?.light ?? noLight, index: 9)
-            for cell in cells {
+            for (i, cell) in cells.enumerated() {
                 var params = cell.params
+                if grassCulls {
+                    // A list entry is 4 bytes a blade, a state `bladeStateStride`.
+                    c.setBuffer(bladeLists[slot], offset: cell.states / bladeStateStride * 4, index: 6)
+                    c.setBuffer(grassArgs[slot], offset: i * 16 + 4, index: 7)
+                }
                 c.setBuffer(cell.buffer, offset: 0, index: 0)
                 c.setBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
                 c.setBuffer(states, offset: cell.states, index: 4)
@@ -707,6 +773,8 @@ public final class Renderer {
             e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.villageFade : set.village)
             drawVillage(e, d)
         }
+        // Counted with the village in the triangle report.
+        load[2] += characters?.draw(e, samples: samples, slot: slot) ?? 0
 
         if scanned != nil {
             // Before everything it hides, and without any test per pixel.
@@ -717,13 +785,18 @@ public final class Renderer {
         }
 
         e.setRenderPipelineState(set.grass)
-        for cell in cells {
+        for (i, cell) in cells.enumerated() {
             var params = cell.params
             e.setVertexBuffer(cell.buffer, offset: 0, index: 0)
             e.setVertexBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
             if grassPrepare != nil { e.setVertexBuffer(bladeStates[slot], offset: cell.states, index: 4) }
-            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(params.segments) * 2 + 1,
-                             instanceCount: Int(params.count))
+            if grassCulls, blades > 0, let args = grassArgs[slot] {
+                e.setVertexBuffer(bladeLists[slot], offset: cell.states / bladeStateStride * 4, index: 5)
+                e.drawPrimitives(type: .triangleStrip, indirectBuffer: args, indirectBufferOffset: i * 16)
+            } else {
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(params.segments) * 2 + 1,
+                                 instanceCount: Int(params.count))
+            }
         }
 
         e.setRenderPipelineState(set.ground)
@@ -750,9 +823,27 @@ public final class Renderer {
             drawImpostors(e)
         }
 
+        characters?.drawShadows(e, samples: samples, slot: slot, depth: waterDepth)
+
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        // Footprints lie on the opaque ground, under the water and the air. Both
+        // arrays live in the core until the next frame and fit in 4 KB.
+        e.setDepthStencilState(waterDepth)
+        if f.print_count > 0, let prints = f.prints, let footprint = set.footprint {
+            e.setRenderPipelineState(footprint)
+            e.setDepthBias(8, slopeScale: 2, clamp: 0.001)   // reversed depth: towards the eye
+            e.setVertexBytes(prints, length: Int(f.print_count) * MemoryLayout<NoolumePrint>.stride, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.print_count))
+            e.setDepthBias(0, slopeScale: 0, clamp: 0)
+        }
+        var water = f.water
+        if !lamps {
+            _ = withUnsafeMutableBytes(of: &water.lamps) { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+        }
+        e.setFragmentBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 6)
 
         e.setRenderPipelineState(set.water)
         e.setDepthStencilState(waterDepth)
@@ -770,6 +861,12 @@ public final class Renderer {
                 e.setVertexBuffer(halos, offset: 0, index: 0)
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.haloCount)
             }
+        }
+        if f.drop_count > 0, let drops = f.drops, let drop = set.drop {
+            e.setRenderPipelineState(drop)
+            e.setDepthStencilState(waterDepth)
+            e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
         }
         // MetalFX encodes its own passes: marks around it, ordered by fences,
         // tell its time from the waits before and after.

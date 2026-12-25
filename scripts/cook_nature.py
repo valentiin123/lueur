@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 
 from cook_village import VERTEX, astcenc, read_glb, texture, unit_bytes
+from pack_assets import pack_file
 
 ARRAYS = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
 MAPS = {"albedo": (6, True), "normal": (5, False), "orm": (6, False)}
@@ -37,6 +38,21 @@ def class_of(name, category):
     if category == "wood":
         return TWIGS if name.startswith(("dry_", "pine_")) else LOG
     return {"grass": TUFT, "plant": PLANT, "moss": MOSS, "rock": ROCK, "pebble": PEBBLE, "litter": LITTER}[category]
+
+
+def closed(position, tris):
+    """Whether every edge is matched by its reverse, vertices welded by place:
+    only then is the nearest face from any side a front face."""
+    _, weld = np.unique(np.round(position * 2000).astype(np.int64), axis=0, return_inverse=True)
+    t = weld.ravel()[tris.reshape(-1, 3)]
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+    edges = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    n = int(t.max(initial=0)) + 1
+    there, count = np.unique(edges[:, 0] * n + edges[:, 1], return_counts=True)
+    back, again = np.unique(edges[:, 1] * n + edges[:, 0], return_counts=True)
+    a, b, c = (position[tris.reshape(-1, 3)[:, k]] for k in range(3))
+    outward = np.einsum("ij,ij->", a, np.cross(b, c)) > 0
+    return bool(np.array_equal(there, back) and np.array_equal(count, again) and outward)
 
 
 def main():
@@ -88,7 +104,7 @@ def main():
         tris = g["indices"]
         wide = n > 0xFFFF
         indices.extend(b"\0" * (-len(indices) % 4))
-        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide,
+        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide, "closed": closed(position, tris),
                        "low": [float(x) for x in low], "size": [float(x) for x in high - low],
                        "array": ARRAYS.index(info["array"])})
         indices.extend(tris.astype("<u4" if wide else "<u2").tobytes())
@@ -129,6 +145,7 @@ def main():
     result.write_bytes(struct.pack("<4sI", b"NNAT", len(header)) + header + b"\0" * (-start % 16) + blob)
     print(f"{result}: {result.stat().st_size / 1e6:.1f} MB, {len(kits)} kits, {len(meshes)} meshes, "
           f"{len(impostors)} impostors")
+    pack_file(result)
 
 
 if __name__ == "__main__":

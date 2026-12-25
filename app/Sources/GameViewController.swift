@@ -368,7 +368,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             + renderer.text(2)
             + renderer.text(4) + "\n"
             + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
-            + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo\n"
+            + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo (dont Metal \(renderer.device.currentAllocatedSize / 1_048_576))\n"
             + "démarrage (ms) : " + Journal.shared.startupText
     }
 
@@ -386,7 +386,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             panel.show("""
             Noolum \(version) · \(renderer.text(6))\(temporal)
             \(renderer.text(0))
-            3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo (libre \(Journal.availableMB))
+            3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo, Metal \(renderer.device.currentAllocatedSize / 1_048_576) (libre \(Journal.availableMB))
             \(renderer.text(4))
             courbe des couleurs : \(renderer.tone.name)
             \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non")
