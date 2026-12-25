@@ -8,7 +8,7 @@
 | 0.16.0 : transitions au loin, essais comparables, sol en fond | livrée (bbc514c), non essayée sur iPhone ; au village le pire pas est à 2,78 % pour 1,5 % visé | terminé |
 | Caméra, étages, murs en fondu, traversées à zéro | rendue (fix/camera-4 5ba8130), traversées non réglées (18 / 35), reprise par la 0.17 | sa-0-4f9980b8 |
 | Pompli v9 | livrée et montrée ; couleur et réactions validées, élasticité refaite en v10 | terminé |
-| PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
+| PNJ non humains, fortes améliorations | relus et allégés en mémoire (perf/habitants 25c89b4), pas encore réalistes ; modèle lointain en cours de refonte | sa-0-bd86006d |
 | Optimisation, vague 1 : plantes CPU (perf/plantes-cpu, ~0,1 ms), pixels (perf/pixels, pas de gain notable), taille (perf/taille, 2,4 Mo) | faits, non relus, hors 0.16 | relecture et suite lancées |
 | Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
 | Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
