@@ -1,3 +1,28 @@
+# Passation 0.12.0
+
+Livrée : `noolum-0.12.0-e49ded7-unsigned.ipa` (Drive `04-builds/`, 121 645 158 octets ; 0.11.0 : 130 012 406). Run 51726338044 vert : 10 tests de rendu, simulateurs iPhone et iPad. Rien n'est essayé sur appareil.
+
+## Contenu
+- `perf/suite` (paquets compressés), `perf/clusters-2` 4f75a67 (grappes, sol hors cascade proche), `perf/sommets-4` 0f98b80 (ombres des plantes), `feat/eau`, `feat/personnages`, `main` jusqu'à 1036594. Nom `Noolum`, grain des vitres.
+- CI : village et personnages cuits sur Linux, avec cache. `scripts/ci_python/` corrige les types de `meshoptimizer` (plantage x86_64).
+- Références d'images et base de comparaison des shaders (`5a37e25`) refaites après examen d'une partie des vues ; seuils inchangés.
+
+## Hors version
+- `fix/camera-collisions` (0186e2d) : reculs mesurés par le robot. Pas de saut ; `Player::airborne` reste faux. Sans ses collisions à niveaux (`walk.rs`), le héros reste au rez-de-chaussée : escaliers et étages se voient mais ne se montent pas.
+- `perf/memoire` : non relue, non compilée.
+
+## Reste
+- Personnages : `feat/personnages` n'a pas eu de relecture par un autre agent au-delà de cette intégration ; ni collisions ni déplacements des habitants.
+- Héros vu de dos : boule blanche très plate, sans relief ni ombre de contact nette. À juger sur iPhone.
+- Vue `meadow` : un grand arbre proche des références 0.11 n'y est plus. L'élimination du village n'en est pas la cause (essai local sur cette vue) ; cause non établie.
+- Parcours d'essai (`VILLAGE_PATH`) décalé de 0,3 m pour sortir d'une maison ; la salle 16 n'est atteinte qu'en contournant un meuble (test adapté).
+- Surfaces coplanaires : découpées à la source (`art/village/coplanar.py`), non vérifiées à l'œil sur appareil.
+
+## À prouver sur iPhone 13
+- Chauffe, images par seconde, coût GPU de l'eau et des personnages.
+- Démarrage (ms) et pic mémoire au chargement : les paquets sont décodés en mémoire « sale » (jusqu'à ≈ 76 Mo compressés lus, ≈ 119 Mo décodés pour la nature). Simulateur : moteur prêt 7,0 s (iPhone) et 4,1 s (iPad) au premier lancement, contre 6,9 et 7,4 s en 0.11.0 ; non comparable à l'appareil.
+- MetalFX temporel, aspect de l'eau, mouillage.
+
 # Passation 0.11.0
 
 ## Fait (branche `fix/0.11`)

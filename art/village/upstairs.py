@@ -254,7 +254,7 @@ def room_upstairs(room, got, name, k, holes, jetty):
         for h in holes:
             if abs(math.remainder(h[5] - yaw, math.tau)) < 0.1:
                 local = rot_y(-yaw) @ [h[0], 0, h[1]]
-                cuts.append((-float(local[0]), h[2], h[3], h[4]))
+                cuts.append((-float(local[0]), h[2] - (y - 0.045), h[3], h[4]))  # the wall starts at the storey
         q = Piece()
         houses.wall(q.o, -half, half, 0.0, top, cuts, kit.PLASTER, linear(col), 0, damp=False)
         q.o.box((2 * half, 0.07, 0.018), (0, 0.08, 0.009), PLANK, linear(kit.BEAM), 0.006, skip=("-z",))
