@@ -444,7 +444,8 @@ class Fitter:
         best = None
         for x in np.arange(-self.hx + 0.2, self.hx - 0.19, 0.05):
             for z in np.arange(-self.hz + 0.2, self.hz - 0.55, 0.05):
-                if any(x + 0.18 > t[0] and x - 0.18 < t[1] and z + 0.18 > t[2] and z - 0.18 < t[3] for t in self.taken):
+                m = 0.3 if self.room.stair else 0.18  # a way must stay open past the dweller
+                if any(x + m > t[0] and x - m < t[1] and z + m > t[2] and z - m < t[3] for t in self.taken):
                     continue
                 d = math.hypot(x - prefer[0], z - prefer[1])
                 if best is None or d < best[0]:
