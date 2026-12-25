@@ -262,14 +262,12 @@ fn in_shadow(cascade: &Frustum, node: Node, low: f32, high: f32) -> bool {
 /// Rounding of the transforms, for the box of a shadow caster.
 const CASTER_PAD: f32 = 0.02;
 
-/// Whether the box of a mesh, placed by `p`, meets a shadow cascade. Plant
+/// Whether the box of a mesh, turned with `p`, meets a shadow cascade. Plant
 /// shadows do not sway: outside, the GPU clips every one of its triangles.
 fn caster_meets(cascade: &Frustum, p: &Prop, [low, high]: [V3; 2]) -> bool {
     let centre: V3 = std::array::from_fn(|a| (low[a] + high[a]) * 0.5);
     let half: V3 = std::array::from_fn(|a| (high[a] - low[a]) * 0.5);
-    let at: V3 = std::array::from_fn(|k| p.rows[k][0] * centre[0] + p.rows[k][1] * centre[1] + p.rows[k][2] * centre[2] + p.rows[k][3]);
-    let reach: V3 = std::array::from_fn(|k| (0..3).map(|a| p.rows[k][a].abs() * half[a]).sum::<f32>() + CASTER_PAD);
-    cascade.boxed(std::array::from_fn(|k| at[k] - reach[k]), std::array::from_fn(|k| at[k] + reach[k]))
+    cascade.turned(&p.rows, centre, half, CASTER_PAD)
 }
 
 fn scaled(mut p: Prop, factor: f32) -> Prop {
@@ -1165,7 +1163,9 @@ mod tests {
             let (mut a, mut b) = (Plan::default(), Plan::default());
             fast.plan(&W, &mut a, 1, eye, &vp, &light, &light, &light, true);
             slow.plan(&W, &mut b, 1, eye, &vp, &light, &light, &light, true);
-            assert_eq!((a.triangles, a.shadow_triangles), (b.triangles, b.shadow_triangles));
+            // The budget is untouched (plan totals also count the village, which
+            // other tests install while this one runs).
+            assert_eq!((fast.memo.triangles, fast.memo.near_triangles), (slow.memo.triangles, slow.memo.near_triangles));
             for draw in &b.near_shadow {
                 let kept: Vec<_> = a.near_shadow.iter().filter(|d| (d.species, d.lod) == (draw.species, draw.lod))
                     .flat_map(|d| a.instances[d.first as usize..(d.first + d.count) as usize].iter().map(|p| format!("{p:?}"))).collect();
