@@ -59,6 +59,10 @@ typedef struct {
     NoolumePlant *owner;
 } NoolumePlantData;
 
+// Packed cooked files (scripts/pack_assets.py): decoded length (0 when the file
+// is not packed), then the decoding itself, on every core (0 when damaged).
+size_t noolume_unpacked_length(const uint8_t *data, size_t length);
+uint32_t noolume_unpack(const uint8_t *data, size_t length, uint8_t *out, size_t capacity);
 // Before noolume_new. 0 when the cooked file cannot be read.
 uint32_t noolume_load_village(const uint8_t *data, size_t length);
 void noolume_village_anchor(float *xyz);

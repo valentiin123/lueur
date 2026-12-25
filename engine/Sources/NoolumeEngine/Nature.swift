@@ -55,7 +55,7 @@ final class Nature {
     let described: [NoolumeKit]
 
     init(device: MTLDevice, url: URL) throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let data = try cookedData(url)
         guard data.count > 8, data.prefix(4).elementsEqual("NNAT".utf8) else { throw EngineError("nature illisible") }
         let length = data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }
         let header = try JSONDecoder().decode(Header.self, from: data.subdata(in: 8..<8 + length))

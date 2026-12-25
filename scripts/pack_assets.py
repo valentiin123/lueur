@@ -192,6 +192,24 @@ def check(raw, ordered):
         assert corners[0] == corners[1], "a triangle changed"
 
 
+def sample(folder):
+    """Small packed file and its decoded bytes, for the tests of the decoder."""
+    a = np.arange(40 * STRIDE, dtype=np.uint32)
+    vertices = ((a * a * 2654435761 >> 13) & 255).astype("u1").tobytes()
+    indices = (np.array([0, 1, 2, 2, 1, 3, 19, 0, 4], "<u2").tobytes() + b"\0\0"
+               + np.array([0, 1, 2, 3, 2, 1, 5, 19, 0], "<u4").tobytes())
+    sections = [(b"MESH", struct.pack("<6I6f6I6f", 0, 20, 0, 9, 2, 0, *[0.0] * 6,
+                                      20, 20, 20, 9, 4, 0, *[0.0] * 6)),
+                (b"VERT", vertices), (b"INDX", indices), (b"REST", bytes(range(100)) * 3)]
+    table, body = b"", b""
+    for tag, data in sections:
+        table += struct.pack("<4s3I", tag, 12 + 16 * len(sections) + len(body), len(data), 1)
+        body += data
+    raw = reorder(struct.pack("<4s2I", b"NVIL", 1, len(sections)) + table + body)
+    Path(folder, "pack.raw").write_bytes(raw)
+    Path(folder, "pack.npk").write_bytes(pack(raw))
+
+
 def pack_file(path):
     path = Path(path)
     raw = unpack(path.read_bytes())
@@ -204,7 +222,9 @@ def pack_file(path):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--unpack":
+    if sys.argv[1] == "--sample":
+        sample(sys.argv[2])
+    elif sys.argv[1] == "--unpack":
         Path(sys.argv[3]).write_bytes(unpack(Path(sys.argv[2]).read_bytes()))
     else:
         for name in sys.argv[1:]:

@@ -209,7 +209,7 @@ pub fn site() -> Option<&'static Site> {
 /// Puts the cooked village into the world, for the life of the process. Call
 /// it before the game is created. False when the file cannot be read.
 pub fn install(data: &[u8]) -> bool {
-    match Site::parse(data) {
+    match crate::pack::load(data).and_then(|d| Site::parse(&d)) {
         Some(s) => {
             let _ = SITE.set(s);
             true
@@ -1162,7 +1162,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cooked_village_loses_nothing_visible_to_the_box_test() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let data = std::fs::read(path).unwrap();
+        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
         let s = Site::parse(&data).unwrap();
         let meshes = triangles_of(&data);
         // Wind at its strongest setting (3) moves a vertex by less than this.

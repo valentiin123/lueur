@@ -3,6 +3,7 @@
 pub mod contact;
 pub mod game;
 pub mod math;
+pub mod pack;
 pub mod planner;
 pub mod player;
 pub mod settings;

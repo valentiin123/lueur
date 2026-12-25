@@ -8,6 +8,7 @@
 use std::ffi::{CStr, CString, c_char};
 
 use lueur_core::game::{Game, Input, RunKind, Uniforms};
+use lueur_core::pack;
 use lueur_core::planner::{GrassDraw, PropDraw};
 use lueur_core::settings::Settings;
 use lueur_core::trial::{Hitch, Sample};
@@ -56,6 +57,25 @@ pub struct Frame {
 /// Puts the cooked village in the world. Call before `noolume_new`. Returns 0
 /// when the file cannot be read.
 ///
+/// Decoded length of a packed cooked file, 0 when `data` is not one.
+///
+/// # Safety
+/// `data` holds `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_unpacked_length(data: *const u8, length: usize) -> usize {
+    pack::decoded_length(unsafe { std::slice::from_raw_parts(data, length) }).unwrap_or(0)
+}
+
+/// Decodes a packed cooked file, using every core. 0 when it is damaged.
+///
+/// # Safety
+/// `data` holds `length` readable bytes, `out` has room for `capacity`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_unpack(data: *const u8, length: usize, out: *mut u8, capacity: usize) -> u32 {
+    let data = unsafe { std::slice::from_raw_parts(data, length) };
+    pack::unpack_into(data, unsafe { std::slice::from_raw_parts_mut(out, capacity) }).into()
+}
+
 /// # Safety
 /// `data` holds `length` readable bytes.
 #[unsafe(no_mangle)]

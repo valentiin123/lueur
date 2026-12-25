@@ -29,7 +29,7 @@ final class Village {
 
     /// Hands the file to the core (before the game is created) and uploads it.
     init(device: MTLDevice, url: URL, lap: (String) -> Void) throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let data = try cookedData(url)
         let accepted = data.withUnsafeBytes {
             noolume_load_village($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
@@ -128,6 +128,23 @@ final class Village {
         smokeCount = points.count
         smoke = points.isEmpty ? nil : device.makeBuffer(bytes: points, length: points.count * 16)
     }
+}
+
+/// The bytes of a cooked file. A packed one (`core/src/pack.rs`) is decoded
+/// into one block, given back when loading drops it; others stay mapped.
+func cookedData(_ url: URL) throws -> Data {
+    let file = try Data(contentsOf: url, options: .mappedIfSafe)
+    let length = file.withUnsafeBytes { noolume_unpacked_length($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+    if length == 0 { return file }
+    guard let out = malloc(length) else { throw EngineError("\(url.lastPathComponent) : mémoire") }
+    let decoded = file.withUnsafeBytes {
+        noolume_unpack($0.bindMemory(to: UInt8.self).baseAddress, $0.count, out.assumingMemoryBound(to: UInt8.self), length)
+    }
+    guard decoded != 0 else {
+        free(out)
+        throw EngineError("\(url.lastPathComponent) : paquet abîmé")
+    }
+    return Data(bytesNoCopy: out, count: length, deallocator: .free)
 }
 
 /// A texture array as `scripts/cook_village.py` writes it: width, height,

@@ -10,7 +10,9 @@ import struct
 import sys
 from pathlib import Path
 
-data = Path(sys.argv[1]).read_bytes()
+from pack_assets import unpack
+
+data = unpack(Path(sys.argv[1]).read_bytes())
 length = struct.unpack_from("<I", data, 4)[0]
 header = json.loads(data[8:8 + length])
 with open(Path(sys.argv[2]) / "kits.txt", "w") as out:
