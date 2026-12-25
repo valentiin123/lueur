@@ -27,4 +27,4 @@ identiques le long d'une intersection. Pas de preuve possible, donc pas de chang
 reproduit). Le bouton A/B « Plantes pleines » existant ne change pas.
 
 ## Reste
-Compiler et tester le Swift (CI), chargement et mémoire sur iPhone, relecture indépendante.
+Compiler et tester le Swift (CI), chargement et mémoire sur iPhone. Relecture faite : `integration-013.md`, « 014 ».

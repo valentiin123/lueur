@@ -20,15 +20,6 @@ Compté avec la nature scannée (kits d'essai, 8 caps, `cargo test count_solid -
   liste « NON MESURÉ sur iPhone » (panneau et bilan).
 - `testSolidPlantsKeepThePicture` : même image avec et sans le pipeline plein. Jamais exécuté.
 
-## Compiler et vérifier (après la 0.12.0)
-1. Refusionner `release/0.12` (ou `main`) si elle a avancé ; `cargo test --release --workspace` dans `core`, et
-   `cargo test --release` dans `core/ffi`.
-2. Lancer `engine.yml` sur la branche (par l'agent qui a la CI). Il recuit les paquets (les clés de cache suivent
-   `pack_assets.py`), compile Swift et Metal, lance les tests d'image.
-3. Lire les lignes `BASELINE` et `LOAD`, les images de référence, `testSolidPlantsKeepThePicture`, l'IPA et l'icône.
-4. Sur iPhone 13, à froid : démarrage, préparation, pic mémoire, puis 0.12.0 contre 013 aux mêmes vues. A/B
-   « Plantes pleines » immobile, même vue, en comparant « scène (pixels) » ; puis essai de 10 min.
-
 ## Référence des shaders
 `shaders-baseline` = `89a1038` (fusion mémoire seule). Les shaders antérieurs ignorent `ormLayers` et liraient de
 mauvaises couches orm sur les paquets recuits. Ce commit contient `ormLayers` mais pas `perf/pixels-2` : la
@@ -40,7 +31,7 @@ Paquets 0.12 trouvés dans le cache de travail (25/12, 04 h 05), repassés par `
 recuisson depuis `art/`.
 - `nature.nnat` : 75,9 → 73,9 Mo (brut 119,2 → 111,4) ; `check_layers` réussi ; 1400 morceaux égaux (`scatter check`).
 - `village.nvil` : 26,1 → 25,9 Mo ; octets décodés identiques ; 396 morceaux égaux.
-- `characters.nchr` : non repassé (`pack_assets.py` refuse ce format).
+- `characters.nchr` : empaqueté depuis 014 (voir plus bas).
 
 ## Risques, du plus grave au moins grave
 1. Rien de Swift ni de Metal n'est compilé, dont `Cooked.swift` (nouveau) et le chargement par morceaux.
@@ -52,3 +43,38 @@ recuisson depuis `art/`.
 6. Le retrait du `discard` dans la variante pleine suppose que le compilateur élimine `cut == false` : à vérifier
    dans une capture GPU Xcode.
 7. Icône aux tailles explicites : effet d'`actool` non vérifié.
+
+## 014 : personnages empaquetés, relecture (règle 4)
+`perf/integration-014` = `perf/suite-014` (`optim-014.md`) + la relecture ; `release/0.12` (e49ded7) est incluse.
+**Swift : toujours non compilé** (relu à la main seulement).
+
+Corrigé :
+- `bridge/Cargo.lock` ne listait pas `crc32fast` : `ios.yml` (`--locked`) aurait échoué. Test `core/tests/lockfiles.rs`.
+- `noolume_load_characters` acceptait un pointeur nul (tampon vide venu de Swift), comportement indéfini en Rust.
+- Ajouté : test de la lecture de l'en-tête seul (`parse_head`), le chemin du moteur.
+
+Vérifié sur le VPS, sur le `characters.nchr` cuit du 25/12 : 20 003 264 -> 9 155 811 octets ; Python et Rust rendent
+l'original à l'octet ; repasser le paquet ne change rien ; en-tête de 594 000 octets lu seul (8 modèles, 28 textures).
+`cargo check -p crc32fast --target aarch64-apple-ios` réussi ; le cœur entier ne se vérifie pas ici pour iOS (`zstd`
+demande `xcrun`). CRC : 0,9 ms par appel, 4 appels au chargement, soit environ 4 ms sur le VPS (non mesuré sur
+iPhone) ; laissé tel quel. Clés de cache d'`engine.yml` : suivent `pack_assets.py` et `cook_characters.py`.
+`tests/data/pack.npk` diffère de ce que `--sample` écrit ici, avec l'ancien empaqueteur aussi (antérieur à 014).
+
+## Compiler et vérifier l'ensemble (après la 0.12.0)
+1. `git fetch`, fusionner `release/0.12` (ou `main`) si elle a avancé.
+2. `cargo test --release --workspace` dans `core`, `cargo test --release` dans `core/ffi`, puis
+   `cargo metadata --locked --manifest-path bridge/Cargo.toml --format-version 1 >/dev/null`.
+3. Lancer `engine.yml` sur la branche (agent qui a la CI) : recuisson des paquets, `check_characters.py` sur le paquet
+   empaqueté, compilation Swift et Metal, tests d'image. Lire `BASELINE`, `LOAD`, les images de référence,
+   `testSolidPlantsKeepThePicture`, l'IPA et l'icône. La ligne de `pack_assets.py` doit montrer `characters.nchr`.
+4. iPhone 13, à froid : démarrage, préparation, pic mémoire ; **voir les 8 modèles et leurs textures** (nouveau
+   chargement) ; 0.12.0 contre 014 aux mêmes vues ; A/B « Plantes pleines » immobile ; essai de 10 min.
+
+## Ce qui reste mesurable sans iPhone
+Franchement : **côté chargement et taille, plus rien qui rapporte vraiment** sans toucher à la qualité (décodage des
+personnages : 24 ms sur le VPS ; gain dans l'IPA du dernier empaquetage : environ 2 Mo).
+- Une piste vaut encore d'être regardée : sortir la génération des cellules de plantes du fil principal et ses
+  allocations (`optim-suite.md`, piste 7). Mesurable avec `core/examples/bench.rs`. Non remesuré ici.
+- Animation des personnages : 12 µs par image sur le VPS (`cast_timing`), rien à gagner.
+- La chauffe et le coût GPU, qui comptent le plus, ne se mesurent que sur iPhone. La suite utile est la compilation
+  puis une capture, pas une nouvelle passe de lecture.
