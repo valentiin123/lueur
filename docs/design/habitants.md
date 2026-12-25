@@ -71,3 +71,19 @@ Avant (humains) : 4 × 32 k + 3 animaux à 16-32 k, sans niveau lointain, soit �
 Essayé puis retiré : fusion des sommets identiques à la cuisson (50 sommets sur 344 550, gain nul).
 
 Appels de dessin : fusionner peau, fourrure et yeux demanderait la rugosité par sommet (changement Metal) pour ≤ 53 appels : non fait.
+
+### Mesuré après (VPS ; iPhone, Swift et Metal : non compilé, non mesuré)
+| Neuf habitants | Avant | Après |
+|---|---|---|
+| Géométrie en mémoire | 10,06 Mo | 9,03 Mo |
+| `characters.nchr` | 3,12 Mo | 3,01 Mo |
+| Triangles à 3 / 7 / ≥ 10 m | 117 885 / 98 562 / 28 883 | identiques |
+| Triangles à 9 m, tous dans la bande | 28 883 | 121 010 (**plus cher**, prix du relais progressif) |
+| Appels (habitants) hors bande / dans la bande | 34 / jusqu'à 2 × 34 pendant 0,25 s | 34 / 61 |
+
+Données dessinées identiques à l'octet (108 parties, 297 853 triangles, ancien et nouveau cuiseur).
+
+Relecture (rendu OpenGL simplifié, pose `idle`, 1170 lignes, champ de 60° supposé ; part des pixels de la créature différant de plus de 16/255) :
+- amincissement des poils à 7 m : 0,5 à 6,7 % (pire : Sillage, Tic-Tac) ; continu, mais pas strictement invisible. Le couper coûte 19 300 triangles à 7 m.
+- niveau lointain contre niveau proche à 7 m : 15 à 42 % (pire : Tic-Tac). Le relais est progressif, le modèle lointain reste différent.
+- à l'arrêt entre 7 et 10 m, la trame reste fixe à l'écran (non vérifié sur iPhone).
