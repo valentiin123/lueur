@@ -110,6 +110,20 @@ Taille (simulation, 8 vues, sommets du village en vue / tirages) : 256 → 176 k
   caméra a des grappes en moins.
 - Maillages en cours de changement dans `art/village/` : rien à faire, la coupe est refaite à chaque cuisson.
 
+## Relecture de 594317a et cb0626b (règle 4) : défaut dans la coupe
+Cuisson complète (assets, `build.py`, `cook_village.py`) puis même cuisson sans coupe : la coupe
+**inversait l'ordre de 11 426 paires de triangles coplanaires (≤ 1 mm) qui se recouvrent**, dont 2 839
+exactement coplanaires, de même face et d'aspect différent (UV, couleur, matière ou normale). Le village
+est tiré sans élimination des faces : à profondeur égale, l'ordre décide de ce qu'on voit.
+
+Correctif, algorithme (écrit avant le code). À la cuisson seulement, par maillage à couper : (1) grille 3D,
+paires de triangles qui partagent une case ; (2) on garde celles de plans confondus à 1 mm près et dont
+les projections se recouvrent (axes séparateurs) ; (3) union-find : un groupe va entier dans une seule
+grappe, dans son ordre d'origine ; la coupe médiane ne tranche qu'entre deux groupes (un groupe de plus
+de 512 triangles fait une grappe plus grosse). Coût : O(n × voisins) à la cuisson, rien par image.
+Écarté : pas de coupe des maillages concernés (ce sont les plus gros) ; biais de profondeur (change
+l'image). Ces coplanaires sont aussi un défaut des sources (`art/village/`), signalé, non corrigé ici.
+
 ## Pistes suivantes
 1. Village : il reste 19 % hors champ (grappes de 256, ou élimination des grappes vues de dos par cône de
    normales : 35 % de dos), puis occlusion par grappe (31 % cachés).
