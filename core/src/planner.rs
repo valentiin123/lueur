@@ -807,8 +807,11 @@ impl Planner {
                     green += self.species[species as usize].vertices[lod as usize] * items.len() as u32;
                     scanned += if species >= SPECIES { drawn } else { 0 };
                 }
-                // Bit 2 of the level: scanned instances that need the dither.
-                let lod = if species >= SPECIES { lod | (faded as u32) << 2 } else { lod };
+                // Bit 2 of the level: instances that need the dither. Procedural
+                // plants are asked one by one: a far rock can land in the whole
+                // list while fading. Shadows never carry the bit.
+                let faded = if species >= SPECIES { faded != 0 } else { pass == 0 && items.iter().any(|p| p.info[2] < 1.0) };
+                let lod = lod | u32::from(faded) << 2;
                 out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
                 plan.instances.append(items);
             }
@@ -1370,6 +1373,55 @@ mod tests {
             row(LITTER, 2, 0, [330, 55, 0], [8.0, 8.0], 28.0, 0.05, 0.5),
             row(SEEDLING, 2, 1, [2_500, 650, 0], [10.0, 30.0], 0.0, 0.5, 0.25),
         ]
+    }
+
+    /// The solid plant pipeline relies on this bit: unset only when every
+    /// instance of the draw covers all of its pixels.
+    #[test]
+    fn plant_draws_say_when_they_need_the_dither() {
+        let mut planner = Planner::new();
+        let (mut whole, mut fading) = (0, 0);
+        for yaw in 0..8 {
+            let out = plan(&mut planner, 2, yaw as f32 * 0.8);
+            for d in out.props.iter().filter(|d| d.species < SPECIES) {
+                let items = &out.instances[d.first as usize..(d.first + d.count) as usize];
+                let needs = items.iter().any(|p| p.info[2] < 1.0);
+                assert_eq!(d.lod & 4 != 0, needs, "species {} level {}", d.species, d.lod & 3);
+                *(if needs { &mut fading } else { &mut whole }) += 1;
+            }
+            assert!(out.near_shadow.iter().chain(&out.far_shadow).all(|d| d.species >= SPECIES || d.lod < 4));
+        }
+        assert!(whole > 0 && fading > 0, "{whole} whole, {fading} fading");
+    }
+
+    /// Prints what the solid plant pipeline takes (`--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn count_solid_plant_draws() {
+        let holes: Vec<bool> = (0..SPECIES * flora::LODS)
+            .map(|i| flora::mesh(i / flora::LODS, i % flora::LODS).vertices.iter().any(|v| v.extra[3] > 127))
+            .collect();
+        for scanned in [false, true] {
+            let mut planner = Planner::new();
+            if scanned {
+                planner.set_kits(&kits());
+            }
+            // Draws and triangles: solid, cut by a hole, cut by the dither.
+            let mut sum = [[0u64; 2]; 3];
+            let mut species = std::collections::BTreeMap::new();
+            for yaw in 0..8 {
+                let out = plan(&mut planner, 2, yaw as f32 * 0.8);
+                for d in out.props.iter().filter(|d| d.species < SPECIES) {
+                    let i = (d.species * flora::LODS + (d.lod & 3)) as usize;
+                    let kind = if holes[i] { 1 } else if d.lod & 4 != 0 { 2 } else { 0 };
+                    let triangles = u64::from(planner.species[d.species as usize].triangles[(d.lod & 3) as usize] * d.count);
+                    sum[kind][0] += 1;
+                    sum[kind][1] += triangles;
+                    species.entry(d.species).or_insert([0u64; 3])[kind] += triangles;
+                }
+            }
+            println!("SOLID scanned={scanned} [draws, tris] solid/holes/dither {sum:?} by species {species:?}");
+        }
     }
 
     #[test]

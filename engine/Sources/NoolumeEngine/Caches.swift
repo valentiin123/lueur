@@ -135,7 +135,8 @@ final class NodeCache {
 
 /// Every plant and stone mesh, at every level of detail.
 struct Plants {
-    struct Mesh { let vertices, indices: MTLBuffer; let count: Int; let type: MTLIndexType }
+    /// `holes`: some vertex frays, so the fragment shader may discard.
+    struct Mesh { let vertices, indices: MTLBuffer; let count: Int; let type: MTLIndexType; let holes: Bool }
     static let species = 11
     static let levels = 4
     private var meshes: [Mesh?]
@@ -156,7 +157,9 @@ struct Plants {
                         .withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }
                     : device.makeBuffer(bytes: source, length: count * 4)
                 guard let indices = made else { return }
-                out[i] = Mesh(vertices: vertices, indices: indices, count: count, type: narrow ? .uint16 : .uint32)
+                let holes = UnsafeBufferPointer(start: data.vertices, count: Int(data.vertex_count)).contains { $0.extra.3 > 127 }
+                out[i] = Mesh(vertices: vertices, indices: indices, count: count, type: narrow ? .uint16 : .uint32,
+                              holes: holes)
             }
         }
         if made.contains(where: { $0 == nil }) { throw EngineError("no plant buffers") }

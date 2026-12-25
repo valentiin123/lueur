@@ -74,7 +74,7 @@ public final class Renderer {
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
     private struct Pipelines {
-        let ground, grass, plant, water, sky: MTLRenderPipelineState
+        let ground, grass, plant, plantSolid, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
         /// Nil with the shaders of older builds, compared with in the tests.
         let footprint, drop: MTLRenderPipelineState?
@@ -323,6 +323,9 @@ public final class Renderer {
         let made = try Pipelines(ground: make("ground_vertex", "ground_fragment"),
                                  grass: make("grass_vertex", "grass_fragment"),
                                  plant: make("plant_vertex", "plant_fragment"),
+                                 // A baseline library of the image test has no solid variant.
+                                 plantSolid: make("plant_vertex", library.functionNames.contains("plant_solid_fragment")
+                                                  ? "plant_solid_fragment" : "plant_fragment"),
                                  water: make("water_vertex", "water_fragment", blend: true, premultiplied: true),
                                  sky: make("sky_vertex", "sky_fragment"),
                                  village: make("village_vertex", "village_fragment"),
@@ -546,9 +549,21 @@ public final class Renderer {
         let nearCasters = UnsafeBufferPointer(start: f.near_shadow, count: Int(f.near_shadow_count))
         let farCasters = UnsafeBufferPointer(start: f.far_shadow, count: Int(f.far_shadow_count))
 
-        func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>) {
+        /// `scene`: the scene pipelines, to pick one per draw; nil for shadows.
+        func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
+                        scene: Pipelines? = nil) {
+            var solid: Bool?
             for d in draws where d.species < UInt32(Plants.species) {
-                guard let mesh = plants.mesh(d.species, d.lod) else { continue }
+                // Bit 2 of the level: some instance needs the dither.
+                guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
+                if let scene {
+                    // No pixel of this draw can be discarded: hidden surfaces go unshaded.
+                    let opaque = d.lod & 4 == 0 && !mesh.holes
+                    if opaque != solid {
+                        solid = opaque
+                        e.setRenderPipelineState(opaque ? scene.plantSolid : scene.plant)
+                    }
+                }
                 e.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
                 if inScene { load[3] += mesh.count / 3 * Int(d.count) }
@@ -803,8 +818,7 @@ public final class Renderer {
             drawNode(e, node)
         }
 
-        e.setRenderPipelineState(set.plant)
-        drawPlants(e, props)
+        drawPlants(e, props, scene: set)
         for d in villageDraws where d.flags & 3 != 2 && (d.flags & 3 == 1 || d.flags & 4 != 0) {
             e.setRenderPipelineState(d.flags & 3 == 1 ? set.villageLeaf : set.villageFade)
             drawVillage(e, d)
