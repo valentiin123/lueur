@@ -76,7 +76,8 @@ public final class Renderer {
     private struct Pipelines {
         let ground, grass, plant, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
-        let footprint, drop: MTLRenderPipelineState
+        /// Nil with the shaders of older builds, compared with in the tests.
+        let footprint, drop: MTLRenderPipelineState?
         let natureSolid, natureFade, natureLeaf, impostor, halo: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
@@ -330,8 +331,10 @@ public final class Renderer {
                                  villageWater: make("village_water_vertex", "water_fragment", blend: true,
                                                     premultiplied: true),
                                  smoke: make("smoke_vertex", "smoke_fragment", blend: true),
-                                 footprint: make("print_vertex", "print_fragment", blend: true, premultiplied: true),
-                                 drop: make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
+                                 footprint: library.makeFunction(name: "print_vertex") == nil ? nil
+                                     : make("print_vertex", "print_fragment", blend: true, premultiplied: true),
+                                 drop: library.makeFunction(name: "drop_vertex") == nil ? nil
+                                     : make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
                                  natureSolid: make("nature_vertex", "nature_fragment"),
                                  natureFade: make("nature_vertex", "nature_fade_fragment"),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
@@ -827,8 +830,8 @@ public final class Renderer {
         // Footprints lie on the opaque ground, under the water and the air. Both
         // arrays live in the core until the next frame and fit in 4 KB.
         e.setDepthStencilState(waterDepth)
-        if f.print_count > 0, let prints = f.prints {
-            e.setRenderPipelineState(set.footprint)
+        if f.print_count > 0, let prints = f.prints, let footprint = set.footprint {
+            e.setRenderPipelineState(footprint)
             e.setDepthBias(8, slopeScale: 2, clamp: 0.001)   // reversed depth: towards the eye
             e.setVertexBytes(prints, length: Int(f.print_count) * MemoryLayout<NoolumePrint>.stride, index: 0)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.print_count))
@@ -857,8 +860,8 @@ public final class Renderer {
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.haloCount)
             }
         }
-        if f.drop_count > 0, let drops = f.drops {
-            e.setRenderPipelineState(set.drop)
+        if f.drop_count > 0, let drops = f.drops, let drop = set.drop {
+            e.setRenderPipelineState(drop)
             e.setDepthStencilState(waterDepth)
             e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
