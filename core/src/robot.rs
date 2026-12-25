@@ -379,6 +379,18 @@ fn robot_walks_the_cooked_village() {
             }
         }
     }
+    // Nor worse than what this branch reached (docs/tech/camera-collisions.md):
+    // geometry, hidden, arm under 0.8 m, seen without the cut. These hold for
+    // one cooked village; measure again when the art changes.
+    let reached = [[10255, 9636, 9, 42], [3539, 1973, 3118, 0], [2665, 1351, 10260, 0]];
+    for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+        for (most, i) in reached[z].into_iter().zip([1, 2, 4, 10]) {
+            let v = table[1][z].values()[i];
+            if v > most {
+                worse.push(format!("{zone} {}: {v} > {most} reached", NAMES[i]));
+            }
+        }
+    }
     assert!(worse.is_empty(), "ROBOT {worse:#?}");
 }
 
