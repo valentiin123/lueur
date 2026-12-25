@@ -115,7 +115,6 @@ struct RoomState {
 #[derive(Clone, Copy, Default)]
 struct Fade {
     far: f32,
-    far_wanted: bool,
     frame: u64,
 }
 
@@ -280,7 +279,6 @@ pub struct Site {
     terrace: [f32; 5],
     stairs: [f32; 4],
     bridge: [f32; 4],
-    band: f32,
     tiers: [Tier; 2],
     meshes: Vec<MeshInfo>,
     parts: Vec<Part>,
@@ -348,6 +346,12 @@ fn place(meshes: &[MeshInfo], model: &Model, pos: V3, yaw: f32, scale: f32) -> (
         }
     }
     (rows, lo, hi)
+}
+
+/// Share of the far level at `d` metres for a limit at `at`: 0 up to 80 % of
+/// it, 1 from 120 %, continuous in between.
+fn handover(d: f32, at: f32) -> f32 {
+    ((d - at * 0.8) / (at * 0.4)).clamp(0.0, 1.0)
 }
 
 fn distance_to(p: V3, lo: V3, hi: V3) -> f32 {
@@ -502,7 +506,6 @@ impl Site {
             terrace: [meta[1], meta[2], meta[3], meta[4], meta[5]],
             stairs: [meta[6], meta[7], meta[8], meta[9]],
             bridge: [meta[10], meta[11], meta[12], meta[13]],
-            band: meta[15].max(0.1),
             grid,
             cell: r.f(g + 4)?,
             flags: data.get(g + 12..g + 12 + cells)?.to_vec(),
@@ -821,20 +824,11 @@ impl Site {
         let step = out.step.clamp(0.0, 1.0);
         let towards = |v: f32, wanted: bool| if wanted { (v + step).min(1.0) } else { (v - step).max(0.0) };
         let frame = out.frame;
-        let band = self.band;
-        // Hysteresis around a limit; a first sight is settled at once.
-        let settle = |state: &mut f32, wanted: &mut bool, fresh: bool, d: f32, at: f32, forced: bool| {
-            let over = if fresh { d > at } else if *wanted { d > at - band } else { d > at + band };
-            *wanted = over || forced;
-            *state = if fresh { f32::from(u8::from(*wanted)) } else { towards(*state, *wanted) };
-        };
         // How far each cluster has gone from its members (0) to its merged mesh (1).
         merged.clear();
         merged.extend(self.clusters.iter().enumerate().map(|(n, c)| {
             let fade = &mut out.fades[self.instances.len() + n];
-            let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
-            let d = distance_to(eye, c.instance.low, c.instance.high);
-            settle(&mut fade.far, &mut fade.far_wanted, fresh, d, c.distance * k, false);
+            fade.far = handover(distance_to(eye, c.instance.low, c.instance.high), c.distance * k);
             fade.frame = frame;
             fade.far
         }));
@@ -938,13 +932,16 @@ impl Site {
             let group = usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
             let fade = &mut out.fades[index];
             let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
+            // The house budget runs in time; the distance hand-over follows the
+            // distance itself, over a wide band.
             if has_far && switch > 0.0 {
-                settle(&mut fade.far, &mut fade.far_wanted, fresh, d, switch, forced_far[index]);
+                let forced = forced_far[index];
+                fade.far = if fresh { f32::from(u8::from(forced)) } else { towards(fade.far, forced) };
             } else {
-                (fade.far, fade.far_wanted) = (0.0, false);
+                fade.far = 0.0;
             }
             fade.frame = frame;
-            let t = fade.far;
+            let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch)) } else { 0.0 };
             // Nothing is ever cut by distance: an object only gives way to the
             // merged mesh of its cluster.
             if group >= 1.0 {
@@ -1184,13 +1181,23 @@ pub(crate) mod tests {
         view(house(4.0), &mut out);
         assert!(out.draws.iter().any(|d| d.mesh == 0 && d.flags == 0) && !out.draws.iter().any(|d| d.mesh == 1));
         out.step = 0.25;
-        view(house(14.0), &mut out);
-        let fading: Vec<f32> = out.draws.iter().filter(|d| d.flags == 4).map(|d| out.instances[d.first as usize].info[1]).collect();
-        assert_eq!(fading.len(), 2);
-        assert!((fading[0] + fading[1]).abs() < 1e-6, "{fading:?}");
-        for _ in 0..8 {
-            view(house(30.0), &mut out);
+        // The share of the far mesh follows the distance alone.
+        let mut last = 0.0;
+        for n in 0..=40 {
+            view(house(7.0 + n as f32 * 0.15), &mut out);
+            let fading: Vec<f32> = out.draws.iter().filter(|d| d.flags == 4).map(|d| out.instances[d.first as usize].info[1]).collect();
+            let far = match fading[..] {
+                [a, b] => {
+                    assert!((a + b).abs() < 1e-6, "{fading:?}");
+                    a.min(b).abs()
+                }
+                _ => f32::from(u8::from(out.draws.iter().any(|d| d.mesh == 1))),
+            };
+            let share = if fading.len() == 2 { 1.0 - far } else { far };
+            assert!((share - last).abs() < 0.08, "step {n}: {last} to {share}");
+            last = share;
         }
+        view(house(30.0), &mut out);
         assert!(out.draws.iter().any(|d| d.mesh == 1) && !out.draws.iter().any(|d| d.mesh == 0));
     }
 

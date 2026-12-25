@@ -566,8 +566,9 @@ impl Planner {
     fn levels(limits: ([f32; 4], usize), d: f32, soft: f32) -> [Option<(u32, f32)>; 2] {
         for (i, &at) in limits.0[..limits.1].iter().enumerate() {
             let last = i + 1 == limits.1;
-            // Narrow bands: standing inside one leaves a dither on screen.
-            let (from, to) = if last { (at * soft, at) } else { (at * 0.95, at * 1.05) };
+            // Wide bands: the hand-over follows the distance, so that a step
+            // of the camera only moves a few pixels from one level to the next.
+            let (from, to) = if last { (at * soft, at) } else { (at * 0.9, at * 1.1) };
             if d < from {
                 return [Some((i as u32, 1.0)), None];
             }
@@ -1297,7 +1298,9 @@ pub(super) mod tests {
                 // Nothing is cut by distance any more: the plants and the
                 // village keep their cost, grass takes what is left.
                 // The lowest tier is a choice in the panel only.
-                let slack = if tier == 0 { 155 } else { 135 };
+                // Hand-over bands of 10 % each side draw both levels: about 3 % more
+                // on the worst view than with 5 %.
+                let slack = if tier == 0 { 155 } else { 140 };
                 assert!(total < TIERS[tier as usize] * slack / 100, "{total}");
                 if yaw == 0.0 {
                     assert!(total > TIERS[tier as usize] * 80 / 100, "{total}");
