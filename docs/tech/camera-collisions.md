@@ -30,6 +30,20 @@ Algorithmes essayés, mêmes lieux (bras < 0,8 m / dans la géométrie / héros 
 - monter jusqu'à 0,81 m de la tête, au plus à plafond − 0,15 (`camera-mouvement.md` 4.4), visée basculée : 10 023 / 3 816 / 1 355. Peu de bras gagné : les combles sont bas.
 Le code de départ est gardé. À régler avec l'art (plus de hauteur ou de recul à l'étage), puis à juger à l'œil avec la découpe.
 
+## Étages agrandis (branche `art/etages`)
+Cause du bras court, mesurée en retirant une famille de géométrie à la fois (bras < 0,8 m aux mêmes lieux) : actuel 71 % ; sans plafond 48 % ; sans meubles 58 % ; sans murs 66 %.
+Fait : étages de 1,50 à 1,80 m selon la maison (avant 1,32), combles ouverts sous le toit, pente un peu réduite (faîtes +0 à +21 cm, tour +48 cm). Grange inchangée (sa mezzanine manque de profondeur ; la voûter ne donnait rien). Les collisions d'étage gardent leur hauteur d'avant (`blocked_to`).
+
+| Étage, mêmes lieux (13 494 vues) | avant | après |
+|---|---|---|
+| Bras < 0,8 m | 9 527 (71 %) | 7 431 (55 %) |
+| Œil dans la géométrie | 2 358 | 1 674 |
+| Héros masqué | 941 | 376 |
+
+Exploration complète après : 33/33 pièces, 0 immobile, 0 piégé, 0 chute ; traversées 13 à la marche, 30 en saut. **Le test robot échoue encore** sur ses plafonds : 13 > 9 traversées (12 sur la main courante de la grange, inchangée, déjà traversée 8 fois avant ; 1 à `h_flower_1`, non analysée), et quelques vues de plus dehors et au rez (≤ 180 sur 315 900).
+
+Diagnostic : `ROBOT_UPSTAIRS=1` (une ligne par lieu d'étage), `ROBOT_CLIMB="nom:x z y:hauteur|…"` (un escalier est-il montable).
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 1 ; traversées > 9 à la marche, 44 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 

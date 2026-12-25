@@ -235,30 +235,6 @@ fn robot_walks_the_cooked_village() {
     // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
     let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
 
-    // `ROBOT_ROUTE="x z y;x z;..."`: steer from point to point, say where it ends.
-    if let Ok(routes) = std::env::var("ROBOT_ROUTE") {
-        for route in routes.split('|') {
-            let (name, points) = route.split_once(':').unwrap();
-            let points: Vec<Vec<f32>> = points.split(';').map(|p| p.split(' ').map(|v| v.parse().unwrap()).collect()).collect();
-            let mut p = Player::new(&w);
-            p.restore(&w, points[0][0] + village::ORIGIN.0, points[0][2] + village::LEVEL, points[0][1] + village::ORIGIN.1, 0.0);
-            let mut reached = 0;
-            for to in &points[1..] {
-                for _ in 0..180 {
-                    let (dx, dz) = (to[0] + village::ORIGIN.0 - p.x, to[1] + village::ORIGIN.1 - p.z);
-                    if dx.hypot(dz) < 0.12 {
-                        reached += 1;
-                        break;
-                    }
-                    p.yaw = dx.atan2(-dz);
-                    p.jump(false);
-                    p.step(&w, DT, [0.0, 1.0], [0.0; 2], 1.5);
-                }
-            }
-            println!("ROUTE {name} {reached}/{} at {:.2} {:.2} y {:.2}", points.len() - 1, p.x - village::ORIGIN.0, p.z - village::ORIGIN.1, p.height - village::LEVEL);
-        }
-        return;
-    }
     // `ROBOT_CLIMB="name:x z y:goal_y|…"`: every way from a place, on foot only and
     // on a fine grid, until the height `goal_y` is reached (or nothing is left).
     if let Ok(list) = std::env::var("ROBOT_CLIMB") {
