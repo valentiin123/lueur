@@ -9,7 +9,7 @@ import stamp
 
 FILES = {"art/village/build.py": "b", "art/village/hidden.py": "h", "art/village/assets.lock.json": "l",
          "art/village/.cache/source.zip": "z", "art/village/out/textures/albedo.png": "a",
-         "scripts/village_woods.py": "w", "scripts/village_woods.json": "j", "scripts/ci_python/sitecustomize.py": "s",
+         "art/village/planting.json": "j", "scripts/ci_python/sitecustomize.py": "s",
          "art/village/out/mesh/a.glb": "m", "art/village/out/placement.json": "p",
          "art/village/out/textures/lightmap.png": "i"}
 ENV = {"python": "3.12", "packages": ["numpy 2.5.5"], "opengl": "llvmpipe"}
