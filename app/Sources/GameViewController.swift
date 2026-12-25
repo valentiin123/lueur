@@ -186,6 +186,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         case .rate: noolume_cycle(renderer.game, 3)
         case .nature: renderer.nature.toggle()
         case .lamps: renderer.lamps.toggle()
+        case .solidPlants: renderer.solidPlants.toggle()
         case .tone:
             renderer.tone = ToneCurve(rawValue: (renderer.tone.rawValue + 1) % ToneCurve.allCases.count) ?? .neutral
             UserDefaults.standard.set(renderer.tone.rawValue, forKey: "tone")
@@ -354,10 +355,21 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         "Noolum \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
-            + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
-            + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo (dont Metal \(renderer.device.currentAllocatedSize / 1_048_576))\n"
-            + "démarrage (ms) : " + Journal.shared.startupText
+            + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
+            + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo, pic \(Journal.peakMB) (dont Metal \(renderer.device.currentAllocatedSize / 1_048_576))\n"
+            + "démarrage (ms) : " + Journal.shared.startupText + "\n" + startupDetail(renderer) + "\n" + Self.unmeasured
     }
+
+    private func startupDetail(_ renderer: Renderer) -> String {
+        "préparation (ms) : " + renderer.setupPhases.map { String(format: "%@ %.0f", $0.0, $0.1) }.joined(separator: " · ")
+    }
+
+    /// Changes whose effect was never measured on an iPhone (docs/tech/integration-013.md).
+    private static let unmeasured = """
+        NON MESURÉ sur iPhone : « scène (pixels) » avec « Plantes pleines » oui puis non, même vue ; \
+        lectures sautées du sol, de l'eau et du village (pas d'interrupteur : comparer à la 0.12.0) ; \
+        mémoire et pic au chargement, démarrage à froid (à comparer à la 0.12.0) ; couches orm partagées ; chauffe.
+        """
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -373,12 +385,14 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             panel.show("""
             Noolum \(version) · \(renderer.text(6))\(temporal)
             \(renderer.text(0))
-            3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo, Metal \(renderer.device.currentAllocatedSize / 1_048_576) (libre \(Journal.availableMB))
+            3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo, Metal \(renderer.device.currentAllocatedSize / 1_048_576) (pic \(Journal.peakMB), libre \(Journal.availableMB))
             \(renderer.text(4))
             courbe des couleurs : \(renderer.tone.name)
-            \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non")
+            \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")
             GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
+            \(startupDetail(renderer))
+            \(Self.unmeasured)
             \(renderer.settingsErrors)
             """)
         }

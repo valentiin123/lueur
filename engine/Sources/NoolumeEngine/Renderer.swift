@@ -120,6 +120,13 @@ public final class Renderer {
     }
     public var hasNature: Bool { scanned != nil }
     /// Lamps and their glows; off only to measure what they cost.
+    /// The pipeline without discard for whole plants; off to measure on the
+    /// device what it saves (same picture). Non compilé.
+    public var solidPlants = true {
+        didSet { resetPassTimes() }
+    }
+    /// Plant triangles of the last frame drawn without discard.
+    private var solidTriangles = 0
     public var lamps = true {
         didSet { resetPassTimes() }
     }
@@ -146,7 +153,7 @@ public final class Renderer {
     /// What the vertex stage of the last frame was given.
     public var loadReport: String {
         let k = load.map { $0 / 1000 }
-        return "scène, k triangles : sol \(k[0]) · herbe \(k[1]) · village \(k[2]) · plantes \(k[3]) · nature \(k[4])"
+        return "scène, k triangles : sol \(k[0]) · herbe \(k[1]) · village \(k[2]) · plantes \(k[3]) (sans discard \(solidTriangles / 1000)) · nature \(k[4])"
             + " · sommets d'herbe \(grassVertices / 1000) k"
     }
     public func resetPassTimes() { timer?.reset() }
@@ -528,6 +535,7 @@ public final class Renderer {
         characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
+        solidTriangles = 0
         if !grassCulls { grassVertices = 0 }
         var inScene = false
         let villageCasters = UnsafeBufferPointer(start: f.village_shadow, count: Int(f.village_shadow_count))
@@ -558,7 +566,8 @@ public final class Renderer {
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
-                    let opaque = d.lod & 4 == 0 && !mesh.holes
+                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes
+                    if opaque && inScene { solidTriangles += mesh.count / 3 * Int(d.count) }
                     if opaque != solid {
                         solid = opaque
                         e.setRenderPipelineState(opaque ? scene.plantSolid : scene.plant)
