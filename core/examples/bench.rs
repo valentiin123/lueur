@@ -11,6 +11,7 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lueur_core::game::{Game, Input};
+use lueur_core::planner::ground;
 use lueur_core::village;
 use lueur_core::world::nature::{self, Kit};
 use lueur_core::world::{meadow, terrain::World};
@@ -118,7 +119,8 @@ const SCENES: [(&str, [f32; 4], u32, Script); 5] = [
 ];
 
 /// Name, start, metres a second, frames, script.
-const MOVING: [(&str, [f32; 4], f32, u32, Script); 5] = [
+const MOVING: [(&str, [f32; 4], f32, u32, Script); 6] = [
+    ("teleport", [60.0, 60.0, 2.4, -0.1], 9.0, 900, |_| ([0.0, 1.0], 0.0)),
     ("walk, village", [-12.0, 45.0, 0.0, -0.1], 4.2, 1200, |n| ([0.0, 1.0], if n % 240 < 90 { 0.012 } else { 0.0 })),
     ("walk, far", [60.0, 60.0, 2.4, -0.1], 4.2, 1800, |n| ([0.0, 1.0], if n % 600 < 60 { 0.01 } else { 0.0 })),
     ("run, far", [60.0, 60.0, 2.4, -0.1], 9.0, 1800, |n| ([0.0, 1.0], if n % 600 < 60 { 0.01 } else { 0.0 })),
@@ -146,10 +148,52 @@ fn hash_kept(h: &mut u64, p: &lueur_core::planner::Plan) {
 fn build_nodes(g: &Game, built: &mut std::collections::HashSet<[u32; 3]>) {
     for n in &g.plan.nodes {
         if built.insert([n.x.to_bits(), n.z.to_bits(), n.size.to_bits()]) {
-            black_box(meadow::node_mesh(&g.world, n.x, n.z, n.size));
+            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4] };
+            let mut out = vec![blank; meadow::NODE_VERTICES];
+            // As the engine: ready or made now.
+            unsafe { ground::node_into(&g.world, n.x, n.z, n.size, out.as_mut_ptr()) };
+            black_box(&out);
         }
     }
 }
+
+/// The node cache of the engine: meshes what a plan lacks, forgets after 600
+/// frames unused. Returns how many nodes were made and their CPU seconds.
+#[derive(Default)]
+struct Engine {
+    nodes: std::collections::HashMap<[u32; 3], u32>,
+    frame: u32,
+    out: Vec<meadow::Ground>,
+}
+
+impl Engine {
+    fn update(&mut self, g: &Game) -> (u32, f64) {
+        self.frame += 1;
+        let (mut made, mut spent) = (0, 0.0);
+        for n in &g.plan.nodes {
+            let key = [n.x.to_bits(), n.z.to_bits(), n.size.to_bits()];
+            if self.nodes.insert(key, self.frame).is_none() {
+                let t = cpu();
+                // `BEFORE=1`: meshed in the frame, as before the thread made them.
+                if std::env::var_os("BEFORE").is_some() {
+                    black_box(meadow::node_mesh(&g.world, n.x, n.z, n.size));
+                } else {
+                    unsafe { ground::node_into(&g.world, n.x, n.z, n.size, self.out.as_mut_ptr()) };
+                }
+                black_box(&self.out);
+                spent += cpu() - t;
+                made += 1;
+            }
+        }
+        if self.frame % 300 == 0 {
+            self.nodes.retain(|_, used| self.frame - *used < 600);
+        }
+        (made, spent)
+    }
+}
+
+/// Where the teleport scenario lands, every 150 frames.
+const JUMPS: [[f32; 2]; 6] = [[-200.0, 150.0], [500.0, -420.0], [-900.0, -700.0], [-12.0, 45.0], [1400.0, 900.0], [60.0, 60.0]];
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -165,8 +209,13 @@ fn main() {
     let kits = read_kits(&dir);
     println!("village: {}, kits: {} (setup {:.0} ms)", village.is_some(), kits.len(), (cpu() - t) * 1e3);
 
+    // `ONLY=scenes` or `ONLY=moving` runs one part, `SCENE=<name>` one scene.
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let scene = std::env::var("SCENE").unwrap_or_default();
+    let wanted = |part: &str, name: &str| (only.is_empty() || only == part) && (scene.is_empty() || scene == name);
+
     // Frames.
-    for (name, at, frames, script) in SCENES {
+    for (name, at, frames, script) in SCENES.into_iter().filter(|s| wanted("scenes", s.0)) {
         let mut best = f64::MAX;
         let (mut allocs, mut bytes, mut mean, mut h, mut kept) = (0, 0, [0u64; 5], 0, 0);
         for rep in 0..reps {
@@ -249,32 +298,53 @@ fn main() {
 
     // The worst frames when moving: each frame keeps its best time over the
     // repetitions, so that a busy machine does not make the tail.
-    for (name, at, speed, frames, script) in MOVING {
+    for (name, at, speed, frames, script) in MOVING.into_iter().filter(|s| wanted("moving", s.0)) {
         let mut times = vec![f64::MAX; frames as usize];
         let mut built_at = vec![0; frames as usize];
+        let mut ground = vec![f64::MAX; frames as usize];
+        let mut made = vec![0; frames as usize];
         let mut late = 0;
         for _ in 0..reps {
             let mut g = Game::new(&format!("move_speed = {speed}"));
             g.set_kits(&kits);
             g.place(at[0], at[1], at[2], at[3]);
-            let mut built = std::collections::HashSet::new();
+            let mut engine = Engine::default();
+            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4] };
+            engine.out = vec![blank; meadow::NODE_VERTICES];
             for _ in 0..60 {
                 g.frame(&input());
-                build_nodes(&g, &mut built);
+                engine.update(&g);
             }
             for n in 0..frames {
                 let (stick, look) = script(n);
+                if name == "teleport" && n % 150 == 149 {
+                    let to = JUMPS[(n / 150) as usize % JUMPS.len()];
+                    g.place(to[0], to[1], at[2], at[3]);
+                }
+                let k = n as usize;
                 let t = cpu();
                 black_box(g.frame(&Input { stick, look: [look, 0.0], ..input() }).render_width);
-                times[n as usize] = times[n as usize].min(cpu() - t);
-                built_at[n as usize] = g.planner.built;
-                build_nodes(&g, &mut built);
+                times[k] = times[k].min(cpu() - t);
+                built_at[k] = g.planner.built;
+                let (count, spent) = engine.update(&g);
+                (made[k], ground[k]) = (count, ground[k].min(spent));
                 // Frames are 16.7 ms apart on the device: leave the other
                 // threads the same time.
                 std::thread::sleep(std::time::Duration::from_millis(PAUSE_MS));
             }
             late = late.max(g.planner.late);
         }
+        let both: Vec<f64> = times.iter().zip(&ground).map(|(a, b)| a + b).collect();
+        let pct = |v: &[f64], p: f64| {
+            let mut s = v.to_vec();
+            s.sort_by(f64::total_cmp);
+            s[((s.len() - 1) as f64 * p) as usize] * 1e3
+        };
+        println!(
+            "ground {name}: {} nodes in {} frames (most {}), p99 {:.2} ms, worst {:.2}; core+ground p99 {:.2}, worst {:.2}",
+            made.iter().sum::<u32>(), made.iter().filter(|&&m| m > 0).count(), made.iter().max().unwrap(),
+            pct(&ground, 0.99), pct(&ground, 1.0), pct(&both, 0.99), pct(&both, 1.0),
+        );
         println!("late {name}: {late}");
         let mean = times.iter().sum::<f64>() / f64::from(frames);
         let making: Vec<f64> = times.iter().zip(&built_at).filter(|(_, b)| **b > 0).map(|(t, _)| *t).collect();
@@ -288,6 +358,9 @@ fn main() {
         );
     }
 
+    if !only.is_empty() {
+        return;
+    }
     // Generation, as done when walking.
     let w = World { seed: 7 };
     let time = |name: &str, n: u32, f: &mut dyn FnMut(u32, &mut u64)| {

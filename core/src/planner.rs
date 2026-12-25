@@ -139,6 +139,7 @@ impl Hasher for Fx {
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 
+pub mod ground;
 mod prefetch;
 
 /// What culling a plant needs, computed once when its cell is made.
@@ -971,6 +972,8 @@ impl Planner {
         if !fresh {
             self.prefetch(world, eye, k);
         }
+        // Every frame, the loading one too: what the engine has is noted.
+        self.prefetch_ground(world, eye, &plan.nodes);
 
         let mut bits = [0; 53];
         for (to, from) in bits.iter_mut().zip(eye.iter().chain(view_projection).chain(near_light).chain(inner)) {
