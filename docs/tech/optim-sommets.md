@@ -190,3 +190,32 @@ aucune allocation. Exclus : la nature scannée (boîte non connue du cœur sous 
 Piste 1 essayée : occlusion par grappe avec les occulteurs des bâtiments (`hidden`) : **0 triangle de
 gagné** sur les 8 vues (code non gardé). Cône de normales écarté : le village est tiré sans élimination
 des faces, une grappe vue de dos peut se voir.
+
+## Résultats (perf/sommets-3, VPS, 8 vues, village recuit avec PART)
+| Ombre proche des plantes, par redessin | Avant | Après |
+|---|---|---|
+| k triangles / k sommets | 246 / 376 | 235 / 360 (−4,3 %) |
+
+Scène en vue inchangée (799 k triangles, 1 017 k sommets). Gain modeste : le reste du « hors » est dans des
+plantes à cheval. La boîte droite autour de la boîte tournée ne donnait que 369 k (`Frustum::turned`).
+Test `a_plant_left_out_of_the_near_cascade_casts_nothing_in_it` : 24 vues, soleils hauts et bas ; chaque
+triangle de chaque plante écartée est entièrement hors d'un plan de la cascade, liste sinon identique et dans
+le même ordre, budgets égaux. Contrôle négatif (marge −0,5 m) : échec. CPU et temps GPU : non mesurés.
+
+Ordre entre instances : le défaut existait (test `cooked_village` sur l'ancien code : « instances of mesh 152
+out of order » dès la vue 0). Corrigé, les 3 tests `cooked_village` passent (4 260 vues par niveau) ;
+tirages du village en vue sur ce parcours, moyenne par vue : 137.2 → 137,4 (complet),
+123.8 → 124,0 (sobre). Encodage Metal : non mesuré.
+
+Aucun Swift ni Metal changé (non compilés ici de toute façon). Image non comparée sur appareil.
+
+### Réunion
+`planner.rs` (`SpeciesInfo.boxes`, `caster_meets`, bloc des projeteurs proches, un test), `math.rs`
+(`Frustum::turned`, ajout seul), `village.rs` (boucle des listes en tirages, ajouts au test `cooked_village`).
+Si une autre branche touche cette boucle : garder `flush` avant chaque instance coupée en vue.
+
+## Pistes suivantes (mise à jour)
+1. Feuillage des arbres en grappes (piste 5).
+2. `Site::visible` à profiler (piste 6).
+3. Occlusion par grappe : demande un tampon de profondeur côté CPU ou GPU, les occulteurs actuels ne gagnent rien.
+4. Grappes de 256 : −9 k sommets pour +15 tirages, à trancher avec une mesure sur appareil.
