@@ -91,7 +91,7 @@ jobs:
           sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
           python3 -m venv build/venv-village
           v=build/venv-village/bin
-          $v/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext scikit-image fast-simplification
+          $v/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext scikit-image fast-simplification meshoptimizer==0.2.30a0
           date
           xvfb-run -a $v/python art/village/fetch_assets.py | tail -25
           date
