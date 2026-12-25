@@ -86,9 +86,14 @@ pub fn unpack_into(data: &[u8], out: &mut [u8]) -> bool {
     let good = AtomicBool::new(true);
     let work = || {
         let mut scratch = Vec::new();
+        // One context a thread, not one a segment.
+        let Ok(mut context) = zstd::bulk::Decompressor::new() else {
+            good.store(false, Ordering::Relaxed);
+            return;
+        };
         loop {
             let Some((segment, slice)) = jobs.lock().ok().and_then(|mut j| j.pop()) else { break };
-            if decode(&segment, slice, &mut scratch).is_none() {
+            if decode(&segment, slice, &mut context, &mut scratch).is_none() {
                 good.store(false, Ordering::Relaxed);
             }
         }
@@ -107,13 +112,20 @@ pub fn load(data: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
     if data.get(..4) != Some(b"NPK1") {
         return Some(data.into());
     }
+    // The whole table is checked before the memory is asked for.
+    segments(data)?;
     let mut out = vec![0; decoded_length(data)?];
     unpack_into(data, &mut out).then(|| out.into())
 }
 
-fn decode(segment: &Segment, out: &mut [u8], scratch: &mut Vec<u8>) -> Option<()> {
-    let inflate = |to: &mut [u8]| {
-        let n = zstd::bulk::decompress_to_buffer(segment.frame, to).ok()?;
+fn decode(
+    segment: &Segment,
+    out: &mut [u8],
+    context: &mut zstd::bulk::Decompressor,
+    scratch: &mut Vec<u8>,
+) -> Option<()> {
+    let mut inflate = |to: &mut [u8]| {
+        let n = context.decompress_to_buffer(segment.frame, to).ok()?;
         (n == to.len()).then_some(())
     };
     if segment.filter == PLAIN {
@@ -135,16 +147,26 @@ fn decode(segment: &Segment, out: &mut [u8], scratch: &mut Vec<u8>) -> Option<()
 /// differences for the 12 first bytes, byte differences for the others.
 fn vertices(planes: &[u8], out: &mut [u8]) -> Option<()> {
     let n = out.len() / STRIDE;
-    if n * STRIDE != out.len() {
+    if n * STRIDE != out.len() || planes.len() != out.len() {
         return None;
     }
-    if n == 0 {
-        return Some(());
+    #[cfg(target_arch = "aarch64")]
+    let (done, words, bytes) = vertex_blocks(planes, out);
+    #[cfg(not(target_arch = "aarch64"))]
+    let (done, words, bytes) = (0, [0; 6], [0; 16]);
+    vertices_from(planes, out, done, words, bytes);
+    Some(())
+}
+
+/// One vertex at a time, from vertex `first`, after the values `words` and
+/// `bytes` of the one before it.
+fn vertices_from(planes: &[u8], out: &mut [u8], first: usize, mut words: [u16; 6], mut bytes: [u8; 16]) {
+    let n = out.len() / STRIDE;
+    if first == n {
+        return;
     }
     let plane: [&[u8]; STRIDE] = std::array::from_fn(|k| &planes[k * n..][..n]);
-    let mut words = [0u16; 6];
-    let mut bytes = [0u8; 16];
-    for (i, vertex) in out.chunks_exact_mut(STRIDE).enumerate() {
+    for (i, vertex) in out.chunks_exact_mut(STRIDE).enumerate().skip(first) {
         for (k, word) in words.iter_mut().enumerate() {
             let z = u16::from_le_bytes([plane[2 * k][i], plane[2 * k + 1][i]]);
             *word = word.wrapping_add((z >> 1) ^ 0u16.wrapping_sub(z & 1));
@@ -155,7 +177,95 @@ fn vertices(planes: &[u8], out: &mut [u8]) -> Option<()> {
             vertex[12 + k] = *byte;
         }
     }
-    Some(())
+}
+
+/// The same, sixteen vertices at a time with NEON: prefix sum of each column in
+/// a register, then the columns transposed into vertices. Returns the number of
+/// vertices written and the last values, for the rest.
+#[cfg(target_arch = "aarch64")]
+fn vertex_blocks(planes: &[u8], out: &mut [u8]) -> (usize, [u16; 6], [u8; 16]) {
+    use std::arch::aarch64::*;
+    let n = out.len() / STRIDE;
+    let blocks = n / 16;
+    assert!(planes.len() >= n * STRIDE && out.len() >= n * STRIDE);
+    // SAFETY: NEON is part of every aarch64 target. Column `k` is read in
+    // `k * n .. k * n + 16 * blocks`, inside `STRIDE * n`; vertex `v < 16 *
+    // blocks <= n` is written in `28 v .. 28 v + 28`.
+    unsafe {
+        let zero = vdupq_n_u8(0);
+        let none = vdupq_n_u16(0);
+        let mut last_word = [none; 6];
+        let mut last_byte = [zero; 16];
+        for block in 0..blocks {
+            let i = 16 * block;
+            let load = |k: usize| vld1q_u8(planes.as_ptr().add(k * n + i));
+            // Four bytes of a vertex a column, four vertices a register.
+            let mut columns = [[vdupq_n_u32(0); 4]; 7];
+            let mut words = [[none; 2]; 6];
+            for k in 0..6 {
+                let (low, high) = (load(2 * k), load(2 * k + 1));
+                for (half, z) in [vzip1q_u8(low, high), vzip2q_u8(low, high)].into_iter().enumerate() {
+                    let z = vreinterpretq_u16_u8(z);
+                    let sign = vsubq_u16(none, vandq_u16(z, vdupq_n_u16(1)));
+                    let mut x = veorq_u16(vshrq_n_u16::<1>(z), sign);
+                    x = vaddq_u16(x, vextq_u16::<7>(none, x));
+                    x = vaddq_u16(x, vextq_u16::<6>(none, x));
+                    x = vaddq_u16(x, vextq_u16::<4>(none, x));
+                    x = vaddq_u16(x, last_word[k]);
+                    last_word[k] = vdupq_laneq_u16::<7>(x);
+                    words[k][half] = x;
+                }
+            }
+            for c in 0..3 {
+                for half in 0..2 {
+                    let (a, b) = (words[2 * c][half], words[2 * c + 1][half]);
+                    columns[c][2 * half] = vreinterpretq_u32_u16(vzip1q_u16(a, b));
+                    columns[c][2 * half + 1] = vreinterpretq_u32_u16(vzip2q_u16(a, b));
+                }
+            }
+            for c in 0..4 {
+                let mut sums = [zero; 4];
+                for (j, sum) in sums.iter_mut().enumerate() {
+                    let k = 4 * c + j;
+                    let mut x = load(12 + k);
+                    x = vaddq_u8(x, vextq_u8::<15>(zero, x));
+                    x = vaddq_u8(x, vextq_u8::<14>(zero, x));
+                    x = vaddq_u8(x, vextq_u8::<12>(zero, x));
+                    x = vaddq_u8(x, vextq_u8::<8>(zero, x));
+                    x = vaddq_u8(x, last_byte[k]);
+                    last_byte[k] = vdupq_laneq_u8::<15>(x);
+                    *sum = x;
+                }
+                let [a, b, d, e] = sums;
+                let first = [vzip1q_u8(a, b), vzip2q_u8(a, b)];
+                let second = [vzip1q_u8(d, e), vzip2q_u8(d, e)];
+                for half in 0..2 {
+                    let (x, y) = (vreinterpretq_u16_u8(first[half]), vreinterpretq_u16_u8(second[half]));
+                    columns[3 + c][2 * half] = vreinterpretq_u32_u16(vzip1q_u16(x, y));
+                    columns[3 + c][2 * half + 1] = vreinterpretq_u32_u16(vzip2q_u16(x, y));
+                }
+            }
+            for quad in 0..4 {
+                let at = out.as_mut_ptr().add((i + 4 * quad) * STRIDE);
+                // Bytes 0..16 then 12..28 of the four vertices.
+                for (start, from) in [(0, 0), (12, 3)] {
+                    let (a, b) = (columns[from][quad], columns[from + 1][quad]);
+                    let (c, d) = (columns[from + 2][quad], columns[from + 3][quad]);
+                    let t0 = vreinterpretq_u64_u32(vtrn1q_u32(a, b));
+                    let t1 = vreinterpretq_u64_u32(vtrn2q_u32(a, b));
+                    let t2 = vreinterpretq_u64_u32(vtrn1q_u32(c, d));
+                    let t3 = vreinterpretq_u64_u32(vtrn2q_u32(c, d));
+                    let rows = [vtrn1q_u64(t0, t2), vtrn1q_u64(t1, t3), vtrn2q_u64(t0, t2), vtrn2q_u64(t1, t3)];
+                    for (v, row) in rows.into_iter().enumerate() {
+                        vst1q_u8(at.add(v * STRIDE + start), vreinterpretq_u8_u64(row));
+                    }
+                }
+            }
+        }
+        let words = last_word.map(|v| vgetq_lane_u16::<0>(v));
+        let bytes = last_byte.map(|v| vgetq_lane_u8::<0>(v));
+        (16 * blocks, words, bytes)
+    }
 }
 
 /// From two byte planes of `next - index` back to the indices of each run.
@@ -203,6 +313,24 @@ mod tests {
     fn decodes_what_the_packer_wrote() {
         assert_eq!(load(PACKED).as_deref(), Some(RAW));
         assert_eq!(load(RAW).as_deref(), Some(RAW), "a raw file is read as it is");
+    }
+
+    /// Every length around the blocks of sixteen, against the plain decoder.
+    #[test]
+    fn blocks_and_single_vertices_agree() {
+        let mut seed = 1u32;
+        for n in (0..70).chain([1000, 4097]) {
+            let planes: Vec<u8> = (0..n * STRIDE)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect();
+            let (mut fast, mut plain) = (vec![0; n * STRIDE], vec![0; n * STRIDE]);
+            vertices(&planes, &mut fast).unwrap();
+            vertices_from(&planes, &mut plain, 0, [0; 6], [0; 16]);
+            assert_eq!(fast, plain, "{n} vertices");
+        }
     }
 
     #[test]

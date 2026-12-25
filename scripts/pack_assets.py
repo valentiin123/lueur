@@ -121,6 +121,21 @@ def zstd(data, *args):
     return subprocess.run(["zstd", "-q", "-c", *args], input=data, capture_output=True, check=True).stdout
 
 
+def index_segments(at, size, meshes, step):
+    """The index section cut between two meshes, so that several cores decode
+    it; runs are relative to their segment."""
+    runs = sorted((m[2], m[3], m[4]) for m in meshes)
+    start, taken = 0, []
+    for i, (offset, count, width) in enumerate(runs):
+        taken.append((offset - start, count, width))
+        end = runs[i + 1][0] if i + 1 < len(runs) else size
+        if end - start >= step or i + 1 == len(runs):
+            yield at + start, end - start, INDICES, taken
+            start, taken = end, []
+    if not runs and size:
+        yield at, size, INDICES, []
+
+
 def pack(raw, step_plain=CHUNK // 4):
     """`raw` must already be in first-use order (`reorder`)."""
     (v_at, v_size), (i_at, i_size), meshes = layout(raw)
@@ -137,7 +152,7 @@ def pack(raw, step_plain=CHUNK // 4):
             step = CHUNK // STRIDE * STRIDE
             segments += [(a, min(step, at + size - a), VERTICES, []) for a in range(at, at + size, step)]
         else:
-            segments.append((at, size, INDICES, [(m[2], m[3], m[4]) for m in meshes]))
+            segments += index_segments(at, size, meshes, step_plain)
         done = at + size
     plain(done, len(raw))
 

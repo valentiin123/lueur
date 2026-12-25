@@ -32,6 +32,15 @@ le filtre des indices suffit : 13,7 → 0,3 Mo) ; disposition GPU à 24 octets (
 Segments ordinaires (ajouté après mesure) : 1 Mo, gardés tels quels si zstd gagne moins de 10 % (blocs ASTC denses).
 Cela coûte 4,8 Mo sur nature et réduit son décodage de 176 à 107 ms (VPS).
 
+## Décodage des sommets en NEON et indices en segments (écrit avant le code)
+- Sommets : blocs de 16. Par colonne, somme préfixe dans un registre (`vext` + addition, 3 ou 4 pas, report de la
+  dernière valeur), puis transposition des 28 colonnes en sommets (`zip`, `trn`), écrits en deux fois 16 octets
+  (0..16 et 12..28). O(octets), aucune allocation, une fois au chargement. Le reste (< 16) passe par le code
+  simple, qui sert de référence aux tests. Écarté : `vld4`/`vst4` (le pas de 28 octets ne s'y prête pas).
+- Indices : la section était un seul segment (13,7 Mo dans le village), donc un seul cœur. Le cook la coupe entre
+  deux maillages en segments d'environ 1 Mo ; format et décodeur inchangés.
+- Contexte zstd : un par fil au lieu d'un par segment.
+
 ## Résultats
 | | avant | après |
 |---|---|---|
