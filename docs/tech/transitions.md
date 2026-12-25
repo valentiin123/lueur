@@ -73,3 +73,33 @@ Place, pas 9 : l'oeil de la caméra saute de 5,5 m (bras raccourci d'un coup), c
 - Bandes élargies : à l'arrêt dans une bande, la trame fixe reste à l'écran (cause probable du pointillé sur murs et toits, non prouvée). Non corrigé ; piste : couverture MSAA (`sample_mask`) ou trame qui change par image en mode temporel.
 - Intérieurs : en s'éloignant après avoir franchi la porte, au-delà de 7,5 m, la pièce s'efface encore en temps.
 - Image à 798 ms au simulateur : non examinée.
+
+# fix/lointain-2 (25/12), écrit avant le code
+
+## Cause des pas 25 à 32 du village
+Images `walk-village-*.png` du run 51821663887 (pire pas 29, 2,78 %) : les pixels changés sont sur le gros arbre à droite, son tronc, le sol pavé et l'herbe. Rejeu sans GPU (`core/ffi/examples/walk_probe.rs`, paquets cuits) : au pas 29 le secteur de sol (maillages 275/277, 54 % de l'écran en boîte) passe de 0,815 à 0,954 et l'arbre à (-5,35 ; 54,43) (156 à 159) de 0,47 à 0,60. La bande allait de 0,8 à 1,2 fois la distance de bascule : 2 m pour le sol, 4,4 m pour l'arbre, soit 14 % et 6 % des pixels changés de maillage à chaque pas de 25 cm, par la trame 0 ou 1.
+Le pointillé : en MSAA la part de chaque niveau est un tirage par pixel entier.
+
+## Algorithmes et coût
+| Quoi | Algorithme | Coût | Écarté |
+|---|---|---|---|
+| Bande des niveaux du village | 0,8 à 2,0 fois la distance (au lieu de 1,2), seulement sans `max_distance`. La part lointaine est partout inférieure ou égale à l'ancienne : jamais moins de détail | les deux maillages sur une bande plus longue ; même code par instance | fondu en temps (le changement reste à l'arrêt du joueur) ; recuire le sol (même bande, paquets à refaire) |
+| Trame en MSAA | les deux niveaux se partagent les 4 échantillons (`sample_mask`) : n = floor(4 x part + trame), masques complémentaires, tournés selon le pixel pour ne pas suivre l'alpha-to-coverage | quelques opérations entières par fragment ; les pixels de bande mélangés sont ombrés deux fois (au lieu d'une) en MSAA seulement ; mode temporel inchangé | `alphaToCoverage` seul (pas complémentaire) ; mélange alpha (tri) |
+
+## Résultat (rejeu sans GPU ; moyennes par image)
+| Parcours | Triangles | Ombre | Dessins village | Dessins d'ombre village | Dessins plantes |
+|---|---|---|---|---|---|
+| village (48 pas) | 918 623 -> 946 687 (+3 %) | 483 404 -> 483 404 | 114 -> 120 | 102 -> 102 | 164 -> 164 |
+| champs (32 pas) | 967 681 -> 967 681 | 485 068 -> 485 068 | 79 -> 79 | 73 -> 73 | 172 -> 172 |
+
+Part de la bande franchie par pas de 25 cm (calculée) : sol 12,5 % -> 4,2 %, arbre du pas 29 5,7 % -> 2,1 %.
+
+Tests du cœur : verts (99 passés, 1 ignoré). Pas de relecture par un autre agent (règle 4) avant livraison.
+
+**Non mesuré** : la part d'image changée (objectif 1,5 %) et le pointillé. Swift et Metal **non compilés**.
+
+À vérifier en CI :
+- compilation de `Scene.metal` : membre `[[sample_mask, function_constant(coverage)]]` de `Faded`, pipelines créés avec la constante (`hands`), comparaison avec les shaders de `main` ;
+- `testNothingPopsWhileWalking` : pire pas du village (avant 2,78 %), champs (0,92 %) ; si sous 1,5 %, baisser le seuil bloquant de 2,9 % ;
+- `testDitheredLevelsAtRest` (avant 0,40 % et 1,72 %) et les vues `stipple-*` à l'oeil, feuillages compris (alpha-to-coverage et masque se combinent : densité des feuilles dans la bande à comparer) ;
+- images de référence : les pixels des bandes changent, à refaire si l'écart n'est que là.
