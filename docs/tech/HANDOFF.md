@@ -11,6 +11,9 @@
 - Images de référence refaites (run 51702972248) : le run 51694644680 tournait à 889150c, celles de 0.10.0 ne correspondaient plus au village. Base de comparaison des shaders : `engine/Tests/reference/shaders-baseline`.
 - Contient le village de main (f77087d : grain sur toutes les surfaces).
 
+- Livrée : `noolum-0.11.0-cb29f6e-unsigned.ipa` (Drive `04-builds/`), run 51704977066 vert (10 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Au simulateur : image en MSAA (pas MetalFX), premier rendu ~12 s, à-coup de 633 ms sur iPad.
+- Le village fusionné ensuite depuis main (66b2f78, escaliers et étages) n'est ni dans l'IPA ni testé en CI. `fix/camera-collisions` non fusionnée (Swift non compilé).
+
 ## Reste
 - Chauffe (rien de plus que main), relecture par un autre agent (règle 4), chargement au loin des ombres et des arbustes (non traité).
 - `art/village` : uv des murs de `houses.wall` décalées avec `/1.6` quelle que soit la matière (raccords visibles possibles sur argile et brique) ; textures d'enduit peu contrastées.
