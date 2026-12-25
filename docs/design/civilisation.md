@@ -137,6 +137,12 @@ Ajout compatible avec `placement.json` 2 : clé racine `floors` (constantes) et,
 
 **Contrôle** : `check.py --floors` (quelques secondes, aussi dans le contrôle complet) parcourt à pied depuis la rue chaque pièce de chaque niveau sur une grille de 5 cm, avec murs, trémies et hauteur libre ; le parcours n'a aucun pas à sens unique, donc on peut ressortir. Il refuse aussi les volées trop raides ou trop étroites. Il ne vérifie ni les garde-corps manquants, ni la concordance entre fenêtres et niveaux, ni la caméra.
 
+### 3.8 Aucune surface lisse (retour du 24/12)
+- **Textures** : mêmes fichiers, **aucune carte en plus**. `fetch_assets.weather_layers` mêle aux couches presque unies (dont 12, la peinture) un grain (relief du scan CC0 `clay_plaster`), des plaques de teinte et de rugosité ; les moyennes sont conservées.
+- **Maillages** : les triangles sans UV utiles (biseaux, peintures) reçoivent une projection plane (`mesh.unwrap`). Aucun triangle en plus, mais des sommets en plus : 152,5 → 178,3 Mo tels qu'écrits (+17 %).
+- **Moteur, à faire** : la couche 12 n'est plus unie (lire albédo, normale et ORM comme les autres) ; pour les vitres (101), multiplier la couleur par `clamp(1 + (g/0,49 − 1) × 1,3 ; 0,75 ; 1,25)`, `g` = albédo linéaire de la couche 12 à `((x + z)/0,7 ; y/0,7)` monde (voir `render.py`). Recuire textures et maillages.
+- **Contrôle** : `check.py --surfaces` échoue si une couche utilisée par un bâtiment est presque unie (albédo, normale ou rugosité) ou si plus de 1 % de l'aire d'un maillage de bâtiment n'a pas d'UV. Avant correction : 60 fautes ; après : 0. Les vitres, verres de lampe et pièces factices (couches 100 à 102) sont hors de ce contrôle.
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.
@@ -165,7 +171,7 @@ Soit +5 à +8 % en `full`, appels inchangés. **Le budget de la v1 (≤ 250 000 
 
 Niveaux : maisons 15 000 à 85 000 triangles de près, 900 à 4 300 au loin ; arbres 7 800 à 13 500 / 770 à 2 000. Sol proche 207 000, horizon 113 000, pièces 823 000 au total (chargées à la demande).
 
-**Mémoire (calculée)** : maillages 152 Mo tels qu'écrits (141 avant), 1,95 M de sommets toutes pièces et niveaux compris.
+**Mémoire (calculée)** : maillages 178 Mo tels qu'écrits (141 avant la v4, 152 avant le grain de surface, § 3.8), 1,95 M de sommets toutes pièces et niveaux compris.
 
 ## 7. Licences
 CC0 1.0, pages de licence lues le 24/12/2026 : <https://polyhaven.com/license>, <https://docs.ambientcg.com/license/>. Sommes SHA-256 dans `art/village/assets.lock.json`.

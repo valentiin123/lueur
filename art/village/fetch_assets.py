@@ -82,6 +82,39 @@ def download(update):
         LOCK.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
 
 
+def weather_layers(albedo, normal, orm):
+    """No layer may look like plastic: where a layer is nearly uniform (flat
+    paint, render, linen, metal), paint grain and soft tone patches are mixed
+    into it. The grain is the relief of the clay plaster scan (CC0); the patches
+    are tiling noise. Means are kept, so no colour changes; no extra map."""
+    import numpy as np
+    from PIL import Image
+
+    def unit(x):
+        return (x - x.mean()) / max(x.std(), 1e-6)
+
+    rng = np.random.default_rng(12)
+    fy, fx = np.meshgrid(np.fft.fftfreq(TILE) * TILE, np.fft.fftfreq(TILE) * TILE, indexing="ij")
+    sheets = [np.asarray(s, float).copy() for s in (albedo, normal, orm)]
+    box = lambda i: (slice(i // 4 * TILE, (i // 4 + 1) * TILE), slice(i % 4 * TILE, (i % 4 + 1) * TILE))
+    scan = sheets[1][box(3)].copy()
+    for i in range(16):
+        a, n, o = (s[box(i)] for s in sheets)
+        shift = (int(rng.integers(TILE)), int(rng.integers(TILE)))
+        gx, gy = (np.roll(unit(scan[..., k]), shift, (0, 1)) for k in (0, 1))
+        patches = unit(np.fft.ifft2(np.fft.fft2(rng.standard_normal((TILE, TILE)))
+                                    * np.exp(-(fx ** 2 + fy ** 2) / 72.0)).real)
+        grain = unit(gx + gy)
+        missing = lambda have, want: np.sqrt(max(want ** 2 - have ** 2, 0.0))
+        lum = a @ [0.3, 0.59, 0.11]
+        a += (missing(lum.std(), 11.0) * unit(0.75 * patches + 0.65 * grain))[..., None]
+        slope = missing(np.hypot(n[..., 0].std(), n[..., 1].std()), 8.0) / np.sqrt(2)
+        n[..., 0] += slope * gx
+        n[..., 1] += slope * gy
+        o[..., 1] += missing(o[..., 1].std(), 8.0) * unit(0.5 * grain - 0.85 * patches)
+    return [Image.fromarray(np.clip(np.rint(s), 0, 255).astype(np.uint8)) for s in sheets]
+
+
 def single_leaf():
     """One white leaf with a midrib and side veins, stem at the bottom: the
     shape of every modelled leaf and petal, tinted by vertex colour."""
@@ -139,6 +172,7 @@ def texture_sheets():
             normal.paste(read("NormalGL", "RGB"), at)
             ao, rough = read("AmbientOcclusion", "L"), read("Roughness", "L")
             orm.paste(Image.merge("RGB", (ao, rough, Image.new("L", ao.size, 0))), at)
+    albedo, normal, orm = weather_layers(albedo, normal, orm)
     orm.save(OUT / "orm.png")
     albedo.save(OUT / "albedo.png")
     normal.save(OUT / "normal.png")
