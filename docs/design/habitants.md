@@ -119,3 +119,18 @@ Reste :
 - Pire cas théorique, les neuf dans la même bande étroite : 191 000 triangles à 2,2 m (majorant ; avant : 121 010 à 7-10 m).
 - Géométrie en mémoire 9,0 -> 10,0 Mo, `characters.nchr` 3,0 -> 3,9 Mo (indices des niveaux ajoutés).
 - Suite Rust : 109 réussis, 0 échec, 1 ignoré ; `check_characters.py` : écart maximal 0,78 mm.
+
+### Relecture des niveaux dérivés (25/12, VPS ; iPhone, Swift et Metal non compilés)
+Ajout (avant code : algorithme, coût) : `lod.seen_levels` retire des niveaux 1 à 5 les triangles qu'aucune vue ne montre (64 vues, de -55° au ciel, 4 poses par clip, fourrure ignorée ; les fins voisins d'un visible sont gardés). Hors ligne, environ 10 min sur 2 cœurs chargés ; rien à l'image par image. Le cuiseur garde les sommets d'un niveau comme préfixe du proche et écrit d'abord le plus long pelage. La cuisson des habitants demande désormais OpenGL (`xvfb-run`, CI ajustée, non lancée).
+
+| Triangles, neuf habitants | 3 m | 5 m | 7-9 m | 12-15 m | 25 m |
+|---|---|---|---|---|---|
+| Avant | 103 988 | 82 658 | 59 274 | 41 612 | 26 978 |
+| Après | 96 478 | 76 464 | 54 630 | 38 148 | 24 192 |
+
+- Pire relais théorique (2,2 m) : 191 000 -> 183 500. Géométrie 10,0 -> 9,9 Mo ; `characters.nchr` 3,9 Mo, inchangé.
+- Niveaux élagués contre non élagués, 32 vues et poses non utilisées par l'élagage : 0,000 % de pixels différents en moyenne, pire vue 0,02 %.
+- Revenir à 28 883 triangles à 12-15 m n'a pas été possible sans écart accru (l'ancien lointain différait de 14 à 34 % à 12 m).
+- L'erreur d'un demi-pixel vaut par étape : chaque niveau simplifie le précédent, le cumul théorique va jusqu'à 2,3 fois cette borne à 18 m. Les écarts mesurés ci-dessus restent la référence.
+- Relais : fonction de la distance seule, trames complémentaires, sans état ; pas d'hystérésis nécessaire.
+- Suite Rust : 109 réussis, 0 échec, 1 ignoré ; `check_characters.py` réussi.
