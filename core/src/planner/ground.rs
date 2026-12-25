@@ -114,7 +114,7 @@ mod tests {
     }
 
     fn blank() -> Vec<Ground> {
-        vec![Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4] }; NODE_VERTICES]
+        vec![Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4], coarse_height: 0.0, coarse_normal: [0; 4], coarse_cover: [0; 4] }; NODE_VERTICES]
     }
 
     fn bytes(v: &[Ground]) -> &[u8] {

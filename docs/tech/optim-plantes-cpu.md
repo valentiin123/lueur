@@ -40,3 +40,24 @@ vue (`seen_at`) n'est jamais plus petite que d. L'ordre des plantes et des somme
 
 ## Vérification
 Banc `examples/bench.rs` avant/après : empreintes `kept`, `key` et par image identiques ; `tests/cells_alloc.rs`.
+
+## Résultat
+Image du cœur entière (`moving`, meilleur temps sur 5 passes), charge VPS d'environ 20, **pas iPhone** :
+
+| | avant | après |
+|---|---|---|
+| marche, village (3 et 2 séries) | 1,63 à 1,65 ms | 1,53 à 1,55 ms |
+| marche, loin (2 séries) | 1,69 à 1,81 ms | 1,60 ms |
+
+Gain modeste, environ 0,1 ms (5 à 10 %). Course non mesurée.
+Sortie : 698 lignes d'empreintes des scènes identiques à la base. Tests `--lib` (98, 1 ignoré) et
+`cells_alloc` réussis, sans LTO. Relecture par un autre agent : pas faite.
+
+## Pistes suivantes (non essayées)
+1. Rejet par cellule : si la distance au carré de terrain dépasse toutes les portées et qu'aucune
+   plante ne porte d'ombre, sauter la cellule (détails surtout).
+2. `fit` des ombres de kits calculé à la création de la cellule (deux divisions par ombre et par image).
+3. Distance et plans de vue par paquets de 4 (NEON), tableaux séparés dans la cellule.
+4. Ombres : 8 800 plantes à portée avec ombre par image ; retenir par cellule la classe des boîtes
+   de lumière tant qu'elles ne bougent pas.
+5. Répartir les cellules sur plusieurs fils en gardant l'ordre : à mesurer sur iPhone (chaleur).
