@@ -43,6 +43,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Sort order of equal keys depends on the CPU
+        run: |
+          python3 -m venv /tmp/s && /tmp/s/bin/pip install -q numpy==2.5.5
+          lscpu | grep -o -E 'Model name.*|avx512f' | head -2
+          for off in "" "X86_V4" "X86_V4 X86_V3"; do
+            NPY_DISABLE_CPU_FEATURES="$off" /tmp/s/bin/python -c "import numpy as np,hashlib;a=-np.random.default_rng(1).integers(0,60,400);h=lambda x:hashlib.sha256(x.tobytes()).hexdigest()[:12];print('ARGSORT off=[$off] default',h(np.argsort(a)),'stable',h(np.argsort(a,kind='stable')))" 2>&1 | tail -2
+          done
       - name: Restore the cooked pack
         id: pack
         uses: actions/cache@v6
