@@ -9,7 +9,6 @@ Seule mesure (0.10.0, avant les optimisations fusionnées depuis) : GPU 24,5 à 
 - [H] WWDC20 10602 : https://developer.apple.com/videos/play/wwdc2020/10602/
 - [C] WWDC20 10603 : https://developer.apple.com/videos/play/wwdc2020/10603/
 - [L] WWDC22 10104 : https://developer.apple.com/videos/play/wwdc2022/10104/
-- [M] WWDC20 10602 : https://developer.apple.com/videos/play/wwdc2020/10602/
 
 A15 [T] : ICB de rendu et compute (Apple3+), tile shaders (Apple4+), mesh shaders (Apple7+), archives binaires (Apple3+). **Pas** d'arguments indirects ni d'ICB pour les tirages mesh (Apple9+).
 
@@ -18,7 +17,7 @@ A15 [T] : ICB de rendu et compute (Apple3+), tile shaders (Apple4+), mesh shader
 | Technique | Ce qu'on fait | Le plus performant sur A15 | Gain estimé | Effort | Verdict |
 |---|---|---|---|---|---|
 | Élimination et dessins sur GPU (ICB) | CPU seul : `core/src/planner.rs:243`, `577-656` ; ICB seulement dans `Probe.swift:152` | Compute + ICB indexés [T] | CPU : une part des 8 ms. Sommets : nul à grain égal | L | Plus tard. Ne réduit les sommets que si le grain devient plus fin (grappes). Mesurer d'abord le CPU après `perf/cpu` |
-| Occlusion | Village : occulteurs sur CPU (`core/src/village.rs:104`, `234`). Plantes et nature : aucune | Occlusion par le GPU avec l'image précédente ([M]) ; le matériel retire déjà les pixels cachés des opaques [H] | Inconnu : dépend de la part cachée en forêt et au village | L | Compter d'abord les instances cachées |
+| Occlusion | Village : occulteurs sur CPU (`core/src/village.rs:104`, `234`). Plantes et nature : aucune | Occlusion par le GPU avec l'image précédente ([H]) ; le matériel retire déjà les pixels cachés des opaques [H] | Inconnu : dépend de la part cachée en forêt et au village | L | Compter d'abord les instances cachées |
 | Meshlets | Aucun (test seul, `Probe.swift:192`) | Sans indirect mesh, le CPU ou un compute choisit ; des tirages indexés par grappes suffisent | Sommets, inconnu | L | Non maintenant |
 | Niveaux de détail | Discrets, choisis par le CPU (`lod` des plantes et de la nature, imposteurs) | Idem + hiérarchie de grappes à terme | Sommets | L | Garder ; grappes = chantier `core/` + cuisson |
 | Format de sommet | Nature et village : quantifié entrelacé (`Scene.metal:864`). Plantes : 32 o (`Scene.metal:11`). Sorties : `VillageOut` avec `world`, `rest`, `current`, `previous` en `float3` | Sorties petites et en 16 bits : elles vont dans le Tiled Vertex Buffer [H], 16 bits recommandés [O] | `current` recalculable au pixel : −12 o par sommet de scène, < 0,5 ms | M | À faire après `feat/eau` (voir plus bas) |
