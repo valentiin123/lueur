@@ -73,3 +73,15 @@ Place, pas 9 : l'oeil de la caméra saute de 5,5 m (bras raccourci d'un coup), c
 - Bandes élargies : à l'arrêt dans une bande, la trame fixe reste à l'écran (cause probable du pointillé sur murs et toits, non prouvée). Non corrigé ; piste : couverture MSAA (`sample_mask`) ou trame qui change par image en mode temporel.
 - Intérieurs : en s'éloignant après avoir franchi la porte, au-delà de 7,5 m, la pièce s'efface encore en temps.
 - Image à 798 ms au simulateur : non examinée.
+
+# fix/lointain-2 (25/12), écrit avant le code
+
+## Cause des pas 25 à 32 du village
+Images `walk-village-*.png` du run 51821663887 (pire pas 29, 2,78 %) : les pixels changés sont sur le gros arbre à droite, son tronc, le sol pavé et l'herbe. Rejeu sans GPU (`core/ffi/examples/walk_probe.rs`, paquets cuits) : au pas 29 le secteur de sol (maillages 275/277, 54 % de l'écran en boîte) passe de 0,815 à 0,954 et l'arbre à (-5,35 ; 54,43) (156 à 159) de 0,47 à 0,60. La bande allait de 0,8 à 1,2 fois la distance de bascule : 2 m pour le sol, 4,4 m pour l'arbre, soit 14 % et 6 % des pixels changés de maillage à chaque pas de 25 cm, par la trame 0 ou 1.
+Le pointillé : en MSAA la part de chaque niveau est un tirage par pixel entier.
+
+## Algorithmes et coût
+| Quoi | Algorithme | Coût | Écarté |
+|---|---|---|---|
+| Bande des niveaux du village | 0,8 à 2,0 fois la distance (au lieu de 1,2), seulement sans `max_distance`. La part lointaine est partout inférieure ou égale à l'ancienne : jamais moins de détail | les deux maillages sur une bande plus longue ; même code par instance | fondu en temps (le changement reste à l'arrêt du joueur) ; recuire le sol (même bande, paquets à refaire) |
+| Trame en MSAA | les deux niveaux se partagent les 4 échantillons (`sample_mask`) : n = floor(4 x part + trame), masques complémentaires, tournés selon le pixel pour ne pas suivre l'alpha-to-coverage | quelques opérations entières par fragment ; les pixels de bande mélangés sont ombrés deux fois (au lieu d'une) en MSAA seulement ; mode temporel inchangé | `alphaToCoverage` seul (pas complémentaire) ; mélange alpha (tri) |
