@@ -1301,8 +1301,8 @@ pub(crate) mod tests {
         let margin = 0.12;
         let mut views = Vec::new();
         // Walking, looking ahead.
-        for n in 0..300 {
-            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.3);
+        for n in 0..900 {
+            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.1);
             views.push((p, yaw, 2.0, 1.25, 5.0));
         }
         // Full turns from places along the walk, level, up and down.
@@ -1425,7 +1425,9 @@ pub(crate) mod tests {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
         let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
         for lean in [false, true] {
-            let mut out = Visible { step: 1.0, ..Default::default() };
+            // Instance by instance: a part left out is checked triangle by
+            // triangle in the test above, on these same views.
+            let mut out = Visible { step: 1.0, unparted: true, ..Default::default() };
             let mut costs: [Vec<u32>; 4] = Default::default();
             for i in 0..900 {
                 let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);

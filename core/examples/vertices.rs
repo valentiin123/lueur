@@ -96,6 +96,8 @@ fn main() {
         for (pass, draws) in [(30, &v.draws), (31, &v.shadow), (32, &v.far_shadow)] {
             for d in draws.iter() {
                 let items = &v.instances[d.first as usize..(d.first + d.count) as usize];
+                // The run of indices of the mesh, for the record that follows.
+                put(&mut out, [33, d.index_first, d.index_count, 0], &[]);
                 put(&mut out, [pass, d.mesh, d.flags, 0], bytes(items));
             }
         }

@@ -113,6 +113,15 @@ def outside(c, tri):
     return out
 
 
+def cut(mesh, run):
+    """The vertices and triangles a draw of a run of indices really uses."""
+    p, tri = mesh
+    if run is None or (run[0] == 0 and run[1] == 3 * len(tri)):
+        return p, tri
+    used, local = np.unique(tri[run[0] // 3:(run[0] + run[1]) // 3], return_inverse=True)
+    return p[used], local.reshape(-1, 3)
+
+
 def main():
     directory = Path(sys.argv[1])
     lib = library(directory)
@@ -122,6 +131,7 @@ def main():
     for view in sorted(directory.glob("view*.bin")):
         name, matrices, plants, scene, shadow, grass, nodes = "", {}, {}, [], [], [], []
         node_index = None
+        run = None   # (first index, indices) of the next village draw
         for tag, a, b, c, data in records(view):
             floats = lambda: np.frombuffer(data, "<f4")
             if tag == 0:
@@ -138,8 +148,10 @@ def main():
                 plants[(a, b)] = [floats().reshape(-1, 3), None]
             elif tag == 41:
                 plants[(a, b)][1] = np.frombuffer(data, "<u4").astype(np.int64).reshape(-1, 3)
+            elif tag == 33:
+                run = (a, b)
             elif tag >= 20:
-                (scene if tag in (20, 30) else shadow).append((tag, a, b, floats().reshape(-1, 16)))
+                (scene if tag in (20, 30) else shadow).append((tag, a, b, floats().reshape(-1, 16), run if tag >= 30 else None))
 
         # [submitted triangles, vertices, out, behind, no pixel, hidden]
         stats = {}
@@ -171,12 +183,12 @@ def main():
 
         # Scene: transform once, occluders first, then ask every triangle.
         batch = []
-        for tag, a, b, items in scene:
+        for tag, a, b, items, run in scene:
             for family, mesh, occluder in meshes(tag, a, b):
                 if mesh is None:
                     row(family)[:2] += (2 * len(items), 4 * len(items))
                     continue
-                p, tri = mesh
+                p, tri = cut(mesh, run)
                 for m in instances(items):
                     batch.append((family, clip(p @ m[:, :3].T + m[:, 3], matrices[1]), tri, occluder, len(p)))
         for flags, p in nodes:
@@ -223,14 +235,13 @@ def main():
             r[2] += outside(clip(ends, matrices[1]), line).sum() * per
 
         # Shadows: only what falls outside the box of the light.
-        casters = [(t, a, b, i) for t, a, b, i in shadow]
-        for tag, a, b, items in casters:
+        for tag, a, b, items, run in shadow:
             matrix = matrices[2 if tag in (21, 31) else 3]
             prefix = "ombre proche " if tag in (21, 31) else "ombre lointaine "
             for family, mesh, _ in meshes(tag, a, b):
                 if mesh is None:
                     continue
-                p, tri = mesh
+                p, tri = cut(mesh, run)
                 for m in instances(items):
                     r = row(prefix + family)
                     r[:3] += (len(tri), len(p), outside(clip(p @ m[:, :3].T + m[:, 3], matrix), tri).sum())

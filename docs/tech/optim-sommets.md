@@ -59,13 +59,65 @@ L'image n'est pas comparée : lancer `testSameAsBaselineShaders` en CI.
 Panneau : « sommets d'herbe » devient le nombre réellement tiré (lu 3 images après) ; la ligne des
 triangles par famille reste le nombre soumis. Comparer « scène sommets » et « herbe (calcul) ».
 
+## Relecture de 7aa79b7 (règle 4, agent différent de l'auteur)
+- Brins : rayon suffisant (demi-largeur maximale 0,02 × largeur, distance prise sur la courbe, dans
+  l'enveloppe) ; culling avec la matrice gigotée qui dessine (MetalFX) ; arguments indirects écrits par
+  emplacement protégé par le sémaphore ; l'herbe ne projette pas d'ombre. Pas de défaut visible trouvé.
+- Détail corrigé : sans aucun brin, le panneau gardait l'ancien compte de sommets.
+- `closed` : sur les 61 maillages de la source actuelle jugés fermés, aucune composante retournée (le
+  test de volume est global : à revérifier si les maillages changent).
+
+## Changement : village en grappes (branche perf/clusters)
+Algorithme (consigné ici après le code). Cuisson (`scripts/village_parts.py`) : tout maillage de plus de
+512 triangles, sauf l'eau, est coupé par médianes sur le plus grand côté des centres ; seul **l'ordre des
+triangles** change (sommets, quantification, table `MESH` intacts). Section facultative `PART` (maillage,
+début, nombre, boîte ; 36 octets). Image par image (`village.rs`, O(grappes des instances listées)) : boîte
+tournée contre la vue et contre la cascade proche ; instance entière = tirage instancié comme avant, sinon
+un tirage par suite de grappes voisines. Marges : 2 cm, +12 cm pour le feuillage en vue (vent ≤ 11 cm),
++2 mm par mètre en vue (culling sans gigue). La cascade lointaine n'est pas testée : rien à y gagner.
+Les budgets du planificateur ne bougent pas (triangles écartés comptés dans `culled`).
+Écarté : une boîte par grappe avec sommets requantifiés (l'image changerait) ; culling GPU (quelques
+centaines de boîtes ne le justifient pas) ; maillages < 512 triangles.
+
+Taille (simulation, 8 vues, sommets du village en vue / tirages) : 256 → 176 k / 105 ; **512 → 185 k / 90** ;
+1024 → 194 k / 83 ; 2048 → 206 k / 75 ; sans grappes 276 k / 70.
+
+| Par image, 8 vues (`vertices` + `count_vertices.py`) | Avant | Après |
+|---|---|---|
+| Village : k triangles / k sommets | 209 / 151 | 121 / 94 |
+| Feuillage du village | 66 / 124 | 49 / 92 |
+| Ombre proche du village (par redessin) | 83 / 87 | 79 / 81 |
+| Ombre lointaine | inchangée | inchangée |
+| Scène | 903 / 1 106 | 799 / 1 017 |
+
+- CPU (`Site::visible`, VPS ARM, 3 000 images le long du parcours) : 219 → 240 µs, +25 tirages en vue.
+  Coût d'encodage Metal des tirages : **non mesuré**.
+- Cache de sommets (FIFO 32, maillages coupés) : 1,31 → 1,25 défaut par triangle.
+- Test : `NOOLUME_VILLAGE=<cuit avec PART> cargo test --release cooked_village` (≈ 5 min) : 4 260 vues,
+  aucun triangle écarté ne touche la vue (feuillage déplacé de 12 cm) ni la cascade proche. Contrôles
+  négatifs exécutés : marge de vent à 0 → échec ; marge négative côté ombre → échec.
+  Le test du parcours, instance par instance, dessine désormais les maillages entiers.
+- **Non mesuré sur appareil. Swift : non compilé. Image non comparée** : l'ordre des triangles change,
+  seules des surfaces exactement coplanaires pourraient différer. `cook_village.py` n'a pas été relancé
+  de bout en bout (`art/village/out/mesh` vide) : la coupe a été appliquée à un `village.nvil` déjà cuit
+  (`python3 scripts/village_parts.py entrée sortie`).
+
+### Réunion avec les autres branches
+- perf/suite : `pack_file` s'applique après l'écriture, donc après la coupe ; garder les deux ajouts de
+  `cook_village.py`. L'outil et le test lisent un `.nvil` non compressé.
+- fix/0.11, feat/eau : `Renderer.swift` change seulement dans `drawVillage` ; `NoolumeVillageDraw` gagne
+  `index_first` et `index_count`. Toute nouvelle vue (reflet) doit avoir **sa propre liste** : celle de la
+  caméra a des grappes en moins.
+- Maillages en cours de changement dans `art/village/` : rien à faire, la coupe est refaite à chaque cuisson.
+
 ## Pistes suivantes
-1. Village : 53 % hors champ. Découper les grands maillages en grappes à la cuisson, élimination sur CPU
-   par boîte. Puis occlusion par grappe.
+1. Village : il reste 19 % hors champ (grappes de 256, ou élimination des grappes vues de dos par cône de
+   normales : 35 % de dos), puis occlusion par grappe (31 % cachés).
 2. Ombre proche des plantes (376 k sommets par redessin) : niveau de détail d'ombre, seulement si la
    silhouette dans la carte d'ombre est identique.
 3. Sol : 80 % de l'ombre proche hors boîte ; éliminer les nœuds par la boîte de la cascade.
 4. Plantes et nature : 25 à 46 % de triangles sans centre de pixel. Niveaux de détail à comparer image
    contre image avant tout changement.
-5. Feuillage des arbres : grappes de feuilles hors champ (grands arbres proches).
-6. Vérifier les maillages ouverts vus de dos dans la scène.
+5. Feuillage des arbres : mêmes grappes que le village (grands arbres proches).
+6. `Site::visible` : 220 µs sur VPS, à profiler (parcours de toutes les instances à chaque image).
+7. Vérifier les maillages ouverts vus de dos dans la scène.
