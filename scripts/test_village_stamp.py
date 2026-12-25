@@ -8,10 +8,13 @@ import tempfile
 import time
 from concurrent.futures.process import BrokenProcessPool
 
+import numpy as np
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "art" / "village"))
 import hidden
 import jobs
 import stamp
+import support
 
 FILES = {"art/village/build.py": "b", "art/village/hidden.py": "h", "art/village/assets.lock.json": "l",
          "art/village/.cache/source.zip": "z", "art/village/out/textures/albedo.png": "a",
@@ -50,6 +53,15 @@ def processes():
     os.environ.pop("VILLAGE_JOBS", None)
     assert [jobs.workers(4, free) for free in (0.5, 3.2, 8.0, 64.0)] == [1, 2, 4, 4]
     assert jobs.workers(2, 64.0) == 2 and jobs.available() > 0
+    assert jobs.fits(2.0, 4, 6.0) == 2 and jobs.fits(9.0, 4, 6.0) == 1 and jobs.fits(0.0, 4, 6.0) == 4
+    rng = np.random.default_rng(1)  # the number of threads of link() changes nothing
+    points, comp = rng.random((20000, 3)).astype(np.float32) * 4, rng.integers(0, 500, 20000)
+    labels, real = [], jobs.available
+    for free in (0.0, 64.0):
+        jobs.available = lambda: free
+        labels.append(support.link(points, comp, 500, 0.05))
+    jobs.available = real
+    assert (labels[0] == labels[1]).all()
     if sys.platform == "linux":
         multiprocessing.set_start_method("spawn", force=True)  # must not matter: fork is asked for
     for count in (1, 2, 5):

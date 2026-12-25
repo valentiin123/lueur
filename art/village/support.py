@@ -1,12 +1,15 @@
 """What holds what: connected pieces, and whether they reach something that
 stands. check.py reports what floats; a room drops it (a shelf whose wall made
 way for the stair)."""
-import os
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+
+import jobs
+
+THREAD_BYTES = 40  # what one grid of link() takes per point, at most
 
 
 def drop_unsupported(mesh, floor, reach=0.05):
@@ -91,7 +94,11 @@ def link(points, comp, ncomp, reach):
         key = np.zeros(len(q), np.int64)
         for a in range(3):
             key *= wide[a]
-            key += np.floor(q[:, a] + shift[a]).astype(np.int64) - low[a]
+            column = q[:, a] + shift[a]
+            np.floor(column, out=column)  # in place: tens of millions of points
+            key += column.astype(np.int64)
+            key -= low[a]
+            del column
         key *= ncomp
         key += comp
         key.sort()
@@ -100,7 +107,8 @@ def link(points, comp, ncomp, reach):
         return _distinct((key[near] - cell[near] * ncomp) * ncomp + (key[near + 1] - cell[near + 1] * ncomp))
 
     shifts = np.array(np.meshgrid([0, 0.5], [0, 0.5], [0, 0.5])).T.reshape(-1, 3)
-    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:  # numpy sorts without the GIL
+    threads = min(4, jobs.fits(len(q) * THREAD_BYTES / 1e9))  # same pairs whatever their number
+    with ThreadPoolExecutor(threads) as pool:  # numpy sorts without the GIL
         pairs = _distinct(np.concatenate(list(pool.map(edges, shifts))))
     a, b = pairs // ncomp, pairs % ncomp
     _, label = connected_components(coo_matrix((np.ones(len(a), bool), (a, b)), (ncomp, ncomp)), directed=False)

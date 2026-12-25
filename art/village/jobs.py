@@ -30,16 +30,19 @@ def available():
     return free / 1e9
 
 
-def workers(cores=None, free=None):
-    """VILLAGE_JOBS if set; else one per core this process may use, fewer if
-    the memory left does not hold them."""
-    asked = os.environ.get("VILLAGE_JOBS")
-    if asked:
-        return max(1, int(asked))
+def fits(each, cores=None, free=None):
+    """How many tasks of `each` GB to run at once: one per core this process may
+    use, fewer if the memory left does not hold them, never less than one."""
     if cores is None:
         cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
     free = available() if free is None else free
-    return max(1, int(min(cores, (free - RESERVE) / PER_WORKER)))
+    return max(1, int(min(cores, (free - RESERVE) / max(each, 1e-9))))
+
+
+def workers(cores=None, free=None):
+    """VILLAGE_JOBS if set, else what fits."""
+    asked = os.environ.get("VILLAGE_JOBS")
+    return max(1, int(asked)) if asked else fits(PER_WORKER, cores, free)
 
 
 def parallel(task, items):
