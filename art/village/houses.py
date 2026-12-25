@@ -2,6 +2,8 @@
 is a few volumes (ridge along their local Z) that may cross to make L plans.
 Windows are real openings with a small lit room behind them."""
 
+import collections
+import contextlib
 import math
 import random
 
@@ -523,13 +525,58 @@ def volume(p, rng, spec, lod=0, inside=None):
         p.stamp(q, (side * uw * 0.3, eave + rise * 0.22, rng.uniform(-0.4, 0.4)), side * math.pi / 2)
 
 
+PLANTS = ("blob", "flower", "flower_patch", "broad_leaves", "hanging", "ivy")
+
+
+@contextlib.contextmanager
+def planting(rng, states, replay):
+    """Plants drawn with the random states of another build of the same house:
+    what grows on it does not change because a roof has more tiles. `states`
+    (name -> list) is filled, or read back in the same order when `replay`."""
+    real, depth, seen = {n: getattr(flora, n) for n in PLANTS}, [0], collections.Counter()
+
+    def wrap(name):
+        def call(piece, r, *a, **kw):
+            if r is rng and not depth[0]:
+                n, seen[name] = seen[name], seen[name] + 1
+                if not replay:
+                    states[name].append(r.getstate())
+                elif n < len(states[name]):
+                    r.setstate(states[name][n])
+            depth[0] += 1
+            try:
+                return real[name](piece, r, *a, **kw)
+            finally:
+                depth[0] -= 1
+        return call
+
+    for n in PLANTS:
+        setattr(flora, n, wrap(n))
+    try:
+        yield
+    finally:
+        for n, f in real.items():
+            setattr(flora, n, f)
+
+
 def build(spec, lod=0):
     rng = random.Random(spec["seed"])
     p = Piece()
+    states, drawn = [], None
+    if any("was" in v for v in spec["volumes"]):  # first the house at its old sizes, for its plants
+        drawn = random.Random(spec["seed"])
+        for k, v in enumerate(spec["volumes"]):
+            old = dict(v, **v.get("was", {}))
+            if k == 0:
+                old.update(stair=spec.get("stair", ()), turn=v.get("yaw", 0.0))
+            states.append(collections.defaultdict(list))
+            with planting(drawn, states[k], False):
+                volume(Piece(), drawn, old, lod, {"holes": [], "upper": []} if spec.get("interior") and k == 0 else None)
     for k, v in enumerate(spec["volumes"]):
         q = Piece()
         inside = {"holes": [], "upper": []} if spec.get("interior") and k == 0 else None
-        volume(q, rng, dict(v, stair=spec.get("stair", ()), turn=v.get("yaw", 0.0)) if k == 0 else v, lod, inside)
+        with planting(rng, states[k], True) if states else contextlib.nullcontext():
+            volume(q, rng, dict(v, stair=spec.get("stair", ()), turn=v.get("yaw", 0.0)) if k == 0 else v, lod, inside)
         x, z = v.get("at", (0, 0))
         turn = v.get("yaw", 0.0)
         p.stamp(q, (x, 0, z), turn)
@@ -548,6 +595,8 @@ def build(spec, lod=0):
             p.leaf = Piece()  # origin on the hinge, closed at yaw 0
             p.leaf.stamp(leaf, (-(dx - dw / 2), 0, -0.02))
             p.hinge = (float(hinge[0]), float(hinge[2]), turn + yaw)
+    if drawn is not None:
+        rng = drawn  # ivy and extras draw what they drew before the storeys grew
     for foot, yaw, width, height in spec.get("ivy", ()):
         flora.ivy(p, rng, (foot[0], 0.02, foot[1]), yaw, width, height, lod, spec.get("bloom"))
     for extra in spec.get("extras", ()):
@@ -725,6 +774,14 @@ def specs():
           roof="#5f6f86", belfry=True, door_size=(0.72, 1.2), door_x=0.5, doorc="#4f7d8c", timber=False,
           chimney=False, rounds=(), plinth=0.55)],
         extras=[belfry(3.6)])
+    # the rise (and the barn's walls) before the storeys grew, volume by volume
+    before = {"h_bakery": [None], "h_potion": [2.1], "h_tea": [1.35], "h_flower": [None], "h_tall": [1.8],
+              "h_inn": [1.9, 1.6], "h_mill": [2.0], "h_barn": [2.1], "h_narrow": [1.75], "h_long": [1.3],
+              "h_stone": [1.5], "h_tower": [None]}
+    for name, rises in before.items():
+        for v, rise in zip(out[name]["volumes"], rises):
+            v["was"] = dict(rise=rise, upper=UPPER)
+    out["h_barn"]["volumes"][0]["was"]["ground"] = 2.25
     for name, spec in out.items():
         spec["interior"] = True
     return out
