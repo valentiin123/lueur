@@ -158,6 +158,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # the shaders of the merge base are compared
 
       # First: an IPA without its sounds must not be built.
       - name: Sounds (private draft release, SHA-256 checked)
@@ -166,8 +167,6 @@ jobs:
         run: |
           python3 scripts/test_audio_files.py
           python3 scripts/audio/files.py fetch app/Generated/audio
-        with:
-          fetch-depth: 0 # the shaders of the merge base are compared
 
       - name: Machine
         run: |
