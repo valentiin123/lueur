@@ -31,7 +31,7 @@ Mascotte blanche debout d'environ 0,43 m ; les pattes et le corps sont une seule
 
 ## Habitants (`residents.py`)
 
-Neuf créatures originales modélisées et animées par code. 0,50 à 1,10 m ; proche 5 600 à 14 000 triangles, lointain 1 900 à 3 300 ; 16 à 19 os.
+Neuf créatures originales modélisées et animées par code (`residents.py` ; vêtements, mains et objets dans `outfit.py`). 0,50 à 1,10 m ; proche 9 500 à 15 600 triangles, lointain 2 200 à 4 200 ; 16 à 21 os.
 
 - Clips : `idle` 4 s, `walk` (sur place, `walk_speed_mps` = vitesse du pied d'appui), `work` 3 s, `tend` 4 s.
 - Bras et jambes résolus par cinématique inverse à la construction ; l'objet tenu suit l'os de la main.
@@ -43,4 +43,4 @@ Chat et chien : 23 os, `idle`, `walk`, `run`, `sit` (1,2 s, à jouer une fois pu
 
 ## Réalisme atteint
 
-Niveau jeu stylisé : silhouettes et occupations lisibles, pas photoréaliste de près (matières unies, mains sans doigts, visages figés). Les aperçus viennent de `preview.py` (OpenGL logiciel), pas du moteur Metal ; rien n'est mesuré sur iPhone.
+Niveau jeu stylisé : silhouettes et occupations lisibles, pas photoréaliste de près (matières unies, doigts simples, visages figés). Les aperçus viennent de `preview.py` (OpenGL logiciel), pas du moteur Metal ; rien n'est mesuré sur iPhone.

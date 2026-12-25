@@ -48,10 +48,15 @@ Avant (humains) : 4 × 32 k + 3 animaux à 16-32 k, sans niveau lointain, soit �
 - Tests Rust : routes jamais proches, dix minutes sans saut, cadence égale au sol parcouru, aucune allocation par image.
 - `cast_timing` : 66 µs CPU par image sur le VPS ARM. GPU non mesuré.
 
-## Reste faible (planches `02-art/rendus/habitants-v2/`, aperçu OpenGL)
-- Vêtements en bandes rigides, traversés par le corps dans certaines poses ; mains sans doigts, objets mal empoignés.
-- Occupations peu lisibles en image fixe : Mousse, Tic-Tac, Falot, entretien de Pli ; marche à peine visible chez Mousse et Tic-Tac.
-- Accessoires ambigus : sac de Farine, sacoche de Pli, linge de Clapotis.
-- Niveau lointain plus lisse ou plus pâle chez certains : l'échange à 8 m peut se voir.
-- Trajets cuits sur le village construit avant le retrait des Mimos : à recuire après reconstruction.
+## v3 (25/12) : mesures sur VPS, iPhone non mesuré
+- Vêtements taillés dans la peau (mêmes poids), bras construits séparés du tronc, mains à doigts, objets tenus ; les Mimos des étals et des intérieurs sont retirés.
+- Triangles, 9 habitants au proche : 93 884 -> 117 885 (108 000 à 5 m, 98 600 à 7 m, les poils s'amincissant mèche par mèche) ; lointain 27 762 -> 28 883. Le budget « proche <= 14 k » ci-dessus est dépassé par farine (15,6 k) et brioche (14,1 k).
+- `characters.nchr` : 2,98 -> 3,12 Mo. Palette : 20 832 -> 22 560 octets, 53 appels inchangés. `cast_timing` : 13,5 -> 15,1 µs par image.
+
+## Reste faible (planches `02-art/rendus/habitants-v3/`, aperçu OpenGL)
+- Rendu encore stylisé, pas photographique.
+- Doigts en boudins ; bords de vêtements crénelés ; linge plat.
+- Sac de Farine, panier de Sillage et sacoche de Pli : attaches peu lisibles. Tic-Tac : visage encombré par le réveil et les lunettes.
+- Poses d'un même geste trop proches en image fixe ; écart proche/lointain encore visible sur certains (chapeau, linge).
+- Prises manquées jusqu'à 23 mm pendant la marche ou le balayage (brioche, brosse, pli, sillage).
 - Partie Swift et Metal non compilée, jamais vue sur iPhone.
