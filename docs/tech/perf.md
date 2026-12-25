@@ -201,3 +201,38 @@ Passes (ms) : MetalFX et attente 9,37 ; finale 1,87 ; scène sommets 9,47, pixel
 
 **À-coup de 217 ms : cause non établie.** Le bilan attribuait à une image longue le processeur et les cellules de l'image suivante : « 0 cell. » ne prouve donc rien. Corrigé en 0.11.0 ; le bilan donne aussi le temps processeur de l'image fautive. Petit (< 30 ms) : attente ou système ; grand : l'application.
 **Chauffe : aucun gain ajouté en 0.11.0** au-delà des optimisations `perf/cpu` et `perf/gpu` déjà dans main, non mesurées sur appareil.
+
+## Capture de la 0.14.0 sur iPhone 13 (25/12, iOS 27.3)
+
+Comparer paliers (38 s par essai, 30 mesurées). « 30 i/s à partir de 56 s (chaleur modérée et saccades) » compte en secondes **d'essai** : sobre à 60, moyen coupé en cours de mesure, riche à 30.
+
+| palier | i/s | >20 ms % | pire ms | GPU ms | CPU ms | k tri | chaleur |
+|---|---|---|---|---|---|---|---|
+| sobre | 59,6 | 0,6 | 47,6 | 18,1 | 3,1 | 842 | modéré |
+| moyen | 36,9 | 62,3 | 47,6 | 25,0 | 6,8 | 1242 | modéré |
+| riche | 30,0 | 99,9 | 49,0 | 25,1 | 9,3 | 1489 | modéré |
+
+Comparer modes, lancé ensuite (30 i/s dès 0 s, chaleur élevée partout) :
+
+| mode | i/s | pire ms | GPU ms | CPU ms | k tri |
+|---|---|---|---|---|---|
+| temporel | 30,0 | 34,6 | 23,2 | 8,2 | 1225 |
+| MSAA | 30,0 | 33,6 | 20,9 | 8,4 | 1225 |
+| spatial | 30,0 | 33,8 | 22,5 | 8,9 | 1225 |
+
+Aucune des deux tables ne départage proprement : cadences et fréquences GPU différentes, chaleur cumulée.
+
+Pire au démarrage 157,7 ms à 0,5 s (attente GPU 141,2). Pire en jeu 316,9 ms à 128,2 s (attente écran 302,5, attente GPU 0, cœur 0,3, cibles 0, sol 0,04, herbe 0,29). Démarrage 1489 ms. Mémoire 615 à 732 Mo, pic 745 (Metal 501 à 617). 3D 1696×782.
+
+GPU par passe, ms quand la passe tourne. **Moyennes d'un essai entier, variantes mélangées**, une image sur 7 ; les passes se recouvrent sur ce GPU, ne pas additionner. MetalFX : hors de la partie photographiée.
+
+| passe | essai paliers (700 mesures) | essai modes (485) |
+|---|---|---|
+| scène, sommets | 5,28 | 6,75 |
+| scène, pixels | 4,52 | 7,54 |
+| herbe, calcul | 1,08 | 1,96 |
+| finale | 1,40 | 1,40 |
+| ombre proche (sommets + pixels), par image | 0,44 | 0,53 |
+| ombre lointaine, par image | 0,54 | 0,50 |
+
+(700 × 7 et 485 × 7 images retrouvent la durée des deux essais : l'attribution des deux listes est déduite, les titres n'étant pas visibles.) Les écarts entre colonnes mélangent mode, palier et fréquence du GPU.
