@@ -489,11 +489,28 @@ struct BladeState {
     packed_half3 tint, glow_root, glow_tip;
 };
 
-kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
+// A blade stays inside the hull of its root, knee and tip, thickened by its half
+// width: out of view when all three points are beyond one plane by more than it.
+static bool blade_out(float3 root, float3 knee, float3 tip, float width, float3 eye, float4x4 viewProjection) {
+    float4x4 t = transpose(viewProjection);
+    float farthest = max(distance(eye, root), max(distance(eye, knee), distance(eye, tip)));
+    float radius = max(0.02 * width, farthest * 0.00055) * 1.01 + 0.01;
+    float4 planes[6] = { t[3] + t[0], t[3] - t[0], t[3] + t[1], t[3] - t[1], t[2], t[3] - t[2] };
+    for (int k = 0; k < 6; k++) {
+        float limit = -radius * length(planes[k].xyz);
+        if (dot(planes[k], float4(root, 1)) < limit && dot(planes[k], float4(knee, 1)) < limit
+            && dot(planes[k], float4(tip, 1)) < limit) { return true; }
+    }
+    return false;
+}
+
+// Also lists the blades in view, for an indirect draw of those alone.
+kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                           constant GrassParams &g [[buffer(2)]], constant float4 &rect [[buffer(3)]],
                           device BladeState *states [[buffer(4)]], constant float4 &area [[buffer(5)]],
                           texture2d<float> noise [[texture(2)]], texture2d<float> contacts [[texture(3)]],
-                          texture3d<float> volume [[texture(9)]], uint instance [[thread_position_in_grid]]) {
+                          texture3d<float> volume [[texture(9)]], device uint *visible [[buffer(6)]],
+                          device atomic_uint *drawn [[buffer(7)]], uint instance [[thread_position_in_grid]]) {
     if (instance >= uint(g.count)) { return; }   // whole threadgroups only (simulator)
     Blade blade = blades[instance];
     float3 root = float3(blade.position);
@@ -528,6 +545,12 @@ kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uni
     s.contact = contact.x;
     s.lean = facing * bend + wind_at(root.xz, u.eye.w, phase, u.player.w, noise);
     s.before = facing * bend + wind_at(root.xz, u.previousEye.w, phase, u.player.w, noise);
+    float l = length(s.lean);
+    float3 knee = root + float3(s.lean.x * height * 0.12, height * 0.66, s.lean.y * height * 0.12);
+    float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
+    // Unlisted blades are never drawn: the rest of their state is not needed.
+    if (blade_out(root, knee, tip, g.width, u.eye.xyz, u.viewProjection)) { return; }
+    visible[atomic_fetch_add_explicit(drawn, 1, memory_order_relaxed)] = instance;
     // Drifts of darker clover green and of sunny straw.
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));
     s.tint = half3(mix(float3(1), float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r))
@@ -535,8 +558,6 @@ kernel void grass_prepare(const device Blade *blades [[buffer(0)]], constant Uni
     // Cloud shade and lamp light vary little along a blade: root and tip, then
     // interpolated. (The cloud alone at the root shows: it is read along the
     // sun, so height moves it.)
-    float l = length(s.lean);
-    float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
     s.cloud = half2(cloud_shade(root, u, noise), cloud_shade(tip, u, noise));
     s.glow_root = half3(lamp_glow(root, volume, area));
     s.glow_tip = half3(lamp_glow(tip, volume, area));
@@ -547,9 +568,11 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
                              const device Blade *blades [[buffer(0)]],
                              constant Uniforms &u [[buffer(1)]],
                              constant GrassParams &g [[buffer(2)]],
-                             const device BladeState *states [[buffer(4)]]) {
-    Blade blade = blades[instance];
-    BladeState s = states[instance];
+                             const device BladeState *states [[buffer(4)]],
+                             const device uint *visible [[buffer(5)]]) {
+    uint index = visible[instance];
+    Blade blade = blades[index];
+    BladeState s = states[index];
     float3 root = float3(blade.position);
     float4 shape = float4(uchar4(blade.shape)) / 255.0;
     float4 tone = float4(uchar4(blade.tone)) / 255.0;

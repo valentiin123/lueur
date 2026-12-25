@@ -28,6 +28,7 @@ import numpy as np
 import flat_uv
 from PIL import Image
 
+from village_parts import add_parts
 from bake_light import bake, lamps
 from pack_assets import pack_file
 
@@ -469,10 +470,14 @@ def main():
 
     boxes = [b for i, b in enumerate(col["boxes_x_z_hx_hz_yaw"]) if i not in replaced]
     indirect, density = bake(source, p, read_glb)
+    # Large meshes cut into parts, culled one by one (reorders their triangles).
+    vertices = np.concatenate(cooker.vertices)
+    parts = add_parts(cooker.meshes, vertices, cooker.indices)
     sections = [
         (b"MESH", b"".join(cooker.meshes), len(cooker.meshes)),
-        (b"VERT", np.concatenate(cooker.vertices).tobytes(), cooker.vertex_count),
+        (b"VERT", vertices.tobytes(), cooker.vertex_count),
         (b"INDX", bytes(cooker.indices), len(cooker.indices)),
+        (b"PART", b"".join(parts), len(parts)),
         (b"MODL", b"".join(models), len(models)),
         (b"INST", b"".join(struct.pack("<I5fiI", *i, 0) for i in instances), len(instances)),
         (b"CLUS", b"".join(struct.pack("<Ifi", *c) for c in clusters), len(clusters)),

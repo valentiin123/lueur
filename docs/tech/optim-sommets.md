@@ -1,0 +1,123 @@
+# Sommets de la scène (branche perf/vertices)
+
+Départ : iPhone 13, 0.10.0, scène sommets 9,47 ms (premier poste GPU), 1,2 à 1,85 M de triangles.
+**Rien ici n'est mesuré sur appareil. Swift et Metal : non compilés.**
+
+## Relecture de 88d56c3 (règle 4, Swift et shaders de ce commit seulement)
+- Index 16 bits des plantes : correct (`vertex_count < 65536`, type transmis au tirage).
+- Faces arrière des ombres de la nature : **défaut**. « Maillages fermés » est faux : 33 des 97 maillages
+  pleins ont des arêtes ouvertes. Rastérisation vue du soleil (6 orientations, texel de 1 cm) : jusqu'à
+  0,4 % d'ombre perdue et 12 % des texels d'ombre déplacés de plus de 2 cm (feuillus). Corrigé : drapeau
+  `closed` par maillage posé à la cuisson ; sans lui (ancienne cuisson), rien n'est éliminé.
+  Il faut **recuire `nature.nnat`** pour retrouver le gain (64 maillages, 57 % des triangles pleins uniques).
+- La scène élimine déjà les faces arrière de toute la nature pleine, ouverte ou non : non modifié,
+  à vérifier à l'œil sur les troncs de près.
+
+## Compte avant (VPS, `core/examples/vertices.rs` + `scripts/count_vertices.py`)
+8 vues, ressources de l'IPA construite le 24/12, sans vent. Moyennes par image ; « hors » hors champ,
+« dos », « nul » aucun centre de pixel (à 2532 × 1170), « caché » derrière les opaques (en %).
+
+| Scène | k triangles | k sommets | hors | dos | nul | caché |
+|---|---|---|---|---|---|---|
+| Herbe | 213 | 386 | 43 | non compté | | |
+| Nature feuillage | 139 | 211 | 19 | 38 | 26 | 13 |
+| Village | 209 | 151 | 53 | 20 | 8 | 18 |
+| Village feuillage | 66 | 124 | 39 | 28 | 6 | 26 |
+| Plantes | 82 | 99 | 3 | 37 | 46 | 13 |
+| Nature pleine | 91 | 68 | 21 | 38 | 25 | 13 |
+| Sol | 95 | 50 | 32 | 28 | 3 | 22 |
+| Imposteurs | 9 | 17 | | | | |
+
+Total : 903 k triangles, 1 106 k sommets. Ombres (seulement aux images où une cascade est redessinée) :
+proche plantes 376 k sommets, lointaine village 143 k, lointaine sol 125 k, proche village 87 k,
+proche sol 73 k (80 % hors de la boîte).
+
+## Changement : brins d'herbe hors champ
+Premier poste de la scène. Le GPU rejetait leurs triangles **après** le shader de sommets.
+
+Algorithme (écrit avant le code). Dans la passe de calcul, déjà une fois par brin : le brin tient dans
+l'enveloppe (pied, genou, pointe), élargie d'un rayon = max(0,02 × largeur, 0,00055 × distance). Si les
+trois points sont au-delà d'un même plan de la vue de plus que ce rayon, il n'est pas listé ; sinon son
+numéro est ajouté à la liste de sa cellule (compteur atomique = `instanceCount` d'un tirage indirect).
+- Coût : O(brins), 18 produits scalaires par brin, 4 octets par brin listé, 16 octets par cellule.
+  Les brins écartés sautent aussi 5 lectures de texture de la préparation. Aucune allocation par image.
+- L'ordre des brins dans une cellule change d'une image à l'autre : sans effet (opaques, test de profondeur).
+- Écarté : resserrer les cellules dans `core/` (leur coût règle la densité : l'image changerait) ;
+  position NaN dans le shader de sommets (le sommet est quand même traité) ; compactage ordonné
+  (plus de code pour rien de visible).
+
+| Par image | Avant | Après |
+|---|---|---|
+| Sommets d'herbe | 386 k | 240 k (−37,8 %) |
+| Sommets de la scène | 1 106 k | 960 k (−13 %) |
+
+Test : `python3 scripts/test_grass_cull.py <dossier>` (copie en Python du test et de la forme du brin :
+à changer ensemble). 690 k brins des 8 vues, courbures et hauteurs au-delà du jeu : aucun brin écarté
+n'a un sommet de triangle qui pourrait se voir. Contrôle négatif (rayon négatif) : le test échoue.
+L'image n'est pas comparée : lancer `testSameAsBaselineShaders` en CI.
+
+Panneau : « sommets d'herbe » devient le nombre réellement tiré (lu 3 images après) ; la ligne des
+triangles par famille reste le nombre soumis. Comparer « scène sommets » et « herbe (calcul) ».
+
+## Relecture de 7aa79b7 (règle 4, agent différent de l'auteur)
+- Brins : rayon suffisant (demi-largeur maximale 0,02 × largeur, distance prise sur la courbe, dans
+  l'enveloppe) ; culling avec la matrice gigotée qui dessine (MetalFX) ; arguments indirects écrits par
+  emplacement protégé par le sémaphore ; l'herbe ne projette pas d'ombre. Pas de défaut visible trouvé.
+- Détail corrigé : sans aucun brin, le panneau gardait l'ancien compte de sommets.
+- `closed` : sur les 61 maillages de la source actuelle jugés fermés, aucune composante retournée (le
+  test de volume est global : à revérifier si les maillages changent).
+
+## Changement : village en grappes (branche perf/clusters)
+Algorithme (consigné ici après le code). Cuisson (`scripts/village_parts.py`) : tout maillage de plus de
+512 triangles, sauf l'eau, est coupé par médianes sur le plus grand côté des centres ; seul **l'ordre des
+triangles** change (sommets, quantification, table `MESH` intacts). Section facultative `PART` (maillage,
+début, nombre, boîte ; 36 octets). Image par image (`village.rs`, O(grappes des instances listées)) : boîte
+tournée contre la vue et contre la cascade proche ; instance entière = tirage instancié comme avant, sinon
+un tirage par suite de grappes voisines. Marges : 2 cm, +12 cm pour le feuillage en vue (vent ≤ 11 cm),
++2 mm par mètre en vue (culling sans gigue). La cascade lointaine n'est pas testée : rien à y gagner.
+Les budgets du planificateur ne bougent pas (triangles écartés comptés dans `culled`).
+Écarté : une boîte par grappe avec sommets requantifiés (l'image changerait) ; culling GPU (quelques
+centaines de boîtes ne le justifient pas) ; maillages < 512 triangles.
+
+Taille (simulation, 8 vues, sommets du village en vue / tirages) : 256 → 176 k / 105 ; **512 → 185 k / 90** ;
+1024 → 194 k / 83 ; 2048 → 206 k / 75 ; sans grappes 276 k / 70.
+
+| Par image, 8 vues (`vertices` + `count_vertices.py`) | Avant | Après |
+|---|---|---|
+| Village : k triangles / k sommets | 209 / 151 | 121 / 94 |
+| Feuillage du village | 66 / 124 | 49 / 92 |
+| Ombre proche du village (par redessin) | 83 / 87 | 79 / 81 |
+| Ombre lointaine | inchangée | inchangée |
+| Scène | 903 / 1 106 | 799 / 1 017 |
+
+- CPU (`Site::visible`, VPS ARM, 3 000 images le long du parcours) : 219 → 240 µs, +25 tirages en vue.
+  Coût d'encodage Metal des tirages : **non mesuré**.
+- Cache de sommets (FIFO 32, maillages coupés) : 1,31 → 1,25 défaut par triangle.
+- Test : `NOOLUME_VILLAGE=<cuit avec PART> cargo test --release cooked_village` (≈ 5 min) : 4 260 vues,
+  aucun triangle écarté ne touche la vue (feuillage déplacé de 12 cm) ni la cascade proche. Contrôles
+  négatifs exécutés : marge de vent à 0 → échec ; marge négative côté ombre → échec.
+  Le test du parcours, instance par instance, dessine désormais les maillages entiers.
+- **Non mesuré sur appareil. Swift : non compilé. Image non comparée** : l'ordre des triangles change,
+  seules des surfaces exactement coplanaires pourraient différer. `cook_village.py` n'a pas été relancé
+  de bout en bout (`art/village/out/mesh` vide) : la coupe a été appliquée à un `village.nvil` déjà cuit
+  (`python3 scripts/village_parts.py entrée sortie`).
+
+### Réunion avec les autres branches
+- perf/suite : `pack_file` s'applique après l'écriture, donc après la coupe ; garder les deux ajouts de
+  `cook_village.py`. L'outil et le test lisent un `.nvil` non compressé.
+- fix/0.11, feat/eau : `Renderer.swift` change seulement dans `drawVillage` ; `NoolumeVillageDraw` gagne
+  `index_first` et `index_count`. Toute nouvelle vue (reflet) doit avoir **sa propre liste** : celle de la
+  caméra a des grappes en moins.
+- Maillages en cours de changement dans `art/village/` : rien à faire, la coupe est refaite à chaque cuisson.
+
+## Pistes suivantes
+1. Village : il reste 19 % hors champ (grappes de 256, ou élimination des grappes vues de dos par cône de
+   normales : 35 % de dos), puis occlusion par grappe (31 % cachés).
+2. Ombre proche des plantes (376 k sommets par redessin) : niveau de détail d'ombre, seulement si la
+   silhouette dans la carte d'ombre est identique.
+3. Sol : 80 % de l'ombre proche hors boîte ; éliminer les nœuds par la boîte de la cascade.
+4. Plantes et nature : 25 à 46 % de triangles sans centre de pixel. Niveaux de détail à comparer image
+   contre image avant tout changement.
+5. Feuillage des arbres : mêmes grappes que le village (grands arbres proches).
+6. `Site::visible` : 220 µs sur VPS, à profiler (parcours de toutes les instances à chaque image).
+7. Vérifier les maillages ouverts vus de dos dans la scène.

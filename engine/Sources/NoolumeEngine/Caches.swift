@@ -135,7 +135,7 @@ final class NodeCache {
 
 /// Every plant and stone mesh, at every level of detail.
 struct Plants {
-    struct Mesh { let vertices, indices: MTLBuffer; let count: Int }
+    struct Mesh { let vertices, indices: MTLBuffer; let count: Int; let type: MTLIndexType }
     static let species = 11
     static let levels = 4
     private var meshes: [Mesh?]
@@ -148,8 +148,15 @@ struct Plants {
                 let data = noolume_plant(UInt32(i / Self.levels), UInt32(i % Self.levels))
                 defer { noolume_plant_free(data.owner) }
                 guard let vertices = device.makeBuffer(bytes: data.vertices, length: Int(data.vertex_count) * MemoryLayout<NoolumeVertex>.stride),
-                      let indices = device.makeBuffer(bytes: data.indices, length: Int(data.index_count) * 4) else { return }
-                out[i] = Mesh(vertices: vertices, indices: indices, count: Int(data.index_count))
+                      let source = data.indices else { return }
+                // 16-bit indices whenever every vertex can be named with them.
+                let count = Int(data.index_count), narrow = data.vertex_count < 65536
+                let made = narrow
+                    ? UnsafeBufferPointer(start: source, count: count).map { UInt16($0) }
+                        .withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }
+                    : device.makeBuffer(bytes: source, length: count * 4)
+                guard let indices = made else { return }
+                out[i] = Mesh(vertices: vertices, indices: indices, count: count, type: narrow ? .uint16 : .uint32)
             }
         }
         if made.contains(where: { $0 == nil }) { throw EngineError("no plant buffers") }
