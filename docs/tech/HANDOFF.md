@@ -1,3 +1,16 @@
+# Passation 0.11.0
+
+## Fait (branche `fix/0.11`)
+- Teinte à l'approche : imposteurs éclairés comme les feuilles (lampes comprises) ; maillages lointains sans uv désormais texturés au cook (`scripts/flat_uv.py`).
+- Fenêtres lointaines : pièce simulée dans le shader (parallaxe et dégradé) au lieu d'un aplat. Les vitres pleines (tour, lucarnes) restent opaques.
+- Petits éléments : au bout de leur portée ils rapetissent au lieu de se tramer.
+- À-coups : attribution à la bonne image (cause des 217 ms inconnue).
+- Ciel : bords des nuages adoucis près de l'horizon.
+
+## Reste
+- Chauffe (rien de plus que main), relecture par un autre agent (règle 4), chargement au loin des ombres et des arbustes (non traité).
+- `art/village` : uv des murs de `houses.wall` décalées avec `/1.6` quelle que soit la matière (raccords visibles possibles sur argile et brique) ; textures d'enduit peu contrastées.
+
 # Passation 0.10.0
 
 IPA `noolum-0.10.0-933777f-unsigned.ipa` (Drive `04-builds/`), run record 51684906726 vert (IPA comprise). Contrôlée : Noolum, `com.valentiin.noolum`, 0.10.0 (10), ni signature ni profil.

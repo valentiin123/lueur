@@ -943,6 +943,18 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
     // Painted surfaces lean towards earth and lime: no candy colours.
     if (layer < 50.0) { tint = mix(float3(dot(tint, float3(0.2126, 0.7152, 0.0722))), tint, 0.86); }
     if (layer > 101.5) {             // the room behind a window
+        // Far level: one flat quad, uv from 0 to 1 (`cook_village.py`). Its back
+        // wall is read 0.22 m deeper along the view ray, with the shading of the
+        // recessed room of the near level, so that the window does not turn
+        // flat with distance. Near rooms carry no uv.
+        if (any(in.uv > 0.0)) {
+            float3 side = normalize(float3(in.tangent));
+            float3 up = cross(n, side);
+            float reach = 0.22 / max(dot(view, n), 0.35);
+            float2 q = in.uv - 0.5 + float2(-dot(view, side) / 0.54, dot(view, up) / 0.62) * reach;
+            float shade = max(abs(q.x), abs(q.y)) > 0.5 ? 0.45 : max(0.55, 1.18 - length(q) * 0.95);
+            tint *= shade;
+        }
         color = mix(tint, float3(0.95, 0.52, 0.20), 0.6) * 1.5;
     } else if (layer > 100.5) {      // window panes
         float warm = smoothstep(0.08, 0.2, dot(tint, float3(0.33)));
@@ -1407,12 +1419,16 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
     float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
     if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
     float3 m = normals.sample(leaves, in.uv, in.layer).xyz * 2.0 - 1.0;
-    float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.35, 0));
+    float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.6, 0));
     float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
     float3 base = tex.rgb * in.tint;
-    float3 color = light_in(base, n, lit * 0.8, 0.8, indirect(in.world, n, volume, area), u);
+    // The same light as the leaves of the mesh it stands for (mean occlusion of
+    // the kits: 0.35 + 0.65 * 0.77), lamps included, or its tint jumps on approach.
+    const float ao = 0.85;
+    float3 color = light_in(base, n, lit * ao, ao, indirect(in.world, n, volume, area), u);
     float3 view = normalize(u.eye.xyz - in.world);
-    color += base * float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * 0.8;
+    color += base * (float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
+                     + lamp_light(in.world, n, volume, area) * ao);
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
     s.motion = motion_of(in.current, in.previous);
@@ -1534,7 +1550,7 @@ static float3 air(float3 d, float3 sun) {
 }
 
 // Cumulus between 1500 and 2700 m.
-static float cloud_density(float3 at, texture2d<float> noise, bool detail) {
+static float cloud_density(float3 at, texture2d<float> noise, bool detail, float edge) {
     float height = (at.y - 1500.0) / 1200.0;
     if (height < 0.0 || height > 1.0) { return 0.0; }
     float2 p = at.xz;
@@ -1548,7 +1564,7 @@ static float cloud_density(float3 at, texture2d<float> noise, bool detail) {
         float b = noise.sample(tiled, (p - at.y * float2(0.5, 1.1)) / 370.0 + 0.6, level(0)).g;
         d -= (1.0 - a) * 0.17 + (1.0 - b) * 0.095 - 0.105;
     }
-    return saturate(d * 11.0);
+    return saturate(d * edge);
 }
 
 fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &sun_ [[buffer(0)]],
@@ -1585,13 +1601,16 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
     float phase = 0.75 + 0.9 * pow(saturate(mu), 6.0);
     float through = 1.0;
     float3 gathered = 0.0;
+    // Towards the horizon the steps are longer than the edge of a cloud: a
+    // sharp edge there bakes into hard blotches.
+    float edge = mix(4.0, 11.0, smoothstep(0.05, 0.40, y));
     for (int i = 0; i < 48 && through > 0.02; i++) {
         float3 at = d * (near + step * (float(i) + jitter));
-        float density = cloud_density(at, noise, true);
+        float density = cloud_density(at, noise, true, edge);
         if (density <= 0.0) { continue; }
         float shade = 0.0;
         for (int j = 1; j <= 5; j++) {
-            shade += cloud_density(at + sun * float(j * j) * 40.0, noise, false) * float(j) * 80.0;
+            shade += cloud_density(at + sun * float(j * j) * 40.0, noise, false, edge) * float(j) * 80.0;
         }
         float height = saturate((at.y - 1500.0) / 1200.0);
         float3 lit = float3(3.1, 1.40, 0.72) * phase * (exp(-shade * 0.0042) + 0.22 * exp(-shade * 0.0007))
