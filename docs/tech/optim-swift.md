@@ -48,13 +48,26 @@ Lecture : total grand et processeur du fil petit = fil bloqué ou préempté ; �
 
 « CPU ms » **exclut désormais l'attente GPU** : ne pas le comparer tel quel aux 8,1-8,4 ms. L'ancienne valeur = CPU + attente GPU, tous deux au panneau. Les seuils de `perf.md` portent désormais sur la nouvelle valeur.
 
-## État : non compilé
-
-Seule vérification : analyse syntaxique des 4 fichiers par `tree-sitter-swift`, sans erreur (ni types ni accès vérifiés).
+## État : Swift non compilé
 
 - Fait : liaisons par décalage, état village, tableau d'herbe gardé, `find` sans tableau, sonde (`app/Sources/CpuProbe.swift`), affichée au panneau et dans le bilan.
-- À vérifier à la première compilation, puis par un agent qui n'a pas écrit le code (règle 4) : image identique (`noolume-render` avant/après) et aucune erreur de la couche de validation Metal.
-- Conflits possibles avec `release/0.13` (branche absente du dépôt distant à l'audit) : `Renderer.swift` (`FrameInfo`, début de `encode`, fonctions de dessin, herbe, boucles village), `GameViewController.swift` (`draw`, `refresh`, `act`, bilan). Changements locaux ; garder les deux côtés.
+- Relu à la main le 25/12 par un agent qui n'a pas écrit le code (types, liaisons par boucle, pipelines village, sonde sur le seul fil principal, sans allocation pendant le dessin). Aucune erreur de type trouvée ; la compilation reste seule juge.
+- Corrigé à la relecture : herbe sans tampon d'état (décalage sur un index non lié, cas limite à 0 brin) ; « CPU sans attente » remplace « CPU » dans le titre, la pire image, et `cpu_nowait_ms` dans le CSV ; boutons du panneau placés avant les chiffres (hauteur non vérifiée sur appareil).
+- `release/0.13` (7f27563) fusionnée sans conflit ; `main` y était déjà.
+- Tests Rust passés (`core`, `core/ffi`).
+
+### Qui lit « CPU ms »
+
+- Passage 60 → 30 i/s et changement de palier : **ne le lisent pas** (chaleur et durée d'image seulement, `core/src/game.rs`). Inchangés.
+- Bilan d'essai (`core/src/trial.rs`) : moyenne, pire image, CSV, et **verdict**. Les seuils (6/12 ms à 60 i/s, 10/20 ms à 30) sont gardés : sans l'attente GPU, le critère CPU est plus indulgent qu'avant quand le GPU est en retard (changement voulu ; GPU, i/s et images lentes jugent toujours ce retard).
+- Une capture avec « CPU sans attente » est nouvelle ; « CPU » seul est ancienne. Ancien ≈ nouveau + « attente GPU » (ligne de la sonde).
+
+### Compiler et vérifier (macOS avec Xcode)
+
+1. Compiler et tester : workflow `engine.yml` (lancement manuel), qui fait le cœur Rust, `swift build --package-path engine --build-tests`, `swift test` avec `MTL_DEBUG_LAYER=1`, puis `xcodegen` et `xcodebuild` de l'app. `CpuProbe.swift` et `GameViewController.swift` ne sont compilés que par cette dernière étape.
+2. Image identique : lancer `noolume-render build/scene.metallib <dossier> app/Generated/village.nvil app/Generated/nature.nnat` sur `release/0.13` puis sur cette branche, et comparer les PNG.
+3. Validation Metal : relancer `noolume-render` avec `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` ; aucune erreur attendue. `noolume-render` ne couvre pas forcément l'herbe triée ni le village de près : faire aussi une session depuis Xcode avec la validation activée.
+4. iPhone 13 : panneau ouvert, vérifier que les boutons et les lignes « CPU (ms) » tiennent ; faire une capture de bilan à comparer (i/s, GPU, « CPU sans attente », attente GPU, processeur du fil).
 
 ## Sources ouvertes le 25/12/2026
 
