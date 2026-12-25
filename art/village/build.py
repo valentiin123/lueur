@@ -14,6 +14,8 @@ import contextlib
 import io
 import itertools
 import math
+import subprocess
+import sys
 import pathlib
 import random
 import shutil
@@ -26,6 +28,7 @@ import flora
 import floors
 import folk
 import houses
+import coplanar
 import hidden
 import interiors
 import simplify
@@ -1488,12 +1491,36 @@ def weld_positions(b):
             np.ones((k, 4)), np.zeros((k, 2)), idx)
 
 
+def thin_ground(b, error):
+    """Thins the ground but not its stones: cook_village.py knows them by their
+    11 or 13 vertices and varies them one by one."""
+    tri = np.asarray(b[6]).reshape(-1, 3).astype(np.int64)
+    part = np.arange(len(b[0]))
+    for _ in range(8):
+        np.minimum.at(part, tri.reshape(-1), np.repeat(part[tri].min(1), 3))
+        part = part[part]
+    size = np.bincount(part, minlength=len(part))[part]
+    stone = np.isin(size, (11, 13))[tri[:, 0]]
+    if stone.all() or not stone.any():
+        return b if stone.all() else simplify.thin(b, error)
+
+    def only(mask):
+        used, remap = np.unique(tri[mask], return_inverse=True)
+        return tuple(x[used] for x in b[:6]) + (remap.reshape((-1,) + np.asarray(b[6]).shape[1:]),)
+
+    rest, stones = simplify.thin(only(~stone), error), only(stone)
+    joined = tuple(np.concatenate([x, y]) for x, y in zip(rest[:6], stones[:6]))
+    return joined + (np.concatenate([rest[6], stones[6] + len(rest[0])]).astype(np.asarray(b[6]).dtype),)
+
+
 def lighten(name, b):
     """What no eye can reach goes, then what changes nothing one can see."""
     if name.startswith("shadow"):
         return simplify.thin(b, 0.04)
-    if name.startswith("horizon") or name.endswith("_f"):
-        return b  # leaves are cards: thinning could lose one
+    if name.endswith("_f"):
+        return coplanar.lift(b)  # leaves are cards: thinning could lose one
+    if name.startswith("horizon"):
+        return coplanar.clip(b)
     far = "_lod1" in name
     module = name.rsplit("_", 2)[0]
     if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel")):
@@ -1511,7 +1538,8 @@ def lighten(name, b):
                     [(x + i * (w / 2 - 0.35), y, z + j * (d / 2 - 0.35))
                      for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
             b = hidden.strip(b, views)
-    return simplify.thin(b, 0.015 if far else 0.005 if name.startswith("ground") else 0.002)
+    error = 0.015 if far else 0.005 if name.startswith("ground") else 0.002
+    return coplanar.clip(thin_ground(b, error) if name.startswith("ground") else simplify.thin(b, error))
 
 
 def save(name, mesh, occlusion, foliage=False, lamps=()):
@@ -1912,6 +1940,7 @@ def main():
     size = sum(f.stat().st_size for f in (OUT / "mesh").glob("*.glb"))
     print("village built in %.0f s: %d instances, %d lights, %.1f Mo of meshes" % (
         time.time() - start, sum(map(len, instances.values())), len(lamps), size / 1e6))
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=True)
 
 
 if __name__ == "__main__":

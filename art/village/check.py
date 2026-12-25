@@ -25,9 +25,11 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 import build
+import coplanar
 import floors
 import surfaces
 import lodcolour
+from support import link, pieces, samples
 from mesh import MOSS
 from render import read_glb
 
@@ -65,52 +67,6 @@ def scene(place, far):
                 for kind, info in module["lods"][0].items():
                     add(name, info, inst, kind == "foliage")
     return np.concatenate(tris), np.concatenate(owner), np.concatenate(leaf), tags
-
-
-def pieces(tris):
-    """Connected component of every triangle (shared corners)."""
-    key = np.round(tris.reshape(-1, 3) * 1000).astype(np.int64)
-    _, ids = np.unique(key, axis=0, return_inverse=True)
-    ids = ids.reshape(-1, 3)
-    n = ids.max() + 1
-    a, b = ids[:, [0, 0]].ravel(), ids[:, [1, 2]].ravel()
-    _, label = connected_components(coo_matrix((np.ones(len(a)), (a, b)), (n, n)), directed=False)
-    _, out = np.unique(label[ids[:, 0]], return_inverse=True)
-    return out
-
-
-def samples(tris, spacing):
-    """Points covering the surfaces, with the triangle each comes from."""
-    e = np.stack([tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0], tris[:, 2] - tris[:, 1]], 1)
-    n = np.clip(np.ceil(np.linalg.norm(e, axis=2).max(1) / spacing), 1, 400).astype(int)
-    points, which = [], []
-    for k in np.unique(n):
-        sel = np.nonzero(n == k)[0]
-        i, j = np.meshgrid(np.arange(k + 1), np.arange(k + 1))
-        ok = i + j <= k
-        u, v = i[ok] / k, j[ok] / k
-        t = tris[sel]
-        p = t[:, None, 0] + u[None, :, None] * (t[:, None, 1] - t[:, None, 0]) + v[None, :, None] * (t[:, None, 2] - t[:, None, 0])
-        points.append(p.reshape(-1, 3).astype(np.float32))
-        which.append(np.repeat(sel, len(u)))
-    if not points:
-        return np.zeros((0, 3), np.float32), np.zeros(0, int)
-    return np.concatenate(points), np.concatenate(which)
-
-
-def link(points, comp, ncomp, reach):
-    """Group of every component: same voxel in one of eight shifted grids."""
-    rows, cols, base = [], [], ncomp
-    for shift in np.array(np.meshgrid([0, 0.5], [0, 0.5], [0, 0.5])).T.reshape(-1, 3):
-        cell = np.floor(points / reach + shift).astype(np.int64) + 20000
-        uniq, inverse = np.unique((cell[:, 0] * 40000 + cell[:, 1]) * 40000 + cell[:, 2], return_inverse=True)
-        pair = np.unique(inverse.reshape(-1) * ncomp + comp)
-        rows.append(pair % ncomp)
-        cols.append(pair // ncomp + base)
-        base += len(uniq)
-    r, c = np.concatenate(rows), np.concatenate(cols)
-    _, label = connected_components(coo_matrix((np.ones(len(r), bool), (r, c)), (base, base)), directed=False)
-    return label[:ncomp]
 
 
 def floating(place, far=False):
@@ -275,10 +231,36 @@ def colour_levels(place):
     return bad
 
 
+def fights(place):
+    """Meshes where surfaces of one plane and facing overlap and look different
+    (they would flicker): {file: pairs of triangles}."""
+    files = set()
+
+    def walk(x):
+        if isinstance(x, dict):
+            if str(x.get("file", "")).endswith(".glb") and "shadow" not in x["file"]:
+                files.add(x["file"])
+            x = list(x.values())
+        if isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(place)
+    bad = {}
+    for f in sorted(files):
+        n = len(coplanar.pairs(coplanar.read(OUT / f)))
+        if n:
+            bad[f] = n
+    print("coplanar: %d meshes, fighting: %s" % (len(files), bad or "none"))
+    return bad
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     place = json.loads((OUT / "placement.json").read_text())
     place["instances"] = {k: v for k, v in place["instances"].items() if k not in AIRBORNE}
+    if "--coplanar" in sys.argv:
+        return 1 if fights(json.loads((OUT / "placement.json").read_text())) else 0
     if "--floors" in sys.argv or "--colour" not in sys.argv:
         floors.self_test()
         place_ = json.loads((OUT / "placement.json").read_text())
@@ -303,6 +285,7 @@ def main():
     if blocked:
         print("walk: blocked", blocked)
     bad = len(blocked) + len(lifted) + len(colours) + len(stuck) + len(plain)
+    bad += len(fights(json.loads((OUT / "placement.json").read_text())))
     for far in (False, True):
         found, total = floating(place, far)
         solid = [f for f in found if not f["leaf"]]
