@@ -487,6 +487,13 @@ impl Site {
         } else {
             Vec::new()
         };
+        // A house one can enter has its own walls: a round collider of the once
+        // solid building (the tower) would shut its stairs (from 71df6cd).
+        let mut circles = circles;
+        circles.retain(|c| !rooms.iter().any(|r| {
+            let p = r.inside.local(c[0], c[1]);
+            p[0].abs() < r.inside.half[0] && p[1].abs() < r.inside.half[1]
+        }));
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
@@ -1478,6 +1485,23 @@ pub(crate) mod tests {
                 let dir = [-out[0], -0.1, -out[1]];
                 let (lift, arm) = s.camera(x, LEVEL, z, dir);
                 assert!(arm > 0.0 && arm <= OUT_BOOM && lift > 0.9);
+            }
+            // Furniture may stand in the straight line: the hero walks around it.
+            if deepest <= 0.8 {
+                let start = (room.door_at[0] + out[0] * 0.9, room.door_at[1] + out[1] * 0.9);
+                let mut seen = std::collections::HashSet::new();
+                let mut todo = vec![(0i32, 0i32)];
+                while let Some((i, j)) = todo.pop() {
+                    for k in [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)] {
+                        let (x, z) = (start.0 + k.0 as f32 * 0.1, start.1 + k.1 as f32 * 0.1);
+                        if (x - start.0).hypot(z - start.1) > 5.0 || seen.contains(&k) { continue; }
+                        if s.resolve(x, z).is_some_and(|(u, v)| (u - x).hypot(v - z) <= 0.02) {
+                            seen.insert(k);
+                            todo.push(k);
+                            deepest = deepest.max(s.indoors(x, z));
+                        }
+                    }
+                }
             }
             println!("room {n}: depth {deepest:.2}, {:.2} m from the centre", (x - cx).hypot(z - cz));
             assert!(deepest > 0.8, "room {n} is not reached ({deepest})");
