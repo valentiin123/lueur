@@ -16,8 +16,21 @@ const GRAVITY: f32 = 21.5;
 const JUMP: f32 = 6.9;
 const COYOTE: f32 = 0.12;
 const BUFFER: f32 = 0.15;
-/// Shorter than this the camera looks down from higher up instead.
-const CRAMPED: f32 = 1.2;
+/// Shortest distance of the eye from the head, in the street, in a room, under
+/// an upper floor, and against furniture: what is nearer is cut out of the
+/// picture instead. Set by the robot against the camera of `main`.
+const MIN_ARM: f32 = 1.02;
+const MIN_ARM_IN: f32 = 0.81;
+const MIN_ARM_UP: f32 = 0.35;
+const MIN_ARM_TIGHT: f32 = 0.5;
+/// Room kept under a ceiling.
+const CEILING_MARGIN: f32 = 0.6;
+/// The view is cut open when something comes this close to the sight line.
+const SEEN_NEAR: f32 = 0.17;
+/// Fastest the arm lengthens and shortens, and the eye moves around the head, m/s.
+const ARM_SPEED: f32 = 9.0;
+const SHORTEN: f32 = 15.0;
+const EYE_SPEED: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -43,23 +56,28 @@ pub struct Player {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Camera {
-    /// Length of the arm: cut at once by a wall, let out slowly.
+    /// Length of the arm, and how long there has been room to let it out.
     arm: f32,
     boom: f32,
     clear_for: f32,
-    /// Extra downward angle and turn aside when there is no room behind, and
-    /// the values they are going to.
-    dip: f32,
-    swing: f32,
-    want: [f32; 2],
+    /// How much less the camera dives, under a low ceiling; how high the
+    /// street has pushed the eye up.
+    lid: f32,
+    raise: f32,
+    /// Smoothed share of indoors.
+    inside: f32,
+    /// Seconds left of cutting the view open.
+    cut: f32,
     /// Offset of the point looked at, ahead of the walker.
     ahead: [f32; 2],
     /// Smoothed height followed.
     anchor: f32,
     focus: V3,
-    /// How far the focus may sit from the head: cut at once, let out slowly.
+    /// How far the focus sits from the head.
     reach: f32,
     eye: V3,
+    /// From the head to the eye at the last step.
+    offset: V3,
     dir: V3,
 }
 
@@ -295,11 +313,15 @@ impl Player {
         self.camera = c;
     }
 
-    /// Places focus and eye; `dt` of 0 settles at once.
+    /// Places focus and eye; `dt` of 0 settles at once. The camera does not run
+    /// from obstacles: it keeps its distance, and what is in the way is cut out
+    /// by the shader (`cut`). Algorithm: `docs/tech/camera-collisions.md`.
     fn aim(&mut self, world: &World, c: &mut Camera, inside: f32, dt: f32) {
         let settle = dt == 0.0;
-        let lift = lerp(1.15, 0.95, inside);
-        let longest = lerp(c.boom, ROOM_BOOM, inside);
+        let most = ARM_SPEED * dt;
+        c.inside = if settle { inside } else { c.inside + (inside - c.inside) * ease(dt, 0.25) };
+        let lift = 1.15;
+        let longest = lerp(c.boom, ROOM_BOOM, c.inside);
         let site = village::site();
         // From the head to the point looked at, never through anything.
         let head = [self.x, self.height + 0.75, self.z];
@@ -309,77 +331,118 @@ impl Player {
         if far > 1e-4 {
             let unit = scale(to, 1.0 / far);
             let clear = site.map_or(far, |v| v.sweep(head, unit, far));
-            c.reach = if settle || clear < c.reach { clear } else { c.reach + (clear - c.reach) * ease(dt, 0.35) };
+            let half = if clear < c.reach { 0.05 } else { 0.35 };
+            c.reach = if settle { clear } else { c.reach + ((clear - c.reach) * ease(dt, half)).clamp(-most, most) };
             c.focus = add(head, scale(unit, c.reach));
         }
-        let free = |yaw: f32, pitch: f32| {
-            let back = scale(direction(yaw, pitch), -1.0);
-            site.map_or(longest, |v| {
-                let open = v.sweep(c.focus, back, longest);
-                // Well inside a room, the camera stays in it.
-                let (exit, weight) = v.room_exit(self.x, self.height, self.z, c.focus, back);
-                if weight > 0.0 { lerp(open, open.min(exit.max(0.45)), weight) } else { open }
-            })
-        };
-        let pitch = lerp(self.pitch, self.pitch.min(-16.0 * RADIANS), inside);
-        // No room behind: rise and look down, then turn aside, by as little as
-        // does it; a way out already taken is kept while it lasts.
-        let straight = free(self.yaw, pitch);
-        let at = |w: [f32; 2]| free(self.yaw + w[1], (pitch - w[0]).max(-1.35));
-        if straight >= CRAMPED + 0.3 {
-            c.want = [0.0; 2];
-        } else if straight < CRAMPED && at(c.want) < CRAMPED {
-            let mut best = straight;
-            'search: for swing in [0.0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, std::f32::consts::PI] {
-                for dip in [0.0, 0.45, 0.95] {
-                    let room = at([dip, swing]);
-                    if room > best + 0.1 {
-                        (best, c.want) = (room, [dip, swing]);
-                    }
-                    if best >= CRAMPED {
-                        break 'search;
-                    }
-                }
-            }
+        let mut pitch = lerp(self.pitch, self.pitch.min(-16.0 * RADIANS), c.inside);
+        // Indoors the eye stays under the ceiling: less dive where it is low.
+        let ceiling = site.map_or(f32::INFINITY, |v| v.ceiling(self.x, self.z, self.height));
+        let mut lid = 0.0;
+        if inside > 0.5 && ceiling.is_finite() {
+            let room = (ceiling - CEILING_MARGIN - c.focus[1]) / c.arm.max(MIN_ARM_IN);
+            lid = (-room.clamp(-0.3, 0.95).asin() - pitch).max(0.0);
         }
-        let go = if settle { 1.0 } else { ease(dt, 0.12) };
-        c.dip += (c.want[0] - c.dip) * go;
-        let turn = (c.want[1] - c.swing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        c.swing += turn * go;
+        c.lid = if settle { lid } else { c.lid + ((lid - c.lid) * ease(dt, 0.1)).clamp(-2.0 * dt, 2.0 * dt) };
+        pitch += c.lid;
         // A side about to close turns the camera gently to the other one.
         if !settle && self.since_look > 1.0 && self.velocity[0].hypot(self.velocity[1]) > 0.5 {
-            let (left, right) = (free(self.yaw - 18.0 * RADIANS, pitch), free(self.yaw + 18.0 * RADIANS, pitch));
+            let side = |yaw: f32| site.map_or(longest, |v| v.sweep(c.focus, scale(direction(yaw, pitch), -1.0), longest));
+            let (left, right) = (side(self.yaw - 18.0 * RADIANS), side(self.yaw + 18.0 * RADIANS));
             if (left - right).abs() > 0.8 {
                 self.yaw = (self.yaw + 45.0 * RADIANS * dt * (right - left).signum()).rem_euclid(std::f32::consts::TAU);
             }
         }
-        c.dir = direction(self.yaw + c.swing, (pitch - c.dip).max(-1.35));
+        c.dir = direction(self.yaw, pitch);
         let back = scale(c.dir, -1.0);
-        let free = free(self.yaw + c.swing, (pitch - c.dip).max(-1.35));
+        let free = site.map_or(longest, |v| {
+            let open = v.sweep(c.focus, back, longest);
+            // Well inside a room, the camera stays in it.
+            let (exit, weight) = v.room_exit(self.x, self.height, self.z, c.focus, back);
+            if weight > 0.0 { lerp(open, open.min(exit), weight) } else { open }
+        });
+        // The shortest arm leaves the eye `least` metres from the walker's head,
+        // wherever the focus is (ahead of them, or above).
+        let upstairs = site.and_then(|v| v.surface(self.x, self.z)).is_some_and(|g| self.height > g + 0.5);
+        let room_least = if upstairs { MIN_ARM_UP } else if free < 0.2 { MIN_ARM_TIGHT } else { MIN_ARM_IN };
+        let least = lerp(MIN_ARM, room_least, c.inside);
+        let off = [c.focus[0] - head[0], c.focus[1] - head[1], c.focus[2] - head[2]];
+        let along = off[0] * back[0] + off[1] * back[1] + off[2] * back[2];
+        let across = off[0] * off[0] + off[1] * off[1] + off[2] * off[2] - along * along;
+        let least = (least * least - across).max(0.0).sqrt() - along;
+        let want = free.max(least).min(longest.max(least));
         if settle {
-            (c.arm, c.clear_for) = (free, 0.0);
-        } else if free < c.arm - 1e-3 {
-            // In fast, but at once where the eye would be in or behind a wall.
-            let eased = free + (c.arm - free) * (-dt / 0.03).exp2();
-            let seen = site.map_or(eased, |v| v.sweep(c.focus, back, eased));
-            let there = add(c.focus, scale(back, eased));
-            let cut = seen < eased - 0.01 || site.and_then(|v| v.clearance(there)).is_some_and(|f| f < 0.15);
-            (c.arm, c.clear_for) = (if cut { free } else { eased }, 0.0);
+            (c.arm, c.clear_for) = (want, 0.0);
         } else {
-            c.clear_for += dt;
-            if c.clear_for > 0.2 {
-                c.arm += (free - c.arm) * ease(dt, 0.35);
+            if c.arm < least {
+                c.arm += (least - c.arm).min(most);
+            }
+            if want < c.arm {
+                c.arm -= ((c.arm - want) * ease(dt, 0.005)).min(SHORTEN * dt);
+                c.clear_for = 0.0;
+            } else if want > c.arm + 0.15 {
+                c.clear_for += dt;
+            }
+            if c.clear_for > 0.3 {
+                c.arm += ((want - c.arm) * ease(dt, 0.35)).min(most);
             }
         }
         c.eye = add(c.focus, scale(back, c.arm));
         // Never under the land, which the field only knows inside the village.
         let low = world.height(c.eye[0], c.eye[2]).max(0.0) + 0.35;
-        match site.and_then(|v| v.surface(c.eye[0], c.eye[2])) {
-            // Under the street; higher up than the focus is another storey.
-            Some(ground) if ground < c.focus[1] => c.eye[1] = c.eye[1].max(ground + 0.2),
-            Some(_) => {}
-            None => c.eye[1] = c.eye[1].max(low),
+        // The highest ground around, less 2 m per metre away: the eye starts
+        // rising before a terrace edge instead of jumping onto it.
+        let ground = |v: &village::Site| {
+            let here = v.surface(c.eye[0], c.eye[2])?;
+            let mut high = here;
+            for r in [0.3, 0.6] {
+                for (dx, dz) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
+                    if let Some(g) = v.surface(c.eye[0] + dx, c.eye[2] + dz) {
+                        if inside == 0.0 {
+                            high = high.max(g - 2.0 * r);
+                        }
+                    }
+                }
+            }
+            Some(high)
+        };
+        let floor = match site.and_then(ground) {
+            // Under the street; indoors, higher than the focus is another storey.
+            Some(ground) if ground < c.focus[1] || inside == 0.0 => ground + 0.2,
+            Some(_) => f32::MIN,
+            None => low,
+        };
+        // Up quickly but not in one go: a terrace edge is no jump.
+        let raise = (floor - c.eye[1]).max(0.0);
+        c.raise = if settle { raise } else { raise.min(c.raise + 1.5) };
+        c.eye[1] += c.raise;
+        // Whatever moved it, the eye never crosses the picture in one step.
+        let from = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
+        let step = [from[0] - c.offset[0], from[1] - c.offset[1], from[2] - c.offset[2]];
+        let long = (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
+        let limit = EYE_SPEED * dt;
+        if !settle && long > limit {
+            c.eye = add(head, add(c.offset, scale(step, limit / long)));
         }
+        // Never under the ground seen, even for the frame the step is held back.
+        if let Some(g) = site.and_then(|v| v.surface(c.eye[0], c.eye[2])) {
+            if inside == 0.0 {
+                c.eye[1] = c.eye[1].max(g + 0.11);
+            }
+        }
+        c.offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
+        let blocked = free < c.arm - 0.02
+            || site.is_some_and(|v| {
+                let to = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
+                let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
+                v.clearance(c.eye).is_some_and(|f| f < 0.3) || crosses_near(v, head, scale(to, 1.0 / far), far)
+            });
+        c.cut = if blocked { 0.25 } else { (c.cut - dt).max(0.0) };
+    }
+
+    /// The point on the walker to clear the view to, while something is in it.
+    pub fn cut(&self) -> Option<V3> {
+        (self.camera.cut > 0.0).then_some(self.camera.focus)
     }
 
     /// Jumps to a place (trial path, teleport): on the ground, at rest.
@@ -404,6 +467,19 @@ impl Player {
         let c = &self.camera;
         View { eye: c.eye, target: add(c.eye, scale(c.dir, 5.2)) }
     }
+}
+
+/// Whether the sight line passes close enough to geometry to meet it.
+fn crosses_near(v: &village::Site, from: V3, dir: V3, far: f32) -> bool {
+    let mut d = 0.1;
+    while d < far {
+        let room = v.clearance(add(from, scale(dir, d))).unwrap_or(9.0);
+        if room < SEEN_NEAR {
+            return true;
+        }
+        d += (room - SEEN_NEAR).max(0.1);
+    }
+    false
 }
 
 /// Height under the feet: what the village built, else the land.

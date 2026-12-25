@@ -39,6 +39,8 @@ pub struct Uniforms {
     pub player: [f32; 4],
     /// Mip bias of the material textures; the rest is unused.
     pub detail: [f32; 4],
+    /// Point on the walker to cut the view open to, and 1 while it is needed.
+    pub cut: [f32; 4],
 }
 
 #[repr(C)]
@@ -433,6 +435,7 @@ impl Game {
                 // With temporal accumulation the textures can be read finer
                 // than the render size; without it that would shimmer.
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
+                cut: self.player.cut().map_or([0.0; 4], |p| [p[0], p[1], p[2], 1.0]),
             },
             mode,
             tier,

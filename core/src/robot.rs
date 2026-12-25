@@ -324,6 +324,23 @@ fn robot_walks_the_cooked_village() {
         }
     }
     cost(&w, &spots);
+    // No measure worse than the camera of `main` at the same places, and none
+    // of the faults this one is built to exclude.
+    let mut worse = Vec::new();
+    for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+        let (main, ours) = (table[0][z].values(), table[1][z].values());
+        for (i, name) in NAMES.iter().enumerate() {
+            if !matches!(i, 0 | 5 | 7) && ours[i] > main[i] {
+                worse.push(format!("{zone} {name}: {} > main {}", ours[i], main[i]));
+            }
+        }
+        for i in [3, 6, 8, 9] {
+            if ours[i] > 0 {
+                worse.push(format!("{zone} {}: {} > 0", NAMES[i], ours[i]));
+            }
+        }
+    }
+    assert!(worse.is_empty(), "ROBOT camera {worse:#?}");
 }
 
 /// Camera faults of one camera in one kind of place.
@@ -339,31 +356,37 @@ struct Faults {
     walk_frames: usize,
     walk_jumps: usize,
     leaps_out: usize,
+    /// In geometry or hidden while the view is not cut open: what is seen.
+    blind: usize,
 }
+
+const NAMES: [&str; 11] = ["views", "geom", "hidden", "under", "short", "turn", "turn jumps", "walk", "walk jumps", "leaps", "blind"];
 
 /// By camera (main, branch) and place (street, ground floor room, upper room).
 type Table = [[Faults; 3]; 2];
 
 impl Faults {
-    fn values(&self) -> [usize; 10] {
-        [self.views, self.in_geometry, self.hidden, self.under, self.short, self.turn_frames, self.turn_jumps, self.walk_frames, self.walk_jumps, self.leaps_out]
+    fn values(&self) -> [usize; 11] {
+        [self.views, self.in_geometry, self.hidden, self.under, self.short, self.turn_frames, self.turn_jumps, self.walk_frames, self.walk_jumps, self.leaps_out, self.blind]
     }
 
     fn add(&mut self, o: &Self) {
-        let v: [usize; 10] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
-        let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out] = v;
-        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out };
+        let v: [usize; 11] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
+        let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind] = v;
+        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind };
     }
 
     fn line(&self) -> String {
         let v = self.values();
-        format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9])
+        format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {} blind {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10])
     }
 
-    fn see(&mut self, site: &village::Site, oracle: &Oracle, head: V3, eye: V3) {
+    fn see(&mut self, site: &village::Site, oracle: &Oracle, head: V3, eye: V3, cut: bool) {
         self.views += 1;
-        self.in_geometry += usize::from(oracle.near(eye, 0.12));
-        self.hidden += usize::from(oracle.crosses(head, eye));
+        let (inside, hidden) = (oracle.near(eye, 0.12), oracle.crosses(head, eye));
+        self.in_geometry += usize::from(inside);
+        self.hidden += usize::from(hidden);
+        self.blind += usize::from((inside || hidden) && !cut);
         self.short += usize::from(length(sub(eye, head)) < 0.8);
         self.under += usize::from(eye[1] < site.surface(eye[0], eye[2]).unwrap_or(0.0) + 0.1);
     }
@@ -405,7 +428,7 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 }
                 last[c] = Some((eye, arm));
                 if f % 7 == 0 {
-                    faults.see(site, oracle, h, eye);
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some());
                 }
             }
         }
@@ -428,7 +451,7 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 }
                 last[c] = Some((eye, h));
                 if f % 10 == 9 {
-                    faults.see(site, oracle, h, eye);
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some());
                 }
             }
         }
