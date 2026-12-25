@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # routines' (core/src/routines.rs).
 RESIDENTS = ["brioche", "sillage", "falot", "mousse", "pli", "brosse", "clapotis", "farine", "tictac"]
 MODELS = [("hero", ["hero", "hero_lod1"], 0)] \
-    + [(n, [f"res_{n}", f"res_{n}_lod1"], 1) for n in RESIDENTS] \
+    + [(n, [f"res_{n}"] + [f"res_{n}_lod{k}" for k in range(1, 6)], 1) for n in RESIDENTS] \
     + [(n, [f"animal_{n}", f"animal_{n}_lod1"], 2) for n in ("cat", "dog", "duck")]
 UNLIT, MASKED, FUR = 1, 2, 4
 FPS = 30

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The inhabitants of Noolum: nine original creatures, each with its trade, built from code.
 
-    python3 art/characters/residents.py [name ...]   -> build/res_<name>.glb and res_<name>_lod1.glb
+    python3 art/characters/residents.py [name ...]   -> build/res_<name>.glb and its levels res_<name>_lod1..5.glb
 
 One biped skeleton; legs and arms are solved by two-bone IK from targets given per clip.
 The walk moves the planted foot backwards at exactly `walk_speed_mps`, so that a cadence of
@@ -14,6 +14,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import gltf
+import lod
 from animals import Body
 from outfit import Kit, grain, grip_offset, hand, leaf, occlusion, skin
 from common import BUILD, blades, ellipsoid, keys, lin, mat_q, mesh_sdf, qaxis, qmat, qmul, ramp, spaced, unit
@@ -259,7 +260,7 @@ def disc(k, c, axis, radius, thick, colour, bone, n=14, group="skin"):
 
 
 def ring(k, c, u, w, radius, r, colour, bone, n=16):
-    a = np.linspace(0, TAU, (n if not k.lod else n * 2 // 3) + 1)
+    a = np.linspace(0, TAU, n + 1)
     k.tube([v3(*c) + (np.cos(t) * v3(*u) + np.sin(t) * v3(*w)) * radius for t in a], r, colour, bone, n=4)
 
 
@@ -296,8 +297,6 @@ def dress(name, s, k, b, info):
             e = probe[np.argmax(b.sdf(probe) < 0)]
         if name in ("brosse", "brioche"):
             e = e + d * 0.008
-        if k.lod:                                                   # the coarse head must not cut the eyes
-            e = e + d * er * 0.35
         c = e - d * er * 0.45
         k.ball(c, (er, er * 1.08, er), lin("14100F"), "head", "eyes")
         k.ball(c + unit(d + v3(0.15, 0.55, 0)) * er * 1.0, (er * 0.24,) * 3, (1, 1, 1), "head", "glints", seg=(4, 6))
@@ -561,7 +560,7 @@ def dress(name, s, k, b, info):
             at = bone(f"bit{i}")
             k.ball(at, (size,) * 3, lin("BFE2F5"), f"bit{i}", "glints", seg=(5, 8))
         # the sheet hangs between the two hands and follows each
-        rows, cols = 9, 13 if not k.lod else 7          # same rows: the blue bands are vertex colours
+        rows, cols = 9, 13
         xl, xr = grip["L"][0], grip["R"][0]
         sheet = np.array([[v3(xr + (xl - xr) * u, grip["R"][1] + 0.008 - 0.155 * t - 0.020 * np.sin(np.pi * u) * (1 - t),
                               grip["R"][2] + 0.016 + 0.014 * np.sin(u * 4 * np.pi) * t) for u in np.linspace(0, 1, cols)]
@@ -630,7 +629,7 @@ def shell(k, info):
     hips, rb = info["hips"], info["rb"]
     c = hips + v3(0, rb * 0.72, -rb * 0.55)
     radii = v3(0.215, 0.208, 0.168)
-    lat, lon = (26, 40) if not k.lod else (13, 20)
+    lat, lon = 26, 40
     v, f = ellipsoid(v3(0, 0, 0), (1, 1, 1), lat=lat, lon=lon)
     d = unit(v)
     seeds = unit(np.array([(np.cos(a) * np.sin(t), np.sin(a) * np.sin(t), -np.cos(t))
@@ -649,7 +648,7 @@ def shell(k, info):
         if p[2] < c[2] + 0.11:
             k.ball(p, (0.034, 0.018, 0.032), lin("9A7442" if i % 2 else "87632F"), "chest", seg=(4, 8))
     rng = np.random.default_rng(5)
-    for i in range(30 if not k.lod else 14):                           # tufts of moss
+    for i in range(30):                           # tufts of moss
         a, t = rng.uniform(0, TAU), rng.uniform(0.0, 0.75)
         p = c + v3(np.sin(t) * np.cos(a), np.cos(t), np.sin(t) * np.sin(a)) * radii * 1.035
         k.ball(p, (0.020, 0.010, 0.020), lin("6E9C3C") * rng.uniform(0.75, 1.25), "chest", seg=(3, 6))
@@ -663,25 +662,24 @@ def shell(k, info):
         k.ball(p + v3(0, 0.038, 0), (0.008, 0.007, 0.008), lin("F4C02A"), "chest", seg=(4, 6))
 
 
-def build(name, lod):
+def build(name):
     s = SPECS[name]
     b, info = skeleton(name, s)
     colour = coat(name, s, info)
-    k = Kit(b, lod)
+    k = Kit(b)
     rng = np.random.default_rng(11)
     pts = np.array([q for sh in b.shapes for q in (sh[1], sh[2])])
     pad = max(max(sh[3], sh[4]) for sh in b.shapes) + 0.012
     soft = 0.012
     lo, hi = pts.min(0) - pad, pts.max(0) + pad
-    _, fine = skin(b, lo, hi, 0.0075, 4200, soft)
-    trunk, (v, f, n, w) = skin(b, lo, hi, 0.0075 if not lod else 0.010, 4200 if not lod else 1600, soft)
+    trunk, fine = skin(b, lo, hi, 0.0075, 4200, soft)
+    v, f, n, w = fine
     k.body = trunk
     base = colour(v, n) * (1.0 if s["fur"] is None else 0.93)
     k.add(v, f, base * occlusion(b, v, n)[:, None], weights=w)
     near_skin = cKDTree(fine[0])
     dress(name, s, k, b, info)
-    if not lod:                             # the far level collapses the whole body: no holes in it
-        k.drop_hidden(soft)
+    k.drop_hidden(soft)
     head, r = info["head"], info["r"]
 
     def strands(count, length, width, stand, where, colours, comb=(0, -0.45, -1.0), jitter=0.17):
@@ -727,11 +725,13 @@ def build(name, lod):
     heads = np.array(b.heads, float)
     clips, walk_speed = animate(name, s, b, info)
     every = np.concatenate([p["v"] for p in prims])
-    path = os.path.join(BUILD, f"res_{name}{'_lod1' if lod else ''}.glb")
-    tris = gltf.write(path, b.names, b.parents, heads, prims, clips,
-                      {"role": "resident", "height_m": round(float(every[:, 1].max()), 3),
-                       "walk_speed_mps": round(walk_speed, 4)})
-    print(f"{name} lod{lod}: {tris} triangles, {len(b.names)} bones, {every[:, 1].max():.2f} m, walk {walk_speed:.3f} m/s")
+    meta = {"role": "resident", "height_m": round(float(every[:, 1].max()), 3),
+            "walk_speed_mps": round(walk_speed, 4)}
+    tris = []
+    for level, parts in enumerate(lod.levels(prims)):
+        path = os.path.join(BUILD, f"res_{name}{f'_lod{level}' if level else ''}.glb")
+        tris.append(gltf.write(path, b.names, b.parents, heads, parts, clips, meta))
+    print(f"{name}: {tris} triangles, {len(b.names)} bones, {every[:, 1].max():.2f} m, walk {walk_speed:.3f} m/s")
 
 
 # motion ----------------------------------------------------------------------
@@ -1052,8 +1052,7 @@ def animate(name, s, b, info):
 def main():
     os.makedirs(BUILD, exist_ok=True)
     for name in sys.argv[1:] or SPECS:
-        for lod in (0, 1):
-            build(name, lod)
+        build(name)
 
 
 if __name__ == "__main__":

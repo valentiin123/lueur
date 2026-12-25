@@ -25,16 +25,23 @@ const LOD_FAR: f32 = 3.75;
 /// pixel while walking 3 m.
 const OTHER_FAR: f32 = 10.0;
 const OTHER_NEAR: f32 = 7.0;
+/// Inhabitants have finer steps instead: where levels 1.. come in, metres
+/// (`DISTANCES` in `art/characters/lod.py`). Each keeps a subset of the near
+/// vertices, within half a pixel at that distance.
+const RESIDENT_LEVELS: [f32; 5] = [2.2, 3.5, 6.0, 10.0, 18.0];
+/// A step is handed over from its distance to this many times it: narrow, so
+/// that few inhabitants are drawn twice at once.
+const RESIDENT_BAND: f32 = 1.12;
 /// Inhabitants lose strands with distance, one by one: all of them up to
-/// `FUR_FULL` metres, a quarter from `OTHER_NEAR` on, which is exactly what the
-/// far level holds (same strands, same order: `art/characters/outfit.py`).
+/// `FUR_FULL` metres, a quarter from `OTHER_NEAR` on. Their one coat is that of
+/// the near level, whatever level the rest of the body is at.
 const FUR_FULL: f32 = 3.0;
 /// Indices of one strand (three triangles).
 const STRAND: u32 = 9;
 /// Flag of a fur part, as cooked by `scripts/cook_characters.py`.
 const FUR: u32 = 4;
 
-/// Indices to draw of a fur part of the near level, `distance` from the eye.
+/// Indices to draw of an inhabitant's coat, `distance` from the eye.
 fn fur_indices(count: u32, distance: f32) -> u32 {
     let strands = count / STRAND;
     let gone = ((distance - FUR_FULL) / (OTHER_NEAR - FUR_FULL)).clamp(0.0, 1.0);
@@ -445,6 +452,14 @@ fn lod_levels(d: f32, near: f32, far: f32) -> [(usize, f32); 2] {
     }
 }
 
+/// The two levels of an inhabitant that has `count` of them, at `d` metres.
+fn resident_levels(d: f32, count: usize) -> [(usize, f32); 2] {
+    match RESIDENT_LEVELS.iter().take(count.saturating_sub(1)).rposition(|&at| d > at) {
+        Some(k) => lod_levels(d, RESIDENT_LEVELS[k], RESIDENT_LEVELS[k] * RESIDENT_BAND).map(|(i, fade)| (k + i, fade)),
+        None => [(0, 1.0), (0, 0.0)],
+    }
+}
+
 /// Shortest rotation that turns `a` onto `b`.
 fn between(a: V3, b: V3) -> [f32; 4] {
     let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
@@ -712,55 +727,55 @@ impl Cast {
                 // No previous pose to speak of: no motion.
                 self.palette.copy_within(range.clone(), half + range.start);
             }
-            // Level of detail, for the models that have two.
-            let mut levels = [(0, 1.0f32), (0, 0.0)];
+            // Level of detail, for the models that have several.
             let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
-            if model.lods.len() > 1 {
-                let (near, far) = if model.role == Role::Hero { (LOD_NEAR, LOD_FAR) } else { (OTHER_NEAR, OTHER_FAR) };
-                levels = lod_levels(d, near, far);
-            }
+            let resident = model.role == Role::Resident;
+            let levels = match model.role {
+                _ if model.lods.len() < 2 => [(0, 1.0), (0, 0.0)],
+                Role::Hero => lod_levels(d, LOD_NEAR, LOD_FAR),
+                Role::Resident => resident_levels(d, model.lods.len()),
+                Role::Animal => lod_levels(d, OTHER_NEAR, OTHER_FAR),
+            };
             actor.posed = true;
             let indoor = indoors(actor.at[0], actor.at[2]);
-            // Indices a level draws of one of its parts.
-            let drawn = |level: usize, p: &Part| {
-                if level == 0 && p.flags & FUR != 0 && model.role == Role::Resident {
-                    fur_indices(p.index_count, d)
-                } else {
-                    p.index_count
-                }
+            let (palette, previous) = (actor.first as u32, (actor.first + self.matrices) as u32);
+            let [x, y, z] = model.low;
+            let [a, b, c] = model.size;
+            let draw = |p: &Part, index_count: u32, fade: f32| CastDraw {
+                vertex_offset: p.vertex_offset,
+                index_offset: p.index_offset,
+                index_count,
+                texture: p.texture,
+                flags: p.flags,
+                palette,
+                previous,
+                roughness: p.roughness,
+                low: [x, y, z, 0.0],
+                size: [a, b, c, 0.0],
+                fade,
+                indoor,
             };
+            // An inhabitant's coat thins strand by strand, apart from the levels.
+            let coat = |p: &Part| resident && p.flags & FUR != 0;
             let both = levels[0].1 != 0.0 && levels[1].1 != 0.0;
-            for (level, fade) in levels {
+            for (i, (level, fade)) in levels.into_iter().enumerate() {
                 if fade == 0.0 {
                     continue;
                 }
-                for p in &model.lods[level] {
-                    let [x, y, z] = model.low;
-                    let [a, b, c] = model.size;
-                    let index_count = drawn(level, p);
+                for p in model.lods[level].iter().filter(|p| !coat(p)) {
                     // Asked twice by the hand-over: once, whole, is the same picture.
                     let mut fade = fade;
-                    if both && model.lods[1 - level].iter().any(|q| p.same(q) && drawn(1 - level, q) == index_count) {
-                        if level == 1 {
+                    if both && model.lods[levels[1 - i].0].iter().any(|q| p.same(q)) {
+                        if i == 1 {
                             continue;
                         }
                         fade = 1.0;
                     }
-                    self.draws.push(CastDraw {
-                        vertex_offset: p.vertex_offset,
-                        index_offset: p.index_offset,
-                        index_count,
-                        texture: p.texture,
-                        flags: p.flags,
-                        palette: actor.first as u32,
-                        previous: (actor.first + self.matrices) as u32,
-                        roughness: p.roughness,
-                        low: [x, y, z, 0.0],
-                        size: [a, b, c, 0.0],
-                        fade,
-                        indoor,
-                    });
+                    self.draws.push(draw(p, p.index_count, fade));
                 }
+            }
+            for p in model.lods[0].iter().filter(|p| coat(p)) {
+                self.draws.push(draw(p, fur_indices(p.index_count, d), 1.0));
             }
             let (ground, radius) = match model.role {
                 Role::Hero => {
@@ -874,5 +889,28 @@ mod level_tests {
                 assert!((far(d + 0.01) - far(d)).abs() < 0.02, "{d}");
             }
         }
+    }
+
+    #[test]
+    fn inhabitant_levels_step_one_at_a_time_without_a_jump() {
+        let count = super::RESIDENT_LEVELS.len() + 1;
+        // Mean level on screen at `d`.
+        let mean = |d: f32| {
+            let [a, b] = super::resident_levels(d, count);
+            if b.1 == 0.0 {
+                a.0 as f32
+            } else {
+                assert!(b.0 == a.0 + 1 && b.1 == -a.1, "{d}");
+                a.0 as f32 * a.1 + b.0 as f32 * (1.0 - a.1)
+            }
+        };
+        assert_eq!((mean(1.0), mean(40.0)), (0.0, super::RESIDENT_LEVELS.len() as f32));
+        for n in 0..3000 {
+            let d = 1.0 + n as f32 * 0.01;
+            let step = mean(d + 0.01) - mean(d);
+            assert!((0.0..0.04).contains(&step), "{d} {step}");
+        }
+        // A model with fewer levels stops at its last one.
+        assert_eq!(super::resident_levels(40.0, 2)[0].0, 1);
     }
 }

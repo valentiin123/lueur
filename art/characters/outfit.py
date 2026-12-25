@@ -4,11 +4,11 @@ Clothes are offset copies of the body surface with the body's own skin weights, 
 never come through them whatever the pose. Hands are built around the handle they hold, and follow
 the same bone as the thing held.
 """
-import fast_simplification
 import numpy as np
 from scipy.spatial import cKDTree
 
 import gltf
+import lod
 from common import ellipsoid, lin, mesh_sdf, qmat, ramp, unit
 
 TAU = 2 * np.pi
@@ -40,11 +40,10 @@ def grain(p, k=1.0):
 class Kit:
     """Collects primitives; `bone` names the single bone a solid follows."""
 
-    def __init__(self, b, lod):
-        self.b, self.lod, self.parts = b, lod, {}
+    def __init__(self, b):
+        self.b, self.parts = b, {}
         self.body = None            # (v, f, n) of the body at this level
         self.covers = []            # signed masks of the clothes, > 0 inside
-        self.whole = set()          # flat cloth, never simplified: its stripes are its colours
         self.head = None            # (centre, radius)
 
     def add(self, v, f, colour, bone=None, weights=None, group="skin", uv=None, normal=None):
@@ -69,8 +68,6 @@ class Kit:
 
     def tube(self, pts, radii, colour, bone, group="skin", n=None, cap=False, weights=None):
         n = n or 7
-        if self.lod:
-            n = max(3, n * 2 // 3)
         pts = np.array(pts, float)
         d = unit(np.gradient(pts, axis=0))
         ref = np.where(np.abs(d[:, 1:2]) > 0.9, v3(1, 0, 0), v3(0, 1, 0))
@@ -101,7 +98,7 @@ class Kit:
 
     def box(self, c, half, colour, bone, q=None, round_=0.25):
         """A soft-edged box: an ellipsoid pushed towards its bounding box."""
-        v, f = ellipsoid(v3(0, 0, 0), (1, 1, 1), None, *((8, 12) if not self.lod else (5, 8)))
+        v, f = ellipsoid(v3(0, 0, 0), (1, 1, 1), None, 8, 12)
         v = np.sign(v) * np.abs(v) ** round_ * v3(*half)
         if q is not None:
             v = v @ qmat(q).T
@@ -121,7 +118,6 @@ class Kit:
         col = np.broadcast_to(colour, v.shape) * grain(v)[:, None]
         self.add(v, f, col, bone, weights, group, normal=n)
         self.add(v - n * 0.0015, f[:, ::-1], col * 0.8, bone, weights, group, normal=-n)
-        self.whole.update(id(x[0]) for x in self.parts[group][-2:])
 
     # clothes ----------------------------------------------------------------
     def torso_share(self, p, soft, sleeves=False):
@@ -169,7 +165,7 @@ class Kit:
         base, nr = np.array(pos)[used], np.array(nrm)[used]
         x, y, z = base.T
         wrinkle = fold * (np.sin(x * 140 + 2 * np.sin(y * 60)) * np.sin(z * 120 + y * 45))
-        out = base + nr * (gap + (0.002 if self.lod else 0) + wrinkle)[:, None]
+        out = base + nr * (gap + wrinkle)[:, None]
         weights = vw[cKDTree(v).query(base)[1]]                 # the cloth moves like the skin under it
         col = colour(base) if callable(colour) else np.broadcast_to(colour, base.shape)
         ao = occlusion(self.b, out, nr)
@@ -179,7 +175,7 @@ class Kit:
         e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
         e, count = np.unique(e, axis=0, return_counts=True)
         rim = e[(count == 1) & (np.linalg.norm(out[e[:, 0]] - out[e[:, 1]], axis=1) > 0.002)]
-        if len(rim) and not self.lod:
+        if len(rim):
             a, c = out[rim[:, 0]], out[rim[:, 1]]
             d = unit(c - a)
             s = unit(np.cross(d, nr[rim[:, 0]]))
@@ -218,38 +214,20 @@ class Kit:
                 "glints": dict(color=(1, 1, 1), rough=0.2)}
         out = []
         for name, parts in self.parts.items():
-            if self.lod and name != "fur":
-                parts = [p if id(p[0]) in self.whole else coarse(p) for p in parts]
+            if name == "skin":
+                parts = lod.drop_enclosed(parts)
             off = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
             v, w, color, uv, normal = (np.concatenate([p[i] for p in parts]) for i in (0, 2, 3, 4, 5))
             f = np.concatenate([p[1] + o for p, o in zip(parts, off)])
             if name == "fur":
                 # Strands in a fixed random order: the engine draws a longer or shorter prefix with
-                # distance, and the far level is the first quarter of the very same strands.
+                # distance, down to a quarter.
                 order = np.random.default_rng(3).permutation(len(v) // 5)
-                if self.lod:
-                    order = order[: len(order) // 4]
                 pick = (order[:, None] * 5 + np.arange(5)).ravel()
                 v, w, color, uv, normal = (x[pick] for x in (v, w, color, uv, normal))
                 f = (np.arange(len(order))[:, None, None] * 5 + np.array(((0, 1, 3), (0, 3, 2), (2, 3, 4)))[None]).reshape(-1, 3)
             out.append(dict(name=name, v=v, f=f, w=w, color=np.clip(color, 0, 1), uv=uv, normal=normal, material=mats[name]))
         return out
-
-
-def coarse(part, keep=0.42):
-    """Fewer triangles; weights, colours and normals taken from the nearest point of the original."""
-    v, f, w, color, uv, normal = part
-    if len(f) <= 24:
-        return part
-    v, f = np.asarray(v, float), np.asarray(f, int)
-    # weld first: hems, tubes and caps repeat their points and could not be collapsed
-    u, first, back = np.unique(np.round(v, 5), axis=0, return_index=True, return_inverse=True)
-    welded = back.ravel()[f]
-    nv, nf = fast_simplification.simplify(u.astype(np.float32), welded.astype(np.int32), 1 - max(keep, 16 / len(f)))
-    if len(nf) < 4:
-        return part
-    near = first[cKDTree(u).query(nv)[1]]
-    return np.asarray(nv, float), np.asarray(nf, int), w[near], color[near], uv[near], normal[near]
 
 
 ARM = ("arm_u", "arm_l", "hand")
@@ -294,7 +272,7 @@ def hand(k, S, wrist, h, style, mode, handle, colour, claw=None):
     colour = np.asarray(colour)
     pad = np.clip(colour * 1.18, 0, 1)
     fr = h * {"paw": 0.23, "frog": 0.17, "wing": 0.20, "moth": 0.14, "claw": 0.27}[style]
-    nseg = 7 if not k.lod else 4
+    nseg = 7
 
     def finger(pts, r0, r1):
         k.tube(pts, np.linspace(r0, r1, len(pts)), colour, bone, n=6)

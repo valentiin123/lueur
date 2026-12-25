@@ -87,3 +87,12 @@ Relecture (rendu OpenGL simplifié, pose `idle`, 1170 lignes, champ de 60° supp
 - amincissement des poils à 7 m : 0,5 à 6,7 % (pire : Sillage, Tic-Tac) ; continu, mais pas strictement invisible. Le couper coûte 19 300 triangles à 7 m.
 - niveau lointain contre niveau proche à 7 m : 15 à 42 % (pire : Tic-Tac). Le relais est progressif, le modèle lointain reste différent.
 - à l'arrêt entre 7 et 10 m, la trame reste fixe à l'écran (non vérifié sur iPhone).
+
+## Niveaux dérivés du proche (écrit avant le code)
+| Quoi | Algorithme | Coût | Écarté |
+|---|---|---|---|
+| Niveaux lointains | un seul modèle construit (le proche) ; chaque niveau est une simplification (meshoptimizer, contraction d'arêtes) qui **garde un sous-ensemble des sommets du proche** : mêmes positions, couleurs, normales, poids d'os. Erreur bornée à ½ pixel à la distance où le niveau entre (1170 lignes, champ 52° : ½ px = 0,42 mm par mètre), couleurs, normales et poids comptés dans l'erreur | hors ligne, O(t log t). À l'image : rien de plus | maillage reconstruit à part (l'ancien : 15 à 42 % de pixels différents) ; imposteurs ; géomorphose (changement Metal) |
+| Sommets | rangés du niveau le plus grossier au plus fin : chaque niveau est un préfixe du proche, que le cuiseur partage déjà | mémoire : des indices en plus, aucun sommet | un tampon de sommets par niveau |
+| Fourrure | une seule, celle du proche, amincie selon la distance (inchangé à l'image) ; les niveaux lointains n'en portent plus | O(1) par partie et par image | la dessiner par niveau |
+| Proche | triangles toujours cachés retirés (tout entiers dans un solide convexe du même os) ; simplification sous ½ px à 1 m | hors ligne | baisser la qualité de près |
+| Relais | plusieurs niveaux proches les uns des autres, chacun relayé par la trame dans une bande étroite : à un instant, peu d'habitants sont doublés, et avec leur maillage déjà réduit | O(niveaux) par habitant visible ; aucun état, aucune allocation | bande de 3 m entre proche et lointain (121 010 triangles au pire) ; changement net (contraire à la progressivité demandée) |
