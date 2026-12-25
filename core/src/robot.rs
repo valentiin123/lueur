@@ -3,6 +3,7 @@
 //! `NOOLUME_VILLAGE=... cargo test --release robot -- --nocapture`
 
 use super::*;
+use crate::village::main_camera::MainCamera;
 use crate::math::{dot, sub};
 use std::collections::{HashMap, VecDeque};
 
@@ -175,6 +176,16 @@ fn robot_walks_the_cooked_village() {
     // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
     let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
 
+    // The places found are kept in `ROBOT_SPOTS`, to measure the camera again
+    // without searching.
+    let cache = std::env::var("ROBOT_SPOTS").ok();
+    let cached = cache.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let spots: Vec<(f32, f32, f32)> = match cached {
+        Some(text) => text.lines().map(|l| {
+            let v: Vec<f32> = l.split(' ').map(|v| v.parse().unwrap()).collect();
+            (v[0], v[1], v[2])
+        }).collect(),
+        None => {
     // Reachable ground, by walking, running and jumping in eight directions.
     let key = |p: &Player| ((p.x / cell).round() as i32, (p.z / cell).round() as i32, (p.height / 0.8).round() as i32);
     let start = Player::new(&w);
@@ -269,71 +280,159 @@ fn robot_walks_the_cooked_village() {
         println!("ROBOT crossed {n} x {}", site.describe(*i));
     }
 
-    // The camera all around, on a one metre lattice of the reached cells.
+    // One place per metre and level of the reached cells.
     let mut lattice = HashMap::new();
     for &(x, z, y) in &at {
         lattice.entry((x.round() as i32, z.round() as i32, (y / 0.8).round() as i32)).or_insert((x, z, y));
     }
-    let mut spots: Vec<_> = lattice.into_iter().collect();
-    spots.sort_by_key(|s| s.0);
-    for (spot, &(_, (x, z, y))) in spots.iter().enumerate() {
-        if spot % 500 == 0 {
-            eprintln!("CAM {spot}/{} {:.0?}", spots.len(), clock.elapsed());
+    let mut found: Vec<_> = lattice.into_iter().collect();
+    found.sort_by_key(|s| s.0);
+    let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
+    println!("ROBOT moves {t:?}");
+    if let Some(f) = &cache {
+        std::fs::write(f, found.iter().map(|s| format!("{} {} {}\n", s.0, s.1, s.2)).collect::<String>()).unwrap();
+    }
+    found
         }
-        for pitch in [-0.6, -0.14, 0.25] {
-            p.restore(&w, x, y, z, 0.0);
-            p.pitch = pitch;
-            let (mut last, mut before_arm) = (None, None::<f32>);
-            // One whole turn at 3 rad/s: what the thumb does.
-            for f in 0..126 {
-                p.jump(false);
-                p.step(&w, DT, [0.0; 2], [0.05, 0.0], speed);
-                let view = p.view(&w);
-                let h = head(&p);
-                let arm = length(sub(view.eye, h));
-                if before_arm.is_some_and(|b| f > 5 && arm - b > 0.5) {
-                    t.leaps_out += 1;
-                }
-                before_arm = Some(arm);
-                if let Some(before) = last {
-                    t.turn_frames += 1;
-                    if f > 5 && length(sub(view.eye, before)) > 0.6 {
-                        t.turn_jumps += 1;
+    };
+    let stride: usize = std::env::var("ROBOT_STRIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let spots: Vec<_> = spots.into_iter().step_by(stride).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut table = Table::default();
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (0..threads)
+            .map(|k| {
+                let (spots, oracle, w) = (&spots, &oracle, &w);
+                scope.spawn(move || {
+                    let mut table = Table::default();
+                    for &spot in spots.iter().skip(k).step_by(threads) {
+                        look_around(site, w, oracle, spot, &mut table);
                     }
-                }
-                last = Some(view.eye);
-                if f % 7 == 0 {
-                    t.views += 1;
-                    t.eye_in_geometry += usize::from(oracle.near(view.eye, 0.12));
-                    t.hero_hidden += usize::from(oracle.crosses(h, view.eye));
-                    t.short_arm += usize::from(arm < 0.8);
-                    t.short_arm_indoors += usize::from(arm < 0.8 && site.indoors(p.x, p.z) > 0.5);
-                    t.under_ground += usize::from(view.eye[1] < site.surface(view.eye[0], view.eye[2]).unwrap_or(0.0) + 0.1);
-                }
+                    table
+                })
+            })
+            .collect();
+        for part in parts {
+            for (all, one) in table.iter_mut().flatten().zip(part.join().unwrap().iter().flatten()) {
+                all.add(one);
             }
         }
-        // A straight run with the camera left alone, in four directions.
-        for k in 0..4 {
-            p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_2);
-            let mut last: Option<(V3, V3)> = None;
-            for _ in 0..60 {
-                p.jump(false);
-                p.step(&w, DT, [0.0, 1.0], [0.0; 2], speed);
-                let eye = p.view(&w).eye;
-                let h = head(&p);
-                if let Some((before, was)) = last {
-                    t.walk_frames += 1;
-                    if length(sub(sub(eye, before), sub(h, was))) > 0.5 {
-                        t.walk_jumps += 1;
+    });
+    for (c, camera) in ["main", "branch"].iter().enumerate() {
+        for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+            println!("ROBOT {camera} {zone} {}", table[c][z].line());
+        }
+    }
+    cost(&w, &spots);
+}
+
+/// Camera faults of one camera in one kind of place.
+#[derive(Default, Clone, Copy)]
+struct Faults {
+    views: usize,
+    in_geometry: usize,
+    hidden: usize,
+    under: usize,
+    short: usize,
+    turn_frames: usize,
+    turn_jumps: usize,
+    walk_frames: usize,
+    walk_jumps: usize,
+    leaps_out: usize,
+}
+
+/// By camera (main, branch) and place (street, ground floor room, upper room).
+type Table = [[Faults; 3]; 2];
+
+impl Faults {
+    fn values(&self) -> [usize; 10] {
+        [self.views, self.in_geometry, self.hidden, self.under, self.short, self.turn_frames, self.turn_jumps, self.walk_frames, self.walk_jumps, self.leaps_out]
+    }
+
+    fn add(&mut self, o: &Self) {
+        let v: [usize; 10] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
+        let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out] = v;
+        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out };
+    }
+
+    fn line(&self) -> String {
+        let v = self.values();
+        format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9])
+    }
+
+    fn see(&mut self, site: &village::Site, oracle: &Oracle, head: V3, eye: V3) {
+        self.views += 1;
+        self.in_geometry += usize::from(oracle.near(eye, 0.12));
+        self.hidden += usize::from(oracle.crosses(head, eye));
+        self.short += usize::from(length(sub(eye, head)) < 0.8);
+        self.under += usize::from(eye[1] < site.surface(eye[0], eye[2]).unwrap_or(0.0) + 0.1);
+    }
+}
+
+/// Both cameras over the same frames: a whole turn at three heights of look,
+/// then a straight run in four directions with the camera left alone.
+fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32, f32, f32), table: &mut Table) {
+    let speed = 4.2;
+    let mut p = Player::new(w);
+    p.restore(w, x, y, z, 0.0);
+    let zone = if site.indoors(p.x, p.z) <= 0.5 {
+        0
+    } else if p.height > site.surface(p.x, p.z).unwrap_or(p.height) + 0.5 {
+        2
+    } else {
+        1
+    };
+    for pitch in [-0.6, -0.14, 0.25] {
+        p.restore(w, x, y, z, 0.0);
+        p.pitch = pitch;
+        let mut old = MainCamera::new(site, p.x, p.height, p.z, p.yaw, pitch);
+        let mut last: [Option<(V3, f32)>; 2] = [None; 2];
+        // One whole turn at 3 rad/s: what the thumb does.
+        for f in 0..126 {
+            p.jump(false);
+            p.step(w, DT, [0.0; 2], [0.05, 0.0], speed);
+            let eyes = [old.step(site, w, DT, p.x, p.height, p.z, p.yaw, p.pitch), p.view(w).eye];
+            let h = head(&p);
+            for (c, &eye) in eyes.iter().enumerate() {
+                let faults = &mut table[c][zone];
+                let arm = length(sub(eye, h));
+                if let Some((before, was)) = last[c] {
+                    faults.turn_frames += 1;
+                    if f > 5 {
+                        faults.turn_jumps += usize::from(length(sub(eye, before)) > 0.6);
+                        faults.leaps_out += usize::from(arm - was > 0.5);
                     }
-                    t.leaps_out += usize::from(length(sub(eye, h)) - length(sub(before, was)) > 0.5);
                 }
-                last = Some((eye, h));
+                last[c] = Some((eye, arm));
+                if f % 7 == 0 {
+                    faults.see(site, oracle, h, eye);
+                }
             }
         }
     }
-    println!("ROBOT spots {} {t:?}", spots.len());
-    cost(&w, &at);
+    for k in 0..4 {
+        p.restore(w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_2);
+        let mut old = MainCamera::new(site, p.x, p.height, p.z, p.yaw, p.pitch);
+        let mut last: [Option<(V3, V3)>; 2] = [None; 2];
+        for f in 0..60 {
+            p.jump(false);
+            p.step(w, DT, [0.0, 1.0], [0.0; 2], speed);
+            let eyes = [old.step(site, w, DT, p.x, p.height, p.z, p.yaw, p.pitch), p.view(w).eye];
+            let h = head(&p);
+            for (c, &eye) in eyes.iter().enumerate() {
+                let faults = &mut table[c][zone];
+                if let Some((before, was)) = last[c] {
+                    faults.walk_frames += 1;
+                    faults.walk_jumps += usize::from(length(sub(sub(eye, before), sub(h, was))) > 0.5);
+                    faults.leaps_out += usize::from(length(sub(eye, h)) - length(sub(before, was)) > 0.5);
+                }
+                last[c] = Some((eye, h));
+                if f % 10 == 9 {
+                    faults.see(site, oracle, h, eye);
+                }
+            }
+        }
+    }
 }
 
 /// Mean time of one step plus one view, over places all over the village.

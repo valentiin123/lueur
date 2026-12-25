@@ -39,6 +39,29 @@ Le robot affiche des nombres et **n'échoue sur aucun seuil**.
 | Sauts > 0,5 m par rapport au héros, en marchant | 142 | **2 266** (sur 1 039 108) |
 | Recul du bras > 0,5 m en une image | non mesuré | 0 |
 
+## Comparaison à lieux égaux (même village, mêmes 4 403 endroits, mêmes images)
+Caméra de `main` portée telle quelle dans `core/src/main_camera.rs` ; le déplacement est celui de la branche pour les deux. Avant correction :
+
+| Zone | Caméra | Dans la géométrie | Héros masqué | Bras < 0,8 m | Sauts en tournant | Sauts en marchant |
+|---|---|---|---|---|---|---|
+| Rue (319 332 vues) | main | 13 089 | 24 156 | 1 641 | 5 564 | 126 |
+| Rue | branche | 1 331 | 119 | 11 858 | 10 136 | 1 913 |
+| Pièce au rez (11 700) | main | 4 703 | 2 300 | 3 575 | 78 | 44 |
+| Pièce au rez | branche | 463 | 5 | 6 921 | 92 | 207 |
+| Étage (12 402) | main | 3 553 | 1 788 | 12 084 | 3 | 2 |
+| Étage | branche | 1 447 | 132 | 10 810 | 44 | 146 |
+
+Lecture : les reculs viennent de la caméra, pas des étages. `main` garde un bras long parce qu'elle traverse les obstacles.
+
+## Algorithme de la correction (écrit avant de coder)
+La caméra ne fuit plus les obstacles : elle garde sa distance et l'obstacle devient tramé.
+1. Longueur voulue = balayage unique dans le champ, bornée à [1,3 m ; bras nominal] (2,1 m dedans).
+2. Raccourcissement lissé (demi-vie 0,1 s), au plus 9 m/s ; allongement après 0,3 s libre et 0,15 m d'écart (hystérésis), demi-vie 0,35 s. Même plafond de vitesse sur le point visé et sur le passage dehors/dedans.
+3. Suppression de la recherche montée/écart sur le côté (jusqu'à 30 balayages par pas, cause de sauts).
+4. Découpe tramée : quand le balayage dit que la vue est gênée (ou l'œil à moins de 0,15 m), le point visé est publié dans `detail[1..3]` ; le fragment du village est jeté s'il est à moins de 0,5 m de l'œil, ou devant le héros (plus de 0,35 m) à moins de 0,6 m de l'axe œil-héros. Pipeline avec `discard` seulement dans ces images.
+Coût par pas : O(1), 2 balayages (4 en marchant), contre une trentaine au pire ; par image découpée : une dizaine d'opérations par fragment du village (GPU non mesuré).
+Écartés : bras collé (vue cassée), trame par instance (efface toute la maison), plan proche avancé (coupe le sol).
+
 ## Coût
 - Pas + vue (robot) : 9,7 µs avant, 27,6 µs après. Charges de machine différentes : ordre de grandeur seulement.
 - `examples/bench` (25/12 à 02:27, avant les derniers correctifs de marche et les derniers arts), avant → après : village immobile 214 → 221 µs, rotation 1328 → 1221 µs, marche 1254 → 1252 µs. Allocations par image : 0 → 0, 45 → 46, 38 → 45 ; l'écart en marche n'a pas été expliqué.

@@ -3,6 +3,8 @@
 //! hand-over, frustum, far clusters) and what stops the player. The engine only
 //! reads mesh data from the same file, so a new village needs no code change.
 
+#[cfg(test)]
+use crate::world::terrain::World;
 use crate::math::{Frustum, V3};
 use crate::world::meadow::Prop;
 use crate::world::noise::{lerp, smoothstep};
@@ -226,6 +228,9 @@ pub fn install(data: &[u8]) -> bool {
 pub mod sight;
 #[path = "walk.rs"]
 pub mod walk;
+#[cfg(test)]
+#[path = "main_camera.rs"]
+pub mod main_camera;
 
 pub struct Site {
     /// Levels of the buildings (`LEVL`): floors and stairs, the openings in the
