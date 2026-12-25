@@ -23,7 +23,7 @@ Retour du 25/12 : des PNJ non humains, tous différents, à leurs occupations, s
 Le chat, le chien et le canard restent, à leurs affaires (assis, à l'arrêt, picorant), sans réaction au joueur.
 
 ## Construction
-`art/characters/residents.py` : corps implicite (capsules), pelage, plumage ou piquants en mèches opaques, peau lisse pour la grenouille, squelette commun (bassin, torse, tête, bras et jambes à deux segments, os propres à l'espèce), jambes et bras résolus par cinématique inverse. Clips `idle`, `walk`, `work`, `tend`. Deux niveaux : proche (mèches complètes) et lointain (peau simplifiée, mêmes couleurs ; habitants : premier quart des mêmes mèches ; animaux : moins de mèches, élargies), relais tramé continu de 7 à 10 m.
+`art/characters/residents.py` : corps implicite (capsules), pelage, plumage ou piquants en mèches opaques, peau lisse pour la grenouille, squelette commun (bassin, torse, tête, bras et jambes à deux segments, os propres à l'espèce), jambes et bras résolus par cinématique inverse. Clips `idle`, `walk`, `work`, `tend`. Habitants : six niveaux, tous dérivés du proche (`art/characters/lod.py`), qui entrent à 2,2, 3,5, 6, 10 et 18 m, chacun relayé par la trame sur 8 % de sa distance ; un seul pelage, aminci avec la distance. Animaux : deux niveaux, relais de 7 à 10 m.
 
 ## Marche sans glissement
 Le clip est construit pour une vitesse `v_ref` : le pied d'appui recule exactement à `v_ref`. La cadence est `vitesse réelle / v_ref`, donc la phase avance avec la distance parcourue. Reste un léger glissement pendant le fondu de 0,15 s au départ et à l'arrivée.
@@ -96,3 +96,26 @@ Relecture (rendu OpenGL simplifié, pose `idle`, 1170 lignes, champ de 60° supp
 | Fourrure | une seule, celle du proche, amincie selon la distance (inchangé à l'image) ; les niveaux lointains n'en portent plus | O(1) par partie et par image | la dessiner par niveau |
 | Proche | triangles toujours cachés retirés (tout entiers dans un solide convexe du même os) ; simplification sous ½ px à 1 m | hors ligne | baisser la qualité de près |
 | Relais | plusieurs niveaux proches les uns des autres, chacun relayé par la trame dans une bande étroite : à un instant, peu d'habitants sont doublés, et avec leur maillage déjà réduit | O(niveaux) par habitant visible ; aucun état, aucune allocation | bande de 3 m entre proche et lointain (121 010 triangles au pire) ; changement net (contraire à la progressivité demandée) |
+
+### Mesuré après les niveaux dérivés (VPS, rendu OpenGL simplifié, 1170 lignes, champ 52° ; iPhone non mesuré, Swift et Metal non compilés)
+Pixels de la créature différant de plus de 16/255 du modèle proche, moyenne de 10 vues (%) :
+
+| | Brioche | Sillage | Falot | Mousse | Pli | Brosse | Clapotis | Farine | Tic-Tac |
+|---|---|---|---|---|---|---|---|---|---|
+| 7 m avant | 25 | 30 | 15 | 35 | 28 | 23 | 28 | 19 | 33 |
+| 7 m après | 2,7 | 3,9 | 4,2 | 1,6 | 4,8 | 7,6 | 2,5 | 3,3 | 4,2 |
+| 12 m avant | 25 | 30 | 14 | 34 | 28 | 22 | 27 | 18 | 33 |
+| 12 m après | 6,0 | 11 | 7,7 | 6,6 | 10 | 14 | 6,6 | 7,0 | 11 |
+
+Proche, ancien contre nouveau à 1,5 m : 0 à 0,1 %.
+
+| Neuf habitants, tous à la même distance | 1,5 m | 3 m | 5 m | 7 m | 9 m | 12-15 m | 25 m |
+|---|---|---|---|---|---|---|---|
+| Triangles avant | 117 885 | 117 885 | 108 226 | 98 566 | 121 010 | 28 883 | 28 883 |
+| Triangles après | 112 777 | 103 988 | 82 658 | 59 274 | 59 274 | 41 612 (**plus cher**) | 26 978 |
+
+Reste :
+- Au passage d'un palier, l'écart entre les deux niveaux va de 0,5 à 8 % jusqu'à 6 m, 4 à 10 % à 10 m, 8 à 15 % à 18 m (moyennes). Il est tramé, pas invisible.
+- Pire cas théorique, les neuf dans la même bande étroite : 191 000 triangles à 2,2 m (majorant ; avant : 121 010 à 7-10 m).
+- Géométrie en mémoire 9,0 -> 10,0 Mo, `characters.nchr` 3,0 -> 3,9 Mo (indices des niveaux ajoutés).
+- Suite Rust : 109 réussis, 0 échec, 1 ignoré ; `check_characters.py` : écart maximal 0,78 mm.

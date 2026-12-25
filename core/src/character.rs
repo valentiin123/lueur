@@ -31,7 +31,7 @@ const OTHER_NEAR: f32 = 7.0;
 const RESIDENT_LEVELS: [f32; 5] = [2.2, 3.5, 6.0, 10.0, 18.0];
 /// A step is handed over from its distance to this many times it: narrow, so
 /// that few inhabitants are drawn twice at once.
-const RESIDENT_BAND: f32 = 1.12;
+const RESIDENT_BAND: f32 = 1.08;
 /// Inhabitants lose strands with distance, one by one: all of them up to
 /// `FUR_FULL` metres, a quarter from `OTHER_NEAR` on. Their one coat is that of
 /// the near level, whatever level the rest of the body is at.
@@ -237,7 +237,7 @@ impl Library {
             let translations = (0..frames * moving_count).map(|_| r.v3()).collect::<Option<Vec<_>>>()?;
             clips.push(Clip { name, duration, frames, moving, rotations, translations });
         }
-        let lod_count = r.count(4).filter(|&n| n > 0)?;
+        let lod_count = r.count(8).filter(|&n| n > 0)?;
         let mut lods = Vec::with_capacity(lod_count);
         for _ in 0..lod_count {
             let part_count = r.count(64)?;
@@ -765,7 +765,7 @@ impl Cast {
                 for p in model.lods[level].iter().filter(|p| !coat(p)) {
                     // Asked twice by the hand-over: once, whole, is the same picture.
                     let mut fade = fade;
-                    if both && model.lods[levels[1 - i].0].iter().any(|q| p.same(q)) {
+                    if both && model.lods[levels[1 - i].0].iter().any(|q| p.same(q) && q.index_count == p.index_count) {
                         if i == 1 {
                             continue;
                         }
@@ -908,7 +908,7 @@ mod level_tests {
         for n in 0..3000 {
             let d = 1.0 + n as f32 * 0.01;
             let step = mean(d + 0.01) - mean(d);
-            assert!((0.0..0.04).contains(&step), "{d} {step}");
+            assert!((0.0..0.06).contains(&step), "{d} {step}");
         }
         // A model with fewer levels stops at its last one.
         assert_eq!(super::resident_levels(40.0, 2)[0].0, 1);
