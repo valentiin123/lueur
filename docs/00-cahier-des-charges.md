@@ -98,3 +98,10 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **GPU / 3D** (25/12) : passer par Colab plutôt que par l’autre service, car il est gratuit. Colab d’abord, Modal seulement si Colab refuse ou ne convient pas.
 - **Modal, jamais facturé** (25/12) : ne pas continuer Modal si cela doit lui être facturé ; chercher alors un autre service gratuit. Crédit inclus : 30 $ par mois, plafond du script : 25 $.
 - **Retour du 25/12 sur Pompli v8**  : la lumière doit se diffuser un peu mieux à l'intérieur ; le reste plaît. Revoir un peu la forme du bas, légèrement plus fine, et très légèrement les jambes, qui s'affinent très légèrement vers le bas. Bras : la deuxième version, ronde, est meilleure, mais leur esthétique d'ensemble est encore à améliorer. Les réactions plaisent. De profil, le corps paraît un peu trop imposant : les jambes légèrement amincies au bout, côté profil, y remédieront (de face elles ne doivent pas changer, elles sont très bien conçues), et le milieu peut être légèrement moins large en gardant une forme agréable. La forme nue ne doit pas avoir une texture d'argile. Animations très réussies, mais un peu trop de rebond et de mollesse : trouver un intermédiaire entre l'ancienne et la nouvelle version. Poils, dégradé et texture meilleurs, peut-être à aplatir un peu moins. Les PNJ demandent encore beaucoup d'améliorations.
+
+## Demandes d'origine reprises de la session du 24/12 (ajoutées le 25/12)
+- **Musique**  : le jeu doit être agréable, et la musique doit en même temps s'imprégner dans l'esprit.
+- **Interface** : il ne veut pas de boutons ; s'il en faut vraiment quelques-uns, ils doivent avoir un beau design.
+- **Apprentissage** : l'acquisition doit sembler se faire sans y penser, tout en restant visible dans le jeu ; pas de jeu éducatif enfermant ; une révision réelle, et non deux petites questions posées pour une mission.
+- **Appareils** : il a aussi un **iPhone 16**, en plus de l'iPhone 13 et de l'iPad.
+- **Ressources** : limiter la batterie et l'espace pris par le projet sur le VPS.
