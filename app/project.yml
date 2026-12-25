@@ -6,8 +6,8 @@ options:
     iOS: "16.0"
 settings:
   base:
-    MARKETING_VERSION: "0.11.0"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "0.12.0"
+    CURRENT_PROJECT_VERSION: "12"
     SWIFT_VERSION: "5.0"
     ARCHS: arm64
 targets:
@@ -24,9 +24,12 @@ targets:
         buildPhase: resources
       - path: Generated/nature.nnat
         buildPhase: resources
+      - path: Generated/characters.nchr
+        buildPhase: resources
     info:
       path: Generated/Info.plist
       properties:
+        CFBundleName: Noolum
         CFBundleDisplayName: Noolum
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
