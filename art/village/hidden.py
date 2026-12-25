@@ -35,8 +35,9 @@ def _look(eye, forward):
     return m
 
 
-def outside(p, count=220, lowest=-12.0):
-    """Parallel views from the sky and just under the horizon."""
+def outside(p, count=260, lowest=-55.0):
+    """Parallel views from the sky and from below: an eye at 1.5 m looks up at
+    eaves, garlands and soffits."""
     centre, radius = (p.max(0) + p.min(0)) / 2, np.linalg.norm(p.max(0) - p.min(0)) / 2 + 0.05
     low = math.sin(math.radians(lowest))
     for i in range(count):
