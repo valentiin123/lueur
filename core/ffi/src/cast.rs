@@ -101,3 +101,20 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
         blob_count: cast.blobs.len() as u32,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layouts_match_the_header_and_an_empty_cast_is_safe() {
+        assert_eq!(std::mem::size_of::<CastDraw>(), 72);
+        assert_eq!(std::mem::size_of::<CastAssets>(), 67 * 4);
+        let game = unsafe { crate::noolume_new(std::ptr::null()) };
+        let (matrix, eye) = ([0.0f32; 16], [0.0f32; 3]);
+        // No characters installed in this process: nothing to draw.
+        let frame = unsafe { noolume_cast(game, 0.016, matrix.as_ptr(), eye.as_ptr()) };
+        assert_eq!((frame.draw_count, frame.blob_count), (0, 0));
+        unsafe { crate::noolume_free(game) };
+    }
+}

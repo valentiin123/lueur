@@ -98,6 +98,7 @@ public final class Renderer {
     private var targets: Targets?
     private let village: Village?
     private let contact: ContactMap
+    private let characters: Characters?
     private let villageShadow, villageLeafShadow: MTLRenderPipelineState
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let scanned: Nature?
@@ -183,6 +184,13 @@ public final class Renderer {
         // The village goes into the world before the game looks at it.
         village = try url.map { try Village(device: device, url: $0, lap: lap) }
         contact = ContactMap(device: device)
+        // Beside the village, when it was cooked (scripts/cook_characters.py).
+        characters = try url.flatMap {
+            try Characters(device: device, library: library,
+                           url: $0.deletingLastPathComponent().appendingPathComponent("characters.nchr"),
+                           sampleCounts: device.supportsTextureSampleCount(4) ? [1, 4] : [1], inFlight: Renderer.inFlight)
+        }
+        lap("personnages")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
         lap("cœur")
@@ -491,6 +499,7 @@ public final class Renderer {
             }
             if let source = f.village_instances { villageBuffers[slot]?.contents().copyMemory(from: source, byteCount: villageBytes) }
         }
+        characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
         grassVertices = 0
@@ -704,6 +713,8 @@ public final class Renderer {
             e.setRenderPipelineState(set.village)
             drawVillage(e, d)
         }
+        // Counted with the village in the triangle report.
+        load[2] += characters?.draw(e, samples: samples, slot: slot) ?? 0
 
         if scanned != nil {
             // Before everything it hides, and without any test per pixel.
@@ -746,6 +757,8 @@ public final class Renderer {
             e.setRenderPipelineState(set.impostor)
             drawImpostors(e)
         }
+
+        characters?.drawShadows(e, samples: samples, slot: slot, depth: waterDepth)
 
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)

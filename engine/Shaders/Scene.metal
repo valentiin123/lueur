@@ -1647,3 +1647,157 @@ fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpe
     c = max(c + (noise - 0.5h) / 255.0h * sqrt(max(c, 0.0h)), 0.0h);
     return half4(c, 1);
 }
+
+// ---------------------------------------------------------------- characters
+// core/src/character.rs: 24-byte vertices, a palette of 3x4 matrices that
+// already place each character in the world. Appended here to use the shared
+// lighting; docs/tech/personnages.md.
+
+struct CharacterVertex { packed_ushort3 position; packed_char2 normal; packed_uchar4 joints, weights, color; packed_ushort2 uv; };
+struct CharacterDraw {
+    uint vertexOffset, indexOffset, indexCount;
+    int texture;
+    uint flags, palette, previous;   // flags: 1 unlit, 2 cut-out, 4 fur
+    float roughness;
+    packed_float4 low, size;
+    float fade, indoor;
+};
+struct CharacterOut {
+    float4 position [[position]];
+    float3 world, current, previous;
+    half3 normal;
+    half4 color;
+    float2 uv;
+};
+
+static float3 skinned(const device float4 *palette, uint first, uchar4 joints, float4 weights, float4 p) {
+    float4 r0 = 0, r1 = 0, r2 = 0;
+    for (int k = 0; k < 4; k++) {
+        const device float4 *m = palette + 3 * (first + joints[k]);
+        r0 += weights[k] * m[0];
+        r1 += weights[k] * m[1];
+        r2 += weights[k] * m[2];
+    }
+    return float3(dot(r0, p), dot(r1, p), dot(r2, p));
+}
+
+// Tips of the strands give way to the wind; the roots do not move.
+static float3 fur_wind(float2 uv, float time, float strength) {
+    float phase = uv.y * 6.2831853;
+    return float3(sin(time * 3.1 + phase), 0.3 * sin(time * 4.3 + phase * 2.0), cos(time * 2.6 + phase))
+        * (0.006 * strength * uv.x * uv.x);
+}
+
+vertex CharacterOut character_vertex(uint id [[vertex_id]], const device CharacterVertex *v [[buffer(0)]],
+                                     constant Uniforms &u [[buffer(1)]], const device float4 *palette [[buffer(2)]],
+                                     constant CharacterDraw &d [[buffer(4)]]) {
+    CharacterVertex in = v[id];
+    float4 low = d.low, size = d.size;
+    float4 local = float4(low.xyz + float3(ushort3(in.position)) / 65535.0 * size.xyz, 1);
+    uchar4 joints = uchar4(in.joints);
+    float4 weights = float4(uchar4(in.weights)) / 255.0;
+    float2 e = max(float2(char2(in.normal)) / 127.0, float2(-1.0));
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0) { n.xy = (1.0 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0); }
+    float3 world = skinned(palette, d.palette, joints, weights, local);
+    float3 before = skinned(palette, d.previous, joints, weights, local);
+    float2 uv = float2(ushort2(in.uv)) / 65535.0;
+    if (d.flags & 4) {
+        world += fur_wind(uv, u.eye.w, u.player.w);
+        before += fur_wind(uv, u.previousEye.w, u.player.w);
+    }
+    CharacterOut o;
+    o.world = world;
+    o.normal = half3(normalize(skinned(palette, d.palette, joints, weights, float4(n, 0))));
+    float4 c = float4(uchar4(in.color)) / 255.0;
+    o.color = half4(float4(c.rgb * c.rgb, c.a));
+    o.uv = uv;
+    o.position = u.viewProjection * float4(world, 1);
+    o.current = (u.current * float4(world, 1)).xyw;
+    o.previous = (u.previous * float4(before, 1)).xyw;
+    return o;
+}
+
+static Surface character_surface(CharacterOut in, float3 base, constant Uniforms &u, constant CharacterDraw &d,
+                                 depth2d<float> near, depth2d<float> far, texture2d<float> noise,
+                                 float4 area, texture2d<float> sky, texture3d<float> volume) {
+    float3 color = base;
+    if (!(d.flags & 1)) {
+        float3 n = normalize(float3(in.normal));
+        float3 view = normalize(u.eye.xyz - in.world);
+        // Hair and lash cards are seen from both sides.
+        if ((d.flags & 2) && dot(n, view) < 0) { n = -n; }
+        float lit = 0.0;
+        if (d.indoor > 0.5) {
+            color = indoor_light(base, n, 1.0, 0.6);
+        } else {
+            float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
+            if (turned > 0) { lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise) * turned; }
+            float4 gi = indirect(in.world, n, volume, area);
+            color = light_in(base, n, lit, 1.0, gi, u) + base * lamp_light(in.world, n, volume, area);
+            float rough = max(d.roughness, 0.08);
+            float3 h = normalize(u.sun.xyz + view);
+            float a2 = rough * rough * rough * rough;
+            float nh = saturate(dot(n, h)), lh = saturate(dot(u.sun.xyz, h));
+            float spread = nh * nh * (a2 - 1.0) + 1.0;
+            float highlight = a2 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
+            color += float3(2.60, 1.70, 1.05) * 0.04 * min(highlight, 12.0) * saturate(dot(n, u.sun.xyz)) * lit;
+            // Glossy parts only (eyes): the sky they mirror.
+            if (rough < 0.4) {
+                float mirror = 0.03 + (1.0 - rough) * (1.0 - rough) * pow(1.0 - saturate(dot(n, view)), 5.0);
+                color += sky_at(reflect(-view, n), sky, 2.0 + rough * 5.0) * mirror * gi.a;
+            }
+        }
+    }
+    Surface s;
+    s.color = finish(color, in.world, u, sky);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+#define CHARACTER_INPUTS CharacterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
+    constant CharacterDraw &d [[buffer(4)]], constant float4 &area [[buffer(5)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
+    texture2d_array<float> albedo [[texture(10)]]
+
+// No discard here: hidden surface removal stays on for the common case.
+fragment Surface character_fragment(CHARACTER_INPUTS) {
+    float3 base = float3(in.color.rgb);
+    if (d.texture >= 0) { base *= albedo.sample(aniso, in.uv, 0).rgb; }
+    return character_surface(in, base, u, d, near, far, noise, area, sky, volume);
+}
+
+// Cut-outs, and the dithered hand-over between two levels of detail.
+fragment Surface character_cut_fragment(CHARACTER_INPUTS) {
+    float3 base = float3(in.color.rgb);
+    float alpha = 1.0;
+    if (d.texture >= 0) {
+        float4 t = albedo.sample(aniso, in.uv, 0);
+        base *= t.rgb;
+        alpha = t.a;
+    }
+    if (((d.flags & 2) && alpha < 0.5) || faded(d.fade, in.position.xy)) { discard_fragment(); }
+    return character_surface(in, base, u, d, near, far, noise, area, sky, volume);
+}
+
+struct BlobOut {
+    float4 position [[position]];
+    float2 at;
+};
+
+// Soft shadow under a character: x, y, z, radius.
+vertex BlobOut blob_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                           const device float4 *blobs [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    float4 blob = blobs[instance];
+    float2 corner = float2(id & 1, id >> 1) * 2.0 - 1.0;
+    BlobOut o;
+    o.at = corner;
+    o.position = u.viewProjection * float4(blob.xyz + float3(corner.x, 0, corner.y) * blob.w + float3(0, 0.015, 0), 1);
+    return o;
+}
+
+// Blended as ground * (1 - alpha).
+fragment float4 blob_fragment(BlobOut in [[stage_in]]) {
+    return float4(0, 0, 0, 0.55 * (1.0 - smoothstep(0.25, 1.0, length(in.at))));
+}
