@@ -18,10 +18,26 @@ Coût par pas : O(1) en balayages (2, 4 en marchant). Écartés : bras collé, t
 
 ## Découpe en fondu tramé (fix/camera-3)
 Écrit avant le code.
-1. CPU : `cut.w` devient une force de 0 à 1. La vue est **gênée** selon les mêmes seuils qu'avant. Hystérésis : une fois ouverte, elle reste tenue tant qu'un test plus large gêne (bras libre < bras + 0,1 m, œil à moins de 0,4 m, axe à moins de 0,3 m), puis 0,25 s. La force monte en 0,15 s, redescend en 0,35 s ; 1 d'emblée après un saut de lieu.
+1. CPU : `cut.w` devient une force de 0 à 1. La vue est **gênée** selon les mêmes seuils qu'avant. Hystérésis : une fois ouverte, elle reste tenue tant qu'un test plus large gêne (œil à moins de 0,4 m de la géométrie, axe à moins de 0,25 m), puis 0,25 s. La force monte en 0,15 s, redescend en 0,35 s ; 1 d'emblée après un saut de lieu.
 2. Shader (village seul) : un fragment est jeté si `force × couverture > bruit`. Couverture : 1 à moins de 0,4 m de l'œil, 0 à 0,6 ; 1 à moins de 0,45 m de l'axe, 0 à 0,75 ; fondue de 0,6 à 0,35 m avant le héros. Bruit : gradient entrelacé fixe à l'écran, décalé de celui des niveaux de détail.
 Coût. CPU : au plus une marche de plus (quelques lectures du champ), seulement pendant qu'une vue ouverte n'est plus gênée. GPU : découpe inactive, une comparaison ; active, deux racines, trois lissages et un bruit par fragment de village, sans texture. Le test de profondeur anticipé reste perdu tant que la force est positive (donc un peu plus longtemps qu'avant). Non mesuré sur iPhone.
 Écartés : transparence par mélange (tri, profondeur), transparence par maison, bruit changeant à chaque image (scintille), disque à l'écran.
+
+## Résultats de fix/camera-3 (25/12)
+Objectif zéro **non atteint** : 9 traversées à la marche, 44 en saut, 1 immobile, 33/33 pièces (inchangé, `walk.rs` est celui de fix/camera-2). Essais, exploration complète (marche / saut / immobile / pièges / pièces) :
+
+| Essai | Résultat | Verdict |
+|---|---|---|
+| chute gênée glissée hors du rebord | 9 / 3 / 2 / 0 / 32 | perd une pièce |
+| idem, sans poche à l'arrivée | 9 / 1 / 1 / 0 / 31 | perd deux pièces |
+| idem + voxels échantillonnés à 3 cm | 0 / 3 / 1 / 0 / 31 | perd deux pièces |
+| idem 2e ligne, sans sortie de poche à la marche | 9 / 5 / 1 / 0 / 32 | la sortie de poche **a** un effet |
+| fix/camera-2 sans contrôle à mi-saut | 9 / 53 / 1 / 2 / 33 | contrôle gardé |
+
+Piste : les voxels à 3 cm suppriment les traversées à la marche ; trouver pourquoi la pièce à étage en (-4,0 ; 4,7) se ferme alors.
+
+Découpe, lieux de fix/camera-2 : les vues gênées sans découpe (ouverte à moins de la moitié) passent de 45 à 709 sur 341 796 (main : 36 924), à cause des 0,15 s d'ouverture ; plafond du test relevé en conséquence. Ouvrir plus tôt (marge 0,4 m) donnait 541 : non retenu. Autres mesures de caméra inchangées.
+Découpe non étendue : le sol ne s'interpose dans aucune vue mesurée. La nature n'est **pas mesurée** (arbres et rochers sauvages possibles seulement dans les 6 509 vues où l'œil est à plus de 2,5 m du village ; détails plantés dans le village non comptés).
 
 ## Traversées : le centre du héros n'entre jamais dans un voxel (fix/camera-2)
 Écrit avant le code. Mesure de départ : 945 traversées (209 à la marche, 736 en saut), sur 288 lieux : les boîtes des maisons ne suivent pas la géométrie dessinée, et les voxels `SOLV` y étaient ignorés.
@@ -65,13 +81,13 @@ Caméra, exploration complète finale (les lieux dépendent du déplacement : ne
 - iPhone et GPU : non mesurés. Allocations par image : non remesurées.
 
 ## Relecture (fix/camera-2)
-- La levée de la règle des voxels en poche (`shut_in`) est sans doute presque sans effet : `landing` refuse ensuite le même pas (déduit du code, non vérifié). À simplifier.
-- Le contrôle à mi-chemin de `landing` pourrait accrocher le héros à un coin de mur (non vérifié ; à essayer au doigt).
+- Sortie de poche et contrôle à mi-saut : essayés, voir « Résultats de fix/camera-3 ».
+- L'accrochage d'un coin par le contrôle à mi-saut reste à essayer au doigt.
 
 ## Découpe : relecture à la main de Swift et Metal (non compilés)
 Rien d'incohérent vu à la lecture (`cut` présent dans Rust, C, Metal ; `jump` transmis). Sans la découpe, sur 341 796 vues : 15 975 dans la géométrie et 12 332 héros masqué (étage : 17 % et 7 %) sont des vues cassées.
 - Elle ne jette que le village (opaque et découpé) : ni sol, ni nature, ni eau, ni fumée.
-- Elle n'est **pas tramée** : bord net, apparition d'un coup (maintien 0,25 s). Historique du lissage temporel non vérifié.
+- Tramée depuis fix/camera-3. Comportement du lissage temporel sur la trame : non vérifié.
 - Elle coûte le test de profondeur anticipé du village pendant qu'elle est active.
 
 ## Réunion avec `perf/a-coups-relue` (`Renderer.swift`, un conflit)
