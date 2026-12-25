@@ -291,6 +291,11 @@ impl Game {
         (self.near_key, self.far_key) = (0, 0);
     }
 
+    /// Eye of the last frame.
+    pub fn last_eye(&self) -> Option<V3> {
+        self.previous.map(|p| p.1)
+    }
+
     pub fn frame(&mut self, input: &Input) -> Settled {
         let dt = input.dt.clamp(0.0, 0.1);
         self.time += dt;

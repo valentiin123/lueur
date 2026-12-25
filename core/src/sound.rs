@@ -60,8 +60,9 @@ pub struct Scene<'a> {
     /// Nearest hearth.
     pub hearth: Option<V3>,
     pub room: Option<usize>,
-    /// (door wanted open, where), in a stable order.
-    pub doors: &'a mut dyn Iterator<Item = (bool, V3)>,
+    /// Doors wanted open, in a stable order, and where door `i` stands.
+    pub doors: &'a mut dyn Iterator<Item = bool>,
+    pub door_at: &'a dyn Fn(usize) -> V3,
     pub water_at: &'a dyn Fn(f32, f32) -> bool,
 }
 
@@ -134,10 +135,10 @@ impl Sound {
         }
         self.wet = wet;
 
-        for (i, (wanted, at)) in s.doors.take(64).enumerate() {
+        for (i, wanted) in s.doors.take(64).enumerate() {
             if wanted != (self.doors >> i & 1 != 0) {
                 if !first {
-                    push(if wanted { kind::DOOR_OPEN } else { kind::DOOR_CLOSE }, 0, at, 0.8);
+                    push(if wanted { kind::DOOR_OPEN } else { kind::DOOR_CLOSE }, 0, (s.door_at)(i), 0.8);
                 }
                 self.doors ^= 1 << i;
             }
@@ -230,10 +231,10 @@ mod tests {
     use super::*;
 
     fn step(s: &mut Sound, speed: f32, planted: [bool; 2], surface: u32, door: bool) -> Frame {
-        let mut doors = [(door, [0.0; 3])].into_iter();
+        let mut doors = [door].into_iter();
         let dry = |_: f32, _: f32| false;
         s.step(1.0 / 60.0, Scene { at: [0.0; 3], yaw: 0.0, eye: [0.0; 3], speed, planted, surface, indoors: 0.0,
-            hearth: None, room: None, doors: &mut doors, water_at: &dry })
+            hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3], water_at: &dry })
     }
 
     fn kinds(f: &Frame) -> Vec<u32> {

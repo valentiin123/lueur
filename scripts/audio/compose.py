@@ -177,7 +177,7 @@ def encode(path, stereo, rate="96k"):
     periodic signal loops seamlessly, whatever priming the decoder keeps."""
     padded = np.concatenate([stereo[:, -PAD:], stereo, stereo[:, :PAD]], axis=1)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", str(len(stereo)),
-                    "-i", "-", "-c:a", "aac", "-b:a", rate, "-movflags", "+faststart", str(path)],
+                    "-i", "-", "-c:a", "aac", "-aac_pns", "0", "-b:a", rate, "-movflags", "+faststart", str(path)],
                    input=np.ascontiguousarray(padded.T).astype("<f4").tobytes(), check=True)
 
 
@@ -186,5 +186,5 @@ if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
     stems = render()
     for name, data in stems.items():
-        encode(out / f"mus_hearth_{name}.m4a", data, {"pulse": "64k", "bed": "64k"}.get(name, "96k"))
+        encode(out / f"mus_hearth_{name}.m4a", data, {"pulse": "64k", "bed": "128k"}.get(name, "96k"))
     print("frames", N, "mix peak dBFS %.1f" % (20 * np.log10(np.abs(sum(stems.values())).max())))
