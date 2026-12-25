@@ -21,7 +21,7 @@ Base : `origin/main` 8a6f25d, IPA 0.15.0 (116,46 Mo compressés, 119,49 Mo insta
 ## Fait
 | Changement | Gain | Statut |
 |---|---|---|
-| `WORTH` 0,9 → 0,98 : les blocs ASTC qui gagnent au moins 2 % passent en zstd (même décodeur, même format) | voir Résultats | mesuré ci-dessous |
+| (annulé, voir Relecture) `WORTH` 0,9 → 0,98 : les blocs ASTC qui gagnent au moins 2 % passent en zstd (même décodeur, même format) | voir Résultats | mesuré ci-dessous |
 | `STRIP` de l'exécutable à la construction | ≈ 0,5 Mo installé | estimé (table des symboles), Xcode non lancé |
 | `ASSETCATALOG_COMPILER_OPTIMIZATION: space` (compression sans perte plus forte d'actool) | 0 à 1,5 Mo | estimé, **non vérifié** |
 
@@ -71,3 +71,10 @@ démarrage peut être moindre. Pour revenir en arrière : `WORTH = 0.9`.
 
 À vérifier à la prochaine construction : taille de `Assets.car` et de l'exécutable, compilation avec `STRIP`,
 démarrage (ms) et mémoire sur iPhone. La clé du cache CI suit `pack_assets.py` : la nature et le village sont recuits.
+
+## Relecture et décision (25/12, `perf/reunion`)
+- `WORTH` remis à **0,9**. Refait sur VPS (charge 16 à 22) : paquets décodés identiques octet pour octet, nature −2,27 Mo,
+  mais CPU de décodage 131 → 193 ms (médiane de 12 lancements de 5 décodages) ; village −0,16 Mo, 171 → 176 ms.
+  Le démarrage instantané passe avant 2,4 Mo. Temps mur trop bruité pour conclure ; rien mesuré sur iPhone.
+- `STRIP` gardé, avec dSYM : `engine.yml` vérifie son UUID, le zippe et le garde 90 jours (artefact `dsym`).
+  Au-delà, le conserver avec l'IPA livrée. **Ni Xcode ni CI lancés** : gain et dSYM non vérifiés.

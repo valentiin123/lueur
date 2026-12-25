@@ -251,6 +251,10 @@ jobs:
             plutil -p "$P/Info.plist"
           } | tee build/out/ipa-report.txt
           lipo "$P/Noolume" -verify_arch arm64
+          # The shipped executable is stripped: its symbols are only here.
+          test -d "$P.dSYM"
+          test "$(dwarfdump --uuid "$P.dSYM" | awk '{print $2}')" = "$(dwarfdump --uuid "$P/Noolume" | awk '{print $2}')"
+          ditto -c -k --keepParent "$P.dSYM" build/out/Noolume.dSYM.zip
 
       - name: Simulator
         if: inputs.simulator
@@ -259,6 +263,14 @@ jobs:
             -sdk iphonesimulator SYMROOT="$PWD/build/sim" OBJROOT="$PWD/build/obj" -quiet \
             CODE_SIGNING_ALLOWED=NO build
           scripts/simulator_check.sh build/sim/Release-iphonesimulator/Noolume.app build/out
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dsym
+          path: build/out/Noolume.dSYM.zip
+          if-no-files-found: ignore
+          retention-days: 90
 
       - uses: actions/upload-artifact@v7
         if: always()

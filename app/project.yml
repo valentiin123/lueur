@@ -52,6 +52,8 @@ targets:
         ASSETCATALOG_COMPILER_OPTIMIZATION: space
         DEPLOYMENT_POSTPROCESSING: YES
         STRIP_INSTALLED_PRODUCT: YES
+        # Symbols go to the dSYM, kept by the build (engine.yml).
+        DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
         STRIP_STYLE: all
         STRIP_SWIFT_SYMBOLS: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../engine/Sources/CNoolumeCore
