@@ -185,6 +185,49 @@ final class RenderTests: XCTestCase {
     }
 
     /// The comparison must be able to fail: a camera turned a little is rejected.
+    /// The camera walks forward 25 cm at a time. At each step the new place is
+    /// drawn twice: with the levels of detail chosen at the last place, then with
+    /// its own. The pictures differ by what changed level in that step, parallax
+    /// apart.
+    func testNothingPopsWhileWalking() throws {
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let renderer = try makeRenderer()
+        var report = ""
+        var failures: [String] = []
+        for (name, x, z, frames) in [("village", Float(-11.8), Float(66), 48), ("fields", Float(-6), Float(90), 32)] {
+            func picture(_ n: Int) throws -> Image {
+                try renderer.still(width: 422, height: 195, at: (x, z - Float(n) * 0.25, 0, -0.08)).0
+            }
+            var steps: [Double] = []
+            var worst = (change: -1.0, step: 0)
+            for n in 0..<frames {
+                renderer.holdDetail(false)
+                _ = try picture(n)
+                renderer.holdDetail(true)
+                let held = try picture(n + 1)
+                renderer.holdDetail(false)
+                let fresh = try picture(n + 1)
+                // What two identical draws differ by is not a change of level.
+                let noise = try picture(n + 1).difference(from: fresh).changed
+                let change = fresh.difference(from: held).changed - noise
+                steps.append(change)
+                if change > worst.change {
+                    worst = (change, n)
+                    try held.writePNG(to: out.appendingPathComponent("walk-\(name)-before.png"))
+                    try fresh.writePNG(to: out.appendingPathComponent("walk-\(name)-after.png"))
+                }
+            }
+            let line = "WALK \(name) median=\(steps.sorted()[steps.count / 2]) worst=\(worst.change) at=\(worst.step) all=\(steps)"
+            report += line + "\n"
+            // A band 20 % wide at 15 m moves about 8 % of an object's pixels per
+            // step; a house or crown swapped whole (0.14) moves all of them. 1.5 %
+            // of the picture is a tenth of a house front at that distance.
+            if worst.change >= 0.015 { failures.append("\(name): \(worst.change) at step \(worst.step)") }
+        }
+        try report.write(to: out.appendingPathComponent("walk.txt"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
+    }
+
     func testComparisonCatchesAChange() throws {
         let renderer = try makeRenderer()
         let a = try renderer.still(width: 422, height: 195, at: (0, 0, -0.06, -0.11)).0

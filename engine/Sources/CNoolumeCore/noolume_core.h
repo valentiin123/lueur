@@ -102,6 +102,8 @@ void noolume_set_nature(NoolumeGame *game, uint32_t on);
 uint32_t noolume_nature_triangles(const NoolumeGame *game);
 uint32_t noolume_green_vertices(const NoolumeGame *game);
 void noolume_forget_shadows(NoolumeGame *game);
+// Tests: keeps choosing levels of detail from where the camera was.
+void noolume_hold_detail(NoolumeGame *game, bool hold);
 void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
 // 0 next display mode, 1 next triangle tier, 2 village full or lean.
 void noolume_cycle(NoolumeGame *game, uint32_t what);

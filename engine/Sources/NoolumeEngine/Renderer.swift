@@ -1033,6 +1033,9 @@ public final class Renderer {
 
     /// A still picture from a given place. A first frame settles the sowing
     /// counts and the shadows, so that the result does not depend on history.
+    /// Tests: levels of detail stay those of the last picture.
+    func holdDetail(_ hold: Bool) { noolume_hold_detail(game, hold) }
+
     public func still(width: Int, height: Int, at view: (Float, Float, Float, Float)) throws -> (Image, FrameInfo, gpuMs: Double) {
         noolume_place(game, view.0, view.1, view.2, view.3)
         _ = try render(width: width, height: height)
