@@ -182,7 +182,26 @@ impl Site {
                 }
             }
         }
-        if now.1 > before.1 && self.free(before.0, before.2, before.1) { before } else { now }
+        if now.1 > before.1 {
+            return if self.free(before.0, before.2, before.1) { before } else { now };
+        }
+        if self.enters(before, now) { self.off_ledge(before, now.1).unwrap_or(now) } else { now }
+    }
+
+    /// Something juts out under a falling walker: they are slid off it, a few
+    /// centimetres a step at the same height, towards the nearest place the
+    /// fall goes on from. `None` when there is none: gravity wins.
+    fn off_ledge(&self, at: (f32, f32, f32), down: f32) -> Option<(f32, f32, f32)> {
+        const SLIDE: f32 = 0.06;
+        [0.1f32, 0.2, 0.3, 0.45].into_iter().find_map(|r| {
+            (0..8).find_map(|k| {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let side = (at.0 + r * c, at.1, at.2 + r * s);
+                let step = (at.0 + r.min(SLIDE) * c, at.1, at.2 + r.min(SLIDE) * s);
+                let open = |p: (f32, f32, f32)| !self.enters(at, p) && self.free(p.0, p.2, p.1);
+                (open(step) && open(side) && !self.enters(side, (side.0, down, side.2)) && self.free(side.0, side.2, down)).then_some(step)
+            })
+        })
     }
 
     /// Whether the straight way there, at this height, enters nothing.
