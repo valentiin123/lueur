@@ -1,6 +1,9 @@
 """What holds what: connected pieces, and whether they reach something that
 stands. check.py reports what floats; a room drops it (a shelf whose wall made
 way for the stair)."""
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -33,10 +36,19 @@ def drop_unsupported(mesh, floor, reach=0.05):
     return int((~keep).sum())
 
 
+def row_keys(rows):
+    """One integer per row of an (n, 3) integer array, in the rows' own order, so
+    that unique() on them answers like unique(axis=0) without comparing records."""
+    low = rows.min(0)
+    wide = [int(w) for w in rows.max(0) - low + 1]
+    assert wide[0] * wide[1] * wide[2] < 2 ** 63
+    return ((rows[:, 0] - low[0]) * wide[1] + (rows[:, 1] - low[1])) * wide[2] + (rows[:, 2] - low[2])
+
+
 def pieces(tris):
     """Connected component of every triangle (shared corners)."""
     key = np.round(tris.reshape(-1, 3) * 1000).astype(np.int64)
-    _, ids = np.unique(key, axis=0, return_inverse=True)
+    _, ids = np.unique(row_keys(key), return_inverse=True)
     ids = ids.reshape(-1, 3)
     n = ids.max() + 1
     a, b = ids[:, [0, 0]].ravel(), ids[:, [1, 2]].ravel()
@@ -65,15 +77,36 @@ def samples(tris, spacing):
 
 
 def link(points, comp, ncomp, reach):
-    """Group of every component: same voxel in one of eight shifted grids."""
-    rows, cols, base = [], [], ncomp
-    for shift in np.array(np.meshgrid([0, 0.5], [0, 0.5], [0, 0.5])).T.reshape(-1, 3):
-        cell = np.floor(points / reach + shift).astype(np.int64) + 20000
-        uniq, inverse = np.unique((cell[:, 0] * 40000 + cell[:, 1]) * 40000 + cell[:, 2], return_inverse=True)
-        pair = np.unique(inverse.reshape(-1) * ncomp + comp)
-        rows.append(pair % ncomp)
-        cols.append(pair // ncomp + base)
-        base += len(uniq)
-    r, c = np.concatenate(rows), np.concatenate(cols)
-    _, label = connected_components(coo_matrix((np.ones(len(r), bool), (r, c)), (base, base)), directed=False)
-    return label[:ncomp]
+    """Group of every component: same voxel in one of eight shifted grids.
+
+    Per grid, sort "cell, component" integers (values only, no inverse): two
+    neighbours in the same cell are an edge between their components."""
+    q = points / reach
+    low = np.array([np.floor(q[:, a].min()) if len(q) else 0 for a in range(3)], np.int64)
+    high = np.array([np.floor(q[:, a].max() + np.float64(0.5)) if len(q) else 0 for a in range(3)], np.int64)
+    wide = [int(w) for w in high - low + 1]
+    assert wide[0] * wide[1] * wide[2] * int(ncomp) < 2 ** 63
+
+    def edges(shift):
+        key = np.zeros(len(q), np.int64)
+        for a in range(3):
+            key *= wide[a]
+            key += np.floor(q[:, a] + shift[a]).astype(np.int64) - low[a]
+        key *= ncomp
+        key += comp
+        key.sort()
+        cell = key // ncomp
+        near = np.flatnonzero((cell[1:] == cell[:-1]) & (key[1:] != key[:-1]))
+        return _distinct((key[near] - cell[near] * ncomp) * ncomp + (key[near + 1] - cell[near + 1] * ncomp))
+
+    shifts = np.array(np.meshgrid([0, 0.5], [0, 0.5], [0, 0.5])).T.reshape(-1, 3)
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:  # numpy sorts without the GIL
+        pairs = _distinct(np.concatenate(list(pool.map(edges, shifts))))
+    a, b = pairs // ncomp, pairs % ncomp
+    _, label = connected_components(coo_matrix((np.ones(len(a), bool), (a, b)), (ncomp, ncomp)), directed=False)
+    return label
+
+
+def _distinct(values):
+    values.sort()
+    return values[np.concatenate([[True], values[1:] != values[:-1]])] if len(values) else values

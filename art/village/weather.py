@@ -9,7 +9,7 @@ from scipy.spatial import cKDTree
 
 import flora
 from mesh import BRICK, GLASS, PLANK, PLASTER, RUBBLE, STONE, linear
-from realism import _noise
+from realism import _noise, edges
 
 EDGE, FINE = 0.36, 0.13  # longest edge of a wall triangle, away from and next to a joint
 
@@ -29,8 +29,8 @@ def split(part, stones):
         k = e[long].argmax(1)
         tri, rows = idx[long], np.arange(long.sum())
         a, b, c = tri[rows, k], tri[rows, (k + 1) % 3], tri[rows, (k + 2) % 3]
-        pairs, inverse = np.unique(np.sort(np.stack([a, b], 1), 1), axis=0, return_inverse=True)
-        m = len(p) + inverse.reshape(-1)
+        pairs, inverse = edges(a, b, len(p))
+        m = len(p) + inverse
         attrs = [np.concatenate([x, (x[pairs[:, 0]] + x[pairs[:, 1]]) / 2]) for x in attrs]
         idx = np.concatenate([idx[~long], np.stack([a, m, c], 1), np.stack([m, b, c], 1)])
     return attrs, idx
