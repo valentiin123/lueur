@@ -349,7 +349,7 @@ def volume(p, rng, spec, lod=0, inside=None):
     (a dict), the door leaf goes apart and the ground floor openings are listed."""
     w, d, floors = spec["w"], spec["d"], spec.get("floors", 2)
     g = spec.get("ground", GROUND)
-    eave = g + (UPPER if floors > 1 else 0)
+    eave = g + (spec.get("upper", UPPER) if floors > 1 else 0)
     jetty = spec.get("jetty", 0.14) if floors > 1 else 0
     wc = linear(spec["wall"])
     material = spec.get("material", PLASTER)
@@ -516,7 +516,7 @@ def volume(p, rng, spec, lod=0, inside=None):
         kit.chimney(p, rng, (rng.choice([-1, 1]) * uw * 0.27, eave + rise * 0.3, -ud * 0.22), rise * 0.75, lod)
     for side in spec.get("dormers", ()):
         q = Piece()
-        q.o.box((0.7, 0.6, 0.6), (0, 0.3, -0.1), PLASTER, wc, 0.01, skip=("-y",))
+        q.o.box((0.7, 0.6, 0.6), (0, 0.3, -0.1), PLASTER, wc, 0.01)
         kit.window(q, rng, (0, 0.1, 0.21), 0.34, 0.4, box=lod == 0, lit=True, lod=lod)
         q.o.tri((-0.35, 0.6, 0.2), (0.35, 0.6, 0.2), (0, 0.98, 0.2), PLASTER, wc)
         kit.gable_roof(q, rng, 0.7, 0.62, 0.6, 0.38, spec["roof"], lod, over=0.12, finial=False)
@@ -563,7 +563,7 @@ def footprints(spec):
         w, d = v["w"], v["d"]
         if abs(math.sin(v.get("yaw", 0.0))) > 0.5:
             w, d = d, w
-        out.append((x, z, w, d, v.get("ground", GROUND) + (UPPER if v.get("floors", 2) > 1 else 0)))
+        out.append((x, z, w, d, v.get("ground", GROUND) + (v.get("upper", UPPER) if v.get("floors", 2) > 1 else 0)))
     return out
 
 
@@ -660,42 +660,43 @@ def specs():
     """name -> spec, all facing +Z."""
     out = {}
     out["h_bakery"] = dict(seed=11, volumes=[
-        V(w=3.9, d=3.5, wall="#eed9ae", jetty=0.0, roof="#cc6b4c", shutters="#4f8f86", shop="bread", awn=("#e8705f", "#fbf0dc")),
+        V(w=3.9, d=3.5, wall="#eed9ae", jetty=0.0, roof="#cc6b4c", shutters="#4f8f86", shop="bread", awn=("#e8705f", "#fbf0dc"),
+          upper=1.55, rise=1.95, cap=0.55),
         V(w=1.7, d=1.9, floors=1, at=(-2.45, -0.9), wall="#efd5ae", roof="#cc6b4c", door=False, chimney=True,
           rise=0.8, material=BRICK, timber=False, rounds=())],
         ivy=[((-1.7, 1.85), 0.0, 0.7, 2.3)])
     out["h_potion"] = dict(seed=27, volumes=[
         V(w=2.9, d=3.0, ground=1.75, wall="#b9c4a8", jetty=0.22, timber=True, roof="#6c7fa6", shutters="#c9704c", shop="moon", door_x=-0.5,
-          rise=2.1, dormers=(1,))],
+          rise=1.95, dormers=(1,), upper=1.5, cap=0.56)],
         ivy=[((1.2, 1.6), 0.0, 0.7, 3.0), ((1.6, 0.2), math.pi / 2, 1.5, 2.4)], bloom="#b9a2ec")
     out["h_tea"] = dict(seed=35, volumes=[
         V(w=3.1, d=3.8, yaw=math.pi / 2, front=-math.pi / 2, wall="#e6d3b3", material=BRICK, roof="#8a5a48", shutters="#5d86a8",
-          shop="cup", awn=("#5fb3a8", "#fbf0dc"), rise=1.35, dormers=(-1,), door_x=-1.0, rounds=(0.0, math.pi))])
+          shop="cup", awn=("#5fb3a8", "#fbf0dc"), rise=1.15, dormers=(-1,), door_x=-1.0, rounds=(0.0, math.pi), upper=1.66, cap=0.32)])
     out["h_flower"] = dict(seed=48, volumes=[
         V(w=3.0, d=2.7, wall="#e9c46f", roof="#5d7a6a", jetty=0.05, shutters="#6f9a58", doorc="#4f7d8c", shop="flower",
-          awn=("#8a78b8", "#f4e6b8"))],
+          awn=("#8a78b8", "#f4e6b8"), upper=1.5, rise=1.6, cap=0.46)],
         ivy=[((1.25, 1.45), 0.0, 0.8, 2.6), ((1.65, 0.0), math.pi / 2, 1.8, 2.2)], bloom="#f29ab5")
     out["h_thatch_a"] = dict(seed=63, volumes=[
         V(w=2.7, d=2.9, floors=1, wall="#f8ead8", thatch=True, shutters="#d9776a", timber=False, rise=1.9)],
         ivy=[((-1.0, 1.55), 0.0, 0.8, 1.6)], bloom="#fff0dc")
     out["h_tall"] = dict(seed=52, volumes=[
         V(w=2.9, d=3.7, ground=1.7, wall="#a9bcc4", jetty=0.0, roof="#c2754a", shutters="#e0a043", doorc="#8f4f5a", dormers=(1, -1),
-          rise=1.8)],
+          rise=1.62, upper=1.62, cap=0.46)],
         ivy=[((-1.0, 1.95), 0.0, 0.7, 2.8)])
     out["h_inn"] = dict(seed=71, volumes=[
         V(w=3.9, d=5.6, yaw=math.pi / 2, front=-math.pi / 2, ground=1.75, wall="#e8d5a8", roof="#b95a45",
-          shutters="#3f7f78", door_x=-0.45, door_size=(1.0, 1.36), rise=1.9, dormers=(-1,), rounds=(0.0, math.pi)),
+          shutters="#3f7f78", door_x=-0.45, door_size=(1.0, 1.36), rise=1.55, upper=1.78, dormers=(-1,), rounds=(0.0, math.pi)),
         V(w=2.7, d=3.0, at=(1.75, 1.9), ground=1.75, wall="#d8bc90", roof="#b95a45", shutters="#3f7f78", door=False,
-          material=RUBBLE, gable=PLASTER, rise=1.6)],
+          material=RUBBLE, gable=PLASTER, rise=1.35, upper=1.78)],
         extras=[porch(-0.1, 1.95, 1.7, 0.95, 1.85, "#b95a45"), balcony(-1.75, 1.82, 2.09, 1.7), inn_sign(0.95, 2.1)],
         ivy=[((-2.55, 2.0), 0.0, 0.7, 2.9), ((3.1, 2.3), math.pi / 2, 1.3, 2.6)], bloom="#ff9d7c")
     out["h_mill"] = dict(seed=83, volumes=[
         V(w=4.1, d=3.6, ground=1.8, jetty=0.0, wall="#e9ddc6", material=RUBBLE, gable=PLANK, roof="#5f7f9a", shutters="#d9776a",
-          timber=False, rise=2.0, rounds=(0.0,))],
+          timber=False, rise=1.82, rounds=(0.0,), upper=1.55, cap=0.52)],
         ivy=[((1.7, 1.9), 0.0, 0.8, 2.4)])
     out["h_barn"] = dict(seed=91, volumes=[
-        V(w=3.9, d=3.8, floors=1, ground=2.25, wall="#8f6248", material=PLANK, thatch=True, door_x=0.3, door_size=(1.2, 1.7), doorc="#7a4a36", timber=False,
-          rise=2.1, plinth=0.3, chimney=False)],
+        V(w=3.9, d=3.8, floors=1, ground=2.5, wall="#8f6248", material=PLANK, thatch=True, door_x=0.3, door_size=(1.2, 1.7), doorc="#7a4a36", timber=False,
+          rise=1.9, plinth=0.3, chimney=False, cap=0.9)],
         extras=[], ivy=[((-1.95, 0.4), -math.pi / 2, 1.6, 2.0)])
     out["h_ell"] = dict(seed=17, volumes=[
         V(w=2.4, d=3.8, yaw=math.pi / 2, front=-math.pi / 2, floors=1, wall="#f3d9c0", roof="#5f9088",
@@ -704,26 +705,26 @@ def specs():
         ivy=[((1.6, 1.25), 0.0, 0.6, 1.5)], bloom="#ffd45e")
     out["h_narrow"] = dict(seed=23, volumes=[
         V(w=2.9, d=3.1, ground=1.65, wall="#d8d2c4", roof="#4f5f72", jetty=0.18, shutters="#e0a043", doorc="#4f7d8c", door_x=0.3,
-          rise=1.75)],
+          rise=1.6, upper=1.52, cap=0.46)],
         ivy=[((-1.45, 0.0), -math.pi / 2, 1.5, 2.6)])
     out["h_thatch_b"] = dict(seed=29, volumes=[
         V(w=2.3, d=3.6, yaw=math.pi / 2, front=-math.pi / 2, floors=1, wall="#dfe8cf", thatch=True, shutters="#8f6a9c",
           timber=True, door_x=-0.8, rise=1.6, rounds=(0.0, math.pi))])
     out["h_long"] = dict(seed=37, volumes=[
         V(w=2.9, d=4.4, yaw=math.pi / 2, front=-math.pi / 2, wall="#c98e62", roof="#6c7fa6", shutters="#6f9a58",
-          door_x=0.9, rise=1.3, dormers=(-1,), jetty=0.1, rounds=(0.0, math.pi))],
+          door_x=0.9, rise=1.12, dormers=(-1,), jetty=0.1, rounds=(0.0, math.pi), upper=1.66, cap=0.3)],
         ivy=[((-2.0, 1.6), 0.0, 0.9, 2.2)])
     out["h_stone"] = dict(seed=41, volumes=[
-        V(w=2.9, d=2.9, jetty=0.0, wall="#ded3c0", material=RUBBLE, gable=PLASTER, roof="#8c5a50", shutters="#4f8f86", rise=1.5,
-          timber=False),
+        V(w=2.9, d=2.9, jetty=0.0, wall="#ded3c0", material=RUBBLE, gable=PLASTER, roof="#8c5a50", shutters="#4f8f86", rise=1.3,
+          timber=False, upper=1.57, cap=0.36),
         V(w=1.6, d=2.0, at=(2.2, -0.2), floors=1, wall="#c49a72", material=PLANK, roof="#8c5a50", door=False,
           timber=False, rise=0.75, chimney=False, rounds=())],
         ivy=[((-1.05, 1.55), 0.0, 1.0, 2.7)], bloom="#fff0dc")
     out["h_tower"] = dict(seed=6, volumes=[
-        V(w=3.0, d=3.0, ground=1.8, jetty=0.0, wall="#e4d8c0", material=RUBBLE, gable=PLASTER, shutters=None,
+        V(w=3.0, d=3.0, ground=1.8, upper=1.8, jetty=0.0, wall="#e4d8c0", material=RUBBLE, gable=PLASTER, shutters=None,
           roof="#5f6f86", belfry=True, door_size=(0.72, 1.2), door_x=0.5, doorc="#4f7d8c", timber=False,
           chimney=False, rounds=(), plinth=0.55)],
-        extras=[belfry(3.12)])
+        extras=[belfry(3.6)])
     for name, spec in out.items():
         spec["interior"] = True
     return out

@@ -431,7 +431,16 @@ fn robot_walks_the_cooked_village() {
                 scope.spawn(move || {
                     let mut table = Table::default();
                     for &spot in spots.iter().skip(k).step_by(threads) {
-                        look_around(site, w, oracle, spot, &mut table);
+                        let mut here = Table::default();
+                        look_around(site, w, oracle, spot, &mut here);
+                        // `ROBOT_UPSTAIRS=1`: the upper places one by one, to group them by house.
+                        let up = &here[1][2];
+                        if up.views > 0 && std::env::var("ROBOT_UPSTAIRS").is_ok() {
+                            println!("SPOT {} {} {} {} {} {}", spot.0, spot.1, spot.2, up.views, up.short, up.in_geometry);
+                        }
+                        for (all, one) in table.iter_mut().flatten().zip(here.iter().flatten()) {
+                            all.add(one);
+                        }
                     }
                     table
                 })

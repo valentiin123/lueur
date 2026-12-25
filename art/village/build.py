@@ -977,7 +977,7 @@ def furnished(name):
             if room.upper and room.stair["kind"] != "loft":
                 j = spec["volumes"][0].get("jetty", 0.14)
                 taken.parts += take_inside(getattr(near, kind), room.hx + j, room.hz + j,
-                                           room.upper["ceiling"]).parts
+                                           room.upper["eave"]).parts
             setattr(backs, kind, taken)
         FURNISHED[name] = {"levels": (near, far), "backs": backs, "rooms": own}
     return FURNISHED[name]
