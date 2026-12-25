@@ -237,6 +237,28 @@ final class RenderTests: XCTestCase {
         XCTAssertTrue(missed.isEmpty, missed.joined(separator: "; "))
     }
 
+    /// Where two levels of detail share the pixels of a still view, another
+    /// phase of the pattern gives another picture: those pixels are the dots
+    /// seen at rest without temporal accumulation.
+    func testDitheredLevelsAtRest() throws {
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let renderer = try makeRenderer()
+        var report = ""
+        for (name, x, z) in [("village", Float(-11.8), Float(66)), ("village2", Float(-11.8), Float(60))] {
+            func picture(_ phase: Float) throws -> Image {
+                renderer.ditherPhase = phase
+                return try renderer.still(width: 844, height: 390, at: (x, z, 0, -0.08)).0
+            }
+            let a = try picture(0), noise = try picture(0).difference(from: a).changed
+            let b = try picture(0.5)
+            report += "STIPPLE \(name) changed=\(b.difference(from: a).changed) noise=\(noise)\n"
+            try a.writePNG(to: out.appendingPathComponent("stipple-\(name)-a.png"))
+            try b.writePNG(to: out.appendingPathComponent("stipple-\(name)-b.png"))
+        }
+        print(report)
+        try report.write(to: out.appendingPathComponent("stipple.txt"), atomically: true, encoding: .utf8)
+    }
+
     func testComparisonCatchesAChange() throws {
         let renderer = try makeRenderer()
         let a = try renderer.still(width: 422, height: 195, at: (0, 0, -0.06, -0.11)).0

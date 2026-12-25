@@ -75,6 +75,8 @@ public final class Renderer {
     public var blocking = false
     /// Tests: draw the temporal passes (jitter, motion) even without MetalFX.
     var forceTemporalPath = false
+    /// Tests: phase of the hand-over pattern where there is no temporal jitter.
+    var ditherPhase: Float = 0
 
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
@@ -501,11 +503,12 @@ public final class Renderer {
             defer { mark = now }
             return Double(now - mark) / 1e6
         }
-        let f = noolume_frame(game, &i)
+        var f = noolume_frame(game, &i)
         let planMs = lap()
         step("image 1 : plan du monde")
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
+        if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
         var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
         var remade = false
