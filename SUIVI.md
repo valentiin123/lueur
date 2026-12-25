@@ -7,8 +7,8 @@
 |---|---|---|
 | 0.16.0 : transitions au loin, essais comparables, sol en fond | en cours | sa-0-2adc78c7 |
 | Caméra, étages, murs en fondu, traversées à zéro | en cours | sa-0-2e296d6f |
-| Pompli v9 ; **le montrer à Valentin dès qu'elle est finie** | en cours | sa-0-9b95026b |
-| PNJ non humains, fortes améliorations | en cours | sa-1-1f8d9327 |
+| Pompli v9 | livrée et montrée ; couleur et réactions validées, élasticité refaite en v10 | terminé |
+| PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
 | Agents d'optimisation à chaque vague | à lancer | |
 | Continuer à améliorer tout ce qu'il a déjà signalé (voir docs/00-cahier-des-charges.md) | à lancer : inventaire demande par demande | |
 | Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
