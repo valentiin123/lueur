@@ -40,16 +40,20 @@ FAR_REACH = 0.35
 
 
 def scene(place, far):
-    """Triangles (n,3,3), owner tag index and foliage flag."""
-    tris, owner, leaf, tags = [], [], [], []
+    """Vertices, triangles as indices into them (n,3), owner tag index and
+    foliage flag."""
+    verts, corners, owner, leaf, tags, count = [], [], [], [], [], 0
 
     def add(tag, info, inst, foliage):
+        nonlocal count
         v, i = read_glb(OUT / info["file"])
         x, y, z, yaw, s = inst
         c, q = math.cos(yaw), math.sin(yaw)
         m = np.array([[c, 0, q], [0, 1, 0], [-q, 0, c]])
-        t = ((v[:, :3] * s) @ m.T + [x, y, z])[i.reshape(-1, 3)]
-        tris.append(t)
+        verts.append((v[:, :3] * s) @ m.T + [x, y, z])
+        t = i.reshape(-1, 3).astype(np.int64) + count
+        corners.append(t)
+        count += len(v)
         owner.append(np.full(len(t), len(tags)))
         leaf.append(np.full(len(t), foliage))
         tags.append((tag, [round(float(a), 2) for a in (x, y, z)]))
@@ -66,37 +70,39 @@ def scene(place, far):
             for inst in place["instances"].get(name, []):
                 for kind, info in module["lods"][0].items():
                     add(name, info, inst, kind == "foliage")
-    return np.concatenate(tris), np.concatenate(owner), np.concatenate(leaf), tags
+    return np.concatenate(verts), np.concatenate(corners), np.concatenate(owner), np.concatenate(leaf), tags
 
 
 def floating(place, far=False):
-    tris, owner, leaf, tags = scene(place, far)
+    verts, corner, owner, leaf, tags = scene(place, far)
+    tris = verts[corner]
     comp = pieces(tris)
     ncomp = comp.max() + 1
     reach = FAR_REACH if far else SOLID_REACH
 
     # contact with the land or the water
     v = tris.reshape(-1, 3)
+    # once per vertex, not per corner: most are shared
     if far:
-        ground = np.array([build.land(x, z) for x, z in v[:, [0, 2]]])
+        ground = np.array([build.land(x, z) for x, z in verts[:, [0, 2]]])
     else:
-        ground = build.height(v[:, 0], v[:, 2])
-    wet = (v[:, 1] < build.WATER_Y + 0.05) & (build.stream_distance(v[:, 0], v[:, 2]) < 0.2)
+        ground = build.height(verts[:, 0], verts[:, 2])
+    ground = ground[corner.reshape(-1)]
+    wet = v[:, 1] < build.WATER_Y + 0.05
+    wet[wet] = build.stream_distance(v[wet, 0], v[wet, 2]) < 0.2
     touching = (v[:, 1] - ground < (0.12 if far else 0.05)) | wet
     grounded = np.zeros(ncomp, bool)
     np.logical_or.at(grounded, np.repeat(comp, 3), touching)
     # what lies flat on the ground holds nothing that does not touch the ground itself
     lying = (np.abs(v[:, 1] - ground) < 0.03).reshape(-1, 3).all(1)
     keep = np.nonzero(~lying)[0]
-    points, which = samples(tris[keep], reach * (0.9 if far else 1.1))
-    which = keep[which]
-    solid = ~leaf[which]
-    label = link(points[solid], comp[which[solid]], ncomp, reach)
+    views = [(reach, ~leaf[keep])] + ([] if far else [(LEAF_REACH, None)])
+    label, *wider = link(tris[keep], comp[keep], ncomp, reach * (0.9 if far else 1.1), views)
     held = np.zeros(label.max() + 1, bool)
     np.logical_or.at(held, label, grounded)
     supported = held[label]
     if not far:  # leaves: a wider reach, hanging from anything already held
-        label = link(points, comp[which], ncomp, LEAF_REACH)
+        label, = wider
         held = np.zeros(label.max() + 1, bool)
         np.logical_or.at(held, label, supported | grounded)
         leafy = np.ones(ncomp, bool)

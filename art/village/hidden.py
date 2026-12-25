@@ -75,8 +75,10 @@ def seen(p, idx, views):
         prog["mvp"].write(m.T.astype("f4").tobytes())
         ctx.clear(0, 0, 0, 0, depth=1.0)
         vao.render()
-        px = np.frombuffer(fbo.read(components=4), "<u4") & 0xFFFFFF
-        hit[px] = True
+        px = np.frombuffer(fbo.read(components=4), "<u4")
+        # one mark per run of equal pixels: twenty times fewer writes, same set
+        hit[px[0] & 0xFFFFFF] = True
+        hit[px[1:][px[1:] != px[:-1]] & 0xFFFFFF] = True
     vao.release()
     vbo.release()
     return hit[1:]
