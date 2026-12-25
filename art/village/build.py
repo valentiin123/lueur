@@ -1244,7 +1244,7 @@ def scatter():
 
     put("baskets", 6.5, -3.0, W, 1.0, 0.0)
     put("baskets", 4.95, -0.2, W, 0.9, 0.0)
-    # plants, pebbles, woods and animals: frozen as they were in 0.11.0, so that no house moves them.
+    # plants, pebbles, woods and animals: frozen as they were in 0.13.0, so that no house moves them.
     # Only the walls of a house added since take some away.
     added = house_boxes(new)
     for model, spots in planting["ground"].items():

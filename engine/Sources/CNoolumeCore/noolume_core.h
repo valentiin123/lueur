@@ -1,5 +1,6 @@
 // C ABI of core/ffi. Keep in sync with core/ffi/src/lib.rs.
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,7 +29,8 @@ typedef struct { int32_t cx, cz; uint32_t level, count, segments; float width; }
 typedef struct { float rows[12]; float info[4]; } NoolumeProp;
 typedef struct { uint32_t species, lod, first, count; } NoolumeDraw;
 typedef struct { float position[3]; uint8_t shape[4]; uint8_t tone[4]; } NoolumeBlade;
-typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4]; } NoolumeGround;
+typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4];
+                 float coarse_height; int8_t coarse_normal[4]; uint8_t coarse_cover[4]; } NoolumeGround;
 typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t extra[4]; } NoolumeVertex;
 
 // flags: material (0 opaque, 1 foliage, 2 water) | fading << 2.
@@ -102,6 +104,8 @@ void noolume_set_nature(NoolumeGame *game, uint32_t on);
 uint32_t noolume_nature_triangles(const NoolumeGame *game);
 uint32_t noolume_green_vertices(const NoolumeGame *game);
 void noolume_forget_shadows(NoolumeGame *game);
+// Tests: keeps choosing levels of detail from where the camera was.
+void noolume_hold_detail(NoolumeGame *game, bool hold);
 void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
 // 0 next display mode, 1 next triangle tier, 2 village full or lean.
 void noolume_cycle(NoolumeGame *game, uint32_t what);

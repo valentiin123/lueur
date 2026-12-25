@@ -115,7 +115,6 @@ struct RoomState {
 #[derive(Clone, Copy, Default)]
 struct Fade {
     far: f32,
-    far_wanted: bool,
     frame: u64,
 }
 
@@ -280,7 +279,6 @@ pub struct Site {
     terrace: [f32; 5],
     stairs: [f32; 4],
     bridge: [f32; 4],
-    band: f32,
     tiers: [Tier; 2],
     meshes: Vec<MeshInfo>,
     parts: Vec<Part>,
@@ -348,6 +346,12 @@ fn place(meshes: &[MeshInfo], model: &Model, pos: V3, yaw: f32, scale: f32) -> (
         }
     }
     (rows, lo, hi)
+}
+
+/// Share of the far level at `d` metres for a limit at `at`: 0 up to 80 % of
+/// it, 1 from 120 %, continuous in between.
+fn handover(d: f32, at: f32) -> f32 {
+    ((d - at * 0.8) / (at * 0.4)).clamp(0.0, 1.0)
 }
 
 fn distance_to(p: V3, lo: V3, hi: V3) -> f32 {
@@ -502,7 +506,6 @@ impl Site {
             terrace: [meta[1], meta[2], meta[3], meta[4], meta[5]],
             stairs: [meta[6], meta[7], meta[8], meta[9]],
             bridge: [meta[10], meta[11], meta[12], meta[13]],
-            band: meta[15].max(0.1),
             grid,
             cell: r.f(g + 4)?,
             flags: data.get(g + 12..g + 12 + cells)?.to_vec(),
@@ -821,25 +824,19 @@ impl Site {
         let step = out.step.clamp(0.0, 1.0);
         let towards = |v: f32, wanted: bool| if wanted { (v + step).min(1.0) } else { (v - step).max(0.0) };
         let frame = out.frame;
-        let band = self.band;
-        // Hysteresis around a limit; a first sight is settled at once.
-        let settle = |state: &mut f32, wanted: &mut bool, fresh: bool, d: f32, at: f32, forced: bool| {
-            let over = if fresh { d > at } else if *wanted { d > at - band } else { d > at + band };
-            *wanted = over || forced;
-            *state = if fresh { f32::from(u8::from(*wanted)) } else { towards(*state, *wanted) };
-        };
-        // How far each cluster has gone from its members (0) to its merged mesh (1).
+        // Where each cluster stands: 0 to 1, its members go to their far level;
+        // 1 to 2, its merged mesh takes over from them. One after the other, so
+        // that no pixel is ever asked to choose between three meshes.
         merged.clear();
         merged.extend(self.clusters.iter().enumerate().map(|(n, c)| {
             let fade = &mut out.fades[self.instances.len() + n];
-            let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
-            let d = distance_to(eye, c.instance.low, c.instance.high);
-            settle(&mut fade.far, &mut fade.far_wanted, fresh, d, c.distance * k, false);
+            let at = (c.distance * k).max(0.01);
+            fade.far = ((distance_to(eye, c.instance.low, c.instance.high) - at * 0.9) / (at * 0.25)).clamp(0.0, 2.0);
             fade.frame = frame;
             fade.far
         }));
-        for (c, &m) in self.clusters.iter().zip(merged.iter()) {
-            let i = &c.instance;
+        for (c, &stage) in self.clusters.iter().zip(merged.iter()) {
+            let (i, m) = (&c.instance, (stage - 1.0).clamp(0.0, 1.0));
             if m > 0.0 && seen(i) && !self.hidden(shades, eye, i.low, i.high) {
                 // The complement of what the members keep.
                 if boxed(i) {
@@ -886,7 +883,7 @@ impl Site {
                     }
                 }
             }
-            let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
+            let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).map_or(0.0, |s| (s - 1.0).clamp(0.0, 1.0));
             let backs = &self.instances[room.backs];
             if t < 1.0 && group(backs) < 1.0 && seen(backs) {
                 push(main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
@@ -935,25 +932,31 @@ impl Site {
             // for them they take their sober level much earlier.
             let near = if model.max_distance > 0.0 { model.lod_distance.min(model.max_distance * 0.7) } else { model.lod_distance };
             let switch = near * k * tier.lod;
-            let group = usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
+            let stage = usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).copied().unwrap_or(0.0);
+            let group = (stage - 1.0).clamp(0.0, 1.0);
             let fade = &mut out.fades[index];
             let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
+            // The house budget runs in time; the distance hand-over follows the
+            // distance itself, over a wide band.
             if has_far && switch > 0.0 {
-                settle(&mut fade.far, &mut fade.far_wanted, fresh, d, switch, forced_far[index]);
+                let forced = forced_far[index];
+                fade.far = if fresh { f32::from(u8::from(forced)) } else { towards(fade.far, forced) };
             } else {
-                (fade.far, fade.far_wanted) = (0.0, false);
+                fade.far = 0.0;
             }
             fade.frame = frame;
-            let t = fade.far;
+            let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch)) } else { 0.0 };
+            // Gone to the far level before its cluster starts taking over.
+            let t = if has_far { t.max(stage.min(1.0)) } else { t };
             // Nothing is ever cut by distance: an object only gives way to the
             // merged mesh of its cluster.
             if group >= 1.0 {
             } else if group > 0.0 {
                 if seen(i) && !self.hidden(shades, eye, i.low, i.high) {
                     if boxed(i) {
-                        push(main, i, usize::from(t >= 0.5), (1.0 - group).max(0.02));
+                        push(main, i, usize::from(has_far), (1.0 - group).max(0.02));
                     } else {
-                        culled += weight(i, usize::from(t >= 0.5));
+                        culled += weight(i, usize::from(has_far));
                     }
                 }
             } else if seen(i) && !self.hidden(shades, eye, i.low, i.high) {
@@ -1184,14 +1187,62 @@ pub(crate) mod tests {
         view(house(4.0), &mut out);
         assert!(out.draws.iter().any(|d| d.mesh == 0 && d.flags == 0) && !out.draws.iter().any(|d| d.mesh == 1));
         out.step = 0.25;
-        view(house(14.0), &mut out);
-        let fading: Vec<f32> = out.draws.iter().filter(|d| d.flags == 4).map(|d| out.instances[d.first as usize].info[1]).collect();
-        assert_eq!(fading.len(), 2);
-        assert!((fading[0] + fading[1]).abs() < 1e-6, "{fading:?}");
-        for _ in 0..8 {
-            view(house(30.0), &mut out);
+        // The share of the far mesh follows the distance alone.
+        let mut last = 0.0;
+        for n in 0..=40 {
+            view(house(7.0 + n as f32 * 0.15), &mut out);
+            let fading: Vec<f32> = out.draws.iter().filter(|d| d.flags == 4).map(|d| out.instances[d.first as usize].info[1]).collect();
+            let far = match fading[..] {
+                [a, b] => {
+                    assert!((a + b).abs() < 1e-6, "{fading:?}");
+                    a.min(b).abs()
+                }
+                _ => f32::from(u8::from(out.draws.iter().any(|d| d.mesh == 1))),
+            };
+            let share = if fading.len() == 2 { 1.0 - far } else { far };
+            assert!((share - last).abs() < 0.08, "step {n}: {last} to {share}");
+            last = share;
         }
+        view(house(30.0), &mut out);
         assert!(out.draws.iter().any(|d| d.mesh == 1) && !out.draws.iter().any(|d| d.mesh == 0));
+    }
+
+    /// On the cooked village: from one step of the camera to the next, the
+    /// share of each level of each object only moves by its band's slope.
+    #[test]
+    fn the_cooked_village_hands_levels_over_without_a_jump() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let s = Site::parse(&crate::pack::load(&std::fs::read(path).unwrap()).unwrap()).unwrap();
+        let mut out = Visible { step: 1.0, unparted: true, unboxed: true, ..Default::default() };
+        let mut last = std::collections::HashMap::<(u32, [u32; 2]), f32>::new();
+        let mut worst = (0.0f32, 0usize);
+        for n in 0..200 {
+            let eye = [ORIGIN.0, LEVEL + 2.0, ORIGIN.1 + 40.0 - n as f32 * 0.25];
+            let m = crate::math::mul(
+                &crate::math::perspective_reversed(2.4, 1.0, 0.1, 500.0),
+                &crate::math::look_at(eye, [eye[0], eye[1], eye[2] - 10.0]),
+            );
+            s.visible(eye, &m, [&m, &m], &m, [1000.0; 2], 1.0, false, &mut out);
+            let mut now = std::collections::HashMap::new();
+            for d in &out.draws {
+                for p in &out.instances[d.first as usize..(d.first + d.count) as usize] {
+                    // A negative value keeps the rest of the pattern.
+                    let f = p.info[1];
+                    now.insert((d.mesh, [p.rows[0][3].to_bits(), p.rows[2][3].to_bits()]), if f < 0.0 { 1.0 + f } else { f });
+                }
+            }
+            // Only what is well inside both views: the rest enters or leaves.
+            for (key, share) in &now {
+                if let Some(before) = last.get(key) {
+                    if (share - before).abs() > worst.0 {
+                        worst = ((share - before).abs(), n);
+                    }
+                }
+            }
+            last = now;
+        }
+        // 25 cm in the narrowest band (a quarter of 8 m x 0.75 at least).
+        assert!(worst.0 < 0.2, "share jumps by {} at step {}", worst.0, worst.1);
     }
 
     /// Walks and turns: whatever has a corner of its box on screen, and is not

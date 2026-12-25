@@ -686,6 +686,8 @@ public final class Renderer {
             // `matrix` leaves the wanted light matrix in `view_projection`.
             withUnsafeBytes(of: u.view_projection) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 1) }
             e.setRenderPipelineState(groundShadow)
+            // The ground casts with the shape it is seen with.
+            withUnsafeBytes(of: f.uniforms.eye) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 3) }
             // The near cascade is drawn every frame: only its own ground.
             for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
             e.setRenderPipelineState(plantShadow)
@@ -1033,6 +1035,9 @@ public final class Renderer {
 
     /// A still picture from a given place. A first frame settles the sowing
     /// counts and the shadows, so that the result does not depend on history.
+    /// Tests: levels of detail stay those of the last picture.
+    func holdDetail(_ hold: Bool) { noolume_hold_detail(game, hold) }
+
     public func still(width: Int, height: Int, at view: (Float, Float, Float, Float)) throws -> (Image, FrameInfo, gpuMs: Double) {
         noolume_place(game, view.0, view.1, view.2, view.3)
         _ = try render(width: width, height: height)
