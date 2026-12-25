@@ -1,5 +1,7 @@
 # Passation 0.15.0
 
+IPA `noolum-0.15.0-d2a82de-unsigned.ipa` (Drive `04-builds/`), run 51809575631 vert (un échec attendu : test de marche). Noolum, `com.valentiin.noolum`, 0.15.0 (15), ni signature ni profil. Rien n'est essayé sur appareil. La branche `proof/0.15-pop` (preuves, étape CI temporaire) peut être supprimée.
+
 ## Fait
 - Transitions au loin : voir `transitions.md`. Progressives, mais l'objectif de 1,5 % par pas n'est pas atteint (3,1 % village, 2,1 % champs ; 0.14 : 5,9 et 4,6 %).
 - Plantes : disposition de la 0.13 (figée, `planting.json`). Atlas des feuillages identique à la 0.13 sur les 17 couches. Cause : l'ordre du tri `np.argsort` sur des tailles égales dépend du processeur du runner ; numpy est bridé à AVX2 dans le workflow.
