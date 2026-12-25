@@ -89,10 +89,16 @@ public final class Renderer {
     private let grassCache: GrassCache
     /// Per-blade work of the frame (nil with the shaders of older builds).
     private var grassPrepare: MTLComputePipelineState?
+    private var grassCulls = false
     private var bladeStates = [MTLBuffer?](repeating: nil, count: inFlight)
     /// Triangles of the scene pass by family: ground, grass, village, plants, scanned.
     private var load = [Int](repeating: 0, count: 5)
     private var grassVertices = 0
+    /// Per slot: the blades in view of each cell, and its indirect draw, whose
+    /// instance count the culling pass fills.
+    private var bladeLists = [MTLBuffer?](repeating: nil, count: inFlight)
+    private var grassArgs = [MTLBuffer?](repeating: nil, count: inFlight)
+    private var grassCells = [Int](repeating: 0, count: inFlight)
     private var instanceBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
@@ -248,6 +254,7 @@ public final class Renderer {
         nodeCache = NodeCache(device: device)
         grassCache = GrassCache(device: device)
         grassPrepare = made.grassPrepare
+        grassCulls = made.grassCulls
         pipelines[samples] = made.scene
         timer = PassTimer(device: device, slots: Renderer.inFlight)
         tables[first] = toneTable
@@ -320,6 +327,7 @@ public final class Renderer {
     private struct Compiled {
         let groundShadow, plantShadow, villageShadow, villageLeafShadow, screen: MTLRenderPipelineState
         let grassPrepare: MTLComputePipelineState?
+        let grassCulls: Bool
         let natureShadow, natureLeafShadow: MTLRenderPipelineState
         let scene: Pipelines
     }
@@ -380,11 +388,14 @@ public final class Renderer {
         blit.vertexFunction = try function("screen_vertex")
         blit.fragmentFunction = try function("screen_fragment")
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
-        // Absent from the shaders of older builds, compared with in the tests.
-        let grassPrepare = try library.makeFunction(name: "grass_prepare").map { try device.makeComputePipelineState(function: $0) }
+        // Absent from the shaders of older builds, compared with in the tests:
+        // they prepare every blade, or none, and draw them all.
+        let culls = library.makeFunction(name: "grass_cull")
+        let grassPrepare = try (culls ?? library.makeFunction(name: "grass_prepare"))
+            .map { try device.makeComputePipelineState(function: $0) }
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
                         screen: try device.makeRenderPipelineState(descriptor: blit),
-                        grassPrepare: grassPrepare,
+                        grassPrepare: grassPrepare, grassCulls: culls != nil,
                         natureShadow: scan, natureLeafShadow: scanLeaf,
                         scene: try scenePipelines(device, library, samples: samples))
     }
@@ -493,7 +504,7 @@ public final class Renderer {
         }
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
-        grassVertices = 0
+        if !grassCulls { grassVertices = 0 }
         var inScene = false
         let villageCasters = UnsafeBufferPointer(start: f.village_shadow, count: Int(f.village_shadow_count))
 
@@ -525,10 +536,16 @@ public final class Renderer {
 
         let villageFar = UnsafeBufferPointer(start: f.village_far, count: Int(f.village_far_count))
 
+        /// Closed scanned meshes: their inner side is never seen.
+        func cull(_ e: MTLRenderCommandEncoder, _ on: Bool) {
+            e.setFrontFacing(on ? .counterClockwise : .clockwise)
+            e.setCullMode(on && cullsBackFaces ? .back : .none)
+        }
+
         /// Scanned meshes of `draws`: the opaque or the cut-out part, whole or
         /// dithered ones (`faded` nil: both).
         func drawScanned(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
-                         foliage: Bool, faded: Bool?, textured: Bool) {
+                         foliage: Bool, faded: Bool?, textured: Bool, cullClosed: Bool = false) {
             guard let scanned else { return }
             var bound = -1
             for d in draws where d.species >= UInt32(Plants.species) {
@@ -545,6 +562,7 @@ public final class Renderer {
                     e.setFragmentTexture(a.normal, index: 11)
                     e.setFragmentTexture(a.orm, index: 12)
                 }
+                if cullClosed { cull(e, mesh.closed) }
                 e.setVertexBuffer(scanned.vertices, offset: mesh.vertexOffset, index: 0)
                 e.setVertexBytes(mesh.box, length: 32, index: 4)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
@@ -566,12 +584,6 @@ public final class Renderer {
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(d.count))
             }
-        }
-
-        /// Closed scanned meshes: their inner side is never seen.
-        func cull(_ e: MTLRenderCommandEncoder, _ on: Bool) {
-            e.setFrontFacing(on ? .counterClockwise : .clockwise)
-            e.setCullMode(on && cullsBackFaces ? .back : .none)
         }
 
         func shadowPass(_ texture: MTLTexture, _ matrix: (inout NoolumeUniforms) -> Void,
@@ -596,9 +608,11 @@ public final class Renderer {
             for list in casters { drawPlants(e, list) }
             if let scanned {
                 e.setRenderPipelineState(natureShadow)
-                // Closed meshes: the face towards the sun is always the nearest.
-                cull(e, true)
-                for list in casters { drawScanned(e, list, foliage: false, faded: nil, textured: false) }
+                // Closed meshes only (cooked flag): their face towards the sun is
+                // always the nearest. An open scan would lose some of its shadow.
+                for list in casters {
+                    drawScanned(e, list, foliage: false, faded: nil, textured: false, cullClosed: true)
+                }
                 cull(e, false)
                 e.setRenderPipelineState(natureLeafShadow)
                 for list in casters { drawScanned(e, list, foliage: true, faded: nil, textured: true) }
@@ -634,7 +648,7 @@ public final class Renderer {
             cells.append((buffer, GrassParams(width: draw.width, segments: Float(draw.segments), reach: reach,
                                               count: Float(count)), blades * bladeStateStride))
             blades += count
-            grassVertices += count * (Int(draw.segments) * 2 + 1)
+            if !grassCulls { grassVertices += count * (Int(draw.segments) * 2 + 1) }
             load[1] += count * (Int(draw.segments) * 2 - 1)
         }
         if let grassPrepare, blades > 0 {
@@ -646,6 +660,26 @@ public final class Renderer {
             guard let states = bladeStates[slot], let c = commands.makeComputeCommandEncoder(descriptor: pass)
             else { throw EngineError("no grass pass") }
             c.setComputePipelineState(grassPrepare)
+            if grassCulls {
+                if (bladeLists[slot]?.length ?? 0) < blades * 4 {
+                    bladeLists[slot] = device.makeBuffer(length: blades * 5, options: .storageModePrivate)
+                }
+                if (grassArgs[slot]?.length ?? 0) < cells.count * 16 {
+                    grassArgs[slot] = device.makeBuffer(length: max(cells.count * 24, 4096), options: .storageModeShared)
+                    grassCells[slot] = 0
+                }
+                guard let args = grassArgs[slot], bladeLists[slot] != nil else { throw EngineError("no grass list") }
+                let words = args.contents().assumingMemoryBound(to: UInt32.self)
+                // The frame that last used this slot is over: what it drew, for the panel.
+                if grassCells[slot] > 0 {
+                    grassVertices = (0..<grassCells[slot]).reduce(0) { $0 + Int(words[$1 * 4]) * Int(words[$1 * 4 + 1]) }
+                }
+                grassCells[slot] = cells.count
+                for (i, cell) in cells.enumerated() {
+                    (words[i * 4], words[i * 4 + 1]) = (UInt32(cell.params.segments) * 2 + 1, 0)
+                    (words[i * 4 + 2], words[i * 4 + 3]) = (0, 0)
+                }
+            }
             var u = f.uniforms
             c.setBytes(&u, length: MemoryLayout<NoolumeUniforms>.stride, index: 1)
             c.setBytes(&rect, length: 16, index: 3)
@@ -653,8 +687,13 @@ public final class Renderer {
             c.setTexture(noise, index: 2)
             c.setTexture(contact.texture, index: 3)
             c.setTexture(village?.light ?? noLight, index: 9)
-            for cell in cells {
+            for (i, cell) in cells.enumerated() {
                 var params = cell.params
+                if grassCulls {
+                    // A list entry is 4 bytes a blade, a state `bladeStateStride`.
+                    c.setBuffer(bladeLists[slot], offset: cell.states / bladeStateStride * 4, index: 6)
+                    c.setBuffer(grassArgs[slot], offset: i * 16 + 4, index: 7)
+                }
                 c.setBuffer(cell.buffer, offset: 0, index: 0)
                 c.setBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
                 c.setBuffer(states, offset: cell.states, index: 4)
@@ -717,13 +756,18 @@ public final class Renderer {
         }
 
         e.setRenderPipelineState(set.grass)
-        for cell in cells {
+        for (i, cell) in cells.enumerated() {
             var params = cell.params
             e.setVertexBuffer(cell.buffer, offset: 0, index: 0)
             e.setVertexBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
             if grassPrepare != nil { e.setVertexBuffer(bladeStates[slot], offset: cell.states, index: 4) }
-            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(params.segments) * 2 + 1,
-                             instanceCount: Int(params.count))
+            if grassCulls, blades > 0, let args = grassArgs[slot] {
+                e.setVertexBuffer(bladeLists[slot], offset: cell.states / bladeStateStride * 4, index: 5)
+                e.drawPrimitives(type: .triangleStrip, indirectBuffer: args, indirectBufferOffset: i * 16)
+            } else {
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(params.segments) * 2 + 1,
+                                 instanceCount: Int(params.count))
+            }
         }
 
         e.setRenderPipelineState(set.ground)
