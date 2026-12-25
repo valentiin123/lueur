@@ -159,3 +159,26 @@ Algorithme (mêmes pixels, mêmes résultats) :
 Écarté (mesuré) : ne soumettre que les triangles du champ (11 % gardés, mêmes pixels, mais 10 ms de test
 + 35 ms de dessin contre 41 ms : le remplissage domine). Écarté (changerait ou pourrait changer les
 pixels) : moins de vues, image plus petite, plusieurs vues par image, tri des triangles, rendu GPU.
+
+### Résultats de la deuxième passe (25/12, VPS 4 CPU ARM partagé, charge 7 à 12)
+
+| Mesure, mêmes entrées | Avant (1165b6e) | Après |
+|---|---|---|
+| `unfloat.py` seul (sortie 0.14, rien à retirer) | 68,2 s, 7,70 Go | 21,8 s, 2,37 Go |
+| Maillages, un sur huit (48), 2 processus | 133,2 s (CPU 101,6 s) | 100,2 s (CPU 95,1 s) |
+| `build.py` complet, pic PSS de l'arbre | 8,17 Go (4 CPU) | 2,86 Go (2 CPU, limite 7 Go) |
+
+Une seule mesure par case, machine chargée. Le gain des maillages (25 %) vient surtout du temps
+d'attente, pas du CPU (6 %) : sur une machine libre il peut être plus faible (non mesuré). La durée de
+la construction complète sous 2 CPU (1 699 s, maillages 1 151 s) ne se compare à aucune mesure
+précédente : autre charge, autre nombre de cœurs. Runner x86_64 non mesuré.
+
+**Identité** : construction complète sous 2 CPU et 7 Go, les 386 fichiers de `out/` ont le même SHA-256
+que ceux de 1165b6e (4 CPU sans limite), 24 pièces retirées dans les deux cas. `link` et `_candidates`
+rendent aussi les mêmes réponses que l'ancien code sur 300 et 600 scènes aléatoires.
+
+### Réunion avec la release/0.14 (321a9ad)
+
+Elle contient 1165b6e. `git merge perf/cuisson-2` se fait sans conflit ; sur l'arbre réuni,
+`test_village_stamp.py` et `test_village_planting.py` passent. Elle remplace `village_woods.py` par
+`planting.json` : la construction complète de l'arbre réuni reste à faire et à comparer.
