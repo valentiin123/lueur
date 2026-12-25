@@ -8,6 +8,7 @@ The cooks call `pack_file`. Decoder of the engine: `core/src/pack.rs`, where
 the format is described. Algorithm: `docs/tech/optim-suite.md`. Needs numpy and
 the `zstd` command.
 """
+import hashlib
 import json
 import struct
 import subprocess
@@ -18,7 +19,10 @@ from pathlib import Path
 import numpy as np
 
 MAGIC = b"NPK1"
-PLAIN, VERTICES, INDICES = 0, 1, 2
+PLAIN, VERTICES, INDICES, STORED = 0, 1, 2, 3
+# A segment that zstd shrinks by less than a tenth is stored as it is: decoding
+# it would cost loading time for next to nothing (dense ASTC blocks).
+WORTH = 0.9
 STRIDE = 28
 CHUNK = 4 << 20
 
@@ -117,14 +121,14 @@ def zstd(data, *args):
     return subprocess.run(["zstd", "-q", "-c", *args], input=data, capture_output=True, check=True).stdout
 
 
-def pack(raw):
+def pack(raw, step_plain=CHUNK // 4):
     """`raw` must already be in first-use order (`reorder`)."""
     (v_at, v_size), (i_at, i_size), meshes = layout(raw)
     segments = []  # (offset, length, filter, runs)
 
     def plain(start, end):
-        for a in range(start, end, CHUNK):
-            segments.append((a, min(CHUNK, end - a), PLAIN, []))
+        for a in range(start, end, step_plain):
+            segments.append((a, min(step_plain, end - a), PLAIN, []))
 
     done = 0
     for at, size, kind in sorted([(v_at, v_size, VERTICES), (i_at, i_size, INDICES)]):
@@ -144,12 +148,15 @@ def pack(raw):
             data = vertex_filter(data)
         elif kind == INDICES:
             data = index_filter(data, runs)
-        return zstd(data, "-19")
+        frame = zstd(data, "-19")
+        if kind == PLAIN and len(frame) > WORTH * length:
+            return STORED, data
+        return kind, frame
 
     with ThreadPoolExecutor() as pool:
         frames = list(pool.map(encode, segments))
     table, body = b"", b""
-    for (offset, length, kind, runs), frame in zip(segments, frames):
+    for (offset, length, _, runs), (kind, frame) in zip(segments, frames):
         table += struct.pack("<Q4I", offset, length, len(frame), kind, len(runs))
         body += b"".join(struct.pack("<3I", *r) for r in runs) + frame
     return MAGIC + struct.pack("<IQ", len(segments), len(raw)) + table + body
@@ -166,7 +173,9 @@ def unpack(data):
         offset, length, stored, kind, n = struct.unpack_from("<Q4I", data, 16 + 24 * i)
         runs = [struct.unpack_from("<3I", data, at + 12 * k) for k in range(n)]
         at += 12 * n
-        part = zstd(data[at:at + stored], "-d")
+        part = data[at:at + stored]
+        if kind != STORED:
+            part = zstd(part, "-d")
         at += stored
         if kind == VERTICES:
             part = vertex_filter(part, True)
@@ -200,14 +209,16 @@ def sample(folder):
                + np.array([0, 1, 2, 3, 2, 1, 5, 19, 0], "<u4").tobytes())
     sections = [(b"MESH", struct.pack("<6I6f6I6f", 0, 20, 0, 9, 2, 0, *[0.0] * 6,
                                       20, 20, 20, 9, 4, 0, *[0.0] * 6)),
-                (b"VERT", vertices), (b"INDX", indices), (b"REST", bytes(range(100)) * 3)]
+                (b"VERT", vertices), (b"INDX", indices), (b"REST", bytes(range(100)) * 3),
+                # Does not compress: covers the segments stored as they are.
+                (b"NOIS", b"".join(hashlib.sha256(bytes([i])).digest() for i in range(32)))]
     table, body = b"", b""
     for tag, data in sections:
         table += struct.pack("<4s3I", tag, 12 + 16 * len(sections) + len(body), len(data), 1)
         body += data
     raw = reorder(struct.pack("<4s2I", b"NVIL", 1, len(sections)) + table + body)
     Path(folder, "pack.raw").write_bytes(raw)
-    Path(folder, "pack.npk").write_bytes(pack(raw))
+    Path(folder, "pack.npk").write_bytes(pack(raw, 256))
 
 
 def pack_file(path):

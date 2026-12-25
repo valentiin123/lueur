@@ -13,6 +13,8 @@ const STRIDE: usize = 28;
 const PLAIN: u32 = 0;
 const VERTICES: u32 = 1;
 const INDICES: u32 = 2;
+/// Kept as it is by the packer: compression gained next to nothing.
+const STORED: u32 = 3;
 /// Far above any cooked file: a corrupt length must not ask for all memory.
 const LIMIT: usize = 1 << 30;
 
@@ -116,6 +118,9 @@ fn decode(segment: &Segment, out: &mut [u8], scratch: &mut Vec<u8>) -> Option<()
     };
     if segment.filter == PLAIN {
         return inflate(out);
+    }
+    if segment.filter == STORED {
+        return (segment.frame.len() == out.len()).then(|| out.copy_from_slice(segment.frame));
     }
     scratch.resize(out.len(), 0);
     inflate(scratch)?;
