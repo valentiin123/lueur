@@ -291,6 +291,8 @@ def clump_cards(baker, leaves, images, levels, seed):
             out = points.mean(0) - axis
             out[1] = 0
             frames.append(frame_of(points, out / max(np.linalg.norm(out), 1e-6)))
+        # Equal sizes come out in an order that depends on the CPU: the workflow
+        # holds numpy at AVX2 (NPY_DISABLE_CPU_FEATURES).
         big = np.argsort([-len(g) for g in groups])[len(groups) // 20:]
         picks = big[np.linspace(0, len(groups) // 2, 8).astype(int)]
         for t, k in enumerate(picks):
@@ -394,8 +396,18 @@ def build_tree(asset, category, variants, arrays, kit, baker):
                 out_parts["opaque"]["array"] = "opaque_1024"
             lods.append(out_parts)
         entry = entry_for(asset, category, lods, points)
-        entry["impostor"] = make_impostor(baker, name, baker.upload(parts, images), points,
-                                          128 if category == "tree" else 64)
+        # Rendered from the mesh it takes over from (the last level), not from
+        # the source leaves: same silhouette, same textures, same normals.
+        cards = pieces["f"][0]
+        last = [Part(cards[0], cards[1], cards[2], cards[6], (card_key, None))]
+        shown = {card_key: (atlas, True)}
+        for chunk, part in zip(pieces.get("o", []), wood):
+            key = part.material[0]
+            shown[key] = (images[key][0], False)
+            last.append(Part(chunk[0], chunk[1], chunk[2], chunk[6], (key, None)))
+        entry["impostor"] = make_impostor(baker, name, baker.upload(last, shown),
+                                          np.concatenate([q.p for q in last]),
+                                          128 if category == "tree" else 64, flip=0.0)
         kit[name] = entry
         if asset == "tree_small_02":
             build_broadleaf(baker, arrays, kit, wood, frames, crown, height, atlas, atlas_n, card_layer, layer_of,

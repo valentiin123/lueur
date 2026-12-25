@@ -325,6 +325,13 @@ pub unsafe extern "C" fn noolume_place(h: *mut Handle, x: f32, z: f32, yaw: f32,
     unsafe { &mut *h }.game.place(x, z, yaw, pitch);
 }
 
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_hold_detail(h: *mut Handle, hold: bool) {
+    unsafe { &mut *h }.game.planner.hold = hold;
+}
+
 /// Registers the scanned kits: kit `i` is drawn as species 11 + `i`.
 ///
 /// # Safety
@@ -499,7 +506,7 @@ mod tests {
         assert_eq!(size_of::<Prop>(), 64);
         assert_eq!(size_of::<Node>(), 16);
         assert_eq!(size_of::<Blade>(), 20);
-        assert_eq!(size_of::<Ground>(), 20);
+        assert_eq!(size_of::<Ground>(), 32);
         assert_eq!(size_of::<flora::Vertex>(), 32);
         assert_eq!(size_of::<Sample>(), 20);
         assert_eq!(size_of::<Hitch>(), 20);

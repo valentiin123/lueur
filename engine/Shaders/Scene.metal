@@ -6,7 +6,8 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail;
 };
-struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover; };
+struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
+                float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
 struct Blade { packed_float3 position; packed_uchar4 shape; packed_uchar4 tone; };
 struct Vertex { packed_float3 position; packed_float3 normal; packed_uchar4 color; packed_uchar4 extra; };
 struct Prop { float4 r0, r1, r2, info; };
@@ -284,12 +285,26 @@ struct GroundOut {
     float3 previous;
 };
 
+// 0 near, 1 where the vertex stands on the parent node's grid. The quadtree
+// merges a node of side s once its parent is 1.8 s away: every vertex is then at
+// least that far, and a coarser neighbour's shared edge too (no crack).
+static float ground_morph(Ground g, float2 eye) {
+    float level = float(g.normal[3]), side = 32.0 * exp2(level);
+    if (level > 4.5) { return 0.0; }   // the roots never merge
+    return saturate((length(float3(g.position).xz - eye) - 1.2 * side) / (0.55 * side));
+}
+
 vertex GroundOut ground_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]]) {
     GroundOut o;
     o.world = float3(v[id].position);
-    o.normal = float3(char3(v[id].normal[0], v[id].normal[1], v[id].normal[2])) / 127.0;
-    o.cover = float4(uchar4(v[id].cover)) / 255.0;
+    // Towards the parent's grid before the quadtree merges this node into it:
+    // the ground never changes shape at once.
+    float k = ground_morph(v[id], u.eye.xz);
+    o.world.y = mix(o.world.y, v[id].coarseHeight, k);
+    o.normal = mix(float3(char3(v[id].normal[0], v[id].normal[1], v[id].normal[2])),
+                   float3(char3(v[id].coarseNormal[0], v[id].coarseNormal[1], v[id].coarseNormal[2])), k) / 127.0;
+    o.cover = mix(float4(uchar4(v[id].cover)), float4(uchar4(v[id].coarseCover)), k) / 255.0;
     o.position = u.viewProjection * float4(o.world, 1);
     o.current = (u.current * float4(o.world, 1)).xyw;
     o.previous = (u.previous * float4(o.world, 1)).xyw;
@@ -486,8 +501,10 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
 }
 
 vertex float4 ground_shadow_vertex(uint id [[vertex_id]], const device Ground *v [[buffer(0)]],
-                                   constant float4x4 &light [[buffer(1)]]) {
-    return light * float4(float3(v[id].position), 1);
+                                   constant float4x4 &light [[buffer(1)]], constant float4 &eye [[buffer(3)]]) {
+    float3 p = float3(v[id].position);
+    p.y = mix(p.y, v[id].coarseHeight, ground_morph(v[id], eye.xz));
+    return light * float4(p, 1);
 }
 
 // ---------------------------------------------------------------- grass
@@ -615,6 +632,14 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float t = min(float(row) / segments, 1.0);
     float side = (id & 1) ? 1.0 : -1.0;
     if (id >= uint(segments) * 2) { side = 0.0; t = 1.0; }
+    // A blade folds into the shape with one segment less before its cell is
+    // drawn with it (planner: 3 segments under 16 m, 2 under 36 m).
+    if (segments > 1.5) {
+        float2 band = segments > 2.5 ? float2(9.0, 14.0) : float2(28.0, 34.0);
+        float fold = saturate((length(root.xz - u.eye.xz) - band.x) / (band.y - band.x));
+        t = mix(t, min(float(row) / (segments - 1.0), 1.0), fold);
+        if (row == uint(segments) - 1) { side *= 1.0 - fold; }
+    }
 
     float3 points[2];
     float3 tangent = float3(0, 1, 0);
@@ -1594,7 +1619,8 @@ struct Impostor { float4 centre; float4 layer; };   // centre.w: radius
 struct ImpostorOut {
     float4 position [[position]];
     float3 world;
-    float2 uv;
+    float2 uv, uv1, uv2;
+    float3 weights;
     float3 turn0 [[flat]], turn1 [[flat]], turn2 [[flat]];
     uint layer [[flat]];
     float fade [[flat]];
@@ -1616,18 +1642,25 @@ vertex ImpostorOut impostor_vertex(uint id [[vertex_id]], uint instance [[instan
     d.y = max(d.y, 0.0);
     d = normalize(d);
     float2 oct = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
-    float2 frame = floor((float2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5) * 7.0 + 0.5);
-    float2 e = frame / 7.0 * 2.0 - 1.0;
-    float2 xz = float2(e.x + e.y, e.x - e.y) * 0.5;
-    float3 fd = normalize(float3(xz.x, 1.0 - abs(xz.x) - abs(xz.y), xz.y));
-    float3 right = cross(float3(0, 1, 0), fd);
+    // The three baked views around this direction, blended by how close each
+    // is: no jump from one view to the next when the camera moves. The card
+    // faces the eye itself.
+    float2 grid = (float2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5) * 7.0;
+    float2 cell = min(floor(grid), float2(6.0));
+    float2 f = saturate(grid - cell);
+    bool upper = f.x + f.y > 1.0;
+    float3 right = cross(float3(0, 1, 0), d);
     right = length(right) < 1e-4 ? float3(1, 0, 0) : normalize(right);
-    float3 up = cross(fd, right);
+    float3 up = cross(d, right);
     float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
     float3 offset = (right * corner.x + up * corner.y) * kit.centre.w;
     ImpostorOut o;
     o.world = centre + float3(dot(p.r0.xyz, offset), dot(p.r1.xyz, offset), dot(p.r2.xyz, offset));
-    o.uv = (frame + float2(corner.x, -corner.y) * 0.5 + 0.5) / 8.0;
+    float2 uv = (float2(corner.x, -corner.y) * 0.5 + 0.5) / 8.0;
+    o.uv = uv + (cell + (upper ? float2(1.0) : float2(0.0))) / 8.0;
+    o.uv1 = uv + (cell + float2(1, 0)) / 8.0;
+    o.uv2 = uv + (cell + float2(0, 1)) / 8.0;
+    o.weights = upper ? float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x) : float3(1.0 - f.x - f.y, f.x, f.y);
     o.turn0 = p.r0.xyz / size;
     o.turn1 = p.r1.xyz / size;
     o.turn2 = p.r2.xyz / size;
@@ -1647,10 +1680,19 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
                                    texture2d_array<float> albedo [[texture(10)]],
                                    texture2d_array<float> normals [[texture(11)]],
                                    texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    float4 tex = albedo.sample(leaves, in.uv, in.layer);
+    float2 dx = dfdx(in.uv), dy = dfdy(in.uv);
+    float4 a0 = albedo.sample(leaves, in.uv, in.layer, gradient2d(dx, dy));
+    float4 a1 = albedo.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy));
+    float4 a2 = albedo.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy));
+    // Colour weighted by coverage, so that an empty view does not darken.
+    float3 w = in.weights * float3(a0.a, a1.a, a2.a);
+    float covered = w.x + w.y + w.z;
+    float4 tex = float4((a0.rgb * w.x + a1.rgb * w.y + a2.rgb * w.z) / max(covered, 1e-4), covered);
     float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
     if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
-    float3 m = normals.sample(leaves, in.uv, in.layer).xyz * 2.0 - 1.0;
+    float3 m = (normals.sample(leaves, in.uv, in.layer, gradient2d(dx, dy)).xyz * w.x
+                + normals.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy)).xyz * w.y
+                + normals.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy)).xyz * w.z) / max(covered, 1e-4) * 2.0 - 1.0;
     float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.6, 0));
     float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
     float3 base = tex.rgb * in.tint;

@@ -253,6 +253,11 @@ pub struct Ground {
     pub normal: [i8; 4],
     /// forest, dry, sand, snow.
     pub cover: [u8; 4],
+    /// The same three on the grid twice as coarse: the vertex shader goes
+    /// there before the parent node takes over.
+    pub coarse_height: f32,
+    pub coarse_normal: [i8; 4],
+    pub coarse_cover: [u8; 4],
 }
 
 pub const NODE_QUADS: usize = 32;
@@ -320,27 +325,58 @@ pub fn node_mesh(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f3
 /// As `node_mesh`, without telling the planner: for meshes made ahead.
 pub(crate) fn node_vertices(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<Ground>, f32, f32) {
     let step = size / NODE_QUADS as f32;
-    let m = SIDE + 2;
+    // Two samples around the node, for the normals of the coarse grid.
+    let m = SIDE + 4;
     let mut heights = vec![0.0_f32; m * m];
     for (k, h) in heights.iter_mut().enumerate() {
-        *h = world.height(x0 + ((k % m) as f32 - 1.0) * step, z0 + ((k / m) as f32 - 1.0) * step);
+        *h = world.height(x0 + ((k % m) as f32 - 2.0) * step, z0 + ((k / m) as f32 - 2.0) * step);
     }
+    let at = |i: usize, j: usize| heights[j * m + i];
+    let unit = |n: [f32; 3]| {
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        n.map(|v| v / l)
+    };
+    let normal = |i: usize, j: usize, d: usize| {
+        let (i, j) = (i + 2, j + 2);
+        unit([at(i - d, j) - at(i + d, j), 2.0 * d as f32 * step, at(i, j - d) - at(i, j + d)])
+    };
+    let packed = |n: [f32; 3], w: i8| [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, w];
+    // `normal[3]`: the node side is 32 m << level (the vertex shader morphs by it).
+    let level = (size / LEAF).log2().round() as i8;
     let (mut low, mut high) = (f32::MAX, f32::MIN);
     let mut out = Vec::with_capacity(NODE_VERTICES);
     for j in 0..SIDE {
         for i in 0..SIDE {
-            let at = |di: usize, dj: usize| heights[(j + dj) * m + i + di];
-            let h = at(1, 1);
+            let h = at(i + 2, j + 2);
             (low, high) = (low.min(h), high.max(h));
-            let n = [at(0, 1) - at(2, 1), 2.0 * step, at(1, 0) - at(1, 2)];
-            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
             let c = world.cover(x, z, h);
+            let cover = [byte(c.forest), byte(c.dry), byte(c.sand), byte(c.snow)];
             out.push(Ground {
                 position: [x, h, z],
-                normal: [(n[0] / l * 127.0) as i8, (n[1] / l * 127.0) as i8, (n[2] / l * 127.0) as i8, 0],
-                cover: [byte(c.forest), byte(c.dry), byte(c.sand), byte(c.snow)],
+                normal: packed(normal(i, j, 1), level),
+                cover,
+                coarse_height: h,
+                coarse_normal: [0; 4],
+                coarse_cover: cover,
             });
+        }
+    }
+    // Where each vertex stands on the parent's triangles (same diagonal).
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let (a, b) = match (i % 2, j % 2) {
+                (0, 0) => ((i, j), (i, j)),
+                (1, 0) => ((i - 1, j), (i + 1, j)),
+                (0, _) => ((i, j - 1), (i, j + 1)),
+                _ => ((i - 1, j + 1), (i + 1, j - 1)),
+            };
+            let (na, nb) = (normal(a.0, a.1, 2), normal(b.0, b.1, 2));
+            let (va, vb) = (out[a.1 * SIDE + a.0], out[b.1 * SIDE + b.0]);
+            let v = &mut out[j * SIDE + i];
+            v.coarse_height = (va.position[1] + vb.position[1]) * 0.5;
+            v.coarse_normal = packed(unit(std::array::from_fn(|c| na[c] + nb[c])), 0);
+            v.coarse_cover = std::array::from_fn(|c| ((u16::from(va.cover[c]) + u16::from(vb.cover[c])) / 2) as u8);
         }
     }
     let depth = (size * 0.03).max(0.5);
@@ -348,6 +384,7 @@ pub(crate) fn node_vertices(world: &World, x0: f32, z0: f32, size: f32) -> (Vec<
         for k in 0..SIDE {
             let mut v = out[edge_vertex(edge, k)];
             v.position[1] -= depth;
+            v.coarse_height -= depth;
             out.push(v);
         }
     }
@@ -496,7 +533,7 @@ mod tests {
         let (b, ..) = node_mesh(&W, 32.0, 0.0, 32.0);
         assert_eq!(a.len(), NODE_VERTICES);
         assert!(low < high);
-        assert_eq!(std::mem::size_of::<Ground>(), 20);
+        assert_eq!(std::mem::size_of::<Ground>(), 32);
         for j in 0..SIDE {
             assert_eq!(a[j * SIDE + NODE_QUADS], b[j * SIDE]);
         }

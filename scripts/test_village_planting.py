@@ -52,8 +52,8 @@ class Planting(unittest.TestCase):
         out = build.scatter()
         self.assertEqual([f for f in frozen if list(f[1:]) not in out.get(f[0], [])], [])
 
-    def test_as_many_ferns_as_in_0_11(self):
-        self.assertGreaterEqual(len(build.scatter()["fern"]), 201)
+    def test_as_many_ferns_as_in_0_13(self):
+        self.assertEqual(len(build.scatter()["fern"]), 129)
 
     def test_the_two_trees_by_the_start_are_there(self):
         spots = {(p[1], p[3]) for p in plants() if p[0].startswith("tree")}

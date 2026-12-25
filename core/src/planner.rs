@@ -376,6 +376,9 @@ struct SpeciesInfo {
 }
 
 pub struct Planner {
+    /// Tests: see `plan`.
+    pub hold: bool,
+    held: Option<V3>,
     /// The procedural species first, then one entry per scanned kit.
     species: Vec<SpeciesInfo>,
     kits: Vec<Kit>,
@@ -459,7 +462,7 @@ impl Planner {
                 info
             })
             .collect();
-        Self { species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
+        Self { hold: false, held: None, species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
             lists: Default::default(), far_triangles: 0,
             #[cfg(test)]
             every_cell: false,
@@ -567,8 +570,9 @@ impl Planner {
     fn levels(limits: ([f32; 4], usize), d: f32, soft: f32) -> [Option<(u32, f32)>; 2] {
         for (i, &at) in limits.0[..limits.1].iter().enumerate() {
             let last = i + 1 == limits.1;
-            // Narrow bands: standing inside one leaves a dither on screen.
-            let (from, to) = if last { (at * soft, at) } else { (at * 0.95, at * 1.05) };
+            // Wide bands: the hand-over follows the distance, so that a step
+            // of the camera only moves a few pixels from one level to the next.
+            let (from, to) = if last { (at * soft, at) } else { (at * 0.9, at * 1.1) };
             if d < from {
                 return [Some((i as u32, 1.0)), None];
             }
@@ -868,6 +872,13 @@ impl Planner {
     #[allow(clippy::too_many_arguments)]
     pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_light: &[f32; 16], far_light: &[f32; 16], inner: &[f32; 16], update_far: bool) {
         self.frame += 1;
+        // Tests only: levels chosen from a held eye while the camera moves on,
+        // so that two pictures differ by the levels alone.
+        let eye = match self.held {
+            Some(held) if self.hold => held,
+            _ => eye,
+        };
+        self.held = Some(eye);
         let tier = tier.min(2) as usize;
         let k = [0.54, 0.85, 1.0][tier];
         let frustum = Frustum::new(view_projection);
@@ -1033,7 +1044,7 @@ impl Planner {
                 let full = meadow::capacity(level);
                 let blades = (density(nearest) * CELL * CELL).min(full as f32);
                 let sown = self.sown.get(&(i, j, level)).map_or(1.0, |&c| c as f32 / full as f32);
-                let segments = if nearest < 9.0 { 3 } else if nearest < 30.0 { 2 } else { 1 };
+                let segments = if nearest < 16.0 { 3 } else if nearest < 36.0 { 2 } else { 1 };
                 // Cells behind the camera are sown ahead of time, so that
                 // turning never shows a bare one.
                 if !seen {
@@ -1300,7 +1311,9 @@ pub(super) mod tests {
                 // Nothing is cut by distance any more: the plants and the
                 // village keep their cost, grass takes what is left.
                 // The lowest tier is a choice in the panel only.
-                let slack = if tier == 0 { 155 } else { 135 };
+                // Hand-over bands of 10 % each side draw both levels: about 3 % more
+                // on the worst view than with 5 %.
+                let slack = if tier == 0 { 155 } else { 140 };
                 assert!(total < TIERS[tier as usize] * slack / 100, "{total}");
                 if yaw == 0.0 {
                     assert!(total > TIERS[tier as usize] * 80 / 100, "{total}");

@@ -21,3 +21,5 @@ Le concept, les noms et les exigences vivent dans `docs/` (les précisions daté
 
 ## Git
 - Commits petits, limités à ses chemins : `git add <chemins> && git commit -m ... -- <chemins>`, puis `git push`. Le clone `~/lueur` est partagé entre agents : ne toucher qu'à ses fichiers ; `git pull --rebase` seulement si le push est refusé. Jamais `git stash`, jamais de force push.
+
+- Suivi des demandes : lire `SUIVI.md`. Chaque vague d'agents comprend des agents dédiés à l'optimisation (règle de Valentin).
