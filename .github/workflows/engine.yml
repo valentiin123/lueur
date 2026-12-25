@@ -62,10 +62,31 @@ jobs:
           build/venv/bin/python art/nature/check.py | tail -30
           build/venv/bin/python scripts/cook_nature.py art/nature/out build/nature.nnat
 
+      # Cooked here rather than on macOS: art/village/hidden.py draws with OpenGL,
+      # and this leaves the macOS job less to do.
+      - name: Cook the village and the characters
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
+          python3 -m venv build/venv-village
+          v=build/venv-village/bin
+          $v/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext scikit-image fast-simplification
+          xvfb-run -a $v/python art/village/fetch_assets.py | tail -25
+          (cd scripts && ../$v/python test_flat_uv.py)
+          mkdir -p app/Generated build/packs
+          $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
+          for part in hero fetch humans animals; do
+            $v/python art/characters/$part.py | tail -3
+          done
+          $v/python scripts/cook_characters.py
+          $v/python scripts/check_characters.py art/characters/build | tail -15
+          cp build/nature.nnat app/Generated/village.nvil app/Generated/characters.nchr build/packs/
+          ls -l build/packs
+
       - uses: actions/upload-artifact@v7
         with:
           name: nature-pack
-          path: build/nature.nnat
+          path: build/packs/
           retention-days: 1
           compression-level: 0
 
@@ -101,25 +122,11 @@ jobs:
           name: nature-pack
           path: app/Generated
 
-      - name: Cook the village
+      - name: The cooked village in the core
         run: |
-          python3 -m venv build/venv
-          build/venv/bin/pip install -q numpy==2.5.5 scipy pillow==13.0.0
-          build/venv/bin/python art/village/fetch_assets.py | tail -3
-          (cd scripts && ../build/venv/bin/python test_flat_uv.py)
-          mkdir -p app/Generated
-          build/venv/bin/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tee build/out/village.txt
+          mkdir -p build/out
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml the_cooked_village -- --nocapture | tee -a build/out/village.txt
-
-      - name: Cook the characters
-        run: |
-          build/venv/bin/pip install -q scikit-image fast-simplification
-          for part in hero fetch humans animals; do
-            build/venv/bin/python art/characters/$part.py | tail -3
-          done
-          build/venv/bin/python scripts/cook_characters.py | tee build/out/characters.txt
-          build/venv/bin/python scripts/check_characters.py art/characters/build | tee -a build/out/characters.txt
+            --manifest-path core/Cargo.toml the_cooked_village -- --nocapture | tee build/out/village.txt
 
       - name: Shaders and engine (macOS host)
         run: |
