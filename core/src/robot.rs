@@ -1,0 +1,310 @@
+//! Test robot: walks the whole cooked village and checks the hero and the
+//! camera against the real triangles, not against the collision shapes.
+//! `NOOLUME_VILLAGE=... cargo test --release robot -- --nocapture`
+
+use super::*;
+use crate::math::{dot, sub};
+use std::collections::{HashMap, VecDeque};
+
+const CELL: f32 = 0.25;
+const BIN: f32 = 0.5;
+const DT: f32 = 1.0 / 60.0;
+
+/// The solid triangles of the village, binned in half metre cubes.
+struct Oracle {
+    tris: Vec<[V3; 3]>,
+    bins: HashMap<[i32; 3], Vec<u32>>,
+}
+
+fn bin(p: V3) -> [i32; 3] {
+    p.map(|v| (v / BIN).floor() as i32)
+}
+
+impl Oracle {
+    fn new(tris: Vec<[V3; 3]>) -> Self {
+        let mut bins: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+        for (n, t) in tris.iter().enumerate() {
+            let lo = bin(std::array::from_fn(|k| t[0][k].min(t[1][k]).min(t[2][k])));
+            let hi = bin(std::array::from_fn(|k| t[0][k].max(t[1][k]).max(t[2][k])));
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        bins.entry([x, y, z]).or_default().push(n as u32);
+                    }
+                }
+            }
+        }
+        Self { tris, bins }
+    }
+
+    /// Whether any triangle comes within `r` of `p`.
+    fn near(&self, p: V3, r: f32) -> bool {
+        let (lo, hi) = (bin(p.map(|v| v - r)), bin(p.map(|v| v + r)));
+        (lo[0]..=hi[0]).any(|x| {
+            (lo[1]..=hi[1]).any(|y| {
+                (lo[2]..=hi[2]).any(|z| {
+                    self.bins.get(&[x, y, z]).is_some_and(|b| b.iter().any(|&n| distance(p, &self.tris[n as usize]) < r))
+                })
+            })
+        })
+    }
+
+    /// Whether the segment crosses a triangle.
+    fn crosses(&self, a: V3, b: V3) -> bool {
+        let d = sub(b, a);
+        let steps = (dot(d, d).sqrt() / (BIN * 0.5)).ceil().max(1.0) as usize;
+        let mut last = [i32::MAX; 3];
+        for i in 0..=steps {
+            let c = bin(add(a, scale(d, i as f32 / steps as f32)));
+            if c == last {
+                continue;
+            }
+            last = c;
+            if self.bins.get(&c).is_some_and(|l| l.iter().any(|&n| hit(a, d, &self.tris[n as usize]))) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn hit(o: V3, d: V3, t: &[V3; 3]) -> bool {
+    let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let s = sub(o, t[0]);
+    let u = dot(s, p) / det;
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    let w = dot(e2, q) / det;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&w)
+}
+
+/// Distance from a point to a triangle (Ericson, closest point).
+fn distance(p: V3, t: &[V3; 3]) -> f32 {
+    let [a, b, c] = *t;
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    let len = |q: V3| dot(sub(p, q), sub(p, q)).sqrt();
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return len(a);
+    }
+    let bp = sub(p, b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return len(b);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return len(add(a, scale(ab, d1 / (d1 - d3))));
+    }
+    let cp = sub(p, c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return len(c);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return len(add(a, scale(ac, d2 / (d2 - d6))));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 >= d3 && d5 >= d6 {
+        return len(add(b, scale(sub(c, b), (d4 - d3) / (d4 - d3 + d5 - d6))));
+    }
+    let k = 1.0 / (va + vb + vc);
+    len(add(a, add(scale(ab, vb * k), scale(ac, vc * k))))
+}
+
+#[derive(Default, Debug)]
+struct Tally {
+    cells: usize,
+    rooms_entered: usize,
+    rooms: usize,
+    stuck: usize,
+    trapped: usize,
+    through_wall: usize,
+    fell: usize,
+    views: usize,
+    eye_in_geometry: usize,
+    hero_hidden: usize,
+    under_ground: usize,
+    short_arm: usize,
+    turn_jumps: usize,
+    turn_frames: usize,
+    walk_jumps: usize,
+    walk_frames: usize,
+}
+
+fn length(v: V3) -> f32 {
+    dot(v, v).sqrt()
+}
+
+fn head(p: &Player) -> V3 {
+    [p.x, p.height + 0.75, p.z]
+}
+
+#[test]
+fn robot_walks_the_cooked_village() {
+    let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+    let data = std::fs::read(path).unwrap();
+    assert!(village::install(&data));
+    let site = village::site().unwrap();
+    let w = World { seed: 7 };
+    let oracle = Oracle::new(site.solid_triangles(&data));
+    let mut t = Tally::default();
+    let speed = 4.2;
+
+    // Reachable ground, by walking, running and jumping in eight directions.
+    let key = |p: &Player| ((p.x / CELL).round() as i32, (p.z / CELL).round() as i32, (p.height / 0.8).round() as i32);
+    let start = Player::new(&w);
+    let mut ids = HashMap::from([(key(&start), 0usize)]);
+    let mut at = vec![(start.x, start.z, start.height)];
+    let mut back: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut queue = VecDeque::from([0usize]);
+    let mut p = start;
+    let rooms = site.room_centres();
+    let mut entered = vec![false; rooms.len()];
+    while let Some(n) = queue.pop_front() {
+        let (x, z, y) = at[n];
+        let mut moved = 0.0_f32;
+        for k in 0..8 {
+            let yaw = k as f32 * std::f32::consts::FRAC_PI_4;
+            p.restore(&w, x, y, z, yaw);
+            let jumping = k % 2 == 0 && (n % 5 == 0);
+            let fast = if n % 3 == 0 { speed * 0.3 } else { speed };
+            let frames = if jumping { 40 } else if n % 3 == 0 { 24 } else { 8 };
+            for f in 0..frames {
+                let from = [p.x, p.height + 0.55, p.z];
+                p.jump(jumping && f < 20);
+                p.step(&w, DT, [0.0, 1.0], [0.0; 2], fast);
+                let to = [p.x, p.height + 0.55, p.z];
+                if oracle.crosses(from, to) {
+                    t.through_wall += 1;
+                }
+                if p.height < site.surface(p.x, p.z).unwrap_or(0.0) - 0.6 {
+                    t.fell += 1;
+                }
+            }
+            moved = moved.max((p.x - x).hypot(p.z - z));
+            // Settle before the cell is written down.
+            for _ in 0..30 {
+                p.jump(false);
+                p.step(&w, DT, [0.0; 2], [0.0; 2], speed);
+            }
+            if site.outside(p.x, p.z) > 0.0 {
+                continue;
+            }
+            for (i, r) in rooms.iter().enumerate() {
+                entered[i] |= (p.x - r.0).hypot(p.z - r.1) < 0.9;
+            }
+            let next = *ids.entry(key(&p)).or_insert_with(|| {
+                at.push((p.x, p.z, p.height));
+                back.push(Vec::new());
+                queue.push_back(at.len() - 1);
+                at.len() - 1
+            });
+            back[next].push(n);
+        }
+        if moved < 0.12 {
+            t.stuck += 1;
+        }
+        assert!(at.len() < 200_000);
+    }
+    t.cells = at.len();
+    t.rooms = rooms.len();
+    t.rooms_entered = entered.iter().filter(|&&e| e).count();
+    // Cells from which the walker never gets back to the start.
+    let mut home = vec![false; at.len()];
+    let mut queue = VecDeque::from([0usize]);
+    home[0] = true;
+    while let Some(n) = queue.pop_front() {
+        for &m in &back[n] {
+            if !home[m] {
+                home[m] = true;
+                queue.push_back(m);
+            }
+        }
+    }
+    t.trapped = home.iter().filter(|&&h| !h).count();
+
+    // The camera all around, on a one metre lattice of the reached cells.
+    let mut lattice = HashMap::new();
+    for &(x, z, y) in &at {
+        lattice.entry((x.round() as i32, z.round() as i32, (y / 0.8).round() as i32)).or_insert((x, z, y));
+    }
+    let mut spots: Vec<_> = lattice.into_iter().collect();
+    spots.sort_by_key(|s| s.0);
+    for &(_, (x, z, y)) in &spots {
+        for pitch in [-0.6, -0.14, 0.25] {
+            p.restore(&w, x, y, z, 0.0);
+            p.pitch = pitch;
+            let mut last = None;
+            // One whole turn at 3 rad/s: what the thumb does.
+            for f in 0..126 {
+                p.jump(false);
+                p.step(&w, DT, [0.0; 2], [0.05, 0.0], speed);
+                let view = p.view(&w);
+                let h = head(&p);
+                let arm = length(sub(view.eye, h));
+                if let Some(before) = last {
+                    t.turn_frames += 1;
+                    if f > 5 && length(sub(view.eye, before)) > 0.6 {
+                        t.turn_jumps += 1;
+                    }
+                }
+                last = Some(view.eye);
+                if f % 7 == 0 {
+                    t.views += 1;
+                    t.eye_in_geometry += usize::from(oracle.near(view.eye, 0.12));
+                    t.hero_hidden += usize::from(oracle.crosses(h, view.eye));
+                    t.short_arm += usize::from(arm < 0.8);
+                    t.under_ground += usize::from(view.eye[1] < site.surface(view.eye[0], view.eye[2]).unwrap_or(0.0) + 0.1);
+                }
+            }
+        }
+        // A straight run with the camera left alone, in four directions.
+        for k in 0..4 {
+            p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_2);
+            let mut last: Option<(V3, V3)> = None;
+            for _ in 0..60 {
+                p.jump(false);
+                p.step(&w, DT, [0.0, 1.0], [0.0; 2], speed);
+                let eye = p.view(&w).eye;
+                let h = head(&p);
+                if let Some((before, was)) = last {
+                    t.walk_frames += 1;
+                    if length(sub(sub(eye, before), sub(h, was))) > 0.5 {
+                        t.walk_jumps += 1;
+                    }
+                }
+                last = Some((eye, h));
+            }
+        }
+    }
+    println!("ROBOT spots {} {t:?}", spots.len());
+    cost(&w, &at);
+}
+
+/// Mean time of one step plus one view, over places all over the village.
+fn cost(w: &World, at: &[(f32, f32, f32)]) {
+    let mut p = Player::new(w);
+    let (mut sum, mut n) = (0.0, 0u32);
+    let clock = std::time::Instant::now();
+    for &(x, z, y) in at.iter().step_by(7) {
+        p.restore(w, x, y, z, x + z);
+        for _ in 0..100 {
+            p.step(w, DT, [0.3, 1.0], [0.02, 0.0], 4.2);
+            sum += p.view(w).eye[0];
+            n += 1;
+        }
+    }
+    std::hint::black_box(sum);
+    println!("ROBOT cost step+view {:.2} us", clock.elapsed().as_secs_f64() * 1e6 / f64::from(n));
+}

@@ -156,8 +156,8 @@ impl Block {
 /// Radius against the walls of a room: its doors are only 0.72 m wide.
 const INDOOR_RADIUS: f32 = 0.2;
 /// The camera widens nothing but shortens to this inside a room.
-const ROOM_BOOM: f32 = 2.1;
-const OUT_BOOM: f32 = 5.2;
+pub const ROOM_BOOM: f32 = 2.1;
+const OUT_BOOM: f32 = 5.6;
 
 /// A house one can walk into (`ROOM` and `IBOX` sections).
 struct Room {
@@ -218,7 +218,18 @@ pub fn install(data: &[u8]) -> bool {
     }
 }
 
+#[path = "sight.rs"]
+pub mod sight;
+#[path = "walk.rs"]
+pub mod walk;
+
 pub struct Site {
+    /// Upper floors and stairs, and walls with a height (`DECK`, `SOLD`).
+    decks: Vec<walk::Deck>,
+    rails: Vec<Block>,
+    field: Option<sight::Field>,
+    /// Per instance: thin or leafy, seen through when it hides the walker.
+    thin: Vec<bool>,
     pub half: f32,
     terrace: [f32; 5],
     stairs: [f32; 4],
@@ -363,7 +374,8 @@ impl Site {
         };
         let boxes = r.records(b"BOXS", 20, |a| {
             let [x, z, hx, hz, yaw] = r.floats(a)?;
-            Some(block(x, z, [hx, hz], yaw, [0.0, 0.0]))
+            // No height in the file: a wall or a fence, not to be jumped.
+            Some(block(x, z, [hx, hz], yaw, [f32::MIN, f32::MAX]))
         })?;
         let occluders = r.records(b"OCCL", 28, |a| {
             let [x, y, z, yaw, sx, sy, sz] = r.floats(a)?;
@@ -405,6 +417,31 @@ impl Site {
         } else {
             Vec::new()
         };
+        // Levels above the ground, none in a village that has no such section.
+        let decks = if r.section(b"DECK").is_some() {
+            r.records(b"DECK", 32, |a| {
+                let [x, z, hx, hz, yaw, bottom, top, rise] = r.floats(a)?;
+                Some(walk::Deck { block: block(x, z, [hx, hz], yaw, [LEVEL + bottom, LEVEL + top]), rise })
+            })?
+        } else {
+            Vec::new()
+        };
+        let rails = if r.section(b"SOLD").is_some() {
+            r.records(b"SOLD", 28, |a| {
+                let [x, z, hx, hz, yaw, bottom, top] = r.floats(a)?;
+                Some(block(x, z, [hx, hz], yaw, [LEVEL + bottom, LEVEL + top]))
+            })?
+        } else {
+            Vec::new()
+        };
+        let thin = instances
+            .iter()
+            .map(|i| {
+                let size: V3 = std::array::from_fn(|k| i.high[k] - i.low[k]);
+                let model = &models[i.model];
+                model.flags == 0 && size[1] > 0.5 && (size[0].max(size[2]) < 0.9 || model.mesh[0] < 0)
+            })
+            .collect();
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
@@ -416,6 +453,10 @@ impl Site {
         }
         let floats = |at: usize| (0..cells).map(|i| r.f(at + i * 4)).collect::<Option<Vec<f32>>>();
         Some(Self {
+            decks,
+            rails,
+            field: sight::Field::parse(&r),
+            thin,
             half: meta[0],
             terrace: [meta[1], meta[2], meta[3], meta[4], meta[5]],
             stairs: [meta[6], meta[7], meta[8], meta[9]],
@@ -531,34 +572,6 @@ impl Site {
         Some(LEVEL + h)
     }
 
-    /// The nearest free position to `(x, z)`, or `None` in water.
-    pub fn resolve(&self, mut x: f32, mut z: f32) -> Option<(f32, f32)> {
-        if self.outside(x, z) > 2.0 {
-            return Some((x, z));
-        }
-        // Twice, so that being pushed out of one shape into another is undone.
-        for _ in 0..2 {
-            for &[cx, cz, radius] in &self.circles {
-                let (dx, dz) = (x - cx, z - cz);
-                let (d, r) = (dx.hypot(dz), radius + PLAYER_RADIUS);
-                if d < r && d > 1e-4 {
-                    (x, z) = (cx + dx / d * r, cz + dz / d * r);
-                }
-            }
-            for b in &self.boxes {
-                push_out(b, &mut x, &mut z, PLAYER_RADIUS);
-            }
-            for room in &self.rooms {
-                if (room.inside.x - x).hypot(room.inside.z - z) < 8.0 {
-                    for b in room.walls.iter().chain(&room.furniture) {
-                        push_out(b, &mut x, &mut z, INDOOR_RADIUS);
-                    }
-                }
-            }
-        }
-        (self.flag(x, z) & 2 == 0 || self.on_bridge(x, z)).then_some((x, z))
-    }
-
     /// The room under `(x, z)` and how far inside it is (0 to 1).
     fn room_at(&self, x: f32, z: f32) -> Option<(&Room, f32)> {
         self.rooms.iter().map(|r| (r, r.depth_in(x, z))).find(|r| r.1 > 0.0)
@@ -567,50 +580,6 @@ impl Site {
     /// How much indoors the walker at `(x, z)` is, 0 to 1.
     pub fn indoors(&self, x: f32, z: f32) -> f32 {
         self.room_at(x, z).map_or(0.0, |r| r.1)
-    }
-
-    /// Height of the eyes above the feet and the longest camera arm that stays
-    /// out of the walls, from a walker at `(x, z)` standing at `ground`.
-    pub fn camera(&self, x: f32, ground: f32, z: f32, dir: V3) -> (f32, f32) {
-        let room = self.room_at(x, z);
-        let inside = room.as_ref().map_or(0.0, |r| r.1);
-        let lift = lerp(1.25, 0.95, inside);
-        let longest = lerp(OUT_BOOM, ROOM_BOOM, inside);
-        let target = [x, ground + lift, z];
-        // `kept`: the camera must also stay within the room itself.
-        let solid = |p: V3, kept: bool| match room {
-            // Inside: the room's own walls, floor and ceiling.
-            Some((r, _)) => {
-                let q = r.inside.local(p[0], p[2]);
-                let over = q[0].abs() < r.inside.half[0] && q[1].abs() < r.inside.half[1];
-                r.walls.iter().any(|b| {
-                    let q = b.local(p[0], p[2]);
-                    p[1] < b.height[1] + 0.6 && q[0].abs() < b.half[0] + 0.12 && q[1].abs() < b.half[1] + 0.12
-                }) || over && p[1] > r.inside.height[1] - 0.1
-                    || kept && (q[0].abs() > r.inside.half[0] - 0.06 || q[1].abs() > r.inside.half[1] - 0.06)
-            }
-            None => self.inside_building(p),
-        };
-        // Marching the arm: at most 52 steps against a dozen boxes, twice indoors.
-        let free = |kept: bool| {
-            let mut d = 0.05;
-            while d < longest {
-                if solid([target[0] - dir[0] * d, target[1] - dir[1] * d, target[2] - dir[2] * d], kept) {
-                    return (d - if inside > 0.0 { 0.1 } else { 0.35 }).max(0.05 + 0.85 * (1.0 - inside));
-                }
-                d += 0.1;
-            }
-            longest
-        };
-        // Through the doorway the camera follows the walker; once well in, it
-        // stays in the room, so that the door frame never fills the picture.
-        let in_room = room.map_or(0.0, |(r, _)| {
-            let p = r.inside.local(x, z);
-            smoothstep(0.3, 0.9, (r.inside.half[0] - p[0].abs()).min(r.inside.half[1] - p[1].abs()))
-        });
-        let open = free(false);
-        let arm = if in_room > 0.0 { lerp(open, free(true).max(0.45), in_room) } else { open };
-        (lift, arm)
     }
 
     /// Whether a point is inside a building: the camera stays out of them.
@@ -949,6 +918,57 @@ impl Site {
     }
 }
 
+/// The triangles of every mesh of the file, in mesh space.
+#[cfg(test)]
+fn triangles_of(data: &[u8]) -> Vec<Vec<[V3; 3]>> {
+    let u = |a: usize| u32::from_le_bytes(data[a..a + 4].try_into().unwrap()) as usize;
+    let half = |a: usize| u16::from_le_bytes(data[a..a + 2].try_into().unwrap()) as usize;
+    let section = |tag: &[u8]| {
+        let at = (0..u(8)).map(|n| 12 + 16 * n).find(|&a| &data[a..a + 4] == tag).unwrap();
+        (u(at + 4), u(at + 12))
+    };
+    let ((meshes, count), (vertices, _), (indices, _)) = (section(b"MESH"), section(b"VERT"), section(b"INDX"));
+    (0..count)
+        .map(|m| {
+            let a = meshes + 48 * m;
+            let [first, _, start, total, size] = std::array::from_fn(|k| u(a + 4 * k));
+            let f = |k: usize| f32::from_bits(u(a + 24 + 4 * k) as u32);
+            let vertex = |n: usize| -> V3 {
+                let at = indices + start + n * size;
+                let v = vertices + 28 * (first + if size == 2 { half(at) } else { u(at) });
+                std::array::from_fn(|k| f(k) + half(v + 2 * k) as f32 / 65535.0 * (f(3 + k) - f(k)))
+            };
+            (0..total / 3).map(|t| std::array::from_fn(|c| vertex(3 * t + c))).collect()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+impl Site {
+    /// World triangles of everything solid: what the test robot looks at.
+    pub fn solid_triangles(&self, data: &[u8]) -> Vec<[V3; 3]> {
+        let meshes = triangles_of(data);
+        let skip: Vec<usize> = self.rooms.iter().flat_map(|r| [r.door, r.backs]).collect();
+        let mut out = Vec::new();
+        for (n, i) in self.instances.iter().enumerate() {
+            let model = &self.models[i.model];
+            let size: V3 = std::array::from_fn(|k| i.high[k] - i.low[k]);
+            // Water, and small things the camera and the walker may brush.
+            if skip.contains(&n) || model.flags & 2 != 0 || (size[0].max(size[2]) < 0.35 && size[1] < 0.6) || model.mesh[0] < 0 {
+                continue;
+            }
+            for t in &meshes[model.mesh[0] as usize] {
+                out.push(t.map(|v| std::array::from_fn(|k| crate::math::dot([i.rows[k][0], i.rows[k][1], i.rows[k][2]], v) + i.rows[k][3])));
+            }
+        }
+        out
+    }
+
+    pub fn room_centres(&self) -> Vec<(f32, f32)> {
+        self.rooms.iter().map(|r| (r.inside.x, r.inside.z)).collect()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1008,17 +1028,21 @@ pub(crate) mod tests {
     #[test]
     fn walls_and_water_stop_the_player_but_not_the_bridge() {
         let s = Site::parse(&tiny()).unwrap();
-        let (x, z) = at(4.0, 0.0);
-        let (nx, _) = s.resolve(x, z).unwrap();
-        assert!(nx - ORIGIN.0 <= 5.0 - 1.0 - PLAYER_RADIUS + 1e-3, "{nx}");
+        let (x, z) = at(2.0, 0.0);
+        let (mut p, mut q) = (x, z);
+        for _ in 0..200 {
+            (p, q) = s.walk(p, q, LEVEL, 0.05, 0.0);
+        }
+        assert!(p - ORIGIN.0 <= 5.0 - 1.0 - PLAYER_RADIUS + 0.01 && s.free(p, q, LEVEL), "{p}");
         let (x, z) = at(-5.2, 0.0);
-        let (nx, nz) = s.resolve(x, z).unwrap();
-        assert!((nx - (ORIGIN.0 - 5.0)).hypot(nz - ORIGIN.1) >= 0.5 + PLAYER_RADIUS - 1e-3);
+        assert!(!s.free(x, z, LEVEL));
+        let (nx, nz) = s.nearest_free(x, z, LEVEL);
+        assert!((nx - (ORIGIN.0 - 5.0)).hypot(nz - ORIGIN.1) >= 0.5 + PLAYER_RADIUS - 0.01);
         let (x, z) = at(6.0, 9.0);
-        assert!(s.resolve(x, z).is_none());
+        assert!(!s.free(x, z, LEVEL));
         let (x, z) = at(0.0, 9.0);
-        assert!(s.resolve(x, z).is_some());
-        assert!(s.surface(x, z).unwrap() > LEVEL + 0.5);
+        let h = s.surface(x, z).unwrap();
+        assert!(h > LEVEL + 0.5 && s.free(x, z, h));
         assert!(s.inside_building([ORIGIN.0 + 5.0, LEVEL + 1.0, ORIGIN.1]));
     }
 
@@ -1096,29 +1120,6 @@ pub(crate) mod tests {
     }
 
     /// Triangles of each mesh of a cooked file, in its own frame.
-    fn triangles_of(data: &[u8]) -> Vec<Vec<[V3; 3]>> {
-        let u = |a: usize| u32::from_le_bytes(data[a..a + 4].try_into().unwrap()) as usize;
-        let half = |a: usize| u16::from_le_bytes(data[a..a + 2].try_into().unwrap()) as usize;
-        let section = |tag: &[u8]| {
-            let at = (0..u(8)).map(|n| 12 + 16 * n).find(|&a| &data[a..a + 4] == tag).unwrap();
-            (u(at + 4), u(at + 12))
-        };
-        let ((meshes, count), (vertices, _), (indices, _)) = (section(b"MESH"), section(b"VERT"), section(b"INDX"));
-        (0..count)
-            .map(|m| {
-                let a = meshes + 48 * m;
-                let [first, _, start, total, size] = std::array::from_fn(|k| u(a + 4 * k));
-                let f = |k: usize| f32::from_bits(u(a + 24 + 4 * k) as u32);
-                let vertex = |n: usize| -> V3 {
-                    let at = indices + start + n * size;
-                    let v = vertices + 28 * (first + if size == 2 { half(at) } else { u(at) });
-                    std::array::from_fn(|k| f(k) + half(v + 2 * k) as f32 / 65535.0 * (f(3 + k) - f(k)))
-                };
-                (0..total / 3).map(|t| std::array::from_fn(|c| vertex(3 * t + c))).collect()
-            })
-            .collect()
-    }
-
     /// Whether a triangle meets the five planes of a view, each moved out by
     /// `margin` metres (Sutherland-Hodgman, so a wall crossing the screen with
     /// no corner on it counts).
@@ -1164,7 +1165,7 @@ pub(crate) mod tests {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
         let data = std::fs::read(path).unwrap();
         let s = Site::parse(&data).unwrap();
-        let meshes = triangles_of(&data);
+        let meshes = super::triangles_of(&data);
         // Wind at its strongest setting (3) moves a vertex by less than this.
         let margin = 0.12;
         let mut views = Vec::new();
@@ -1250,7 +1251,7 @@ pub(crate) mod tests {
             for i in 0..900 {
                 let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);
                 assert!(!s.inside_building([p[0], LEVEL + 1.0, p[1]]), "building at {p:?} t={i}");
-                assert!(s.resolve(p[0], p[1]).is_some(), "water at {p:?}");
+                assert!(s.free(p[0], p[1], s.surface(p[0], p[1]).unwrap_or(LEVEL)), "blocked at {p:?}");
                 let f = crate::player::forward(yaw);
                 let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
                 let m = crate::math::mul(
@@ -1291,11 +1292,8 @@ pub(crate) mod tests {
             let (mut x, mut z) = (room.door_at[0] + out[0] * 0.9, room.door_at[1] + out[1] * 0.9);
             let mut deepest = 0.0_f32;
             for _ in 0..200 {
-                (x, z) = s.resolve(x - out[0] * 0.03, z - out[1] * 0.03).unwrap_or((x, z));
+                (x, z) = s.walk(x, z, LEVEL, -out[0] * 0.03, -out[1] * 0.03);
                 deepest = deepest.max(s.indoors(x, z));
-                let dir = [-out[0], -0.1, -out[1]];
-                let (lift, arm) = s.camera(x, LEVEL, z, dir);
-                assert!(arm > 0.0 && arm <= OUT_BOOM && lift > 0.9);
             }
             println!("room {n}: depth {deepest:.2}, {:.2} m from the centre", (x - cx).hypot(z - cz));
             assert!(deepest > 0.8, "room {n} is not reached ({deepest})");

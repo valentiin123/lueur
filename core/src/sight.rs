@@ -1,0 +1,86 @@
+//! What the camera may not cross: a grid of distances to the built geometry,
+//! computed by the cook from the triangles (`DIST` section), so walls, roofs,
+//! floors, ceilings, stairs and furniture all count, on any number of levels.
+//! A sweep reads a few tens of bytes and allocates nothing.
+
+use super::{LEVEL, ORIGIN, Reader, Site};
+use crate::math::V3;
+
+/// Metres per step of a stored byte.
+const UNIT: f32 = 0.02;
+/// Radius of the ball swept from the walker to the camera (near plane: 0.17 m).
+pub const BALL: f32 = 0.3;
+
+pub struct Field {
+    size: [usize; 3],
+    cell: f32,
+    low: V3,
+    data: Vec<u8>,
+}
+
+impl Field {
+    /// `u32` nx, ny, nz, `f32` cell, x, y, z of the low corner (village space),
+    /// then nx*ny*nz bytes, x fastest, then y.
+    pub(super) fn parse(r: &Reader) -> Option<Self> {
+        let (o, s, _) = r.section(b"DIST")?;
+        let size = [r.u(o)? as usize, r.u(o + 4)? as usize, r.u(o + 8)? as usize];
+        let [cell, x, y, z] = r.floats(o + 12)?;
+        let cells = size[0].checked_mul(size[1])?.checked_mul(size[2])?;
+        (size.iter().all(|&n| n > 1) && cell > 0.0 && 28 + cells <= s).then(|| Self {
+            size,
+            cell,
+            low: [x + ORIGIN.0, y + LEVEL, z + ORIGIN.1],
+            data: r.0[o + 28..o + 28 + cells].to_vec(),
+        })
+    }
+
+    /// Distance from `p` to the nearest geometry, far outside the grid.
+    pub fn at(&self, p: V3) -> f32 {
+        let mut i = [0usize; 3];
+        let mut t = [0.0f32; 3];
+        for k in 0..3 {
+            let v = (p[k] - self.low[k]) / self.cell - 0.5;
+            if v < 0.0 || v >= (self.size[k] - 1) as f32 {
+                return 9.0;
+            }
+            i[k] = v as usize;
+            t[k] = v - i[k] as f32;
+        }
+        let [nx, ny, _] = self.size;
+        let at = |x: usize, y: usize, z: usize| f32::from(self.data[((i[2] + z) * ny + i[1] + y) * nx + i[0] + x]);
+        let row = |y, z| at(0, y, z) + (at(1, y, z) - at(0, y, z)) * t[0];
+        let face = |z| row(0, z) + (row(1, z) - row(0, z)) * t[1];
+        (face(0) + (face(1) - face(0)) * t[2]) * UNIT
+    }
+}
+
+impl Site {
+    /// Room left around `p`: `None` when the village file has no field.
+    pub fn clearance(&self, p: V3) -> Option<f32> {
+        self.field.as_ref().map(|f| f.at(p))
+    }
+
+    /// How far a ball goes from `from` towards `dir` (unit), at most `longest`,
+    /// before it touches something. It starts smaller in a tight spot.
+    pub fn sweep(&self, from: V3, dir: V3, longest: f32) -> f32 {
+        let at = |d: f32| [from[0] + dir[0] * d, from[1] + dir[1] * d, from[2] + dir[2] * d];
+        let Some(field) = &self.field else {
+            // Without a field: march against the buildings only.
+            let mut d = 0.0;
+            while d < longest && !self.inside_building(at(d + 0.1)) {
+                d += 0.1;
+            }
+            return d.min(longest);
+        };
+        let ball = (field.at(from) - 0.02).clamp(0.12, BALL);
+        let mut d = 0.0;
+        while d < longest {
+            let free = field.at(at(d)) - ball;
+            if free < 0.0 && d > 0.0 {
+                return (d - 0.04).max(0.0);
+            }
+            d += free.max(0.04);
+        }
+        longest
+    }
+}
