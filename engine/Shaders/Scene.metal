@@ -1268,7 +1268,7 @@ vertex NatureOut nature_vertex(uint id [[vertex_id]], uint instance [[instance_i
     depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
     constant float4 &area [[buffer(5)]], texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
     texture2d_array<float> albedo [[texture(10)]], texture2d_array<float> normals [[texture(11)]], \
-    texture2d_array<float> orm [[texture(12)]], constant ushort *orm_layers [[buffer(2)]]
+    texture2d_array<float> orm [[texture(12)]], constant ushort *orm_layers [[buffer(6)]]
 #define NATURE_PASS in, u, near, far, noise, area, sky, volume, albedo, normals, orm, orm_layers
 
 // Rocks, trunks, stumps and pebbles.

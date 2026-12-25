@@ -54,6 +54,10 @@ struct Cooked {
 
     /// A copy of one span, for the headers read before the rest.
     func read(_ offset: Int, _ count: Int) throws -> Data {
+        // A damaged header must not ask for all memory.
+        guard offset >= 0, count >= 0, count <= length, offset <= length - count else {
+            throw EngineError("\(name) : fichier tronqué")
+        }
         var out = Data(count: count)
         try out.withUnsafeMutableBytes { try decode([Piece(offset: offset, length: count, into: $0.baseAddress)]) }
         return out
@@ -71,11 +75,15 @@ struct Cooked {
 /// A texture array as `scripts/cook_village.py` writes it: width, height,
 /// layers, levels, block, sRGB (`header`, 24 bytes at `start`), then every mip
 /// of each layer in turn. The texture and the pieces that fill it; distinct
-/// slices and levels are replaced from several threads.
+/// pieces may be decoded on several threads.
 func astcArray(_ device: MTLDevice, header: Data, at start: Int, name: String) throws -> (MTLTexture, [Cooked.Piece]) {
     let (width, height, layers, levels, block, srgb) = header.withUnsafeBytes { b -> (Int, Int, Int, Int, Int, Bool) in
         func u(_ k: Int) -> Int { Int(b.loadUnaligned(fromByteOffset: k * 4, as: UInt32.self)) }
         return (u(0), u(1), u(2), u(3), u(4), u(5) != 0)
+    }
+    guard (1...8192).contains(width), (1...8192).contains(height), (1...2048).contains(layers),
+          levels >= 1, levels <= Int.bitWidth - max(width, height).leadingZeroBitCount else {
+        throw EngineError("\(name) : en-tête de texture abîmé")
     }
     let format: MTLPixelFormat
     switch (block, srgb) {
@@ -94,6 +102,9 @@ func astcArray(_ device: MTLDevice, header: Data, at start: Int, name: String) t
     guard let t = device.makeTexture(descriptor: d) else { throw EngineError("texture \(name)") }
     var pieces: [Cooked.Piece] = []
     pieces.reserveCapacity(layers * levels)
+    // Apple does not say that `replace` may be called on one texture from
+    // several threads at once: one lock a texture, the textures stay parallel.
+    let lock = NSLock()
     var at = start + 24
     for layer in 0..<layers {
         for level in 0..<levels {
@@ -101,6 +112,8 @@ func astcArray(_ device: MTLDevice, header: Data, at start: Int, name: String) t
             let row = (w + block - 1) / block * 16
             let size = row * ((h + block - 1) / block)
             pieces.append(Cooked.Piece(offset: at, length: size, use: { bytes in
+                lock.lock()
+                defer { lock.unlock() }
                 t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: level, slice: layer,
                           withBytes: bytes, bytesPerRow: row, bytesPerImage: 0)
             }))

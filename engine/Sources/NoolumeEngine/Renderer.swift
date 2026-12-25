@@ -544,7 +544,7 @@ public final class Renderer {
                     e.setFragmentTexture(a.albedo, index: 10)
                     e.setFragmentTexture(a.normal, index: 11)
                     e.setFragmentTexture(a.orm, index: 12)
-                    e.setFragmentBytes(a.ormLayers, length: a.ormLayers.count * 2, index: 2)
+                    e.setFragmentBytes(a.ormLayers, length: a.ormLayers.count * 2, index: 6)
                 }
                 e.setVertexBuffer(scanned.vertices, offset: mesh.vertexOffset, index: 0)
                 e.setVertexBytes(mesh.box, length: 32, index: 4)

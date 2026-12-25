@@ -164,7 +164,10 @@ pub fn scatter(data: &[u8], pieces: Vec<Piece>, sink: &(dyn Fn(usize, &[u8]) + S
             if let (Part::Join { .. }, 0, Ok(mut j)) = (&part, done, joined[i].lock()) {
                 j.1 = p.length;
             }
-            parts[k].push((inside, n, part));
+            // An empty segment (damaged file) adds nothing to the piece.
+            if n > 0 {
+                parts[k].push((inside, n, part));
+            }
             done += n;
             from += segments[k].length;
             k += 1;
@@ -504,6 +507,35 @@ mod tests {
         assert!(!scatter(PACKED, vec![piece(usize::MAX, 2)], &none));
         for n in 4..PACKED.len() {
             assert!(!scatter(&PACKED[..n], vec![piece(0, 1)], &none), "{n}");
+        }
+    }
+
+    /// A damaged table with an empty segment in the middle of a piece.
+    #[test]
+    fn an_empty_segment_does_not_panic() {
+        let mut data = b"NPK1".to_vec();
+        data.extend(3u32.to_le_bytes());
+        data.extend(8u64.to_le_bytes());
+        for (at, length) in [(0u64, 4u32), (4, 0), (4, 4)] {
+            data.extend(at.to_le_bytes());
+            for v in [length, length, STORED, 0] {
+                data.extend(v.to_le_bytes());
+            }
+        }
+        data.extend([1, 2, 3, 4, 5, 6, 7, 8]);
+        let handed = Mutex::new(Vec::new());
+        let piece = Piece { offset: 0, length: 8, into: None };
+        assert!(scatter(&data, vec![piece], &|_, b| handed.lock().unwrap().extend_from_slice(b)));
+        assert_eq!(handed.into_inner().unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn scattering_a_damaged_file_does_not_panic() {
+        for at in 0..PACKED.len() {
+            let mut bad = PACKED.to_vec();
+            bad[at] ^= 0x55;
+            let piece = Piece { offset: 0, length: RAW.len(), into: None };
+            scatter(&bad, vec![piece], &|_, _| {});
         }
     }
 
