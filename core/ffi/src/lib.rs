@@ -5,6 +5,8 @@
 //! A `Game` belongs to one thread. `noolume_blades`, `noolume_node` and
 //! `noolume_plant` are pure and may run on any thread.
 
+mod cast;
+
 use std::ffi::{CStr, CString, c_char};
 
 use lueur_core::game::{Game, Input, RunKind, Uniforms};
@@ -119,6 +121,7 @@ pub unsafe extern "C" fn noolume_contact(seed: u32, x: f32, z: f32, size: f32, n
 pub struct Handle {
     game: Game,
     text: CString,
+    cast: Option<lueur_core::character::Cast>,
 }
 
 impl Handle {
@@ -137,7 +140,7 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default() }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None }))
 }
 
 /// # Safety
