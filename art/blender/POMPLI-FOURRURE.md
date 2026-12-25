@@ -41,3 +41,65 @@ Le concept compte environ 92 000 poils courbes à 7 points, éclairés par trac�
 ## Non fait
 
 Pas de rig, pas d'export, pas d'ombre propre de la fourrure en temps réel, aucune mesure de coût ni de chauffe.
+
+
+---
+
+# Pompli v7 (24-25/12) : œuf, bras, bouche, lumière intérieure
+
+Scripts : `pompli_v7_shape.py` (forme, bras, bouches), `pompli_v7.py` (poil, lumière, rendus Cycles), `pompli_v7_anim.py` (os, formes clés, clips), `pompli_v7_phone.py` (aperçu temps réel), `pompli_v7_boards.py`, `pompli_v7_video.py`. Rien dans `engine/`, rien mesuré sur un iPhone. Ce qui suit est une proposition pour le moteur.
+
+## Forme
+Même champ de distance que la Boule v6 : largeur 0,410 m, hauteur 0,482 m (v6 : 0,403 × 0,409). Yeux à 0,205 m sous le sommet, comme en v6, donc à 57 % de la hauteur au lieu de 50 %. Pattes : la même surface que le corps.
+
+## Os et poids (aucune texture de poids : ce sont des fonctions de la position au repos)
+| os | poids | mouvement |
+|---|---|---|
+| `root` | 1 | saut (`hop`), roulis (`roll`) |
+| `top` | (z/H)², borné | penché avant et côté (`lean_x`, `lean_y`) |
+| `foot_l`, `foot_r` | smooth((0,145−z)/0,135) · smooth((∓x+0,012)/0,065) | pas (dy, dz) |
+| `arm_l`, `arm_r` | rigide, une articulation à l'épaule (±0,200 ; 0 ; 0,213) | écart, avancée, rotation autour de l'axe |
+
+Repos des bras : écart 27°, avancée 18°. Longueurs : 0,086 / 0,102 / 0,118 m (variantes 2 / 1 / 3).
+
+**Étirement et écrasement** (`sq`, 0,72 à 1,22) : `z' = z·sq`, `xy' = xy · sq^-0,5 · (1 + 0,45·(1−sq)·(sin(π·z/H) − 0,66))`. Le volume est à peu près conservé (le second facteur fait gonfler le milieu à l'écrasement). Les yeux, la bouche, le centre lumineux et les racines des mèches passent par la même fonction.
+
+## Formes clés
+- Bouche : un seul patch 25 × 6 (lèvres) plus la langue, 9 formes mélangées par poids : `sourire, rieuse, chaton, o, grand, triste, dodo, effort, joie`, drapées sur la face.
+- Yeux : `blink` (aplatit à 14 %), `lid_curve` (arc heureux > 0, triste ou endormi < 0), `eye_size` (surprise 1,2). Reflets cachés au-delà de blink 0,45.
+
+## Lumière intérieure
+Par sommet, sans source de lumière ni rebond. `c` = (0 ; 0 ; 0,285) m, déformé avec le corps ; `r = X − c` ; `V` vers la caméra :
+
+    b²   = |r|² − (r·V)²                      (distance du rayon de vue au centre)
+    core = exp(−b²/0,155²)        fall = exp(−|r|²/0,30²)
+    E    = I · (0,12 + 0,58·core + 0,32·fall) · (0,80 + 0,55·t)      t : 0 racine, 1 pointe
+    teinte = mix(bord (1 ; 0,915 ; 0,93), cœur (1 ; 0,82 ; 0,54), core)
+    couleur = albédo · (lumière de la scène + E·teinte)
+
+`I` = force de la variante (0,60 / 0,74 / 0,50), ×1,62 au crépuscule. Coût par sommet : 2 `exp`, 1 `mix`, une vingtaine d'opérations flottantes ; rien par pixel.
+
+Autour du personnage (crépuscule), trois éléments peu coûteux : un quad additif derrière lui (`0,40·exp(−(b/0,245)²)`, orangé), une tache chaude au sol, un flou quart de résolution des zones claires (bloom ; il coûte par pixel et peut être coupé). Ombre de contact : un décalque, qui s'efface quand il saute.
+
+| état | intensité | hauteur du centre | taille | teinte du cœur | pulsation (profondeur, Hz) |
+|---|---|---|---|---|---|
+| calme | 1,00 | 0 | 1,00 | chaude | 6 %, 0,33 |
+| joie | 1,08 | +12 mm | 1,10 | dorée | 12 %, 2 |
+| surprise | 1,08 | +25 mm | 1,18 | blanche | aucune |
+| triste | 0,55 | −50 mm | 0,85 | bleutée | 5 %, 0,2 |
+| sommeil | 0,45 | −30 mm | 0,95 | ambrée | 28 %, 0,22 |
+| effort | 1,08 | −12 mm | 0,80 | orangée | 14 %, 5 |
+
+## Poil, vent, inertie
+Mèches couchées : direction = 0,95 · tangente d'un flux (vers le bas, loin du visage, avec un tour autour du corps) + 0,31 · normale + 0,23 · hasard par touffe + 0,10 · tourbillon. Longueur 52 mm (v6 : 64).
+
+Vent dans le vertex shader, racines fixes : `décalage = vent · (0,55 + 0,45·sin(2πt/2 − 0,55·k·p)) · L · u^1,6`, avec k = (26 ; 9 ; 11), `u` de 0 à 1 le long de la mèche, plus un frémissement à 2,5 Hz déphasé par mèche, puis remise à la longueur du segment. Saut : un ressort amorti (3,2 Hz, amortissement 0,22) sur CPU, envoyé en uniforme.
+
+## Triangles (aperçu `iphone`)
+Corps 5 000, peau des bras 920, 21 000 mèches du corps et 2 400 des bras (70 200), yeux 576, bouche 480 : **77 176**.
+
+## Clips (24 i/s)
+`attente` 3 s, `marche` 1,8 s (cycle 0,9), `course` 1 s (cycle 0,5), `saut` 2,25 s, `joie` 1,25 s, `surprise` 1,7 s, `triste` 2,4 s, `sommeil` 3 s, `effort` 1,5 s, `bras` 4,25 s, `lumiere` 6 s, `bouches` 3,8 s. Les courbes sont dans `pompli_v7_anim.py`. Les clips attente, marche et course bouclent ; les autres sont des démonstrations à découper.
+
+## Écarts connus
+L'aperçu n'a ni ombrage entre poils, ni reflet de fibre, ni diffusion : poil plus plat et plus rêche que la référence. Les halos et le bloom ne sont pas reproduits dans l'aperçu. Le velours autour des yeux et de la bouche (14 000 poils courts en référence) n'existe pas en temps réel : prévoir une variation de couleur ou de longueur dans la peau.

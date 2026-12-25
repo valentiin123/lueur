@@ -30,6 +30,7 @@ ap.add_argument("--res", type=int, default=1000)
 ap.add_argument("--samples", type=int, default=64)
 ap.add_argument("--tag", default="")
 ap.add_argument("--set", default="")
+ap.add_argument("--every", type=int, default=1)      # test runs: render one frame in N
 args = ap.parse_args(sys.argv[sys.argv.index("--") + 1:])
 os.makedirs(args.out, exist_ok=True)
 S = sh.BODY
@@ -689,7 +690,7 @@ class Pompli:
                 L[:, 2] = local[:, 2] * (1 - 0.86 * q["blink"]) + q["lid_curve"] * e["eh"] * (0.55 - u_ ** 2) * q["blink"]
                 L *= q["eye_size"]
                 set_co(o, L @ e["M"].T + c)
-                o.hide_render = glint and q["blink"] > 0.45
+                o.hide_render = bool(glint and q["blink"] > 0.45)
         lips, tongue = self.mouth(q["mouth"])
         set_co(self.lips, P(lips, q))
         set_co(self.tongue, P(tongue, q))
@@ -697,6 +698,13 @@ class Pompli:
         set_light(self.v["glow"] * q["light"] * env_gain, dz=q["light_dz"], sigma=q["light_size"],
                   warm=q["light_tint"], lift=centre - sh.LIGHT_CENTRE)
         set_halo(q["light"] * self.v["glow"] / 0.6)
+        for nt in (scene.world.node_tree, bpy.data.materials["ground"].node_tree):   # halo follows the body
+            for i in range(3):
+                nt.nodes["halo_centre"].inputs[i].default_value = centre[i] + (q["light_dz"] if i == 2 else 0)
+        lift = min(1.0, q["hop"] / 0.09)                       # contact shade fades when he leaves the ground
+        nodes = bpy.data.materials["ground"].node_tree.nodes
+        nodes["occ"].inputs[4].default_value = 0.12 + 0.45 * lift
+        nodes["tight"].inputs[3].default_value = 0.18 + 0.50 * lift
 
     def objects(self):
         obs = [self.body, self.lips, self.tongue] + [o for e in self.eyes for o, _ in e["obs"]]
@@ -823,6 +831,7 @@ def stage():
     sq_.inputs[0].default_value = math.exp(-1 / 0.19 ** 2)
     nt.links.new(q.outputs[0], sq_.inputs[1])
     occ = nt.nodes.new("ShaderNodeMapRange")
+    occ.name = "occ"
     occ.inputs[3].default_value, occ.inputs[4].default_value = 1.0, 0.12
     nt.links.new(sq_.outputs[0], occ.inputs[0])
     dim = nt.nodes.new("ShaderNodeVectorMath")
@@ -836,6 +845,7 @@ def stage():
     nt.links.new(ab.outputs[0], ft.inputs[0])
     ft.inputs[1].default_value = (0.11, 0.0, 0.0)
     tight = nt.nodes.new("ShaderNodeMapRange")
+    tight.name = "tight"
     tight.interpolation_type = "SMOOTHSTEP"
     tight.inputs[1].default_value, tight.inputs[2].default_value = 0.05, 0.15
     tight.inputs[3].default_value = 0.18
@@ -1080,7 +1090,7 @@ def main():
             frames = int(round(clip["seconds"] * FPS))
             step = clip.get("step", 2)
             aim(cam, suns, env, clip.get("az", 24), clip.get("width", 0.82), clip.get("z", 0.27), 8)
-            for f in range(0, frames, step):
+            for f in range(0, frames, step * args.every):
                 hero.pose(clip["pose"](f / FPS), f / FPS, env_gain=1.0 if env == "jour" else G["dusk_gain"])
                 render(os.path.join(d, f"{f // step:04d}.png"))
     elif args.mode == "phone":

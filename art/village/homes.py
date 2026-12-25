@@ -570,6 +570,15 @@ HOMES = {
         (shelves("cheese"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, R, False), (basket("apples"), 0.32, 0.32, F, False),
         (bed("#6f9a58"), 0.56, 0.93, R, False), (chest, 0.48, 0.3, B, False)],
         [pictures(2)], ("onion", "garlic", "herbs"), ["#b9654f", "#e8cfa0", "#b9654f"])],
+    "h_tower": [("#a89f8e", "flag", "mimo_clock", [
+        (workbench("clock"), 0.82, 0.36, B, False), (shelves("books"), 0.66, 0.21, L, True),
+        (chest, 0.48, 0.3, R, False), (barrel, 0.38, 0.38, B, False)],
+        [clocks(3)], (), ["#4f5a8f", "#d9a860", "#4f5a8f"])],
+    "h_barn": [("#9a7858", "flag", "mimo_shepherd", [
+        (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, B, False),
+        (workbench("wood"), 0.82, 0.48, R, False), (basket("apples"), 0.32, 0.32, B, False),
+        (basket("wool"), 0.32, 0.32, B, False), (chest, 0.48, 0.3, F, False)],
+        [], ("onion", "garlic"), [])],
     "h_stone": [("#b8ac98", "flag", "mimo_shepherd", [
         (hearth(1.55), 0.8, 0.36, B, True), (bed("#e8cfa0"), 0.56, 0.93, L, False), (shelves("cheese"), 0.66, 0.21, R, True),
         (basket("wool"), 0.32, 0.32, B, False), (basket("wool"), 0.32, 0.32, R, False), (dining(), 1.02, 0.45, R, False),
@@ -579,10 +588,16 @@ HOMES = {
 
 
 def furnish(room, rng, name, k):
+    import upstairs  # upstairs imports this module
+
     wall, floor, who, pieces, walls, herbs, rug = HOMES[name][k]
     room.rng, room.hung, room.high, room.missed = rng, [], [], []
     room.shell(rng, wall, floor)
     fit = Fitter(room)
+    if room.stair:
+        fit.taken += [list(r) for r in room.stair["taken"]]
+        fit.taken += upstairs.corridor(room.stair["foot"][0], room.stair["foot"][2])
+        room.high += [list(r) for r in room.stair["taken"]]
     for fn, width, depth, sides, tall in pieces:
         if fit.put(fn, width, depth, sides, tall) and tall:
             room.high.append(fit.taken[-1])
