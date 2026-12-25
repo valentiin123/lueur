@@ -196,3 +196,44 @@ Sur cette mesure la v9 est sous la v7 aussi, pas entre les deux : les clés v7 r
 
 ### Réactions et course
 Effort : corps plus écrasé avec poussée, bras et pieds plus engagés, 3 gouttes en éventail depuis la tempe, pointe vers la tête, avec reflet. Fierté : torse étiré et penché en arrière, bras en arrière, trois étoiles. Sommeil : affaissement, respiration ample, « Z » montants. Course : pieds alternés, roulis 0,095, vue presque de face.
+
+## Pompli v10 (25/12) : moins « squishy »
+
+Seul le mouvement change (`pompli_v10_anim.py`) ; forme, poil, lumière, couleurs, bras et jeu des réactions sont ceux de la v9. Autres fichiers : `pompli_v10.py`, `pompli_v10_video.py`, `pompli_v10_check.py`.
+
+### Paramètres moteur (`ELASTIC`, pas 1/480 s, même équation qu'en v8)
+| paramètre | v9 | v10 |
+|---|---|---|
+| squash | 1.0 | 0.45 |
+| sq_min | 0.72 | 0.88 |
+| sq_max | 1.22 | 1.09 |
+| bulge | 0.45 | 0.2 |
+| body | freq 3.4 ; zeta 0.41 ; gain 2.2 | freq 4.3 ; zeta 0.62 ; gain 0.8 |
+| arms | freq 2.8 ; zeta 0.46 ; gain 360.0 ; lo -17.0 ; hi 46.0 | freq 3.7 ; zeta 0.66 ; gain 130.0 ; lo -7.0 ; hi 16.0 |
+| tips | freq 3.3 ; zeta 0.3 ; gain 0.33 | freq 4.1 ; zeta 0.62 ; gain 0.14 |
+| pose | freq 4.5 ; zeta 0.7 | freq 4.8 ; zeta 0.82 |
+
+`squash` s'applique à chaque cible d'écrasement avant le ressort : `sq = 1 + (sq - 1) * 0,45`.
+Cibles modifiées en plus : balancement du poil à la marche 0,06 → 0,022 ; penché latéral à l'attente 0,004 → 0,002 ; rebonds de joie et de rire réduits ; tremblements d'effort et de peur amortis (constante 0,18 s) ; respiration de marche `sq = 1 + 0,022 cos(2w)` avant `squash`. Nouveau clip `depart-arret`.
+
+### Mesures par clip (v9 → v10)
+Hauteur et largeur : écart extrême dû au seul écrasement/étirement, en % du repos (sans penché, roulis ni pas). Stabilisation : la pose la plus déformée est tenue 1 s puis relâchée ; temps jusqu'à rester sous 0,5 % de hauteur et 3° de bras. Allers-retours : changements de signe au-delà de 0,5 %.
+
+| clip | hauteur % v9 | v10 | largeur % v9 | v10 | stabilisation s v9 | v10 | allers-retours v9 | v10 |
+|---|---|---|---|---|---|---|---|---|
+| attente | -2.9 / +2.8 | -1.3 / +1.2 | -1.6 / +1.7 | -0.7 / +0.7 | 0.19 | 0.05 | 1 | 0 |
+| marche | -1.2 / +0.6 | -1.3 / +1.1 | -0.4 / +0.7 | -0.6 / +0.7 | 0.06 | 0.05 | 0 | 0 |
+| course | -7.1 / +6.2 | -2.2 / +1.7 | -3.3 / +4.5 | -0.9 / +1.2 | 0.23 | 0.07 | 1 | 0 |
+| saut | -27.0 / +22.0 | -11.4 / +9.0 | -8.5 / +20.4 | -4.6 / +6.8 | 0.39 | 0.19 | 2 | 1 |
+| elastique | -28.1 / +6.0 | -12.1 / +0.8 | -3.3 / +21.5 | -0.5 / +7.2 | 0.39 | 0.19 | 2 | 1 |
+| joie | -8.7 / +11.1 | -1.9 / +2.3 | -5.2 / +5.6 | -1.3 / +1.0 | 0.35 | 0.12 | 2 | 0 |
+| rire | -4.5 / 0.0 | -2.8 / 0.0 | +0.0 / +2.8 | +0.0 / +1.5 | 0.22 | 0.07 | 1 | 0 |
+| surprise | -12.9 / +22.0 | -5.3 / +8.1 | -8.5 / +8.6 | -4.1 / +3.0 | 0.38 | 0.17 | 2 | 1 |
+| triste | -9.7 / 0.0 | -4.3 / 0.0 | +0.0 / +6.3 | +0.0 / +2.4 | 0.34 | 0.08 | 2 | 0 |
+| sommeil | -23.6 / -10.5 | -10.6 / -4.8 | +6.9 / +17.3 | +2.7 / +6.3 | 0.38 | 0.18 | 2 | 1 |
+| effort | -24.7 / 0.0 | -10.4 / 0.0 | +0.0 / +18.2 | +0.0 / +6.1 | 0.38 | 0.18 | 2 | 1 |
+| peur | -16.4 / 0.0 | -6.5 / 0.0 | +0.0 / +11.3 | +0.0 / +3.7 | 0.37 | 0.09 | 2 | 0 |
+| curiosite | 0.0 / +4.7 | 0.0 / +2.0 | -2.6 / +0.0 | -1.1 / +0.0 | 0.22 | 0.07 | 1 | 0 |
+| fierte | 0.0 / +18.2 | 0.0 / +7.7 | -7.5 / +0.0 | -4.0 / +0.0 | 0.38 | 0.17 | 2 | 1 |
+| gene | -6.9 / 0.0 | -3.0 / 0.0 | +0.0 / +4.3 | +0.0 / +1.7 | 0.23 | 0.09 | 1 | 0 |
+| depart-arret | -10.5 / +1.6 | -4.1 / +0.1 | -1.0 / +6.8 | -0.1 / +2.3 | 0.35 | 0.08 | 2 | 0 |
