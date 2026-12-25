@@ -54,15 +54,16 @@ pub struct Frame {
     pub cells_built: u32,
 }
 
-/// Puts the cooked village in the world. Call before `noolume_new`. Returns 0
-/// when the file cannot be read.
-///
 /// Decoded length of a packed cooked file, 0 when `data` is not one.
 ///
 /// # Safety
 /// `data` holds `length` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn noolume_unpacked_length(data: *const u8, length: usize) -> usize {
+    // An empty file has no address to give.
+    if data.is_null() {
+        return 0;
+    }
     pack::decoded_length(unsafe { std::slice::from_raw_parts(data, length) }).unwrap_or(0)
 }
 
@@ -72,10 +73,16 @@ pub unsafe extern "C" fn noolume_unpacked_length(data: *const u8, length: usize)
 /// `data` holds `length` readable bytes, `out` has room for `capacity`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn noolume_unpack(data: *const u8, length: usize, out: *mut u8, capacity: usize) -> u32 {
+    if data.is_null() || out.is_null() {
+        return 0;
+    }
     let data = unsafe { std::slice::from_raw_parts(data, length) };
     pack::unpack_into(data, unsafe { std::slice::from_raw_parts_mut(out, capacity) }).into()
 }
 
+/// Puts the cooked village in the world. Call before `noolume_new`. Returns 0
+/// when the file cannot be read.
+///
 /// # Safety
 /// `data` holds `length` readable bytes.
 #[unsafe(no_mangle)]
