@@ -27,6 +27,9 @@ public struct FrameInfo {
     public var fps = 60
     public var triangles = 0
     public var built: UInt32 = 0
+    /// Terrain nodes meshed, grass cells taken in, render targets remade.
+    public var nodes = 0, sown = 0
+    public var remade = false
     /// Targets or history were rebuilt: the frame time is not representative.
     public var reset = false
     public var jitter = SIMD2<Float>(0, 0)
@@ -493,8 +496,10 @@ public final class Renderer {
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
+        var remade = false
         if targets?.mode != mode || targets?.width != rw || targets?.height != rh || targets?.samples != samples
             || targets?.outputWidth != width || targets?.outputHeight != height {
+            remade = true
             do {
                 targets = try Targets(device: device, mode: mode, width: rw, height: rh,
                                       outputWidth: width, outputHeight: height, samples: samples)
@@ -995,6 +1000,7 @@ public final class Renderer {
         info.fps = Int(f.fps)
         info.triangles = Int(f.triangles + f.shadow_triangles)
         info.built = f.cells_built + UInt32(grassCache.created + nodeCache.created)
+        (info.nodes, info.sown, info.remade) = (nodeCache.created, grassCache.created, remade)
         info.jitter = jitter
         (info.planMs, info.groundMs, info.grassMs) = (planMs, groundMs, grassMs)
         (info.gpuWaitMs, info.targetsMs, info.castMs, info.scalerMs) = (gpuWaitMs, targetsMs, castMs, scalerMs)

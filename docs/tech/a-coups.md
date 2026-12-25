@@ -52,4 +52,4 @@ Envoyer le bilan **et** `journal.txt` (app Fichiers). Pour la ligne de l'à-coup
 - `hors draw` grand sans rien d'autre : système ou travail du fil principal hors image (les événements disent lequel).
 
 ## État
-Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent). Aucun test exécutable ici pour ces changements : ils sont tous dans `app/` et dans deux champs de `FrameInfo`. Relecture par un autre agent (règle 4) : à faire.
+Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent). Aucun test exécutable ici pour ces changements : ils sont tous dans `app/` et dans trois champs de `FrameInfo`. Relecture par un autre agent (règle 4) : à faire.

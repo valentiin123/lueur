@@ -16,6 +16,10 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var lastRefresh: CFTimeInterval = 0
     private var gpuMs: Float = 0
     private var probe = CpuProbe()
+    /// For the next interval of the probe.
+    private var events = CpuProbe.Events()
+    private var panelMs = 0.0
+    private var slowCommands = 0
     private var frames = 0
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
@@ -101,6 +105,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         center.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(resumed), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        center.addObserver(self, selector: #selector(screenshot), name: UIApplication.userDidTakeScreenshotNotification, object: nil)
 
         if arguments.contains("-probe"), let device = metalView.device {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
@@ -171,12 +176,18 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         metalView.isPaused = false
     }
 
+    @objc private func screenshot() {
+        events.insert(.screenshot)
+    }
+
     @objc private func lowMemory() {
+        events.insert(.memory)
         Journal.shared.log("alerte mémoire : \(Journal.footprintMB) Mo utilisés")
     }
 
     private func act(_ action: Panel.Action) {
         guard let renderer else { return }
+        events.insert(.button)
         if action != .close {
             renderer.resetPassTimes()
             probe.reset()
@@ -258,6 +269,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let first = firstDraw == 0
         if first { firstDraw = now }
         // An interval of a second or more is a pause, not a frame.
+        let system = CpuProbe.System.now()
+        // Backgrounding clears `lastDraw`, so such a gap is a real stall.
+        if lastDraw > 0 && now - lastDraw >= 1 {
+            Journal.shared.log(String(format: "intervalle de %.0f ms hors arrière-plan à %.1f s, non compté",
+                                      (now - lastDraw) * 1000, now - firstDraw))
+        }
         let elapsed = lastDraw > 0 && now - lastDraw < 1 ? Float(now - lastDraw) : 0
         lastDraw = now
 
@@ -269,6 +286,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let state = ProcessInfo.processInfo.thermalState
         if state != thermal {
             thermal = state
+            events.insert(.heat)
             Journal.shared.log("chaleur : \(state.rawValue) à \(Int(now - firstDraw)) s")
         }
         input.thermal = UInt32(state.rawValue)
@@ -296,11 +314,20 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         guard let drawable else { return }
         if first { Journal.shared.phase("monde") }
         frames += 1
+        let sent = CACurrentMediaTime()
+        let sentAt = now - firstDraw
         commands.addCompletedHandler { [weak self] done in
+            // Same time base as CACurrentMediaTime.
+            let late = (done.gpuEndTime - sent) * 1000
             let gpu = Float((done.gpuEndTime - done.gpuStartTime) * 1000)
             let error = done.error?.localizedDescription
             DispatchQueue.main.async {
                 self?.gpuMs = gpu
+                if gpu > 50 || late > 100, let self, self.slowCommands < 100 {
+                    self.slowCommands += 1
+                    Journal.shared.log(String(format: "GPU lent : exécution %.1f ms, fin %.1f ms après l'envoi, à %.1f s",
+                                              gpu, late, sentAt))
+                }
                 if let error { Journal.shared.log("erreur GPU : \(error)") } else { self?.disarm() }
                 if first {
                     self?.renderer?.note("image 1 : GPU", ms: Double(gpu))
@@ -314,7 +341,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let busy = (CACurrentMediaTime() - started - waited) * 1000 - info.gpuWaitMs
         let cpu = Float(busy)
 
-        if view.preferredFramesPerSecond != info.fps { view.preferredFramesPerSecond = info.fps }
+        let rateChanged = view.preferredFramesPerSecond != info.fps
+        if rateChanged { view.preferredFramesPerSecond = info.fps }
+        var finished = false
         if elapsed > 0 {
             let ms = elapsed * 1000
             let sample = NoolumeSample(frame_ms: ms, gpu_ms: gpuMs, cpu_ms: cpu,
@@ -324,14 +353,31 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             // rebuilds targets after a button, and the lowered idle rate.
             let hidden = !onScreen || afterReset || (info.fps < 60 && ms < 40)
             afterReset = info.reset
-            probe.interval(Double(ms), at: now - firstDraw, hidden: hidden)
+            if let line = probe.interval(Double(ms), at: now - firstDraw, hidden: hidden, system: system, events: events) {
+                Journal.shared.log(line)
+            }
             let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: hidden ? 0 : ms,
                                      gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
-            if noolume_sample(renderer.game, sample, hitch) != 0 { finishRun(renderer) }
+            finished = noolume_sample(renderer.game, sample, hitch) != 0
+        } else {
+            // No interval to judge, but the counters must not span the gap.
+            _ = probe.interval(0, at: 0, hidden: true, system: system, events: events)
         }
+        // What happens from here on belongs to the next interval.
+        events = []
+        if rateChanged { events.insert(.rate) }
+        if info.reset { events.insert(.reset) }
+        if info.remade { events.insert(.targets) }
+        if finished {
+            events.insert(.runEnd)
+            finishRun(renderer)
+        }
+        panelMs = 0
         if now - lastRefresh > 0.5 {
             lastRefresh = now
+            let before = CACurrentMediaTime()
             refresh(force: false)
+            panelMs = (CACurrentMediaTime() - before) * 1000
         }
         var parts = CpuProbe.Parts()
         parts.gpuWait = info.gpuWaitMs
@@ -341,6 +387,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         parts.ground = info.groundMs
         parts.grass = info.grassMs
         parts.scaler = info.scalerMs
+        parts.panel = panelMs
+        (parts.nodes, parts.sown) = (info.nodes, info.sown)
         parts.encode = max(busy - parts.core - parts.targets - parts.ground - parts.grass - parts.scaler, 0)
         parts.total = (CACurrentMediaTime() - entered) * 1000
         parts.thread = CpuProbe.threadMs() - threadStart
@@ -367,8 +415,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let text = reportText(renderer)
         Journal.shared.log(text)
         let stamp = Int(Date().timeIntervalSince1970)
-        Journal.shared.write(renderer.text(3), to: "mesure-\(stamp).csv")
-        Journal.shared.write(text, to: "bilan-\(stamp).txt")
+        Journal.shared.writeLater(renderer.text(3), to: "mesure-\(stamp).csv")
+        Journal.shared.writeLater(text, to: "bilan-\(stamp).txt")
         panel.showReport(text)
     }
 
