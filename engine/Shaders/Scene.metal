@@ -1475,18 +1475,20 @@ vertex NatureOut nature_vertex(uint id [[vertex_id]], uint instance [[instance_i
     depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
     constant float4 &area [[buffer(5)]], texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
     texture2d_array<float> albedo [[texture(10)]], texture2d_array<float> normals [[texture(11)]], \
-    texture2d_array<float> orm [[texture(12)]]
-#define NATURE_PASS in, u, near, far, noise, area, sky, volume, albedo, normals, orm
+    texture2d_array<float> orm [[texture(12)]], constant ushort *orm_layers [[buffer(6)]]
+#define NATURE_PASS in, u, near, far, noise, area, sky, volume, albedo, normals, orm, orm_layers
 
 // Rocks, trunks, stumps and pebbles.
 static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                             texture2d<float> noise, float4 area, texture2d<float> sky, texture3d<float> volume,
-                            texture2d_array<float> albedo, texture2d_array<float> normals, texture2d_array<float> orm) {
+                            texture2d_array<float> albedo, texture2d_array<float> normals, texture2d_array<float> orm,
+                            constant ushort *orm_layers) {
     float3 n = normalize(float3(in.normal));
     float3 t = normalize(float3(in.tangent.xyz) - n * dot(n, float3(in.tangent.xyz)) + 1e-5);
     float3 nm = normals.sample(aniso, in.uv, in.layer, bias(u.detail.x * 0.5)).rgb * 2.0 - 1.0;
     float3 bump = normalize(t * nm.x + cross(n, t) * (nm.y * in.tangent.w) + n * max(nm.z, 0.2));
-    float3 material = orm.sample(tiled, in.uv, in.layer, bias(u.detail.x * 0.5)).rgb;
+    // Repeated orm layers are kept once (scripts/pack_assets.py, share_layers).
+    float3 material = orm.sample(tiled, in.uv, orm_layers[in.layer], bias(u.detail.x * 0.5)).rgb;
     float3 base = albedo.sample(aniso, in.uv, in.layer, bias(u.detail.x)).rgb * float3(in.color.rgb);
     float ao = float(in.color.a) * material.r;
     float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));

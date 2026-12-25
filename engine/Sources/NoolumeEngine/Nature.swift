@@ -27,6 +27,8 @@ final class Nature {
             let impostor: Impostor?
         }
         let textures: [String: Span]
+        /// Orm layer of each layer, for the arrays that share some (scripts/pack_assets.py).
+        let ormLayers: [String: [UInt16]]?
         let meshes: [Mesh]
         let kits: [Kit]
         let vertices, indices: Span
@@ -44,7 +46,11 @@ final class Nature {
         /// Centre and radius, then layer, of the impostor.
         let impostor: [SIMD4<Float>]?
     }
-    struct Arrays { let albedo, normal, orm: MTLTexture }
+    struct Arrays {
+        let albedo, normal, orm: MTLTexture
+        /// Layer of `orm` for each layer of the others.
+        var ormLayers: [UInt16] = []
+    }
 
     let vertices, indices: MTLBuffer
     let meshes: [Mesh]
@@ -57,19 +63,19 @@ final class Nature {
     let described: [NoolumeKit]
 
     init(device: MTLDevice, url: URL) throws {
-        let data = try cookedData(url)
-        guard data.count > 8, data.prefix(4).elementsEqual("NNAT".utf8) else { throw EngineError("nature illisible") }
-        let length = data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }
-        let header = try JSONDecoder().decode(Header.self, from: data.subdata(in: 8..<8 + length))
+        let cooked = try Cooked(url)
+        let start = try cooked.read(0, 8)
+        guard start.prefix(4).elementsEqual("NNAT".utf8) else { throw EngineError("nature illisible") }
+        let length = start.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }
+        let header = try JSONDecoder().decode(Header.self, from: try cooked.read(8, length))
         let blob = (8 + length + 15) / 16 * 16
 
-        func buffer(_ span: Header.Span) throws -> MTLBuffer {
-            let made = data.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress! + blob + span.offset, length: span.size) }
-            guard let made else { throw EngineError("nature : mémoire") }
-            return made
-        }
-        vertices = try buffer(header.vertices)
-        indices = try buffer(header.indices)
+        let (vertexBuffer, vertexPiece) = try cooked.buffer(device, at: blob + header.vertices.offset,
+                                                            size: header.vertices.size)
+        let (indexBuffer, indexPiece) = try cooked.buffer(device, at: blob + header.indices.offset,
+                                                          size: header.indices.size)
+        vertices = vertexBuffer
+        indices = indexBuffer
         meshes = header.meshes.map {
             Mesh(vertexOffset: $0.vertex * Village.vertexStride, indexOffset: $0.index, indexCount: $0.count,
                  array: $0.array, type: $0.wide ? .uint32 : .uint16, closed: $0.closed ?? false,
@@ -97,21 +103,28 @@ final class Nature {
             return k
         }
 
-        // Copying the textures is what takes time: one core each.
         let names = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512", "ground_1024"]
             .flatMap { a in ["albedo", "normal", "orm"].map { "\(a)_\($0)" } } + ["impostor_albedo", "impostor_normal"]
-        var made = [Result<MTLTexture, Error>?](repeating: nil, count: names.count)
-        made.withUnsafeMutableBufferPointer { out in
-            let out = out
-            DispatchQueue.concurrentPerform(iterations: names.count) { i in
-                out[i] = Result {
-                    guard let span = header.textures[names[i]] else { throw EngineError("nature : \(names[i]) absent") }
-                    return try astcArray(device, data, at: blob + span.offset, name: names[i])
-                }
-            }
+        let starts = try names.map { name -> Int in
+            guard let span = header.textures[name] else { throw EngineError("nature : \(name) absent") }
+            return blob + span.offset
         }
-        let textures = try made.map { try $0!.get() }
-        arrays = (0..<4).map { Arrays(albedo: textures[$0 * 3], normal: textures[$0 * 3 + 1], orm: textures[$0 * 3 + 2]) }
+        var headers = [Data](repeating: Data(), count: names.count)
+        var raw = [UInt8](repeating: 0, count: 24 * names.count)
+        try raw.withUnsafeMutableBytes { out in
+            try cooked.decode(starts.enumerated().map {
+                Cooked.Piece(offset: $0.element, length: 24, into: out.baseAddress! + 24 * $0.offset)
+            })
+        }
+        for i in names.indices { headers[i] = Data(raw[24 * i..<24 * i + 24]) }
+        let made = try names.indices.map { try astcArray(device, header: headers[$0], at: starts[$0], name: names[$0]) }
+        try cooked.decode([vertexPiece, indexPiece] + made.flatMap { $0.1 })
+        let textures = made.map { $0.0 }
+        arrays = (0..<4).map {
+            Arrays(albedo: textures[$0 * 3], normal: textures[$0 * 3 + 1], orm: textures[$0 * 3 + 2],
+                   ormLayers: header.ormLayers?[["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"][$0]]
+                       ?? (0..<textures[$0 * 3].arrayLength).map { UInt16($0) })
+        }
         ground = Arrays(albedo: textures[12], normal: textures[13], orm: textures[14])
         impostorAlbedo = textures[15]
         impostorNormal = textures[16]
