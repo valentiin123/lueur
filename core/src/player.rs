@@ -265,7 +265,8 @@ impl Player {
             self.rise = 0.0;
         }
         // The head and body stop under what juts out too.
-        if self.rise > 0.0 && village::site().is_some_and(|v| v.in_solid(self.x, height, self.z)) {
+        let shut = |v: &village::Site| v.in_solid(self.x, height, self.z) || !v.free(self.x, self.z, height) && v.free(self.x, self.z, self.height);
+        if self.rise > 0.0 && village::site().is_some_and(shut) {
             (height, self.rise) = (self.height, 0.0);
         }
         if self.rise <= 0.0 && height <= support {
@@ -384,7 +385,7 @@ impl Player {
         let ground = |v: &village::Site| {
             let here = v.surface(c.eye[0], c.eye[2])?;
             let mut high = here;
-            for r in [0.3, 0.6] {
+            for r in [0.3, 0.6, 0.9] {
                 for (dx, dz) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
                     if let Some(g) = v.surface(c.eye[0] + dx, c.eye[2] + dz) {
                         if inside == 0.0 {

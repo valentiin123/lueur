@@ -53,12 +53,16 @@ impl Site {
             .rooms
             .iter()
             .filter(move |r| (r.inside.x - x).hypot(r.inside.z - z) < 8.0)
-            .flat_map(|r| r.walls.iter().chain(&r.furniture))
-            .filter(move |b| level(b, feet))
+            // Walls hold until the storey above takes over, halfway up a flight too.
+            .flat_map(move |r| {
+                let walls = r.walls.iter().filter(move |b| b.height[0] < feet + HEIGHT && b.height[1] > feet - 0.05);
+                walls.chain(r.furniture.iter().filter(move |b| level(b, feet)))
+            })
             .map(|b| (b, INDOOR_RADIUS));
         // Upper storeys: walls and railings of whoever has their feet in them.
         let storeys = self.storeys.iter().filter(move |b| feet >= b.height[0] && feet < b.height[1]).map(|b| (b, INDOOR_RADIUS));
-        self.boxes.iter().filter(move |b| level(b, feet)).map(|b| (b, PLAYER_RADIUS)).chain(rooms).chain(storeys)
+        let lintels = self.lintels.iter().filter(move |b| level(b, feet)).map(|b| (b, INDOOR_RADIUS));
+        self.boxes.iter().filter(move |b| level(b, feet)).map(|b| (b, PLAYER_RADIUS)).chain(rooms).chain(storeys).chain(lintels)
     }
 
     fn tops<'a>(&'a self, x: f32, z: f32) -> impl Iterator<Item = f32> + 'a {
@@ -80,7 +84,8 @@ impl Site {
             .iter()
             .filter(|v| overlaps(v, x, z, 0.0) && feet >= v.height[0] - 0.1 && feet < v.height[1])
             .map(|v| v.height[1]);
-        floors.chain(rooms).filter(|&c| c >= feet + HEIGHT - 0.05).fold(f32::INFINITY, f32::min)
+        let doors = self.lintels.iter().filter(|b| overlaps(b, x, z, INDOOR_RADIUS)).map(|b| b.height[0]);
+        floors.chain(rooms).chain(doors).filter(|&c| c >= feet + HEIGHT - 0.05).fold(f32::INFINITY, f32::min)
     }
 
     /// Whether the walker may be at `(x, z)` with its feet at `feet`.

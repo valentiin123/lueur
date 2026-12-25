@@ -219,6 +219,7 @@ impl Block {
 
 /// Radius against the walls of a room: its doors are only 0.72 m wide.
 const INDOOR_RADIUS: f32 = 0.2;
+const DOOR_HEIGHT: f32 = 1.18;
 /// The camera widens nothing but shortens to this inside a room.
 pub const ROOM_BOOM: f32 = 2.1;
 
@@ -298,6 +299,8 @@ pub struct Site {
     volumes: Vec<Block>,
     field: Option<sight::Field>,
     voxels: Option<sight::Voxels>,
+    /// The wall above each door: nobody jumps through it.
+    lintels: Vec<Block>,
     /// Per instance: thin or leafy, seen through when it hides the walker.
     thin: Vec<bool>,
     pub half: f32,
@@ -560,6 +563,16 @@ impl Site {
             let p = r.inside.local(c[0], c[1]);
             p[0].abs() < r.inside.half[0] && p[1].abs() < r.inside.half[1]
         }));
+        let lintels = rooms
+            .iter()
+            .map(|r| {
+                let p = r.inside.local(r.door_at[0], r.door_at[1]);
+                let across = p[0].abs() - r.inside.half[0] > p[1].abs() - r.inside.half[1];
+                let half = if across { [0.12, 0.45] } else { [0.45, 0.12] };
+                let floor = r.inside.height[0];
+                Block { x: r.door_at[0], z: r.door_at[1], half, height: [floor + DOOR_HEIGHT, r.inside.height[1] + 0.3], ..r.inside }
+            })
+            .collect();
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
@@ -577,6 +590,7 @@ impl Site {
             volumes,
             field: sight::Field::parse(&r),
             voxels: sight::Voxels::parse(&r),
+            lintels,
             thin,
             half: meta[0],
             terrace: [meta[1], meta[2], meta[3], meta[4], meta[5]],
