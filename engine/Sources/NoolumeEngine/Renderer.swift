@@ -310,15 +310,17 @@ public final class Renderer {
 
     private static func scenePipelines(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Pipelines {
         func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false,
-                  add: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
+                  add: Bool = false, premultiplied: Bool = false,
+                  hands: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
-            if leaf {
+            // `hands`: two levels of detail share the samples (`sample_mask`).
+            if leaf || hands {
                 let constants = MTLFunctionConstantValues()
                 var coverage = samples > 1
                 constants.setConstantValue(&coverage, type: .bool, index: 0)
                 d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: constants)
-                d.isAlphaToCoverageEnabled = coverage
+                d.isAlphaToCoverageEnabled = leaf && coverage
             } else {
                 d.fragmentFunction = library.makeFunction(name: fragment)
             }
@@ -341,14 +343,14 @@ public final class Renderer {
         }
         let made = try Pipelines(ground: make("ground_vertex", "ground_fragment"),
                                  grass: make("grass_vertex", "grass_fragment"),
-                                 plant: make("plant_vertex", "plant_fragment"),
+                                 plant: make("plant_vertex", "plant_fragment", hands: true),
                                  // A baseline library of the image test has no solid variant.
                                  plantSolid: make("plant_vertex", library.functionNames.contains("plant_solid_fragment")
                                                   ? "plant_solid_fragment" : "plant_fragment"),
                                  water: make("water_vertex", "water_fragment", blend: true, premultiplied: true),
                                  sky: make("sky_vertex", "sky_fragment"),
                                  village: make("village_vertex", "village_fragment"),
-                                 villageFade: make("village_vertex", "village_fade_fragment"),
+                                 villageFade: make("village_vertex", "village_fade_fragment", hands: true),
                                  villageLeaf: make("village_vertex", "village_leaf_fragment", leaf: true),
                                  villageWater: make("village_water_vertex", "water_fragment", blend: true,
                                                     premultiplied: true),
@@ -358,7 +360,7 @@ public final class Renderer {
                                  drop: library.makeFunction(name: "drop_vertex") == nil ? nil
                                      : make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
                                  natureSolid: make("nature_vertex", "nature_fragment"),
-                                 natureFade: make("nature_vertex", "nature_fade_fragment"),
+                                 natureFade: make("nature_vertex", "nature_fade_fragment", hands: true),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
                                  impostor: make("impostor_vertex", "impostor_fragment", leaf: true),
                                  halo: make("halo_vertex", "halo_fragment", blend: true, add: true))
