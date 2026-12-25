@@ -124,6 +124,14 @@ de 512 triangles fait une grappe plus grosse). Coût : O(n × voisins) à la cui
 Écarté : pas de coupe des maillages concernés (ce sont les plus gros) ; biais de profondeur (change
 l'image). Ces coplanaires sont aussi un défaut des sources (`art/village/`), signalé, non corrigé ici.
 
+Résultat : village recuit, **0 paire inversée** sur 263 723 paires coplanaires trouvées
+(`scripts/test_village_parts.py <village.nvil>` ; avec `--without-groups` : 31 773 inversées, échec).
+6 001 grappes, la plus grosse de 809 triangles ; village en vue 106 → 107 k sommets. Les 3 tests
+`cooked_village` passent sur ce fichier. Cuisson de bout en bout réussie (`fetch_assets.py`, `build.py`,
+`cook_village.py`), avant le correctif ; le fichier corrigé a été obtenu par `village_parts.py`, la même
+fonction `add_parts`. Non vérifié : l'ordre entre deux instances d'un même maillage dont une seule est
+coupée. Swift de 594317a relu, non compilé. Image non comparée.
+
 ## Sol dans l'ombre proche (piste 3)
 Algorithme (écrit avant le code). `planner.rs`, par image et par nœud de sol : le test par sphère reste
 le premier filtre (on n'ajoute jamais de nœud). S'il passe et que le maillage du nœud existe déjà, sa
@@ -134,12 +142,22 @@ de `node_bounds` est celle de la vue, faite une fois ; aucune allocation. Le bud
 sur `inner`, par sphère) ne change pas. Écarté : découper les nœuds (plus de tirages, maillage à
 changer) ; élimination par triangle (CPU par image).
 
+Résultat (VPS, 8 vues, village recuit) : ombre proche du sol **138 k → 68 k triangles, 73 k → 36 k
+sommets** par redessin (60 % restent hors boîte, dans des nœuds à cheval). Total « scène » inchangé : il
+ne compte pas les ombres. CPU et temps GPU : non mesurés.
+Test `a_node_left_out_of_the_near_cascade_casts_nothing_in_it` : 16 vues, tous les sommets de chaque
+nœud écarté sont du même côté hors de la cascade (137 gardés, 71 retirés par leur boîte). Contrôle
+négatif (marge négative) : échec. Aucun Swift ni Metal changé.
+
+Réunion : `planner.rs` seulement (bloc des nœuds, fonction `in_shadow`, un test) ; si feat/eau touche le
+même bloc, garder `NODE_SEEN` tel quel et `casts` pour `NODE_NEAR`.
+
 ## Pistes suivantes
 1. Village : il reste 19 % hors champ (grappes de 256, ou élimination des grappes vues de dos par cône de
    normales : 35 % de dos), puis occlusion par grappe (31 % cachés).
 2. Ombre proche des plantes (376 k sommets par redessin) : niveau de détail d'ombre, seulement si la
    silhouette dans la carte d'ombre est identique.
-3. Sol : 80 % de l'ombre proche hors boîte ; éliminer les nœuds par la boîte de la cascade.
+3. (fait, voir plus haut) Sol dans l'ombre proche.
 4. Plantes et nature : 25 à 46 % de triangles sans centre de pixel. Niveaux de détail à comparer image
    contre image avant tout changement.
 5. Feuillage des arbres : mêmes grappes que le village (grands arbres proches).
