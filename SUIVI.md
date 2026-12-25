@@ -23,3 +23,7 @@
 | Son, 1re tranche : relue (feat/son-relu 3fb2064), sons dans une release brouillon à ne jamais publier ; proposé à la 0.17 | jamais écoutée par Valentin | sa-0-4f9980b8 |
 | Apprentissage, 1re tranche (feat/apprentissage) : cœur codé, pas branché au jeu | attend les décisions et éléments de Valentin | terminé |
 | Optimisations réunies et relues (perf/reunion-2 7f75727) | proposées à la 0.17 | sa-0-4f9980b8 |
+| 0.17.0 : saut, physique, caméra, étages, son | livrée (af78878), non essayée sur iPhone ; 12 traversées restantes | terminé |
+| 0.18.0 : Pompli v10 dans le jeu, au loin, herbe | en cours | sa-0-9f69016b |
+| Physique : traversées et largeur de Pompli | en cours (fix/physique-2) | sa-1-3f553349 |
+| Optimisation : coût de Pompli | en cours (perf/pompli) | sa-2-02ff672a |
