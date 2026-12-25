@@ -144,5 +144,6 @@ typedef struct {
     uint32_t texture_offsets[64];
 } NoolumeCastAssets;
 
-uint32_t noolume_load_characters(const uint8_t *data, size_t length, NoolumeCastAssets *out);
+// `data`: the header and models (decoded) of a file of `file_length` bytes.
+uint32_t noolume_load_characters(const uint8_t *data, size_t length, size_t file_length, NoolumeCastAssets *out);
 NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);

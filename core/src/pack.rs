@@ -6,6 +6,10 @@
 //! Segments follow one another and cover the decoded file: they are decoded in
 //! parallel, each straight into its own slice (`unpack_into`) or into the
 //! destinations of the engine (`scatter`). O(bytes), once, at loading.
+//!
+//! `"NPK2"` is the same followed by the CRC-32 of everything before it, checked
+//! before anything is decoded: a damaged byte is always refused (the zstd
+//! checksums miss the table, the runs and the segments stored as they are).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +20,9 @@ const VERTICES: u32 = 1;
 const INDICES: u32 = 2;
 /// Kept as it is by the packer: compression gained next to nothing.
 const STORED: u32 = 3;
+/// 24 byte skinned vertices of the characters.
+const SKINNED: u32 = 4;
+const SKIN: usize = 24;
 /// Far above any cooked file: a corrupt length must not ask for all memory.
 const LIMIT: usize = 1 << 30;
 
@@ -34,9 +41,13 @@ fn u64_at(data: &[u8], at: usize) -> Option<usize> {
     usize::try_from(u64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?)).ok()
 }
 
+fn packed(data: &[u8]) -> bool {
+    matches!(data.get(..4), Some(b"NPK1" | b"NPK2"))
+}
+
 /// Length of the decoded file; `None` when `data` is not packed.
 pub fn decoded_length(data: &[u8]) -> Option<usize> {
-    if data.get(..4)? != b"NPK1" {
+    if !packed(data) {
         return None;
     }
     u64_at(data, 8).filter(|&n| n <= LIMIT)
@@ -44,6 +55,12 @@ pub fn decoded_length(data: &[u8]) -> Option<usize> {
 
 fn segments(data: &[u8]) -> Option<Vec<Segment<'_>>> {
     let total = decoded_length(data)?;
+    let data = if data.starts_with(b"NPK2") {
+        let (body, sum) = data.split_last_chunk::<4>()?;
+        (crc32fast::hash(body) == u32::from_le_bytes(*sum)).then_some(body)?
+    } else {
+        data
+    };
     let count = u32_at(data, 4)?;
     let mut body = count.checked_mul(24)?.checked_add(16)?;
     if body > data.len() {
@@ -111,7 +128,7 @@ type Joined = Mutex<(Vec<u8>, usize)>;
 /// piece without destination. A file that is not packed is read as it is.
 /// False on a damaged file or a wrong piece; destinations are then unspecified.
 pub fn scatter(data: &[u8], pieces: Vec<Piece>, sink: &(dyn Fn(usize, &[u8]) + Sync)) -> bool {
-    let packed = data.get(..4) == Some(b"NPK1");
+    let packed = packed(data);
     let total = if packed { decoded_length(data) } else { Some(data.len()) };
     let Some(total) = total else { return false };
     let mut end = 0;
@@ -251,7 +268,7 @@ fn parallel<J: Send>(
 
 /// The decoded file, or `data` itself when it is not packed.
 pub fn load(data: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
-    if data.get(..4) != Some(b"NPK1") {
+    if !packed(data) {
         return Some(data.into());
     }
     // The whole table is checked before the memory is asked for.
@@ -281,8 +298,42 @@ fn decode(
     match segment.filter {
         VERTICES => vertices(scratch, out),
         INDICES => indices(scratch, segment.runs, out),
+        SKINNED => skinned(scratch, out),
         _ => None,
     }
+}
+
+/// From 24 byte planes of differences back to skinned vertices: u16 zigzag
+/// differences for bytes 0..6 and 20..24, byte differences for 6..20, then the
+/// bytes after the last whole vertex as they are. One column at a time.
+fn skinned(planes: &[u8], out: &mut [u8]) -> Option<()> {
+    let n = out.len() / SKIN;
+    if planes.len() != out.len() {
+        return None;
+    }
+    let (columns, tail) = planes.split_at(n * SKIN);
+    let (vertices, rest) = out.split_at_mut(n * SKIN);
+    rest.copy_from_slice(tail);
+    if n == 0 {
+        return Some(());
+    }
+    for k in [0, 2, 4, 20, 22] {
+        let mut word = 0u16;
+        let (low, high) = columns[k * n..(k + 2) * n].split_at(n);
+        for ((vertex, &l), &h) in vertices.chunks_exact_mut(SKIN).zip(low).zip(high) {
+            let z = u16::from_le_bytes([l, h]);
+            word = word.wrapping_add((z >> 1) ^ 0u16.wrapping_sub(z & 1));
+            vertex[k..k + 2].copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    for k in 6..20 {
+        let mut byte = 0u8;
+        for (vertex, &d) in vertices.chunks_exact_mut(SKIN).zip(&columns[k * n..(k + 1) * n]) {
+            byte = byte.wrapping_add(d);
+            vertex[k] = byte;
+        }
+    }
+    Some(())
 }
 
 /// From 28 byte planes of differences back to whole vertices: u16 zigzag
@@ -455,6 +506,33 @@ mod tests {
     fn decodes_what_the_packer_wrote() {
         assert_eq!(load(PACKED).as_deref(), Some(RAW));
         assert_eq!(load(RAW).as_deref(), Some(RAW), "a raw file is read as it is");
+    }
+
+    /// Characters: `tests/data/skin.*` (same command).
+    const SKIN_PACKED: &[u8] = include_bytes!("../tests/data/skin.npk");
+    const SKIN_RAW: &[u8] = include_bytes!("../tests/data/skin.raw");
+
+    #[test]
+    fn characters_decode_to_the_cooked_bytes() {
+        assert_eq!(load(SKIN_PACKED).as_deref(), Some(SKIN_RAW));
+        assert!(crate::character::Library::parse(SKIN_RAW).is_some());
+    }
+
+    #[test]
+    fn a_damaged_characters_file_is_refused() {
+        for length in 4..SKIN_PACKED.len() {
+            assert!(load(&SKIN_PACKED[..length]).is_none(), "cut at {length}");
+        }
+        let mut bad = SKIN_PACKED.to_vec();
+        for at in 0..bad.len() {
+            for bit in 0..8 {
+                bad[at] ^= 1 << bit;
+                // A damaged signature reads the file as it is: the parser refuses it.
+                let read = load(&bad);
+                assert!(read.is_none_or(|b| crate::character::Library::parse(&b).is_none()), "byte {at} bit {bit}");
+                bad[at] ^= 1 << bit;
+            }
+        }
     }
 
     /// Every length around the blocks of sixteen, against the plain decoder.

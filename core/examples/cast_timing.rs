@@ -7,7 +7,7 @@ use lueur_core::character::{Cast, HeroState, Library};
 
 fn main() {
     let path = std::env::args().nth(1).expect("characters.nchr");
-    let library = Arc::new(Library::parse(&std::fs::read(path).expect("read")).expect("library"));
+    let library = Arc::new(Library::parse(&lueur_core::pack::load(&std::fs::read(path).expect("read")).expect("pack")).expect("library"));
     let mut place = |_: &str, [x, z]: [f32; 2]| [x, 0.0, z];
     let mut cast = Cast::new(library, Some(&mut place));
     let mut all = [0.0; 16];

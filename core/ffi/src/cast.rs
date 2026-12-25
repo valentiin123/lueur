@@ -26,13 +26,14 @@ pub struct CastAssets {
     pub texture_offsets: [u32; 64],
 }
 
-/// Reads characters.nchr. Returns 0 when it cannot be used.
+/// Reads the header and models of characters.nchr, decoded length
+/// `file_length`. Returns 0 when it cannot be used.
 ///
 /// # Safety
 /// `data` holds `length` readable bytes, `out` is writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_load_characters(data: *const u8, length: usize, out: *mut CastAssets) -> u32 {
-    if !character::install(unsafe { std::slice::from_raw_parts(data, length) }) {
+pub unsafe extern "C" fn noolume_load_characters(data: *const u8, length: usize, file_length: usize, out: *mut CastAssets) -> u32 {
+    if !character::install(unsafe { std::slice::from_raw_parts(data, length) }, file_length) {
         return 0;
     }
     let Some(library) = character::library() else { return 0 };
