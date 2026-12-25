@@ -95,3 +95,5 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Essai de la 0.14.0** : chauffe encore perceptible mais acceptable, des optimisations sont attendues. Les plantes de la 0.14 sont moins réussies que celles de la 0.13 : reprendre la disposition de la **0.13.0** (6f409bd), pas celle de la 0.11.
 - **Déplacement du héros** : le héros ne doit pas glisser pendant que ses pieds bougent ; il avance exactement au rythme du mouvement de ses pieds.
 - **Mesures 0.14.0, iPhone 13** (ses captures) : paliers sobre 59,6 i/s (GPU 18,1 ms, 842 k triangles), moyen 36,9 i/s (25,0 ms, 1242 k), riche 30 i/s (25,1 ms, 1489 k), chaleur modérée ; pire image en jeu 316,9 ms à 128,2 s dont 302,5 ms d’attente écran ; démarrage 1489 ms ; mémoire en pointe 745 Mo.
+- **GPU / 3D** (25/12) : passer par Colab plutôt que par l’autre service, car il est gratuit. Colab d’abord, Modal seulement si Colab refuse ou ne convient pas.
+- **Modal, jamais facturé** (25/12) : ne pas continuer Modal si cela doit lui être facturé ; chercher alors un autre service gratuit. Crédit inclus : 30 $ par mois, plafond du script : 25 $.
