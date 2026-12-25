@@ -1594,7 +1594,8 @@ struct Impostor { float4 centre; float4 layer; };   // centre.w: radius
 struct ImpostorOut {
     float4 position [[position]];
     float3 world;
-    float2 uv;
+    float2 uv, uv1, uv2;
+    float3 weights;
     float3 turn0 [[flat]], turn1 [[flat]], turn2 [[flat]];
     uint layer [[flat]];
     float fade [[flat]];
@@ -1616,18 +1617,25 @@ vertex ImpostorOut impostor_vertex(uint id [[vertex_id]], uint instance [[instan
     d.y = max(d.y, 0.0);
     d = normalize(d);
     float2 oct = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
-    float2 frame = floor((float2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5) * 7.0 + 0.5);
-    float2 e = frame / 7.0 * 2.0 - 1.0;
-    float2 xz = float2(e.x + e.y, e.x - e.y) * 0.5;
-    float3 fd = normalize(float3(xz.x, 1.0 - abs(xz.x) - abs(xz.y), xz.y));
-    float3 right = cross(float3(0, 1, 0), fd);
+    // The three baked views around this direction, blended by how close each
+    // is: no jump from one view to the next when the camera moves. The card
+    // faces the eye itself.
+    float2 grid = (float2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5) * 7.0;
+    float2 cell = min(floor(grid), float2(6.0));
+    float2 f = saturate(grid - cell);
+    bool upper = f.x + f.y > 1.0;
+    float3 right = cross(float3(0, 1, 0), d);
     right = length(right) < 1e-4 ? float3(1, 0, 0) : normalize(right);
-    float3 up = cross(fd, right);
+    float3 up = cross(d, right);
     float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
     float3 offset = (right * corner.x + up * corner.y) * kit.centre.w;
     ImpostorOut o;
     o.world = centre + float3(dot(p.r0.xyz, offset), dot(p.r1.xyz, offset), dot(p.r2.xyz, offset));
-    o.uv = (frame + float2(corner.x, -corner.y) * 0.5 + 0.5) / 8.0;
+    float2 uv = (float2(corner.x, -corner.y) * 0.5 + 0.5) / 8.0;
+    o.uv = uv + (cell + (upper ? float2(1.0) : float2(0.0))) / 8.0;
+    o.uv1 = uv + (cell + float2(1, 0)) / 8.0;
+    o.uv2 = uv + (cell + float2(0, 1)) / 8.0;
+    o.weights = upper ? float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x) : float3(1.0 - f.x - f.y, f.x, f.y);
     o.turn0 = p.r0.xyz / size;
     o.turn1 = p.r1.xyz / size;
     o.turn2 = p.r2.xyz / size;
@@ -1647,10 +1655,19 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
                                    texture2d_array<float> albedo [[texture(10)]],
                                    texture2d_array<float> normals [[texture(11)]],
                                    texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    float4 tex = albedo.sample(leaves, in.uv, in.layer);
+    float2 dx = dfdx(in.uv), dy = dfdy(in.uv);
+    float4 a0 = albedo.sample(leaves, in.uv, in.layer, gradient2d(dx, dy));
+    float4 a1 = albedo.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy));
+    float4 a2 = albedo.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy));
+    // Colour weighted by coverage, so that an empty view does not darken.
+    float3 w = in.weights * float3(a0.a, a1.a, a2.a);
+    float covered = w.x + w.y + w.z;
+    float4 tex = float4((a0.rgb * w.x + a1.rgb * w.y + a2.rgb * w.z) / max(covered, 1e-4), covered);
     float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
     if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
-    float3 m = normals.sample(leaves, in.uv, in.layer).xyz * 2.0 - 1.0;
+    float3 m = (normals.sample(leaves, in.uv, in.layer, gradient2d(dx, dy)).xyz * w.x
+                + normals.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy)).xyz * w.y
+                + normals.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy)).xyz * w.z) / max(covered, 1e-4) * 2.0 - 1.0;
     float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.6, 0));
     float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
     float3 base = tex.rgb * in.tint;
