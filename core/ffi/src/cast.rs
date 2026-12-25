@@ -26,13 +26,18 @@ pub struct CastAssets {
     pub texture_offsets: [u32; 64],
 }
 
-/// Reads characters.nchr. Returns 0 when it cannot be used.
+/// Reads the header and models of characters.nchr, decoded length
+/// `file_length`. Returns 0 when it cannot be used.
 ///
 /// # Safety
 /// `data` holds `length` readable bytes, `out` is writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_load_characters(data: *const u8, length: usize, out: *mut CastAssets) -> u32 {
-    if !character::install(unsafe { std::slice::from_raw_parts(data, length) }) {
+pub unsafe extern "C" fn noolume_load_characters(data: *const u8, length: usize, file_length: usize, out: *mut CastAssets) -> u32 {
+    // An empty buffer may have no address (`Data` of zero bytes).
+    if data.is_null() || out.is_null() {
+        return 0;
+    }
+    if !character::install(unsafe { std::slice::from_raw_parts(data, length) }, file_length) {
         return 0;
     }
     let Some(library) = character::library() else { return 0 };
@@ -105,6 +110,12 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_head_without_address_is_refused() {
+        let mut out = std::mem::MaybeUninit::<CastAssets>::uninit();
+        assert_eq!(unsafe { noolume_load_characters(std::ptr::null(), 0, 0, out.as_mut_ptr()) }, 0);
+    }
 
     #[test]
     fn layouts_match_the_header_and_an_empty_cast_is_safe() {

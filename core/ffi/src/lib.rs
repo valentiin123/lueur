@@ -88,6 +88,51 @@ pub unsafe extern "C" fn noolume_unpack(data: *const u8, length: usize, out: *mu
     pack::unpack_into(data, unsafe { std::slice::from_raw_parts_mut(out, capacity) }).into()
 }
 
+/// A part of the decoded file: written to `into`, or handed to the sink when
+/// `into` is null.
+#[repr(C)]
+pub struct Piece {
+    offset: usize,
+    length: usize,
+    into: *mut u8,
+}
+
+/// Decodes only the wanted pieces (`pack::scatter`), whether the file is packed
+/// or not. `sink(context, index, bytes, length)` is called from several threads.
+/// 0 when the file is damaged or a piece is wrong.
+///
+/// # Safety
+/// `data` holds `length` readable bytes, `pieces` holds `count` entries sorted
+/// by offset, each `into` has room for its length and they do not overlap;
+/// `sink` and `context` accept calls from any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_unpack_pieces(
+    data: *const u8,
+    length: usize,
+    pieces: *const Piece,
+    count: usize,
+    sink: unsafe extern "C" fn(*mut std::ffi::c_void, usize, *const u8, usize),
+    context: *mut std::ffi::c_void,
+) -> u32 {
+    if data.is_null() || pieces.is_null() {
+        return 0;
+    }
+    let data = unsafe { std::slice::from_raw_parts(data, length) };
+    let pieces = unsafe { std::slice::from_raw_parts(pieces, count) }
+        .iter()
+        .map(|p| pack::Piece {
+            offset: p.offset,
+            length: p.length,
+            into: (!p.into.is_null()).then(|| unsafe { std::slice::from_raw_parts_mut(p.into, p.length) }),
+        })
+        .collect();
+    let context = context as usize;
+    pack::scatter(data, pieces, &|i, bytes| unsafe {
+        sink(context as *mut std::ffi::c_void, i, bytes.as_ptr(), bytes.len())
+    })
+    .into()
+}
+
 /// Puts the cooked village in the world. Call before `noolume_new`. Returns 0
 /// when the file cannot be read.
 ///

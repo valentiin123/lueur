@@ -140,6 +140,13 @@ impl<'a> Reader<'a> {
 
 impl Library {
     pub fn parse(data: &[u8]) -> Option<Self> {
+        Self::parse_head(data, data.len())
+    }
+
+    /// The same from the first bytes of a file of `length` bytes: the header
+    /// and the models, before the geometry. The engine decodes the geometry and
+    /// the textures straight to the GPU.
+    pub fn parse_head(data: &[u8], length: usize) -> Option<Self> {
         let mut r = Reader { data, at: 0 };
         if r.take(4)? != b"NCHR" || r.u32()? != 1 {
             return None;
@@ -147,7 +154,9 @@ impl Library {
         let model_count = r.count(64)?;
         let texture_count = r.count(256)?;
         let geometry = (r.u32()?, r.u32()?);
-        data.get(geometry.0 as usize..geometry.0 as usize + geometry.1 as usize)?;
+        if (geometry.0 as usize).checked_add(geometry.1 as usize)? > length {
+            return None;
+        }
         let textures = (0..texture_count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
         let models = (0..model_count).map(|_| Self::model(&mut r, texture_count, geometry.1)).collect::<Option<Vec<_>>>()?;
         Some(Self { models, textures, geometry })
@@ -221,8 +230,8 @@ impl Library {
 static LIBRARY: OnceLock<Arc<Library>> = OnceLock::new();
 
 /// Makes the cooked characters available to the game.
-pub fn install(data: &[u8]) -> bool {
-    match Library::parse(data) {
+pub fn install(head: &[u8], length: usize) -> bool {
+    match Library::parse_head(head, length) {
         Some(l) => {
             let _ = LIBRARY.set(Arc::new(l));
             true

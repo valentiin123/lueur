@@ -75,7 +75,7 @@ public final class Renderer {
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
     private struct Pipelines {
-        let ground, grass, plant, water, sky: MTLRenderPipelineState
+        let ground, grass, plant, plantSolid, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
         /// Nil with the shaders of older builds, compared with in the tests.
         let footprint, drop: MTLRenderPipelineState?
@@ -121,6 +121,13 @@ public final class Renderer {
     }
     public var hasNature: Bool { scanned != nil }
     /// Lamps and their glows; off only to measure what they cost.
+    /// The pipeline without discard for whole plants; off to measure on the
+    /// device what it saves (same picture). Non compilé.
+    public var solidPlants = true {
+        didSet { resetPassTimes() }
+    }
+    /// Plant triangles of the last frame drawn without discard.
+    private var solidTriangles = 0
     public var lamps = true {
         didSet { resetPassTimes() }
     }
@@ -147,7 +154,7 @@ public final class Renderer {
     /// What the vertex stage of the last frame was given.
     public var loadReport: String {
         let k = load.map { $0 / 1000 }
-        return "scène, k triangles : sol \(k[0]) · herbe \(k[1]) · village \(k[2]) · plantes \(k[3]) · nature \(k[4])"
+        return "scène, k triangles : sol \(k[0]) · herbe \(k[1]) · village \(k[2]) · plantes \(k[3]) (sans discard \(solidTriangles / 1000)) · nature \(k[4])"
             + " · sommets d'herbe \(grassVertices / 1000) k"
     }
     public func resetPassTimes() { timer?.reset() }
@@ -324,6 +331,9 @@ public final class Renderer {
         let made = try Pipelines(ground: make("ground_vertex", "ground_fragment"),
                                  grass: make("grass_vertex", "grass_fragment"),
                                  plant: make("plant_vertex", "plant_fragment"),
+                                 // A baseline library of the image test has no solid variant.
+                                 plantSolid: make("plant_vertex", library.functionNames.contains("plant_solid_fragment")
+                                                  ? "plant_solid_fragment" : "plant_fragment"),
                                  water: make("water_vertex", "water_fragment", blend: true, premultiplied: true),
                                  sky: make("sky_vertex", "sky_fragment"),
                                  village: make("village_vertex", "village_fragment"),
@@ -527,6 +537,7 @@ public final class Renderer {
         characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
+        solidTriangles = 0
         if !grassCulls { grassVertices = 0 }
         var inScene = false
         let villageCasters = UnsafeBufferPointer(start: f.village_shadow, count: Int(f.village_shadow_count))
@@ -548,9 +559,22 @@ public final class Renderer {
         let nearCasters = UnsafeBufferPointer(start: f.near_shadow, count: Int(f.near_shadow_count))
         let farCasters = UnsafeBufferPointer(start: f.far_shadow, count: Int(f.far_shadow_count))
 
-        func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>) {
+        /// `scene`: the scene pipelines, to pick one per draw; nil for shadows.
+        func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
+                        scene: Pipelines? = nil) {
+            var solid: Bool?
             for d in draws where d.species < UInt32(Plants.species) {
-                guard let mesh = plants.mesh(d.species, d.lod) else { continue }
+                // Bit 2 of the level: some instance needs the dither.
+                guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
+                if let scene {
+                    // No pixel of this draw can be discarded: hidden surfaces go unshaded.
+                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes
+                    if opaque && inScene { solidTriangles += mesh.count / 3 * Int(d.count) }
+                    if opaque != solid {
+                        solid = opaque
+                        e.setRenderPipelineState(opaque ? scene.plantSolid : scene.plant)
+                    }
+                }
                 e.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
                 if inScene { load[3] += mesh.count / 3 * Int(d.count) }
@@ -586,6 +610,7 @@ public final class Renderer {
                     e.setFragmentTexture(a.albedo, index: 10)
                     e.setFragmentTexture(a.normal, index: 11)
                     e.setFragmentTexture(a.orm, index: 12)
+                    e.setFragmentBytes(a.ormLayers, length: a.ormLayers.count * 2, index: 6)
                 }
                 if cullClosed { cull(e, mesh.closed) }
                 e.setVertexBuffer(scanned.vertices, offset: mesh.vertexOffset, index: 0)
@@ -805,8 +830,7 @@ public final class Renderer {
             drawNode(e, node)
         }
 
-        e.setRenderPipelineState(set.plant)
-        drawPlants(e, props)
+        drawPlants(e, props, scene: set)
         for d in villageDraws where d.flags & 3 != 2 && (d.flags & 3 == 1 || d.flags & 4 != 0) {
             e.setRenderPipelineState(d.flags & 3 == 1 ? set.villageLeaf : set.villageFade)
             drawVillage(e, d)
