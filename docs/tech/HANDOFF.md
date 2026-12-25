@@ -1,5 +1,7 @@
 # Passation 0.14.0
 
+Livrée : `noolum-0.14.0-702e27d-unsigned.ipa` (Drive `04-builds/`, 116 065 376 octets), run 51765469120 vert (11 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Panneau, bilan et « Fermer » tiennent à l'écran au simulateur ; le défilement n'y est pas exercé.
+
 ## Contenu
 - `perf/a-coups-relue` (à-coups, cellules hors du fil principal, CPU Swift) : compilée pour la première fois, sans correction.
 - `perf/cuisson` 1fe843f puis `perf/cuisson-relue` 1165b6e. `scripts/village_woods.py` supprimé.
