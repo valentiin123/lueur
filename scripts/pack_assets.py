@@ -25,9 +25,10 @@ CHECKED = b"NPK2"
 PLAIN, VERTICES, INDICES, STORED, SKINNED = 0, 1, 2, 3, 4
 # Vertex of characters.nchr (`cook_characters.vertices`).
 SKIN = 24
-# A segment that zstd shrinks by less than a tenth is stored as it is: decoding
-# it would cost loading time for next to nothing (dense ASTC blocks).
-WORTH = 0.9
+# A segment that zstd shrinks by less than 2 % is stored as it is: decoding it
+# would cost loading time for next to nothing. The installed app keeps the
+# files as packed, so dense ASTC blocks are worth their few percent.
+WORTH = 0.98
 STRIDE = 28
 CHUNK = 4 << 20
 

@@ -48,3 +48,26 @@ Pistes, à mesurer sur appareil avant de coder :
 2. Herbe : une cellule pleine fait 243 ko (12 160 brins × 20 o) et le cache ne purge qu'au-delà de 600 cellules
    (pire cas théorique ≈ 145 Mo). Plafonner en octets coûterait du re-semis au retour : mesurer d'abord.
 3. Herbe : `bladeStates` = brins × 56 o × 1,25 × 3 tampons (300 000 brins → 63 Mo, nombre de brins non relevé).
+
+## Résultats (paquets refaits depuis l'IPA 0.15.0, sur le VPS)
+| Paquet | avant | après | gain |
+|---|---|---|---|
+| nature.nnat | 73 719 206 | 71 449 726 | 2 269 480 |
+| village.nvil | 25 943 270 | 25 780 624 | 162 646 |
+| characters.nchr | 9 155 843 | 9 155 843 | 0 |
+
+Gain mesuré : 2,43 Mo installés sur les fichiers. Effet sur l'IPA compressée non mesuré (elle recompressait déjà un peu ces blocs).
+
+Identité (SHA-256 du fichier décodé, ancien paquet = nouveau) :
+- nature `aa8a6b43a212f399328a30e1769c28d3afdd86827fd794c66a0c259ea9510ca0`
+- village `31862c338e6128dd5cd017ff1c69bb5525730fffc9a1beeff8f8e30869b7d404`
+- personnages `31c7b73c736970041fc8efb7a5181974f8a2f7b9a1a71b56ab0a53027b71ab3f`
+
+`scatter … check` : 1400 morceaux nature et 396 village égaux.
+
+**Coût au chargement** : décodage de nature, 8 passes, médiane 52 → 72 ms (VPS, charge 8 à 15) ; village non
+comparé. Non mesuré sur iPhone ; la nature est décodée en parallèle d'autres préparations, l'effet sur le
+démarrage peut être moindre. Pour revenir en arrière : `WORTH = 0.9`.
+
+À vérifier à la prochaine construction : taille de `Assets.car` et de l'exécutable, compilation avec `STRIP`,
+démarrage (ms) et mémoire sur iPhone. La clé du cache CI suit `pack_assets.py` : la nature et le village sont recuits.
