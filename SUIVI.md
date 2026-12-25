@@ -14,3 +14,8 @@
 | Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
 | Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
 | Autres GPU gratuits et autres options de compilation | fait : docs/services/gpu2.md et build2.md ; aucune inscription | terminé |
+| Intégrer Pompli v10 (validé) dans le jeu | en cours (feat/pompli) | sa-1-2973ad28 |
+| Saut au toucher à droite avec animation ; physique et collisions refaites (0.17.0) | en cours | sa-0-4f9980b8 |
+| Autres services avec GPU (3D et autres) ; analyse seulement | en cours | sa-4-02219a49 |
+| Changements au loin restants (village, pointillé MSAA) | en cours (fix/lointain-2) | sa-2-a8682e6d |
+| Optimisation : mémoire et coût de l’herbe | en cours (perf/herbe) | sa-3-71923abe |
