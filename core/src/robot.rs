@@ -236,6 +236,40 @@ fn robot_walks_the_cooked_village() {
     // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
     let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
 
+    // `ROBOT_CLIMB="name:x z y:goal_y|…"`: every way from a place, on foot only and
+    // on a fine grid, until the height `goal_y` is reached (or nothing is left).
+    if let Ok(list) = std::env::var("ROBOT_CLIMB") {
+        for item in list.split('|') {
+            let mut parts = item.split(':');
+            let (name, at, goal) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap().parse::<f32>().unwrap());
+            let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();
+            let (x0, z0, y0) = (v[0] + village::ORIGIN.0, v[1] + village::ORIGIN.1, v[2] + village::LEVEL);
+            let mut p = Player::new(&w);
+            p.restore(&w, x0, y0, z0, 0.0);
+            let key = |p: &Player| ((p.x / 0.08).round() as i32, (p.z / 0.08).round() as i32, (p.height / 0.12).round() as i32);
+            let mut seen = std::collections::HashSet::from([key(&p)]);
+            let mut queue = VecDeque::from([(p.x, p.z, p.height)]);
+            let mut done = false;
+            while let Some((x, z, y)) = queue.pop_front() {
+                if (y - village::LEVEL - goal).abs() < 0.06 {
+                    done = true;
+                    break;
+                }
+                for k in 0..16 {
+                    p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_8);
+                    for _ in 0..10 {
+                        p.jump(false);
+                        p.step(&w, DT, [0.0, 1.0], [0.0; 2], 1.6);
+                    }
+                    if (p.x - x0).hypot(p.z - z0) < 5.0 && seen.insert(key(&p)) {
+                        queue.push_back((p.x, p.z, p.height));
+                    }
+                }
+            }
+            println!("CLIMB {name} {} {}", if done { "yes" } else { "NO" }, seen.len());
+        }
+        return;
+    }
     // `ROBOT_PROBE="x z y"` (village coordinates): where each move from there ends.
     if let Ok(at) = std::env::var("ROBOT_PROBE") {
         let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();
@@ -432,7 +466,16 @@ fn robot_walks_the_cooked_village() {
                 scope.spawn(move || {
                     let mut table = Table::default();
                     for &spot in spots.iter().skip(k).step_by(threads) {
-                        look_around(site, w, oracle, spot, &mut table);
+                        let mut here = Table::default();
+                        look_around(site, w, oracle, spot, &mut here);
+                        // `ROBOT_UPSTAIRS=1`: the upper places one by one, to group them by house.
+                        let up = &here[1][2];
+                        if up.views > 0 && std::env::var("ROBOT_UPSTAIRS").is_ok() {
+                            println!("SPOT {} {} {} {} {} {}", spot.0, spot.1, spot.2, up.views, up.short, up.in_geometry);
+                        }
+                        for (all, one) in table.iter_mut().flatten().zip(here.iter().flatten()) {
+                            all.add(one);
+                        }
                     }
                     table
                 })

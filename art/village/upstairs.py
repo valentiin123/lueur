@@ -12,7 +12,7 @@ import homes
 import houses
 import kit
 from kit import Piece
-from mesh import THATCH, linear, rot_y
+from mesh import THATCH, linear, rot_y, rot_z
 
 PLANK = kit.PLANK
 WIDE = 0.66                      # stair width
@@ -224,13 +224,63 @@ def upstairs_list(name, k):
     return quilt, wall, pieces, pictures
 
 
-def room_upstairs(room, got, name, k, holes, jetty):
+def storey(volume):
+    return volume.get("upper", houses.UPPER)
+
+
+def vault(p, volume, top, hx, hz, colour, under=0.08):
+    """The attic left open: plank lining under the two roof slopes, up to `cap`
+    metres above the walls (collar beams there), and the gable walls that close
+    it. `hx`, `hz`: inner half sizes of the room; `top`: height of its walls."""
+    cap, rise = volume["cap"], volume.get("rise")
+    across_x = abs(math.sin(volume.get("yaw", 0.0))) < 0.5      # the ridge runs along Z
+    half, long = (hx, hz) if across_x else (hz, hx)
+    roof = volume["w"] / 2 + (volume.get("jetty", 0.14) if volume.get("floors", 2) > 1 else 0)
+    height = lambda u: min(cap, max(0.0, rise * (1 - abs(u) / roof) - under))
+    knees = [roof * (1 - (cap + under) / rise), roof * (1 - under / rise)]
+    us = sorted({-half, half, *[s * u for u in knees for s in (-1, 1) if 0 < u < half]})
+    q = Piece()
+    board, beam = linear("#a37c59"), linear(kit.BEAM)
+
+    def face(a, b, c, d, material, col, normal):
+        if np.dot(np.cross(np.subtract(b, a), np.subtract(d, a)) + np.cross(np.subtract(c, a), np.subtract(d, a)),
+                  normal) < 0:
+            a, b, c, d = b, a, d, c
+        q.o.quad(a, b, c, d, material, col, 0.45, normal=None)
+
+    for u0, u1 in zip(us, us[1:]):
+        y0, y1 = top + height(u0), top + height(u1)
+        normal = np.array([y1 - y0, -(u1 - u0), 0.0])
+        face((u0, y0, -long), (u1, y1, -long), (u1, y1, long), (u0, y0, long), PLANK, board,
+             normal / np.linalg.norm(normal))
+        for s in (-1, 1):  # the gable above the wall
+            if max(y0, y1) - top > 1e-3:
+                face((u0, top, s * long), (u1, top, s * long), (u1, y1, s * long), (u0, y0, s * long),
+                     kit.PLASTER, colour, (0, 0, -s))
+    for s in (-1, 1):  # the little of the side wall under the slope
+        if height(half) > 1e-3:
+            face((s * half, top, -long), (s * half, top, long), (s * half, top + height(half), long),
+                 (s * half, top + height(half), -long), kit.PLASTER, colour, (-s, 0, 0))
+        q.o.box((0.09, 0.09, 2 * long), (s * (half - 0.04), top + height(half) - 0.05, 0), PLANK, beam, 0.012)
+    n = max(2, int(2 * long / 0.85))
+    for i in range(n + 1):
+        v = -long + 0.05 + i * (2 * long - 0.1) / n
+        for u0, u1 in zip(us, us[1:]):  # rafters, then the collar across
+            y0, y1 = top + height(u0), top + height(u1)
+            flat = abs(y1 - y0) < 1e-4
+            q.o.box((math.hypot(u1 - u0, y1 - y0), 0.07, 0.08), ((u0 + u1) / 2, (y0 + y1) / 2 - 0.035, v), PLANK,
+                    beam, 0 if flat else 0.01, rot=rot_z(math.atan2(y1 - y0, u1 - u0)))
+    p.stamp(q, (0, 0, 0), 0.0 if across_x else math.pi / 2)
+    return lambda x, z: top + height(x if across_x else z)     # the lining above a place
+
+
+def room_upstairs(room, got, name, k, volume, holes, jetty):
     """The storey above: returns its data; its mesh is added to room.p."""
     rng = random.Random(len(name) * 977 + k * 31 + sum(map(ord, name)))
     g = room.height
     hx, hz = room.hx + jetty, room.hz + jetty
     y = g + 0.03
-    head = houses.UPPER - 0.045       # above the upper floor
+    head = storey(volume) - 0.045     # above the upper floor
     up = type(room).__new__(type(room))
     up.__dict__.update(p=Piece(), hx=hx, hz=hz, height=head + 0.045 + 0.02, holes=holes, blocks=[],
                        door=(0.0, 99.0, 0.1, 0.1, 0.0), rng=rng, hung=[], high=[], missed=[])
@@ -259,11 +309,14 @@ def room_upstairs(room, got, name, k, holes, jetty):
         houses.wall(q.o, -half, half, 0.0, top, cuts, kit.PLASTER, linear(col), 0, damp=False)
         q.o.box((2 * half, 0.07, 0.018), (0, 0.08, 0.009), PLANK, linear(kit.BEAM), 0.006, skip=("-z",))
         p.stamp(q, rot_y(yaw) @ [0, 0, out], yaw + math.pi)
-    p.o.quad((-hx, top, -hz), (hx, top, -hz), (hx, top, hz), (-hx, top, hz), PLANK, linear("#a37c59"), 0.45,
-             normal=(0, -1, 0))
-    for i in range(max(2, int(2 * hx / 0.7)) + 1):
-        x = -hx + 0.05 + i * (2 * hx - 0.1) / max(2, int(2 * hx / 0.7))
-        p.o.box((0.085, 0.08, 2 * hz), (x, top - 0.04, 0), PLANK, linear(kit.BEAM), 0.012, skip=("+y",))
+    if volume.get("cap"):
+        lining = vault(p, volume, top, hx, hz, linear(col))
+    else:
+        p.o.quad((-hx, top, -hz), (hx, top, -hz), (hx, top, hz), (-hx, top, hz), PLANK, linear("#a37c59"), 0.45,
+                 normal=(0, -1, 0))
+        for i in range(max(2, int(2 * hx / 0.7)) + 1):
+            x = -hx + 0.05 + i * (2 * hx - 0.1) / max(2, int(2 * hx / 0.7))
+            p.o.box((0.085, 0.08, 2 * hz), (x, top - 0.04, 0), PLANK, linear(kit.BEAM), 0.012, skip=("+y",))
     railing(p, got["rails"], 0.045)
     fit = homes.Fitter(up)
     fit.taken = [list(r) for r in got["holes"] + got["rails"] + [got["arrive"]]]
@@ -275,7 +328,9 @@ def room_upstairs(room, got, name, k, holes, jetty):
     for i in range(pictures):
         fit.hang(lambda q, r, at: homes.painting(q, r, at), 0.34, 0.92)
     up.rug(rng, 0.1, 0.1, min(0.5, hx * 0.45), min(0.34, hz * 0.35), [quilt, "#e8cfa0", quilt])
-    up.lamp(0.2, 0.15, 0.04, 0.9)
+    if volume.get("cap"):
+        up.height = lining(0.2, 0.15) + 0.02      # the cord goes up to the lining
+    up.lamp(0.2, 0.15, 0.12 if volume.get("cap") else 0.04, 0.9)
     base = y - 0.045
     room.p.stamp(p, (0, base, 0))
     # walls of the storey: the four faces, then the furniture
@@ -283,8 +338,9 @@ def room_upstairs(room, got, name, k, holes, jetty):
     walls = [[-hx - t, hx + t, -hz - t, -hz], [-hx - t, hx + t, hz, hz + t], [-hx - t, -hx, -hz, hz],
              [hx, hx + t, -hz, hz]]
     walls += [[bx - ex, bx + ex, bz - ez, bz + ez] for bx, bz, ex, ez in up.blocks]
-    return {"floor": y, "ceiling": base + top, "floors": [[-hx, hx, -hz, hz]], "holes": got["holes"],
-            "walls": walls, "rails": got["rails"], "name": "bedroom", "missed": up.missed}
+    return {"floor": y, "eave": base + top, "ceiling": base + top + volume.get("cap", 0.0), "floors": [[-hx, hx, -hz, hz]], "holes": got["holes"],
+            "walls": walls, "rails": got["rails"], "name": "bedroom", "missed": up.missed,
+            "reach": y + houses.UPPER - 0.09}   # collisions stop where the flat ceiling was
 
 
 def barn_loft(room, got):

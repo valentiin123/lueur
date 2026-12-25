@@ -9,6 +9,7 @@ import numpy as np
 
 SIZE = 768
 _state = []
+required = False  # set by a build that has OpenGL: losing it must not go unnoticed
 
 
 def _context():
@@ -81,12 +82,19 @@ def seen(p, idx, views):
     return hit[1:]
 
 
+def blind():
+    """True once this process has failed to make an OpenGL context."""
+    return None in _state
+
+
 def strip(baked, views):
     """The mesh without what none of `views` sees. Kept whole where no OpenGL
     context can be made (a build machine without a screen)."""
     try:
         _context()
     except Exception as error:
+        if required:
+            raise
         if not _state:
             print("hidden: no OpenGL context, nothing removed (%s)" % error)
             _state.append(None)

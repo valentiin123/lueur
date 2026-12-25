@@ -8,6 +8,8 @@
 - Objets sans appui retirés (`support.py` pour les pièces, `unfloat.py` pour les feuilles).
 - Taches d'enduit, pavés, poteaux de guirlandes, rondeurs (2 mm).
 
+- Étages agrandis (`art/etages`) : clés `upper` (hauteur d'étage) et `cap` (comble ouvert) par maison dans `houses.py`, `vault()` dans `upstairs.py`. `was` rejoue l'ancien tirage des plantes : le garder. Bras court à l'étage 71 → 55 % (`docs/tech/camera-collisions.md`).
+
 ## Reste
 - Budget de 250 000 triangles non tenu (voir civilisation.md § 6). Pistes : sol, horizon, grappes, ombres ; imposteurs et occlusion côté moteur.
 - Ailes annexes (auberge, boulangerie, `h_ell`, `h_stone`) pleines, sans accès ; hameaux lointains = décor hors de la zone jouable (±32 m).
@@ -16,6 +18,6 @@
 
 ## Reprendre
 - venv : `uv venv -p 3.12 $TMPDIR/v` + `numpy pillow scipy moderngl==5.12.0 glcontext meshoptimizer`.
-- `xvfb-run -a` pour `build.py` (30 à 45 min avec 4 CPU chargés : `hidden.py` rend en OpenGL) ; il lance `unfloat.py`.
+- `xvfb-run -a` pour `build.py` (environ 10 min sur 4 CPU, voir `docs/tech/optim-cuisson.md`) ; il lance `unfloat.py`. Rien changé depuis la dernière construction : 1 s (`stamp.py`, `VILLAGE_NOCACHE=1` pour forcer).
 - `check.py --floors|--coplanar|--colour|--surfaces` ; complet plus de 25 min.
 - **La CI (`engine.yml`, `ios.yml`) lance `fetch_assets.py`, donc `build.py` : elle doit installer `meshoptimizer`, fournir un écran OpenGL (difficile sur macOS) et a une limite de 45 à 60 min.**

@@ -588,7 +588,7 @@ def build(name, spec, house, k=0):
     elif got:
         upstairs.steps(room.p, rng, got)
         jetty = spec["volumes"][0].get("jetty", 0.14)
-        room.upper = upstairs.room_upstairs(room, got, name, k, room.upper_holes, jetty)
+        room.upper = upstairs.room_upstairs(room, got, name, k, spec["volumes"][0], room.upper_holes, jetty)
     gone = support.drop_unsupported(room.p.o, FLOOR)
     if gone:
         print("interior %s %d: %d unsupported triangles left out" % (name, k, gone))
