@@ -71,7 +71,7 @@ jobs:
           path: |
             app/Generated/village.nvil
             app/Generated/characters.nchr
-          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'scripts/bake_light.py', 'core/src/character.rs') }}
+          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'scripts/bake_light.py', 'scripts/ci_python/*.py', 'core/src/character.rs') }}
 
       # A source host can be out of reach of one runner: what was fetched is kept.
       - name: Restore the downloaded sources
@@ -89,6 +89,7 @@ jobs:
         env:
           PYTHONFAULTHANDLER: "1" # a crash in a native library names its line
           PYTHONUNBUFFERED: "1"
+          PYTHONPATH: ${{ github.workspace }}/scripts/ci_python # meshoptimizer argtypes
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
