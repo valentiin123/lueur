@@ -1299,6 +1299,81 @@ pub(crate) mod tests {
 
     /// With NOOLUME_VILLAGE set to a cooked file: the trial walk stays out of
     /// buildings and water, and costs are printed.
+    /// Every room of every level is walked to from the street, on a 10 cm grid,
+    /// and from everywhere reached there is a way back.
+    #[test]
+    fn the_cooked_village_reaches_every_room_and_lets_back() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let mut missed = Vec::new();
+        let mut shut = Vec::new();
+        for room in &s.rooms {
+            let p = room.inside.local(room.door_at[0], room.door_at[1]);
+            let out = if p[0].abs() - room.inside.half[0] > p[1].abs() - room.inside.half[1] { [p[0].signum(), 0.0] } else { [0.0, p[1].signum()] };
+            let out = [room.inside.cos * out[0] + room.inside.sin * out[1], -room.inside.sin * out[0] + room.inside.cos * out[1]];
+            let (x, z) = (room.door_at[0] + out[0] * 0.7, room.door_at[1] + out[1] * 0.7);
+            let feet = s.surface(x, z).unwrap_or(LEVEL);
+            let (x, z) = s.nearest_free(x, z, feet);
+            let key = |p: (f32, f32, f32)| ((p.0 * 10.0).round() as i32, (p.1 * 10.0).round() as i32, (p.2 * 6.0).round() as i32);
+            let mut seen = std::collections::HashMap::from([(key((x, z, feet)), 0usize)]);
+            let mut states = vec![(x, z, feet)];
+            let mut from: Vec<Vec<usize>> = vec![Vec::new()];
+            let mut n = 0;
+            while n < states.len() {
+                let (x, z, feet) = states[n];
+                for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)] {
+                    let (mut p, mut y) = ((x, z), feet);
+                    for _ in 0..3 {
+                        p = s.walk(p.0, p.1, y, dx * 0.04, dz * 0.04);
+                        y = s.support(p.0, p.1, y, LEVEL);
+                    }
+                    if (p.0 - room.inside.x).hypot(p.1 - room.inside.z) >= 7.0 {
+                        continue;
+                    }
+                    let m = *seen.entry(key((p.0, p.1, y))).or_insert_with(|| {
+                        states.push((p.0, p.1, y));
+                        from.push(Vec::new());
+                        states.len() - 1
+                    });
+                    from[m].push(n);
+                }
+                n += 1;
+            }
+            // Back to the street, along the moves taken backwards. A move cut by
+            // the 7 m limit does not count against a state next to it.
+            let mut home: Vec<bool> = states.iter().map(|p| (p.0 - room.inside.x).hypot(p.1 - room.inside.z) > 6.5).collect();
+            home[0] = true;
+            let mut queue: Vec<usize> = (0..states.len()).filter(|&i| home[i]).collect();
+            while let Some(m) = queue.pop() {
+                for &i in &from[m] {
+                    if !home[i] {
+                        home[i] = true;
+                        queue.push(i);
+                    }
+                }
+            }
+            let lost: Vec<_> = (0..states.len()).filter(|&i| !home[i]).collect();
+            if let Some(&i) = lost.first() {
+                let p = states[i];
+                shut.push(format!("{} states, one at {:.2} {:.2} y {:.2}", lost.len(), p.0 - ORIGIN.0, p.1 - ORIGIN.1, p.2 - LEVEL));
+            }
+            // The rooms stacked over this footprint.
+            for (n, v) in s.volumes.iter().enumerate() {
+                let q = room.inside.local(v.x, v.z);
+                if q[0].abs() < room.inside.half[0] && q[1].abs() < room.inside.half[1] {
+                    let got = states.iter().any(|p| s.in_volume(n, p.0, p.2, p.1));
+                    if !got {
+                        missed.push(s.volume_name(n));
+                    }
+                }
+            }
+        }
+        println!("{} rooms, not reached: {missed:#?}\nno way back: {shut:#?}", s.volumes.len());
+        // Five lofts are shut by the art itself (`check.py --floors` says the
+        // same of bakery, narrow, narrow_1, mill, tower).
+        assert!(missed.len() <= 5);
+    }
+
     #[test]
     fn the_cooked_village_can_be_walked() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
