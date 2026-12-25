@@ -120,10 +120,14 @@ final class Nature {
         let made = try names.indices.map { try astcArray(device, header: headers[$0], at: starts[$0], name: names[$0]) }
         try cooked.decode([vertexPiece, indexPiece] + made.flatMap { $0.1 })
         let textures = made.map { $0.0 }
-        arrays = (0..<4).map {
-            Arrays(albedo: textures[$0 * 3], normal: textures[$0 * 3 + 1], orm: textures[$0 * 3 + 2],
-                   ormLayers: header.ormLayers?[["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"][$0]]
-                       ?? (0..<textures[$0 * 3].arrayLength).map { UInt16($0) })
+        // One statement at a time: as a single expression the type checker gives up.
+        let groups: [String] = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
+        arrays = groups.enumerated().map { (index: Int, group: String) -> Arrays in
+            let albedo: MTLTexture = textures[index * 3]
+            let plain: [UInt16] = (0..<albedo.arrayLength).map { UInt16($0) }
+            let layers: [UInt16] = header.ormLayers?[group] ?? plain
+            return Arrays(albedo: albedo, normal: textures[index * 3 + 1], orm: textures[index * 3 + 2],
+                          ormLayers: layers)
         }
         ground = Arrays(albedo: textures[12], normal: textures[13], orm: textures[14])
         impostorAlbedo = textures[15]
