@@ -437,8 +437,8 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     if (in.world.y < -0.02) {
         float c1 = noise.sample(tiled, p / 1.1 + u.eye.w * float2(0.031, 0.019), level(1.0)).r;
         float c2 = noise.sample(tiled, p / 0.8 - u.eye.w * float2(0.023, 0.037), level(1.0)).g;
-        float thread = pow(1.0 - saturate(abs(c1 - c2) * 4.0), 6.0);
-        albedo *= 1.0 + thread * 0.7 * smoothstep(-1.2, -0.05, in.world.y);
+        float caustic = pow(1.0 - saturate(abs(c1 - c2) * 4.0), 6.0);
+        albedo *= 1.0 + caustic * 0.7 * smoothstep(-1.2, -0.05, in.world.y);
     }
 
     // Gullies and ledges on far rock, where the mesh is too coarse to show them.
