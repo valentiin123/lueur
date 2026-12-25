@@ -160,6 +160,12 @@ impl Player {
     }
 
     /// In a jump or a fall.
+    /// What holds up the walker here, or would: a floor upstairs, a step, the
+    /// ground under a jump.
+    pub fn floor_below(&self, world: &World) -> f32 {
+        support(world, self.x, self.z, self.height)
+    }
+
     pub fn airborne(&self) -> bool {
         !self.grounded
     }

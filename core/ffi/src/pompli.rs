@@ -13,7 +13,8 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
     let eye: [f32; 3] = unsafe { *eye.cast() };
     let (player, world) = (&h.game.player, &h.game.world);
     let (x, z) = (player.x, player.z);
-    let ground = village::site().and_then(|v| v.surface(x, z)).unwrap_or_else(|| world.height(x, z));
+    // The floor he stands on, not the street under an upper storey.
+    let ground = player.floor_below(world);
     let input = Input {
         at: [x, player.foot_height(), z],
         view_yaw: player.yaw,
