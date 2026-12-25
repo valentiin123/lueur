@@ -34,6 +34,13 @@ typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t e
 // flags: material (0 opaque, 1 foliage, 2 water) | fading << 2.
 typedef struct { uint32_t mesh, flags, first, count; } NoolumeVillageDraw;
 
+// Water on the character, core/src/water.rs. Feet first in wet and film.
+typedef struct {
+    float body[4], state[4], wet[4][4], film[4][4], ripples[16][4], lamps[6][4];
+} NoolumeWaterFx;
+typedef struct { float at[4], look[4]; } NoolumePrint;
+typedef struct { float at[4], motion[4]; } NoolumeDrop;
+
 typedef struct {
     NoolumeUniforms uniforms;
     uint32_t mode, tier, render_width, render_height, msaa, fps, update_far_shadow, update_near_shadow, reset_history, level;
@@ -48,6 +55,9 @@ typedef struct {
     const NoolumeVillageDraw *village_far; uint32_t village_far_count;
     const NoolumeProp *village_instances; uint32_t village_instance_count;
     uint32_t triangles, shadow_triangles, cells_built;
+    NoolumeWaterFx water;
+    const NoolumePrint *prints; uint32_t print_count;
+    const NoolumeDrop *drops; uint32_t drop_count;
 } NoolumeFrame;
 
 typedef struct { float frame_ms, gpu_ms, cpu_ms; uint32_t thermal, triangles; } NoolumeSample;
@@ -85,6 +95,8 @@ void noolume_place(NoolumeGame *game, float x, float z, float yaw, float pitch);
 // 0 next display mode, 1 next triangle tier, 2 village full or lean.
 void noolume_cycle(NoolumeGame *game, uint32_t what);
 void noolume_demo_report(NoolumeGame *game);
+// Lamps the water may mirror, four floats each. At load only.
+void noolume_set_lamps(NoolumeGame *game, const float *lamps, uint32_t count);
 // 0 live, 1 progress, 2 report, 3 CSV, 4 worst frames, 5 slow frame journal, 6 mode and tier.
 const char *noolume_text(NoolumeGame *game, uint32_t what);
 

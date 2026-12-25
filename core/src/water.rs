@@ -76,7 +76,7 @@ pub struct WaterFx {
 pub struct Print {
     /// Ground position and heading.
     pub at: [f32; 4],
-    /// Half length (m), water 0..1, side (-1 left, 1 right), unused.
+    /// Half length (m), water 0..1, rise per metre forward, unused.
     pub look: [f32; 4],
 }
 
@@ -94,7 +94,8 @@ struct Mark {
     at: [f32; 4],
     size: f32,
     wet: f32,
-    side: f32,
+    /// Rise per metre along the walk.
+    pitch: f32,
 }
 
 pub struct Water {
@@ -109,6 +110,8 @@ pub struct Water {
     /// Water of the last print: the next one is never larger.
     last_print: f32,
     walked: f32,
+    /// Ground height at the last stride, for the slope of the prints.
+    stride_y: f32,
     paddled: f32,
     still: f32,
     last: Option<[f32; 3]>,
@@ -141,6 +144,7 @@ impl Water {
             feet: 0.0,
             last_print: 1.0,
             walked: 0.0,
+            stride_y: 0.0,
             paddled: 0.0,
             still: 0.0,
             last: None,
@@ -282,21 +286,26 @@ impl Water {
             return;
         }
         self.walked %= stride;
+        // Slope along the walk, from the previous stride (none when too steep
+        // to be one: first stride, teleport, stair).
+        let rise = (actor.at[1] - self.stride_y) / stride;
+        let pitch = if rise.abs() < 0.6 { rise } else { 0.0 };
+        self.stride_y = actor.at[1];
         let water = self.feet.min(self.last_print).min(1.0);
         if water < 0.02 {
             return;
         }
         self.last_print = water;
         self.feet *= 1.0 - self.tuning.step_share;
-        let side = if self.next_mark.is_multiple_of(2) { -1.0 } else { 1.0 };
         let right = [actor.yaw.cos(), actor.yaw.sin()];
+        let side = if self.next_mark.is_multiple_of(2) { -1.0 } else { 1.0 };
         let apart = side * 0.11 * self.height;
         let [x, y, z] = actor.at;
         self.marks[self.next_mark] = Mark {
             at: [x + right[0] * apart, y, z + right[1] * apart, actor.yaw],
             size: 0.09 * self.height * (0.45 + 0.55 * water.sqrt()),
             wet: water,
-            side,
+            pitch,
         };
         self.next_mark = (self.next_mark + 1) % PRINTS;
     }
@@ -444,7 +453,7 @@ impl Water {
             if m.wet > 0.015 {
                 // The puddle draws back from its edge as it dries.
                 let size = m.size * (0.6 + 0.4 * m.wet.sqrt());
-                self.prints[self.printed] = Print { at: m.at, look: [size, m.wet, m.side, 0.0] };
+                self.prints[self.printed] = Print { at: m.at, look: [size, m.wet, m.pitch, 0.0] };
                 self.printed += 1;
             }
         }

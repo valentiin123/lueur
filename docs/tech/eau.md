@@ -3,10 +3,12 @@
 25/12/2026. Répond à « Eau et reflets (très important) » (cahier des charges, fin) et précise le §2 de `plan-rendu-suivant.md`.
 **Tous les coûts GPU sont des estimations non mesurées (A15, 1696×782), fiables au mieux à un facteur 2.**
 
+**État : `core/` testé sur le VPS. Swift et Metal non compilés, jamais vus à l’écran. Relecture par un autre agent (règle 4) non faite.** L’eau, les traces et les gouttes sont dans la passe « scène » : pas de chronomètre séparé.
+
 ## 1. Où vit quoi
 
 - `core/src/water.rs` : tout l'état (mouillage, gouttes, traces, ondes, lampes proches). Tableaux fixes, aucune allocation par image, aléa déterministe. Testé sur le VPS.
-- `engine/Shaders/Water.h` + `Scene.metal` : lecture seule de cet état.
+- `engine/Shaders/Scene.metal` (un seul fichier, celui que la CI compile) : lecture seule de cet état.
 - Indépendance du maillage : le corps est **16 tranches de hauteur normalisée** (0 aux pieds, 1 au sommet). Tout maillage lit son mouillage à la hauteur du sommet en pose de repos. Héros provisoire ou Pompli : seule la hauteur en mètres change.
 
 ## 2. Simulation (CPU, 60 Hz avec l'image)
@@ -36,14 +38,14 @@ CPU estimé < 0,02 ms. Octets envoyés : uniformes ≈ 0,5 Ko, traces ≤ 1,5 Ko
 ### Eau (fragment, remplace l'ancien)
 - **Absorption** de Beer-Lambert sur le trajet descendant puis montant : `T = exp(-σ·d·(1 + 1/cosθ))`. Mélange prémultiplié `rgb = F·R + (1-F)(1-T)·corps`, `a = 1-(1-F)·T` : le **vrai fond** dessiné dessous se voit, sans copie d'écran.
 - **Réflexion** : Fresnel (approximation de Schlick), ciel, ligne de berges, et **reflets des 6 lampes proches** allongés verticalement par les rides : la direction réfléchie est comparée à la direction de chaque lampe.
-- **Ondes** : pente analytique d'un train de vagues `A·cos(k(d - c·t))` enveloppé, ajoutée à la normale. 16 itérations, rejet par distance.
+- **Ondes** : pente analytique d'un train de vagues `sin(k·(d - c·t))` enveloppé, ajoutée à la normale. 16 itérations, rejet par distance.
 - **Rive** : écume en dentelle existante, conservée ; sable mouillé et sombre juste au-dessus de l'eau ; **caustiques** faibles sur le fond (deux bruits qui se croisent).
 - Coût ajouté estimé quand l'eau couvre un tiers de l'écran : **+0,4 à +0,9 ms** (ondes et lampes surtout) ; sol : +0,1 ms.
 
 ### Traces, gouttes
 Quads instanciés, mélange prémultiplié, test de profondeur sans écriture. Trace : sol assombri + reflet du ciel en incidence rasante (l'eau comble la rugosité, le matériau paraît plus sombre et plus brillant [E4], [E5]). Goutte : petite bille étirée selon sa vitesse, bord brillant, ciel retourné. ≤ 144 quads minuscules : **< 0,1 ms**.
 
-### Poils mouillés (fonctions prêtes dans `Water.h`, **non branchées : aucun héros dans le moteur**)
+### Poils mouillés (fonctions prêtes dans `Scene.metal`, **non branchées : aucun héros dans le moteur**)
 - **Mèches** : la pointe de chaque brin est tirée vers la pointe d'un brin guide (`∝ eau·t²`), longueur du segment conservée. Guide choisi **au cook** (cellules de Voronoï), donc une lecture par sommet. Même idée de mèches à centre et rayon que Silva et al. [E6].
 - **Matière** : albédo assombri et un peu plus saturé, lobe brillant étroit le long du brin, gouttelettes par hachage sur les pointes les plus chargées [E4]. La saturation et l'exposant sont nos réglages, pas des mesures.
 - Coût estimé pour 23 000 mèches (`POMPLI-FOURRURE.md`) : +0,1 à +0,3 ms.

@@ -12,6 +12,7 @@ use lueur_core::planner::{GrassDraw, PropDraw};
 use lueur_core::settings::Settings;
 use lueur_core::trial::{Hitch, Sample};
 use lueur_core::village;
+use lueur_core::water::{Drop, Print, WaterFx};
 use lueur_core::world::meadow::{self, Blade, Ground, Node, Prop};
 use lueur_core::world::{flora, noise, terrain::World};
 
@@ -51,6 +52,11 @@ pub struct Frame {
     pub triangles: u32,
     pub shadow_triangles: u32,
     pub cells_built: u32,
+    pub water: WaterFx,
+    pub prints: *const Print,
+    pub print_count: u32,
+    pub drops: *const Drop,
+    pub drop_count: u32,
 }
 
 /// Puts the cooked village in the world. Call before `noolume_new`. Returns 0
@@ -184,6 +190,22 @@ pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> F
         triangles: p.triangles,
         shadow_triangles: p.shadow_triangles,
         cells_built: h.game.planner.built,
+        water: h.game.water.fx(),
+        prints: h.game.water.prints().as_ptr(),
+        print_count: h.game.water.prints().len() as u32,
+        drops: h.game.water.drops().as_ptr(),
+        drop_count: h.game.water.drops().len() as u32,
+    }
+}
+
+/// The lamps the water may mirror: position and strength. At load only.
+///
+/// # Safety
+/// `h` is live; `lamps` holds `count` groups of four floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_set_lamps(h: *mut Handle, lamps: *const [f32; 4], count: u32) {
+    if !lamps.is_null() {
+        unsafe { &mut *h }.game.water.set_lamps(unsafe { std::slice::from_raw_parts(lamps, count as usize) });
     }
 }
 
@@ -409,6 +431,9 @@ mod tests {
         assert_eq!(size_of::<flora::Vertex>(), 32);
         assert_eq!(size_of::<Sample>(), 20);
         assert_eq!(size_of::<Hitch>(), 20);
+        assert_eq!(size_of::<WaterFx>(), 512);
+        assert_eq!(size_of::<Print>(), 32);
+        assert_eq!(size_of::<Drop>(), 32);
         assert_eq!(NODE_VERTICES, 1221);
     }
 

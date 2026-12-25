@@ -11,6 +11,10 @@ struct Blade { packed_float3 position; packed_uchar4 shape; packed_uchar4 tone; 
 struct Vertex { packed_float3 position; packed_float3 normal; packed_uchar4 color; packed_uchar4 extra; };
 struct Prop { float4 r0, r1, r2, info; };
 struct GrassParams { float width, segments, reach, count; };
+// Water on the character (core/src/water.rs), feet first in wet and film.
+struct WaterFx { float4 body, state, wet[4], film[4], ripples[16], lamps[6]; };
+struct Print { float4 at, look; };     // position, yaw; half length, water, pitch
+struct Drop { float4 at, motion; };    // position, radius; velocity, landing height
 
 struct Surface {
     float4 color [[color(0)]];
@@ -429,6 +433,13 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
 
     float wet = 1.0 - smoothstep(0.02, 0.28, in.world.y);
     albedo *= 1.0 - wet * 0.45;
+    // Caustics: thin bright lines where two drifting fields cross.
+    if (in.world.y < -0.02) {
+        float c1 = noise.sample(tiled, p / 1.1 + u.eye.w * float2(0.031, 0.019), level(1.0)).r;
+        float c2 = noise.sample(tiled, p / 0.8 - u.eye.w * float2(0.023, 0.037), level(1.0)).g;
+        float thread = pow(1.0 - saturate(abs(c1 - c2) * 4.0), 6.0);
+        albedo *= 1.0 + thread * 0.7 * smoothstep(-1.2, -0.05, in.world.y);
+    }
 
     // Gullies and ledges on far rock, where the mesh is too coarse to show them.
     float massif = steep * smoothstep(120.0, 300.0, distance);
@@ -449,6 +460,13 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float3 color = light_in(albedo, bumped, lit * (1.0 - contact.x * 0.45), ao,
                             indirect(in.world, n, volume, area), u);
     color += albedo * lamp_light(in.world, bumped, volume, area) * ao;
+    // Soaked sand just above the water mirrors the sky at grazing angles.
+    if (wet > 0.0 && in.world.y > -0.01) {
+        float3 eye = normalize(u.eye.xyz - in.world);
+        float3 mirrored = reflect(-eye, n);
+        float grazing = 0.02 + 0.98 * pow(1.0 - saturate(dot(n, eye)), 5.0);
+        color += sky_at(float3(mirrored.x, abs(mirrored.y), mirrored.z), sky, 3.0) * grazing * wet * 0.6;
+    }
 
     Surface s;
     s.color = finish(color, in.world, u, sky);
@@ -794,9 +812,38 @@ vertex WaterOut water_vertex(uint id [[vertex_id]], const device Ground *v [[buf
     return o;
 }
 
+// Slope of the rings spreading from steps, entries and drops.
+static float2 ripple_slope(float2 p, constant WaterFx &fx) {
+    float2 slope = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float4 ring = fx.ripples[i];
+        if (ring.w <= 0.0) { continue; }
+        float2 from = p - ring.xy;
+        float d = length(from);
+        float x = d - 0.45 * ring.z;
+        if (abs(x) > 0.35 || d < 1e-3) { continue; }
+        float height = ring.w * exp(-0.9 * ring.z) * saturate(1.0 - ring.z / 4.0) * (1.0 - abs(x) / 0.35);
+        slope += from / d * (height * 0.35 * sin(x * 40.0) / sqrt(1.0 + 4.0 * d));
+    }
+    return slope;
+}
+
+// The nearest lamps in the water: a narrow streak, stretched by the ripples.
+static float3 lamp_streaks(float3 world, float3 r, constant WaterFx &fx) {
+    float glow = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float4 lamp = fx.lamps[i];
+        if (lamp.w <= 0.0) { continue; }
+        float3 d = r - normalize(lamp.xyz - world);
+        glow += exp(-(dot(d.xz, d.xz) * 900.0 + d.y * d.y * 60.0));
+    }
+    return float3(6.0, 3.1, 1.1) * glow;
+}
+
 fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
-                               texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
+                               texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
+                               constant WaterFx &fx [[buffer(6)]]) {
     float2 p = in.world.xz;
     float t = u.eye.w;
     float2 a = noise.sample(tiled, p / 9.0 + t * float2(0.021, 0.013)).rg;
@@ -806,6 +853,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     // Breeze patches ruffle some of the surface and leave the rest glassy.
     float breeze = smoothstep(0.40, 0.66, noise.sample(tiled, p / 23.0 - t * float2(0.012, 0.007)).r);
     float2 slope = ((a - 0.5) * 0.16 + (b - 0.5) * (0.10 + 0.20 * breeze) + (c - 0.5) * (0.04 + 0.18 * breeze)) * calm;
+    slope += ripple_slope(p, fx);
     float3 n = normalize(float3(slope.x, 1, slope.y));
     float3 view = normalize(u.eye.xyz - in.world);
     float3 r = reflect(-view, n);
@@ -821,21 +869,28 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     reflection = mix(bank, reflection, smoothstep(skyline - 0.035, skyline + 0.045, r.y));
     float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
     float3 body = mix(float3(0.040, 0.150, 0.140), float3(0.004, 0.035, 0.080), smoothstep(0.0, 1.6, depth));
-    // Stones seen through the shallows, shifted by the ripples.
-    float4 bed = noise.sample(tiled, (p + slope * 1.5) / 1.3);
-    float3 stones = mix(float3(0.085, 0.095, 0.045), float3(0.27, 0.22, 0.13), smoothstep(0.35, 0.75, bed.b));
-    body = mix(stones, body, smoothstep(0.05, 0.75, depth));
     float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
-    float3 color = mix(body * (0.6 + 1.2 * lit), reflection * 0.82, min(saturate(fresnel * 1.3 + 0.03), 0.72));
+    // Beer-Lambert along the way down and back: what is left of the bed, which
+    // is the ground already drawn underneath. `color` is premultiplied.
+    float3 through = exp(-max(in.depth, 0.0) * (1.0 + 1.0 / max(view.y, 0.15)) * float3(0.90, 0.45, 0.35));
+    float left = dot(through, float3(1.0 / 3.0));
+    float mirror = min(saturate(fresnel * 1.3 + 0.03), 0.72) * smoothstep(0.0, 0.05, in.depth);
+    float3 color = body * (0.6 + 1.2 * lit) * (1.0 - left) * (1.0 - mirror) + reflection * 0.82 * mirror;
+    float alpha = 1.0 - (1.0 - mirror) * left;
+    color += lamp_streaks(in.world, r, fx) * max(fresnel, 0.06) * smoothstep(0.0, 0.05, in.depth);
     float spark = pow(saturate(dot(r, u.sun.xyz)), 260.0);
     color += float3(6.5, 3.8, 2.0) * spark * lit;
     // Foam: a lacy line at the shore and a second one a little further out.
     float lace = c.x * 0.6 + b.y * 0.6;
     float foam = (1.0 - smoothstep(0.02, 0.12, depth)) * smoothstep(0.54, 0.78, lace) * 0.65;
     foam += (1.0 - smoothstep(0.0, 0.05, abs(depth - 0.22 - sin(t * 0.9 + lace * 4.0) * 0.05))) * smoothstep(0.60, 0.78, lace) * 0.6;
+    // Churned water where the character stands in it.
+    float around_legs = length(p - fx.body.xz);
+    if (fx.state.x > 0.02) {
+        foam += (1.0 - smoothstep(0.02, 0.10, abs(around_legs - 0.26 * fx.body.w))) * smoothstep(0.50, 0.75, lace) * 0.5;
+    }
     color = mix(color, float3(0.50, 0.50, 0.58) * (0.5 + 0.7 * lit), saturate(foam));
-    // Clear over the shallows, so that the shore line stays soft.
-    float alpha = saturate(smoothstep(0.0, 0.45, in.depth) * (0.80 + fresnel) + foam);
+    alpha = mix(alpha, 1.0, saturate(foam));
     // Lily pads in the quiet water near the banks, a few in flower.
     float2 cell = p / 0.62;
     float2 id = floor(cell);
@@ -851,10 +906,123 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
                 pad = mix(float3(1.0, 0.75, 0.15), float3(0.95, 0.55, 0.68), smoothstep(0.015, 0.04, length(q))) * (0.7 + 0.6 * lit);
             }
             color = mix(color, pad * 0.45, inside);
-            alpha = max(alpha, inside);
+            alpha = mix(alpha, 1.0, inside);
         }
     }
-    return float4(finish(color, in.world, u, sky).rgb, alpha);
+    float cover = max(alpha, 1e-3);
+    return float4(finish(color / cover, in.world, u, sky).rgb * cover, alpha);
+}
+
+// ---------------------------------------------------------------- footprints and drops
+
+struct PrintOut {
+    float4 position [[position]];
+    float3 world;
+    float2 corner;
+    float water;
+};
+
+vertex PrintOut print_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                             const device Print *prints [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    Print mark = prints[instance];
+    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    float2 forward = float2(sin(mark.at.w), -cos(mark.at.w));
+    float2 right = float2(-forward.y, forward.x);
+    float2 at = right * corner.x * mark.look.x * 0.72 + forward * corner.y * mark.look.x;
+    PrintOut o;
+    o.world = mark.at.xyz + float3(at.x, 0.012 + corner.y * mark.look.x * mark.look.z, at.y);
+    o.position = u.viewProjection * float4(o.world, 1);
+    o.corner = corner;
+    o.water = mark.look.y;
+    return o;
+}
+
+// Darker ground under a film that mirrors the sky. Premultiplied.
+fragment float4 print_fragment(PrintOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                               texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
+    float ragged = noise.sample(tiled, in.world.xz * 2.3).g - 0.5;
+    float inside = 1.0 - smoothstep(0.65, 0.95, length(in.corner) + ragged * 0.7);
+    float wet = sqrt(saturate(in.water)) * inside;
+    float3 view = normalize(u.eye.xyz - in.world);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(view.y), 5.0);
+    float3 mirrored = float3(-view.x + ragged * 0.1, view.y, -view.z);
+    float shine = min(fresnel * 1.6, 0.6) * wet;
+    float3 color = sky_at(mirrored, sky, 1.0) * u.sun.w * shine;
+    return float4(color, 1.0 - (1.0 - 0.45 * wet) * (1.0 - shine));
+}
+
+struct DropOut {
+    float4 position [[position]];
+    float2 corner;
+    float3 view;
+    float3 side;
+};
+
+// A bead stretched along its fall.
+vertex DropOut drop_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                           const device Drop *drops [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    Drop bead = drops[instance];
+    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    float3 view = normalize(u.eye.xyz - bead.at.xyz);
+    float speed = length(bead.motion.xyz);
+    float3 along = bead.motion.xyz / max(speed, 1e-3);
+    float3 side = normalize(cross(along, view) + float3(1e-4, 0, 0));
+    float3 world = bead.at.xyz + side * corner.x * bead.at.w + along * corner.y * (bead.at.w + speed * 0.008);
+    DropOut o;
+    o.position = u.viewProjection * float4(world, 1);
+    o.corner = corner;
+    o.view = view;
+    o.side = side;
+    return o;
+}
+
+// Clear in the middle, bright at the rim, the sky upside down, one spark.
+fragment float4 drop_fragment(DropOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                              texture2d<float> sky [[texture(7)]]) {
+    float d = length(in.corner);
+    float inside = 1.0 - smoothstep(0.75, 1.0, d);
+    float3 through = -in.view + in.side * in.corner.x * 0.8;
+    through.y = 0.35 - in.corner.y * 0.3;
+    float spark = pow(saturate(1.0 - length(in.corner - float2(-0.35, 0.35)) * 2.5), 2.0);
+    float alpha = (0.18 + 0.5 * d * d) * inside;
+    float3 color = sky_at(through, sky, 2.0) * (0.5 + d * d) * alpha + float3(2.5, 1.7, 1.0) * spark;
+    return float4(color * u.sun.w, saturate(alpha + spark));
+}
+
+// ---------------------------------------------------------------- wet fur
+// Ready for the hero's vertex and fragment shaders: not wired, the engine has
+// no character yet. `h` is the height of the strand root in the bind pose,
+// 0 at the feet and 1 at the top, so any mesh works.
+
+// `bands` is WaterFx.wet or WaterFx.film.
+static inline float band_value(constant float4 *bands, float h) {
+    float x = clamp(h * 16.0 - 0.5, 0.0, 15.0);
+    int i = int(x);
+    int j = min(i + 1, 15);
+    return mix(bands[i >> 2][i & 3], bands[j >> 2][j & 3], x - float(i));
+}
+
+// Wet strands gather in locks: `guide` is the same point (`t` along the
+// strand) on the guide strand of the lock, chosen at cook. The strand keeps
+// its distance to its root.
+static inline float3 wet_clump(float3 root, float3 position, float3 guide, float t, float wet) {
+    float3 pulled = mix(position, guide, saturate(wet) * 0.85 * t * t) - root;
+    return root + pulled * (length(position - root) / max(length(pulled), 1e-5));
+}
+
+// Water fills the gaps of the coat: darker, a little more saturated.
+static inline float3 wet_albedo(float3 albedo, float wet) {
+    return mix(albedo, pow(albedo, float3(1.35)) * 0.75, saturate(wet));
+}
+
+// Highlight along the strand, tighter and stronger when wet, plus beads on the
+// tips of the strands that carry running water. `id`: random 0..1 per strand.
+static inline float wet_shine(float3 tangent, float3 view, float3 lamp, float t, float wet, float film, float id) {
+    float along = dot(tangent, normalize(view + lamp));
+    float lobe = pow(sqrt(saturate(1.0 - along * along)), mix(16.0, 90.0, saturate(wet)));
+    float shine = lobe * mix(0.03, 0.35, saturate(max(wet, film)));
+    float bead = step(1.0 - 0.04 * saturate(film * 2.0), id) * smoothstep(0.75, 0.9, t);
+    return shine + bead * (0.25 + 2.0 * pow(saturate(dot(view, lamp) * 0.5 + 0.5), 8.0));
 }
 
 // ---------------------------------------------------------------- village

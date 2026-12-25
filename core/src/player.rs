@@ -15,6 +15,8 @@ pub struct Player {
     pub pitch: f32,
     velocity: [f32; 2],
     height: f32,
+    /// The ground itself: `height` follows it smoothly for the camera.
+    floor: f32,
     /// Length of the camera arm: cut at once by a wall, let out slowly.
     arm: f32,
 }
@@ -37,7 +39,7 @@ impl Player {
         } else {
             (0.0, 0.0, -0.06, -0.11)
         };
-        Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z), arm: 5.2 }
+        Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z), floor: ground(world, x, z), arm: 5.2 }
     }
 
     /// `stick`: right and forward, each -1..1. `look`: yaw and pitch radians.
@@ -52,7 +54,7 @@ impl Player {
             (r[1] * stick[0] + f[1] * stick[1]) / l * speed,
         ];
         // Water holds the legs back.
-        let deep = (WATER_LEVEL - self.height).clamp(0.0, -WADE) / -WADE;
+        let deep = (WATER_LEVEL - self.floor).clamp(0.0, -WADE) / -WADE;
         let want = want.map(|w| w * (1.0 - 0.45 * deep));
         let k = 1.0 - (-dt * 9.0).exp();
         for (v, w) in self.velocity.iter_mut().zip(want) {
@@ -73,6 +75,7 @@ impl Player {
             self.z = nz;
         }
         let ground = ground(world, self.x, self.z);
+        self.floor = ground;
         self.height += (ground - self.height) * (1.0 - (-dt * 8.0).exp());
         let longest = self.clear().1;
         self.arm = if longest < self.arm { longest } else { self.arm + (longest - self.arm) * (1.0 - (-dt * 4.0).exp()) };
@@ -80,7 +83,7 @@ impl Player {
 
     /// World position of the feet.
     pub fn feet(&self) -> V3 {
-        [self.x, self.height, self.z]
+        [self.x, self.floor, self.z]
     }
 
     /// Horizontal speed, m/s.
@@ -93,6 +96,7 @@ impl Player {
         (self.x, self.z, self.yaw, self.pitch) = (x, z, yaw, pitch);
         self.velocity = [0.0; 2];
         self.height = ground(world, x, z);
+        self.floor = self.height;
         self.arm = self.clear().1;
     }
 

@@ -76,6 +76,7 @@ public final class Renderer {
     private struct Pipelines {
         let ground, grass, plant, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
+        let footprint, drop: MTLRenderPipelineState
         let natureSolid, natureFade, natureLeaf, impostor, halo: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
@@ -185,6 +186,10 @@ public final class Renderer {
         contact = ContactMap(device: device)
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
+        // The water mirrors the nearest of the village lamps.
+        village?.glows.withUnsafeBytes { raw in
+            noolume_set_lamps(game, raw.baseAddress?.assumingMemoryBound(to: Float.self), UInt32(raw.count / 16))
+        }
         lap("cœur")
         compiling.wait()
         lap("attente des pipelines")
@@ -270,7 +275,7 @@ public final class Renderer {
 
     private static func scenePipelines(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Pipelines {
         func make(_ vertex: String, _ fragment: String, blend: Bool = false, leaf: Bool = false,
-                  add: Bool = false) throws -> MTLRenderPipelineState {
+                  add: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             if leaf {
@@ -294,6 +299,7 @@ public final class Renderer {
                 c.sourceAlphaBlendFactor = .one
                 c.destinationAlphaBlendFactor = .zero
                 if add { (c.sourceRGBBlendFactor, c.destinationRGBBlendFactor) = (.one, .one) }
+                if premultiplied { c.sourceRGBBlendFactor = .one }
                 d.colorAttachments[1].writeMask = []
             }
             return try device.makeRenderPipelineState(descriptor: d)
@@ -301,13 +307,16 @@ public final class Renderer {
         let made = try Pipelines(ground: make("ground_vertex", "ground_fragment"),
                                  grass: make("grass_vertex", "grass_fragment"),
                                  plant: make("plant_vertex", "plant_fragment"),
-                                 water: make("water_vertex", "water_fragment", blend: true),
+                                 water: make("water_vertex", "water_fragment", blend: true, premultiplied: true),
                                  sky: make("sky_vertex", "sky_fragment"),
                                  village: make("village_vertex", "village_fragment"),
                                  villageFade: make("village_vertex", "village_fade_fragment"),
                                  villageLeaf: make("village_vertex", "village_leaf_fragment", leaf: true),
-                                 villageWater: make("village_water_vertex", "water_fragment", blend: true),
+                                 villageWater: make("village_water_vertex", "water_fragment", blend: true,
+                                                    premultiplied: true),
                                  smoke: make("smoke_vertex", "smoke_fragment", blend: true),
+                                 footprint: make("print_vertex", "print_fragment", blend: true, premultiplied: true),
+                                 drop: make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
                                  natureSolid: make("nature_vertex", "nature_fragment"),
                                  natureFade: make("nature_vertex", "nature_fade_fragment"),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
@@ -751,6 +760,22 @@ public final class Renderer {
         e.setDepthStencilState(skyDepth)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
 
+        // Footprints lie on the opaque ground, under the water and the air. Both
+        // arrays live in the core until the next frame and fit in 4 KB.
+        e.setDepthStencilState(waterDepth)
+        if f.print_count > 0, let prints = f.prints {
+            e.setRenderPipelineState(set.footprint)
+            e.setDepthBias(8, slopeScale: 2, clamp: 0.001)   // reversed depth: towards the eye
+            e.setVertexBytes(prints, length: Int(f.print_count) * MemoryLayout<NoolumePrint>.stride, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.print_count))
+            e.setDepthBias(0, slopeScale: 0, clamp: 0)
+        }
+        var water = f.water
+        if !lamps {
+            _ = withUnsafeMutableBytes(of: &water.lamps) { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+        }
+        e.setFragmentBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 6)
+
         e.setRenderPipelineState(set.water)
         e.setDepthStencilState(waterDepth)
         for node in nodes where node.flags & 1 != 0 && node.low < 0.05 { drawNode(e, node, skirt: false) }
@@ -767,6 +792,12 @@ public final class Renderer {
                 e.setVertexBuffer(halos, offset: 0, index: 0)
                 e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: village.haloCount)
             }
+        }
+        if f.drop_count > 0, let drops = f.drops {
+            e.setRenderPipelineState(set.drop)
+            e.setDepthStencilState(waterDepth)
+            e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
         }
         // MetalFX encodes its own passes: marks around it, ordered by fences,
         // tell its time from the waits before and after.
