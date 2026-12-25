@@ -47,8 +47,11 @@ struct Camera {
     arm: f32,
     boom: f32,
     clear_for: f32,
-    /// Extra downward angle when there is no room behind.
+    /// Extra downward angle and turn aside when there is no room behind, and
+    /// the values they are going to.
     dip: f32,
+    swing: f32,
+    want: [f32; 2],
     /// Offset of the point looked at, ahead of the walker.
     ahead: [f32; 2],
     /// Smoothed height followed.
@@ -192,23 +195,35 @@ impl Player {
             } else if dry(self.x, nz) {
                 self.z = nz;
             }
-            // In the air, what juts out above the street (sills, eaves, signs)
-            // stops the body too: it is only known to the field.
-            if !self.grounded && self.juts_into(self.x, self.height, self.z, ox, oz) {
-                (self.x, self.z) = (ox, oz);
-            }
+            // What juts out at body height (sills, eaves, parts of a building
+            // its boxes leave out) is only known to the field: slide along it.
+            (self.x, self.z) = self.keep_out(ox, oz);
         }
     }
 
-    /// Whether going from `(ox, oz)` pushes the body or head into geometry.
-    fn juts_into(&self, x: f32, feet: f32, z: f32, ox: f32, oz: f32) -> bool {
-        village::site().is_some_and(|v| {
-            [0.5, 0.8].iter().any(|&up| {
-                let room = |x: f32, z: f32| v.clearance([x, feet + up, z]).unwrap_or(9.0);
-                let new = room(x, z);
-                new < 0.14 && new < room(ox, oz) - 0.005
+    /// The move from `(ox, oz)` to here, without pushing body or head into
+    /// geometry: the part towards it is taken out.
+    fn keep_out(&self, ox: f32, oz: f32) -> (f32, f32) {
+        let (x, z, feet) = (self.x, self.z, self.height);
+        let Some(v) = village::site() else { return (x, z) };
+        // Rooms and doorways have exact boxes; the field would narrow them.
+        if v.at_home(x, z) {
+            return (x, z);
+        }
+        let room = |x: f32, z: f32, up: f32| v.clearance([x, feet + up, z]).unwrap_or(9.0);
+        let juts = |x: f32, z: f32| {
+            [0.5, 0.8].into_iter().find(|&up| {
+                let new = room(x, z, up);
+                new < 0.14 && new < room(ox, oz, up) - 0.005
             })
-        })
+        };
+        let Some(up) = juts(x, z) else { return (x, z) };
+        let n = [room(ox + 0.1, oz, up) - room(ox - 0.1, oz, up), room(ox, oz + 0.1, up) - room(ox, oz - 0.1, up)];
+        let l = n[0].hypot(n[1]).max(1e-5);
+        let d = [x - ox, z - oz];
+        let into = ((d[0] * n[0] + d[1] * n[1]) / l).min(0.0);
+        let (tx, tz) = (ox + d[0] - into * n[0] / l, oz + d[1] - into * n[1] / l);
+        if juts(tx, tz).is_none() && v.free(tx, tz, feet) { (tx, tz) } else { (ox, oz) }
     }
 
     fn fall(&mut self, world: &World, dt: f32) {
@@ -307,21 +322,30 @@ impl Player {
             })
         };
         let pitch = lerp(self.pitch, self.pitch.min(-16.0 * RADIANS), inside);
-        // No room behind: rise and look down, by as little as does it.
-        let mut dip = 0.0;
-        if free(self.yaw, pitch) < CRAMPED {
-            let mut best = free(self.yaw, pitch);
-            for more in [0.3, 0.6, 0.95] {
-                let room = free(self.yaw, (pitch - more).max(-1.35));
-                if room > best + 0.1 {
-                    (best, dip) = (room, more);
-                }
-                if best >= CRAMPED {
-                    break;
+        // No room behind: rise and look down, then turn aside, by as little as
+        // does it; a way out already taken is kept while it lasts.
+        let straight = free(self.yaw, pitch);
+        let at = |w: [f32; 2]| free(self.yaw + w[1], (pitch - w[0]).max(-1.35));
+        if straight >= CRAMPED + 0.3 {
+            c.want = [0.0; 2];
+        } else if straight < CRAMPED && at(c.want) < CRAMPED {
+            let mut best = straight;
+            'search: for swing in [0.0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, std::f32::consts::PI] {
+                for dip in [0.0, 0.45, 0.95] {
+                    let room = at([dip, swing]);
+                    if room > best + 0.1 {
+                        (best, c.want) = (room, [dip, swing]);
+                    }
+                    if best >= CRAMPED {
+                        break 'search;
+                    }
                 }
             }
         }
-        c.dip = if settle { dip } else { c.dip + (dip - c.dip) * ease(dt, 0.12) };
+        let go = if settle { 1.0 } else { ease(dt, 0.12) };
+        c.dip += (c.want[0] - c.dip) * go;
+        let turn = (c.want[1] - c.swing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        c.swing += turn * go;
         // A side about to close turns the camera gently to the other one.
         if !settle && self.since_look > 1.0 && self.velocity[0].hypot(self.velocity[1]) > 0.5 {
             let (left, right) = (free(self.yaw - 18.0 * RADIANS, pitch), free(self.yaw + 18.0 * RADIANS, pitch));
@@ -329,9 +353,9 @@ impl Player {
                 self.yaw = (self.yaw + 45.0 * RADIANS * dt * (right - left).signum()).rem_euclid(std::f32::consts::TAU);
             }
         }
-        c.dir = direction(self.yaw, (pitch - c.dip).max(-1.35));
+        c.dir = direction(self.yaw + c.swing, (pitch - c.dip).max(-1.35));
         let back = scale(c.dir, -1.0);
-        let free = free(self.yaw, (pitch - c.dip).max(-1.35));
+        let free = free(self.yaw + c.swing, (pitch - c.dip).max(-1.35));
         if settle {
             (c.arm, c.clear_for) = (free, 0.0);
         } else if free < c.arm - 1e-3 {

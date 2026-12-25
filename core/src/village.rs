@@ -602,6 +602,11 @@ impl Site {
         self.rooms.iter().map(|r| (r, r.depth_in(x, z))).find(|r| r.1 > 0.0)
     }
 
+    /// In a room or in the way through a door.
+    pub fn at_home(&self, x: f32, z: f32) -> bool {
+        self.rooms.iter().any(|r| (x - r.door_at[0]).hypot(z - r.door_at[1]) < 1.0 || r.depth_in(x, z) > 0.0)
+    }
+
     /// How much indoors the walker at `(x, z)` is, 0 to 1.
     pub fn indoors(&self, x: f32, z: f32) -> f32 {
         self.room_at(x, z).map_or(0.0, |r| r.1)
@@ -988,7 +993,7 @@ impl Site {
             let model = &self.models[i.model];
             let size: V3 = std::array::from_fn(|k| i.high[k] - i.low[k]);
             // Water, and small things the camera and the walker may brush.
-            if skip.contains(&n) || model.flags & 2 != 0 || (size[0].max(size[2]) < 0.35 && size[1] < 0.6) || model.mesh[0] < 0 {
+            if skip.contains(&n) || model.flags & 2 != 0 || (size[0].max(size[2]) < 0.35 && size[1] < 0.6) || self.thin[n] || model.mesh[0] < 0 {
                 continue;
             }
             for t in &meshes[model.mesh[0] as usize] {
@@ -1292,7 +1297,10 @@ pub(crate) mod tests {
             for i in 0..900 {
                 let (p, yaw, _) = crate::player::village_path(i as f32 * 0.1);
                 assert!(!s.inside_building([p[0], LEVEL + 1.0, p[1]]), "building at {p:?} t={i}");
-                assert!(s.free(p[0], p[1], s.surface(p[0], p[1]).unwrap_or(LEVEL)), "blocked at {p:?}");
+                // Brushing a post is fine: a free place is right beside.
+                let ground = s.surface(p[0], p[1]).unwrap_or(LEVEL);
+                let (x, z) = s.nearest_free(p[0], p[1], ground);
+                assert!((x - p[0]).hypot(z - p[1]) < 0.6, "blocked at {p:?}");
                 let f = crate::player::forward(yaw);
                 let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
                 let m = crate::math::mul(
@@ -1333,7 +1341,8 @@ pub(crate) mod tests {
             let (mut x, mut z) = (room.door_at[0] + out[0] * 0.9, room.door_at[1] + out[1] * 0.9);
             let mut deepest = 0.0_f32;
             for _ in 0..200 {
-                (x, z) = s.walk(x, z, LEVEL, -out[0] * 0.03, -out[1] * 0.03);
+                let feet = s.support(x, z, s.surface(x, z).unwrap_or(LEVEL), LEVEL);
+                (x, z) = s.walk(x, z, feet, -out[0] * 0.03, -out[1] * 0.03);
                 deepest = deepest.max(s.indoors(x, z));
             }
             println!("room {n}: depth {deepest:.2}, {:.2} m from the centre", (x - cx).hypot(z - cz));

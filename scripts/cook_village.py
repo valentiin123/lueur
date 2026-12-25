@@ -267,7 +267,7 @@ def field(solid, models, instances, skip):
     (`core/src/sight.rs`). Grid of 0.2 m over the village, one byte per cell in
     steps of 2 cm: triangles are sampled every 10 cm, then one exact transform.
     Left out: water, door leaves, fake rooms and things under 35 cm across,
-    which the camera looks through."""
+    and thin upright things, which the camera looks through."""
     from scipy.ndimage import distance_transform_edt
     cell, low, size = 0.2, np.array([-32.0, -1.0, -32.0]), np.array([320, 48, 320])
     occupied = np.zeros(size[::-1], bool)
@@ -278,7 +278,8 @@ def field(solid, models, instances, skip):
         c, s = math.cos(yaw) * scale, math.sin(yaw) * scale
         t = solid[mesh] @ np.array([[c, 0, -s], [0, scale, 0], [s, 0, c]]) + (x, y, z)
         span = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)
-        if max(span[0], span[2]) < 0.35:
+        # Thin and upright (posts, trunks): dithered when in the way, not an obstacle.
+        if max(span[0], span[2]) < 0.35 or (flags == 0 and span[1] > 0.5 and max(span[0], span[2]) < 0.9):
             continue
         edge = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).max(1)
         steps = np.clip(np.ceil(edge / 0.1), 1, 400).astype(int)
