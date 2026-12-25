@@ -113,6 +113,72 @@ La 0.14 contient déjà 1fe843f, sans `village_woods.py`. `git merge perf/cuisso
 fait sans conflit et le test du cache passe sur l'arbre réuni (construction complète de cet arbre non
 faite). Le commit temporaire d7000f5 (village de la 0.13 en CI) doit être annulé avant.
 
-## Pistes restantes
+## Deuxième passe : `unfloat` (analyse avant code)
 
-Écriture des maillages (rendu OpenGL logiciel et `coplanar.clip`), puis `unfloat` (passes en série).
+Profil de `check.floating` sur une copie de la sortie 0.14 (machine chargée, limite 9 Go) : environ
+80 s par passe, dont `support.link` 48 s (deux fois), `build.height` + distance au ruisseau environ
+15 s, `samples` 5 s. N = 45,6 millions de points solides (portée 0,05) et 52,6 millions (feuilles,
+0,13) ; les couples distincts « demi-cellule, pièce » ne sont que **U = 8,4 et 4,8 millions**.
+
+Algorithme :
+
+1. `h = floor(2·q)` (q = point / portée). Les huit grilles décalées se déduisent exactement de `h` :
+   `floor(q) = h >> 1`, `floor(q + 0,5) = (h + 1) >> 1` (q en float32, somme en float64 exacte).
+2. Une clé entière `(h, pièce)` par point, triée et dédoublonnée **par paquets** de 2 millions. Les huit
+   grilles travaillent ensuite sur les U clés. L'ensemble des couples `(cellule, pièce)` de chaque grille
+   est le même, donc les mêmes arêtes et les mêmes composantes.
+3. Les points sont produits paquet par paquet et jamais tous gardés : un seul parcours sert aux deux
+   portées.
+4. Hauteur du terrain : calculée une fois par sommet de maillage (avant indexation) au lieu d'une fois
+   par coin de triangle ; distance au ruisseau seulement pour les points sous le niveau de l'eau.
+   Fonctions élément par élément, mêmes valeurs.
+
+Coût par passe : avant, 2 × 8 tris de N clés et environ 40 octets par point et par fil ; après, un
+tri par paquets de N clés, puis 2 × 8 tris de U clés. Mémoire des points : de O(N) à O(paquet + U).
+
+Écarté : moins de points ou grille plus grosse (résultat différent) ; mise à jour incrémentale entre
+passes (les pièces d'un module ne sont pas celles de la scène, preuve d'identité fragile).
+
+## Deuxième passe : écriture des maillages (analyse avant code)
+
+Profil par fonction (20 maillages les plus lourds) : `hidden.seen` fait environ 85 % du temps CPU,
+`coplanar.clip` environ 10 %. Par vue (intérieur, 118 000 triangles, 480 vues) : environ 41 ms CPU de
+rendu llvmpipe (dont 9 ms de sommets), lecture 0,2 ms, `hit[px] = True` 8 ms (590 000 écritures) pour
+27 000 suites de pixels identiques seulement.
+
+Algorithme (mêmes pixels, mêmes résultats) :
+
+1. Marquer un seul pixel par suite de pixels égaux : même ensemble d'indices. O(pixels) comparaisons,
+   puis O(suites) écritures.
+2. Processus fils avec `LP_NUM_THREADS=0` : llvmpipe rastérise dans le fil appelant, sans passage de
+   relais à un second fil que l'appelant attend. Même code de rastérisation.
+3. `coplanar._candidates` : une paire de triangles partageant plusieurs cases était testée dans chacune.
+   Ne la tester que dans leur première case commune (sur chaque axe, la case est la première de l'un des
+   deux). La liste finale était déjà dédoublonnée.
+
+Écarté (mesuré) : ne soumettre que les triangles du champ (11 % gardés, mêmes pixels, mais 10 ms de test
++ 35 ms de dessin contre 41 ms : le remplissage domine). Écarté (changerait ou pourrait changer les
+pixels) : moins de vues, image plus petite, plusieurs vues par image, tri des triangles, rendu GPU.
+
+### Résultats de la deuxième passe (25/12, VPS 4 CPU ARM partagé, charge 7 à 12)
+
+| Mesure, mêmes entrées | Avant (1165b6e) | Après |
+|---|---|---|
+| `unfloat.py` seul (sortie 0.14, rien à retirer) | 68,2 s, 7,70 Go | 21,8 s, 2,37 Go |
+| Maillages, un sur huit (48), 2 processus | 133,2 s (CPU 101,6 s) | 100,2 s (CPU 95,1 s) |
+| `build.py` complet, pic PSS de l'arbre | 8,17 Go (4 CPU) | 2,86 Go (2 CPU, limite 7 Go) |
+
+Une seule mesure par case, machine chargée. Le gain des maillages (25 %) vient surtout du temps
+d'attente, pas du CPU (6 %) : sur une machine libre il peut être plus faible (non mesuré). La durée de
+la construction complète sous 2 CPU (1 699 s, maillages 1 151 s) ne se compare à aucune mesure
+précédente : autre charge, autre nombre de cœurs. Runner x86_64 non mesuré.
+
+**Identité** : construction complète sous 2 CPU et 7 Go, les 386 fichiers de `out/` ont le même SHA-256
+que ceux de 1165b6e (4 CPU sans limite), 24 pièces retirées dans les deux cas. `link` et `_candidates`
+rendent aussi les mêmes réponses que l'ancien code sur 300 et 600 scènes aléatoires.
+
+### Réunion avec la release/0.14 (321a9ad)
+
+Elle contient 1165b6e. `git merge perf/cuisson-2` se fait sans conflit ; sur l'arbre réuni,
+`test_village_stamp.py` et `test_village_planting.py` passent. Elle remplace `village_woods.py` par
+`planting.json` : la construction complète de l'arbre réuni reste à faire et à comparer.
