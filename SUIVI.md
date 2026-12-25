@@ -8,7 +8,7 @@
 | 0.16.0 : transitions au loin, essais comparables, sol en fond | livrée (bbc514c), non essayée sur iPhone ; au village le pire pas est à 2,78 % pour 1,5 % visé | terminé |
 | Caméra, étages, murs en fondu, traversées à zéro | rendue (fix/camera-4 5ba8130), traversées non réglées (18 / 35), reprise par la 0.17 | sa-0-4f9980b8 |
 | Pompli v9 | livrée et montrée ; couleur et réactions validées, élasticité refaite en v10 | terminé |
-| PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
+| PNJ non humains, fortes améliorations | modèle lointain refait (art/habitants-loin bba0d87), relecture en cours ; pas encore réalistes ni dans le jeu livré | sa-0-d6bc55e2 |
 | Optimisation, vague 1 : plantes CPU (perf/plantes-cpu, ~0,1 ms), pixels (perf/pixels, pas de gain notable), taille (perf/taille, 2,4 Mo) | faits, non relus, hors 0.16 | relecture et suite lancées |
 | Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
 | Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
@@ -19,3 +19,6 @@
 | Autres services avec GPU (3D et autres) ; analyse seulement | en cours | sa-4-02219a49 |
 | Changements au loin restants (village, pointillé MSAA) | en cours (fix/lointain-2) | sa-2-a8682e6d |
 | Optimisation : mémoire et coût de l’herbe | en cours (perf/herbe) | sa-3-71923abe |
+| Son, 1re tranche : relue (feat/son-relu 3fb2064), sons dans une release brouillon à ne jamais publier ; proposé à la 0.17 | jamais écoutée par Valentin | sa-0-4f9980b8 |
+| Apprentissage, 1re tranche (feat/apprentissage) : cœur codé, pas branché au jeu | attend les décisions et éléments de Valentin | terminé |
+| Optimisations réunies et relues (perf/reunion-2 7f75727) | proposées à la 0.17 | sa-0-4f9980b8 |
