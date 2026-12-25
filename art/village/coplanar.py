@@ -154,7 +154,19 @@ def pairs(baked):
     found = _candidates(c)
     data = [(np.asarray(n, float)[tri], 0.05), (np.asarray(col, float)[tri][..., :3], 0.012),
             (np.asarray(uv, float)[tri], 0.004), (np.asarray(uv2, float)[tri], 0.05)]
-    keep = [k for k, (i, j) in enumerate(found) if _differ(data, c, i, j)]
+    # at once: where one triangle's attributes, carried over its plane to the other's
+    # corners, are the other's own, the two look alike wherever they overlap
+    i, j = found[:, 0], found[:, 1]
+    a, b, d = c[i, 0], c[i, 1] - c[i, 0], c[i, 2] - c[i, 0]
+    normal = np.cross(b, d)
+    area = np.maximum(np.einsum("ij,ij->i", normal, normal), 1e-18)[:, None]
+    v = np.einsum("ikj,ij->ik", np.cross(c[j] - a[:, None], d[:, None]), normal) / area
+    w = np.einsum("ikj,ij->ik", np.cross(b[:, None], c[j] - a[:, None]), normal) / area
+    weights = np.stack([1 - v - w, v, w], 2)
+    alike = np.ones(len(found), bool)
+    for values, tolerance in data:
+        alike &= np.abs(weights @ values[i] - values[j]).max((1, 2)) <= tolerance
+    keep = [k for k in np.flatnonzero(~alike) if _differ(data, c, *found[k])]
     return found[keep]
 
 

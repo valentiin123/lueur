@@ -111,7 +111,14 @@ Le niveau lointain reprend la teinte et l'AO du niveau proche, puis sa moyenne p
 ### 3.7 Étages, escaliers et caméra (format `floors` version 1)
 Ajout compatible avec `placement.json` 2 : clé racine `floors` (constantes) et, dans chaque entrée d'`interiors`, `levels` et `stairs`. Les anciennes clés restent valables pour le rez-de-chaussée. Mètres, monde, Y en haut ; un rectangle est `[cx, cz, hx, hz, yaw]` avec la convention de `collision`.
 
-**État au 24/12** : les 17 pièces exportent leur niveau 0 ; **aucune maison n'a encore d'étage ni d'escalier dans les données**, et grange, tour et hameaux ne sont pas visitables. L'exemple de référence à deux niveaux est `floors.sample()` (maison 4 × 4 m, une volée) : s'en servir pour les tests du moteur.
+**État au 25/12** : 19 bâtiments visitables (grange et tour comprises), 14 avec un étage et un escalier praticable ; les 5 autres sont de plain-pied (`h_thatch_a` ×2, `h_thatch_b` ×2, `h_ell`). L'exemple à deux niveaux reste `floors.sample()`. L'escalier est choisi par `build.py` parmi ceux qui tiennent (`upstairs.py`), le premier que le parcours à pied accepte.
+
+Pour le moteur et la caméra :
+- `levels` et `stairs` ne sont pas encore lus par le moteur (au 25/12) ; les clés du rez-de-chaussée sont inchangées.
+- `room` (centre, taille) ne décrit que le **niveau 0** : pour savoir si l'on est à l'étage, utiliser `levels[].rooms[].volume`.
+- `portals` contient aussi les fenêtres de l'étage (la porte reste la première). La mansarde de la grange n'en a pas.
+- Conseil de dessin (`render.py`) : la pièce si l'on est dedans, ou si une ouverture est à moins de `draw_distance`, vue de son côté extérieur et dans le champ.
+- La tour est devenue la maison `h_tower` (plus de module `tower`, plus de cercle de collision) ; la grange a une porte et un intérieur.
 
 | Clé de `levels[]` | Sens |
 |---|---|

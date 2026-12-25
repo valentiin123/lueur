@@ -11,6 +11,7 @@ https://docs.ambientcg.com/license/
 """
 
 import hashlib
+import importlib.util
 import json
 import math
 import pathlib
@@ -369,7 +370,18 @@ def foliage_atlas():
     atlas.save(OUT / "foliage.png")
 
 
+# what build.py needs beyond what the workflows install for the textures
+NEEDS = {"meshoptimizer": "meshoptimizer==0.2.30a0", "moderngl": "moderngl==5.12.0", "glcontext": "glcontext==3.3.0"}
+
+
+def ensure():
+    missing = [pin for name, pin in NEEDS.items() if importlib.util.find_spec(name) is None]
+    if missing:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", *missing], check=True)
+
+
 def main():
+    ensure()
     download("--update" in sys.argv)
     OUT.mkdir(parents=True, exist_ok=True)
     texture_sheets()

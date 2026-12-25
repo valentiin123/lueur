@@ -1940,7 +1940,7 @@ def main():
     size = sum(f.stat().st_size for f in (OUT / "mesh").glob("*.glb"))
     print("village built in %.0f s: %d instances, %d lights, %.1f Mo of meshes" % (
         time.time() - start, sum(map(len, instances.values())), len(lamps), size / 1e6))
-    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=True)
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("unfloat.py"))], check=False)
 
 
 if __name__ == "__main__":

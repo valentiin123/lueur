@@ -12,6 +12,8 @@ _state = []
 
 
 def _context():
+    if _state == [None]:
+        raise RuntimeError("no context")
     if not _state:
         ctx = moderngl.create_standalone_context(require=330)
         prog = ctx.program(
@@ -80,7 +82,15 @@ def seen(p, idx, views):
 
 
 def strip(baked, views):
-    """The mesh without what none of `views` sees."""
+    """The mesh without what none of `views` sees. Kept whole where no OpenGL
+    context can be made (a build machine without a screen)."""
+    try:
+        _context()
+    except Exception as error:
+        if not _state:
+            print("hidden: no OpenGL context, nothing removed (%s)" % error)
+            _state.append(None)
+        return baked
     p, idx = baked[0], np.asarray(baked[6])
     tri = idx.reshape(-1, 3)
     vis = seen(p, tri, views)
