@@ -12,6 +12,8 @@ pub const INNER_STEP: f32 = 0.25;
 /// Highest drop walked off: beyond it an edge holds like a railing. Never more
 /// than what can be walked up again, so that no walk is one way.
 const DROP: f32 = INNER_STEP - 0.01;
+/// Furthest a fall is nudged out of a shape it comes down on.
+const PUSH: f32 = 0.2;
 /// Height of the walker, from its feet.
 pub const HEIGHT: f32 = 0.9;
 
@@ -139,28 +141,70 @@ impl Site {
         for (c, s) in TURNS {
             let (mx, mz) = ((dx * c - dz * s) * c, (dx * s + dz * c) * c);
             let (px, pz) = self.pushed(x + mx, z + mz, feet);
-            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.allowed(px, pz, feet, grounded) {
+            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.allowed(px, pz, feet, grounded) && !self.enters((x, feet, z), (px, feet, pz)) {
                 return (px, pz);
             }
         }
         (x, z)
     }
 
-    /// The closest free place, searched on growing rings.
+    /// Where a move that changed the height, from `before` to `now` (x, feet,
+    /// z), may end: there if it is free and nothing was entered; else at the new
+    /// height in the old place, or pushed out of the shapes; else, going up, not
+    /// at all. Going down with nowhere to go, gravity wins.
+    pub fn landing(&self, before: (f32, f32, f32), now: (f32, f32, f32)) -> (f32, f32, f32) {
+        let may = |p: (f32, f32, f32)| !self.enters(before, p) && self.free(p.0, p.2, p.1);
+        if may(now) {
+            return now;
+        }
+        let back = (before.0, now.1, before.2);
+        if may(back) {
+            return back;
+        }
+        let (px, pz) = self.pushed(now.0, now.2, now.1);
+        if (px - before.0).hypot(pz - before.2) <= PUSH && may((px, now.1, pz)) {
+            return (px, now.1, pz);
+        }
+        // A ledge or a corner caught on the way is slid off, as far as 0.15 m
+        // (camera-mouvement.md, "Coin au plafond ou rebord").
+        for r in [0.08, 0.15] {
+            for k in 0..8 {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let p = (now.0 + r * c, now.1, now.2 + r * s);
+                if may(p) {
+                    return p;
+                }
+            }
+        }
+        if now.1 > before.1 && self.free(before.0, before.2, before.1) { before } else { now }
+    }
+
+    /// Whether the straight way there, at this height, enters nothing.
+    fn clear(&self, from: (f32, f32), to: (f32, f32), feet: f32) -> bool {
+        let steps = ((to.0 - from.0).hypot(to.1 - from.1) / 0.08).ceil().max(1.0) as u32;
+        let at = |i: u32| {
+            let t = i as f32 / steps as f32;
+            (from.0 + (to.0 - from.0) * t, feet, from.1 + (to.1 - from.1) * t)
+        };
+        (0..steps).all(|i| !self.enters(at(i), at(i + 1)))
+    }
+
+    /// The closest free place, searched on growing rings: one reached without
+    /// going through anything if there is one.
     pub fn nearest_free(&self, x: f32, z: f32, feet: f32) -> (f32, f32) {
         if self.free(x, z, feet) {
             return (x, z);
         }
-        for ring in 1..60 {
-            let r = ring as f32 * 0.1;
-            for k in 0..24 {
-                let (s, c) = (k as f32 * std::f32::consts::TAU / 24.0).sin_cos();
-                if self.free(x + r * c, z + r * s, feet) {
-                    return (x + r * c, z + r * s);
-                }
-            }
-        }
-        (x, z)
+        let rings = || {
+            (1..60).flat_map(move |ring| {
+                (0..24).map(move |k| {
+                    let (r, (s, c)) = (ring as f32 * 0.1, (k as f32 * std::f32::consts::TAU / 24.0).sin_cos());
+                    (x + r * c, z + r * s)
+                })
+            })
+        };
+        let free = |p: &(f32, f32)| self.free(p.0, p.1, feet);
+        rings().find(|p| free(p) && self.clear((x, z), *p, feet)).or_else(|| rings().find(free)).unwrap_or((x, z))
     }
 }
 

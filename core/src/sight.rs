@@ -95,13 +95,23 @@ impl Voxels {
 }
 
 /// Heights above the feet that the middle of the walker keeps out of geometry.
-const BODY: [f32; 3] = [0.4, 0.55, 0.75];
+const MIDDLE: f32 = 0.55;
+const BODY: [f32; 3] = [0.4, MIDDLE, 0.75];
 
 impl Site {
     /// Whether the middle of a walker standing there would be in geometry.
     pub fn in_solid(&self, x: f32, feet: f32, z: f32) -> bool {
         // Rooms, stairs and doorways have exact shapes; a voxel would shut them.
         !self.at_home(x, z) && self.voxels.as_ref().is_some_and(|v| BODY.iter().any(|&up| v.at([x, feet + up, z])))
+    }
+
+    /// Whether a move takes the middle of the walker into geometry, at home
+    /// too: one point, so doorways stay open. From inside, any way out is free.
+    pub fn enters(&self, from: (f32, f32, f32), to: (f32, f32, f32)) -> bool {
+        let middle = |(x, feet, z): (f32, f32, f32)| [x, feet + MIDDLE, z];
+        let (a, b) = (middle(from), middle(to));
+        // Four samples: a step (9 cm) never skips the corner of a voxel.
+        self.voxels.as_ref().is_some_and(|v| !v.at(a) && (1..=4).any(|i| v.at(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 * 0.25))))
     }
 
     /// Room left around `p`: `None` when the village file has no field.

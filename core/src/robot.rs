@@ -218,6 +218,16 @@ fn robot_walks_the_cooked_village() {
                 p.step(&w, DT, [0.0, 1.0], [0.0; 2], fast);
                 let to = [p.x, p.height + 0.55, p.z];
                 if let Some(i) = oracle.hits(from, to) {
+                    if std::env::var("ROBOT_CROSS").is_ok() {
+                        let d = sub(to, from);
+                        let tri = oracle.tris.iter().zip(&oracle.ids).find(|p| *p.1 == i && hit(from, d, p.0)).unwrap().0;
+                        let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+                        let n = scale(n, 1.0 / dot(n, n).sqrt());
+                        let lo: V3 = std::array::from_fn(|k| tri[0][k].min(tri[1][k]).min(tri[2][k]));
+                        let hi: V3 = std::array::from_fn(|k| tri[0][k].max(tri[1][k]).max(tri[2][k]));
+                        let v = |p: V3| format!("{:.2} {:.2} {:.2}", p[0] - village::ORIGIN.0, p[1] - village::LEVEL, p[2] - village::ORIGIN.1);
+                        println!("CROSS {} {i} from {} to {} n {:.1} {:.1} {:.1} lo {} hi {}", jumping as u8, v(from), v(to), n[0], n[1], n[2], v(lo), v(hi));
+                    }
                     if jumping {
                         t.through_wall_jumping += 1;
                     } else {
@@ -323,6 +333,9 @@ fn robot_walks_the_cooked_village() {
     found.sort_by_key(|s| s.0);
     let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
     println!("ROBOT moves {t:?}");
+    if std::env::var("ROBOT_MOVES").is_ok() {
+        return;
+    }
     for (name, v, most) in [("stuck", t.stuck, 2), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 209), ("through wall jumping", t.through_wall_jumping, 736), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
         if v > most {
             moves.push(format!("moves {name}: {v} > {most}"));

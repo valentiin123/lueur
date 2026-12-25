@@ -16,6 +16,13 @@ La première version a été écrite avant le code de la correction ; les longue
 4. Vue gênée : `Uniforms.cut` porte le point visé ; le shader jette le village à moins de 0,5 m de l'œil, ou à moins de 0,6 m de l'axe œil-héros devant le héros.
 Coût par pas : O(1) en balayages (2, 4 en marchant). Écartés : bras collé, trame par maison, plan proche avancé, recherche d'un angle libre (jusqu'à 30 balayages par pas, sauts).
 
+## Traversées : le centre du héros n'entre jamais dans un voxel (fix/camera-2)
+Écrit avant le code. Mesure de départ : 945 traversées (209 à la marche, 736 en saut), sur 288 lieux : les boîtes des maisons ne suivent pas la géométrie dessinée, et les voxels `SOLV` y étaient ignorés.
+1. Partout, maisons comprises, un déplacement est refusé si le centre (pieds + 0,55 m, le point que suit le robot) passe d'un voxel vide à un voxel plein. Un héros déjà dans un voxel reste libre d'en sortir : la règle ne crée pas de position interdite.
+2. À la marche, le refus entre dans les essais tournés existants : on glisse le long de l'obstacle.
+3. Après la hauteur (`Site::landing`), si l'arrivée entre dans un voxel **ou n'est plus libre** (sinon le pas suivant la « libère » en la projetant jusqu'à 6 m, à travers un mur) : ancienne place à la nouvelle hauteur ; sinon repoussée hors des boîtes (0,2 m au plus) ; sinon glissée de 0,08 puis 0,15 m dans 8 directions (« coin au plafond ou rebord » de `camera-mouvement.md`) ; sinon, en montée, rester ; en descente, laisser tomber (jamais de héros suspendu). La recherche de place libre préfère une place atteinte sans rien traverser.
+Coût : un bit lu par essai, sans allocation ; image GPU inchangée. Écartés : les trois hauteurs de `BODY` dans les maisons (ferment pièces et portes) ; des triangles en mémoire (exact, mais plusieurs Mo et un balayage par pas).
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si :
 - une mesure de caméra est pire que la caméra de `main` (portée dans `core/src/main_camera.rs`, mêmes lieux, mêmes images, déplacement de la branche) ;

@@ -201,12 +201,14 @@ impl Player {
             *v += g * share;
         }
         let (ox, oz) = (self.x, self.z);
+        let before = (self.x, self.height, self.z);
         self.walk(world, self.velocity[0] * dt, self.velocity[1] * dt);
         // Against a wall, only what was really covered is kept.
         if dt > 1e-4 {
             self.velocity = [(self.x - ox) / dt, (self.z - oz) / dt];
         }
         self.fall(world, dt);
+        self.keep_out(before);
         self.follow(world, dt, stick, speed);
     }
 
@@ -275,6 +277,20 @@ impl Player {
             (height, self.rise, self.grounded) = (support, 0.0, true);
         }
         self.height = height;
+    }
+
+    /// The height changed after the walk: the walker is put back somewhere it
+    /// may be (`Site::landing`), so that the next walk never has to jump it out.
+    fn keep_out(&mut self, before: (f32, f32, f32)) {
+        let Some(v) = village::site() else { return };
+        let (x, height, z) = v.landing(before, (self.x, self.height, self.z));
+        if (x, z) != (self.x, self.z) {
+            self.velocity = [0.0; 2];
+        }
+        if height != self.height {
+            self.rise = 0.0;
+        }
+        (self.x, self.height, self.z) = (x, height, z);
     }
 
     /// Moves the camera after the walker.
