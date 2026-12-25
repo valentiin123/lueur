@@ -152,3 +152,47 @@ Volume : `largeur(z) = (1 + k·(cloche(z) − m)) / √(sq·(1 + k²·var))`, `k
 
 ### Clips et coût
 16 clips et planches dans `pompli-v8/animations/` (marche : levée de pied portée à 70 mm, roulis 0,105). Modal : 1,29 $ (registre 4,08 → 5,37 $).
+
+## Pompli v9 (25/12) : retour sur la v8
+
+Fichiers : `pompli_v9.py`, `pompli_v9_shape.py`, `pompli_v9_anim.py`, `pompli_v9_boards.py`, `pompli_v9_check.py` (silhouettes, largeurs, rebond, sans rendu), `pompli_v9_video.py`. Rendus : `02-art/rendus/pompli-v9/` sur le Drive. Une seule variante de bras (ronde). Le fichier `pompli_v9_phone.py` est une copie non revérifiée de l'aperçu v8.
+
+### Forme : profil seul
+Profondeur multipliée par `depth(z)` (linéaire puis lissée sur 5 cm) : z = 0 ; 0,045 ; 0,095 ; 0,145 ; 0,20 ; 0,27 ; 0,34 ; 0,41 ; 0,482 m, k = 0,828 ; 0,866 ; 0,898 ; 0,884 ; 0,860 ; 0,870 ; 0,910 ; 0,950 ; 0,970. La largeur de face n'est pas touchée (14 pixels d'écart sur 366 000, largeurs identiques à 0,1 mm).
+
+| hauteur (mm) | 8 | 20 | 40 | 70 | 100 | 140 | 180 | 220 | 270 | 320 | 370 | 420 | 460 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| profil v8 (mm) | 332 | 344 | 354 | 364 | 375 | 377 | 378 | 376 | 364 | 338 | 294 | 232 | 145 |
+| profil v9 (mm) | 279 | 292 | 305 | 322 | 334 | 334 | 328 | 325 | 317 | 302 | 272 | 218 | 138 |
+
+### Bras
+Rayon 29,5 mm (0,82 x à l'épaule), longueur 140 mm, ronds. Racine fondue : sur les 80 premiers mm, les points sont ramenés vers la peau du corps (second poids de peau dans le moteur). Même pelage que le corps (rayons, touffes, teinte, dégradé), 32 mm, couché dans l'axe sans vrille. Lumière des bras x 1,45.
+
+### Lumière (remplace la formule v8)
+Centre (0 ; 0 ; 0,232). `rel' = rel * (1 ; 1 ; 1/1,45)`, `b'` distance au rayon de vue dans cet espace : `core = exp(-(b'/0,170)^2)`, `fall = exp(-(d/0,27)^2)`, `E = I (0,13 + 0,44 core + 0,20 fall + 0,70 rim)`, `I` = 1,13, cœur pâle `0,22 exp(-(b/0,150)^2)`, bord chaud (1 ; 0,80 ; 0,62), cœur (1 ; 0,68 ; 0,32). Poils courts du visage : lumière x (1 - 0,30 poids_visage).
+
+### Poil
+`stand` 0,375 (v8 0,31), `comb` 0,86 (0,95), `wild` 0,16 (0,21), `len_var` 0,23 (0,27), bas du dégradé 0,69 (0,73).
+
+### Élasticité (moteur, `ELASTIC`)
+| ressort | v7 | v8 (f, zeta, gain) | v9 |
+|---|---|---|---|
+| corps | aucun : clés | 3,0 ; 0,30 ; 3,0 | 3,4 ; 0,41 ; 2,2 |
+| bras | aucun : clés | 2,4 ; 0,34 ; 520 (-22 à +62°) | 2,8 ; 0,46 ; 360 (-17 à +46°) |
+| pointes | 3,2 ; 0,22 ; 2,8 (saut seul) | 3,2 ; 0,22 ; 0,40 | 3,3 ; 0,30 ; 0,33 |
+| pose des bras | aucune | 4,2 ; 0,62 | 4,5 ; 0,70 |
+
+Clés d'écrasement du saut (temps s, sq) :
+- v7 : (0,30 1) (0,68 0,72) (0,82 1,22) (1,05 1,11) (1,25 1,02) (1,45 1,10) (1,58 0,72) (1,78 1,12) (2,00 0,95) (2,20 1)
+- v8 : (0,30 1) (0,62 0,74) (0,76 1,18) (1,05 1,04) (1,40 1,08) (1,50 0,82) (1,66 1)
+- v9 : (0,30 1) (0,62 0,745) (0,76 1,19) (1,05 1,06) (1,40 1,085) (1,50 0,80) (1,66 1,02) (1,80 1)
+
+| mesure sur le saut | v7 | v8 | v9 |
+|---|---|---|---|
+| rebond après réception (sq - 1) | 0,12 | 0,104 | 0,076 |
+| retour au calme (s) | 0,57 | 0,46 | 0,39 |
+
+Sur cette mesure la v9 est sous la v7 aussi, pas entre les deux : les clés v7 rebondissaient plus que la v8, dont la mollesse venait des ressorts peu amortis.
+
+### Réactions et course
+Effort : corps plus écrasé avec poussée, bras et pieds plus engagés, gouttes projetées en arc (3, avec reflet). Fierté : torse étiré et penché en arrière, une main au cœur, trois étoiles. Sommeil : affaissement, respiration ample, « Z » montants. Course : pieds alternés, roulis 0,095, vue presque de face.
