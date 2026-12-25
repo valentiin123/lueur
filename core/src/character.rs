@@ -742,3 +742,59 @@ impl Cast {
         &self.actors[index].animator
     }
 }
+
+#[cfg(test)]
+mod feet_tests {
+    use super::*;
+
+    /// The posed skeleton of the real hero, walking straight: share of the
+    /// frames where one of its ankles stays where it was in the world.
+    fn still_share(data: &[u8], speed: f32) -> f32 {
+        let library = std::sync::Arc::new(Library::parse(data).expect("library"));
+        let mut all = Cast::new(library.clone(), None);
+        let model = &library.models[all.actors[0].model];
+        let feet: Vec<usize> = (0..model.bones.len()).filter(|&b| model.bones[b].name.starts_with("foot.")).collect();
+        assert_eq!(feet.len(), 2);
+        let (dt, mut last, mut still, mut count) = (1.0 / 60.0, None::<Vec<V3>>, 0, 0);
+        for n in 0..360 {
+            let at = [0.0, 0.0, speed * dt * n as f32];
+            let hero = HeroState { at, view_yaw: std::f32::consts::PI, airborne: false, ground: 0.0 };
+            let eye = [0.0, 1.5, at[2] - 4.0];
+            let view = crate::math::mul(
+                &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
+                &crate::math::look_at(eye, [0.0, 0.5, at[2]]),
+            );
+            all.update(dt, &hero, eye, &view, &|_, _| 0.0);
+            let ankles: Vec<V3> = feet
+                .iter()
+                .map(|&b| {
+                    let (row, p) = (&all.palette[b * 12..b * 12 + 12], model.bones[b].bind);
+                    std::array::from_fn(|r| row[r * 4] * p[0] + row[r * 4 + 1] * p[1] + row[r * 4 + 2] * p[2] + row[r * 4 + 3])
+                })
+                .collect();
+            // The first second settles the clips.
+            if let Some(before) = last.filter(|_| n > 60) {
+                count += 1;
+                // 1 mm a frame, on the ground (ankle 7.2 cm up at scale 1.6).
+                still += u32::from((0..2).any(|i| {
+                    let (a, b): (V3, V3) = (ankles[i], before[i]);
+                    (a[0] - b[0]).hypot(a[2] - b[2]) < 0.001 && (a[1] - 0.072).abs() < 0.005
+                }));
+            }
+            last = Some(ankles);
+        }
+        still as f32 / count as f32
+    }
+
+    #[test]
+    fn the_supporting_foot_of_the_hero_does_not_slide() {
+        let Ok(path) = std::env::var("NOOLUME_CHARACTERS") else { return };
+        let file = std::fs::read(path).expect("read");
+        let data = crate::pack::load(&file).expect("pack");
+        // Walking, a foot is down nearly all the time; at the game's full
+        // speed, about a third of it (bounds).
+        let (walk, run) = (still_share(&data, 0.4), still_share(&data, 4.2));
+        println!("FEET still share: walk {walk} run {run}");
+        assert!(walk > 0.8 && run > 0.2, "walk {walk} run {run}");
+    }
+}
