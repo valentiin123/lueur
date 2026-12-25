@@ -85,7 +85,7 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
         };
     };
     let hero = HeroState {
-        at: [player.x, player.feet(), player.z],
+        at: [player.x, player.foot_height(), player.z],
         view_yaw: player.yaw,
         airborne: player.airborne(),
         ground: ground(player.x, player.z),

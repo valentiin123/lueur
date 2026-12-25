@@ -40,8 +40,8 @@ impl Player {
         Self { x, z, yaw, pitch, velocity: [0.0; 2], height: ground(world, x, z), arm: 5.2 }
     }
 
-    /// Height of the feet.
-    pub fn feet(&self) -> f32 {
+    /// Height of the feet (`feet()` has another meaning on each branch in flight).
+    pub fn foot_height(&self) -> f32 {
         self.height
     }
 
