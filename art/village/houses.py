@@ -644,7 +644,7 @@ def belfry(eave):
         p.o.lathe([(0.42, 0), (0.33, 0.1), (0.24, 0.42), (0.14, 0.56), (0.001, 0.6)], (0, eave + 1.3, 0),
                   kit.METAL, linear("#b98f4a"), 24 if fine else 8)
         p.o.box((2.4, 0.12, 2.4), (0, eave + 2.14, 0), PLANK, beam, 0.02 if fine else 0)
-        p.o.lathe([(1.85, 0), (1.3, 0.45), (0.62, 1.35), (0.001, 2.3)], (0, eave + 2.18, 0), kit.CLAY,
+        p.o.lathe([(1.15, 0), (1.85, 0), (1.3, 0.45), (0.62, 1.35), (0.001, 2.3)], (0, eave + 2.18, 0), kit.CLAY,
                   linear("#5f6f86"), 32 if fine else 8)
         p.o.lathe([(0.05, 0), (0.03, 0.3), (0.09, 0.38), (0.001, 0.5)], (0, eave + 4.4, 0), kit.METAL,
                   linear("#c8a050"), 10)
