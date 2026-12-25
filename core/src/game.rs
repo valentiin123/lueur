@@ -268,7 +268,10 @@ impl Game {
     }
 
     pub fn stop(&mut self) {
-        self.run = None;
+        // A cancelled run heats the phone as much as a finished one.
+        if self.run.take().is_some() {
+            self.last_run_end = Some(self.time);
+        }
         self.reset = true;
     }
 
@@ -504,7 +507,6 @@ impl Game {
             let changed = self.slowed_at.is_some_and(|(at, _)| at > 0.0);
             title += &comparability(run.heat.unwrap_or_default(), self.held, changed, self.rest_before_run);
         }
-        self.last_run_end = Some(self.time);
         self.report = run.report(&title);
         self.csv = run.csv();
         self.stop();
@@ -541,7 +543,7 @@ fn comparability((start, max): (u32, u32), held: Option<u32>, changed: bool, res
     }
     out += &format!("\nchaleur {} → {}", thermal_name(start), thermal_name(max));
     match rest {
-        Some(s) => out += &format!(" · {s:.0} s après l'essai précédent"),
+        Some(s) => out += &format!(" · {s:.0} s de jeu après l'essai précédent"),
         None => out += " · premier essai de la séance",
     }
     if held == Some(30) {
@@ -658,6 +660,42 @@ mod tests {
         assert_eq!(g.report.lines().count(), 7);
         assert!(g.report.contains("lignes comparables"));
         assert!(g.running().is_none());
+    }
+
+    #[test]
+    fn normal_play_gets_its_cadence_back_after_a_run() {
+        let mut i = input();
+        i.dt = 0.1;
+        i.thermal = 1;
+        // A finger down: the idle rate is not what is tested.
+        i.touched = 1;
+        let slow = Sample { frame_ms: 100.0, gpu_ms: 5.0, cpu_ms: 1.0, thermal: 1, triangles: 1 };
+        // Finished, then cancelled half way (as when the app is left).
+        for finish in [true, false] {
+            let mut g = Game::new("");
+            g.start(RunKind::Modes);
+            for n in 0.. {
+                assert_eq!(g.frame(&i).fps, 60);
+                if g.sample(slow, Hitch::default()) || (!finish && n == 300) {
+                    break;
+                }
+            }
+            if !finish {
+                g.stop();
+            }
+            // Outside a run nothing is held: serious heat then nominal.
+            i.thermal = 2;
+            assert_eq!(g.frame(&i).fps, 30);
+            i.thermal = 0;
+            for _ in 0..700 {
+                g.frame(&i);
+            }
+            assert_eq!(g.frame(&i).fps, 60);
+            i.thermal = 1;
+            // The next run knows the phone was not at rest before it.
+            g.start(RunKind::Tiers);
+            assert!(g.rest_before_run.is_some());
+        }
     }
 
     #[test]

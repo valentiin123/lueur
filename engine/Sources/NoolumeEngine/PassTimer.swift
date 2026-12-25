@@ -93,7 +93,8 @@ final class PassTimer {
                 return v == 0 || v == MTLCounterErrorValue ? nil : v
             }
             lock.lock()
-            var current = groups[group] ?? Group()
+            // Taken out while it is filled: a second reference would copy the dictionary.
+            var current = groups.removeValue(forKey: group) ?? Group()
             current.frames += 1
             // Timestamps of Apple GPUs are in nanoseconds.
             func add(_ name: String, _ from: UInt64?, _ to: UInt64?) {

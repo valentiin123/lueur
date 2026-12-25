@@ -90,3 +90,11 @@ Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent
 
 **Ajouté pour trancher** (non compilé) : la ligne du pire et des à-coups commence par les événements, puis ceux des 2 s précédentes avec leur âge, l'essai en cours et sa seconde, les i/s demandés, l'économie d'énergie. Envoyer aussi `journal.txt`.
 
+## Relecture de `perf/mesures` (25/12, branche `perf/mesures-relue`)
+- Corrigé : un essai annulé (application quittée) ne comptait pas comme « essai précédent » ; le bilan annonçait « premier essai » sur un téléphone chaud.
+- Corrigé (non compilé) : `PassTimer.collect` copiait un dictionnaire à chaque image chronométrée.
+- Vérifié par test : cadence normale après un essai terminé ou arrêté (`game.rs`) ; marge du rejet d'herbe (`grass_cull_bound.rs`). L'arrière-plan passe par le même arrêt (`interrupted`, lu, non exécuté).
+- Swift et Metal : relus à la main, **non compilés**.
+
+### Réunion après la 0.15.0
+`release/0.15` n'était pas dans `main` à la relecture. MERGE_NOTE
