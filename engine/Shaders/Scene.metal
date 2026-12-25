@@ -109,8 +109,11 @@ static float dither(float2 pixel) {
 
 // Negative fade keeps the complement of the same pattern, so the two levels
 // of a hand-over always cover each pixel once.
-static bool faded(float fade, float2 pixel) {
-    float d = dither(pixel);
+// `phase`: on screen, `fract(u.screen.x)`, the temporal jitter, so that the
+// upscaler blends the two levels instead of keeping the dots of one pattern;
+// zero without jitter, and in the shadow maps, which are kept between frames.
+static bool faded(float fade, float2 pixel, float phase) {
+    float d = fract(dither(pixel) + phase);
     return fade >= 0.0 ? d >= fade : d < -fade;
 }
 
@@ -550,6 +553,20 @@ static bool blade_out(float3 root, float3 knee, float3 tip, float width, float3 
     return false;
 }
 
+// Early form of `blade_out`, from the root alone: knee and tip stay within
+// `reach` of it, so a root farther than that beyond a plane (plus the largest
+// radius `blade_out` could give) means all three points are out. Rejects only
+// blades `blade_out` would reject. Non compilé.
+static bool root_out(float3 root, float reach, float width, float3 eye, float4x4 viewProjection) {
+    float4x4 t = transpose(viewProjection);
+    float radius = max(0.02 * width, (distance(eye, root) + reach) * 0.00055) * 1.01 + 0.01;
+    float4 planes[6] = { t[3] + t[0], t[3] - t[0], t[3] + t[1], t[3] - t[1], t[2], t[3] - t[2] };
+    for (int k = 0; k < 6; k++) {
+        if (dot(planes[k], float4(root, 1)) < -(radius + reach) * length(planes[k].xyz)) { return true; }
+    }
+    return false;
+}
+
 // Also lists the blades in view, for an indirect draw of those alone.
 kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                           constant GrassParams &g [[buffer(2)]], constant float4 &rect [[buffer(3)]],
@@ -570,6 +587,16 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     height *= 1.0 - smoothstep(g.reach * 0.55, g.reach * 0.96, distance);
     // The last blades of the drawn prefix grow in instead of popping.
     height *= 0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0));
+    float bend = 0.18 + fract(phase * 7.13) * 0.55;
+    if (kind == 1) { bend *= 0.45; }
+    if (kind == 2) { bend = 0.55 + bend * 0.6; }
+
+    // Out of view whatever the stature, the contact and the wind: no texture
+    // read for this blade. 1.68 = 1.40 * 1.20, the tallest stature below;
+    // 0.95 bounds the length of `wind_at` for a strength of 1.
+    float lean = bend + 0.95 * abs(u.player.w);
+    float reach = height * 1.68 * sqrt(1.0 + 0.5625 * lean * lean) * 1.01;
+    if (root_out(root, reach, g.width, u.eye.xyz, u.viewProjection)) { return; }
 
     // Meadow and short lawn alternate; nothing tall on a path or against a wall.
     float2 contact = contact_at(root.xz, rect, contacts);
@@ -581,9 +608,6 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
 
     yaw += (fract(phase * 13.7) - 0.5) * 2.4;
     float2 facing = float2(cos(yaw), sin(yaw));
-    float bend = 0.18 + fract(phase * 7.13) * 0.55;
-    if (kind == 1) { bend *= 0.45; }
-    if (kind == 2) { bend = 0.55 + bend * 0.6; }
 
     BladeState s;
     s.facing = facing;
@@ -799,7 +823,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                                     texture2d<float> noise, texture2d<float> sky, texture3d<float> volume,
                                     float4 area, bool cut) {
-    if (cut && faded(in.fade, in.position.xy)) { discard_fragment(); }
+    if (cut && faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 n = normalize(float3(in.normal));
     float3 albedo = float3(in.color);
     float3 q = in.rest;
@@ -860,6 +884,24 @@ fragment Surface plant_solid_fragment(PlantOut in [[stage_in]], constant Uniform
                                       texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                       texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
     return plant_surface(in, u, near, far, noise, sky, volume, area, false);
+}
+
+// Casters that hand over to another mesh: the dither is on the texels of the
+// shadow map, and its filter blends the two.
+struct FadeShadowOut {
+    float4 position [[position]];
+    float fade [[flat]];
+};
+
+vertex FadeShadowOut plant_shadow_fade_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                              const device Vertex *v [[buffer(0)]],
+                                              constant float4x4 &light [[buffer(1)]],
+                                              const device Prop *props [[buffer(2)]]) {
+    return { light * float4(place(props[instance], float3(v[id].position)), 1), props[instance].info.z };
+}
+
+fragment void plant_shadow_fade_fragment(FadeShadowOut in [[stage_in]]) {
+    if (faded(in.fade, in.position.xy, 0.0)) { discard_fragment(); }
 }
 
 vertex float4 plant_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -1375,7 +1417,7 @@ fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Unif
                                   texture2d_array<float> g_albedo [[texture(13)]],
                                   texture2d_array<float> g_normal [[texture(14)]],
                                   texture2d_array<float> g_orm [[texture(15)]]) {
-    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
+    if (faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
                            g_albedo, g_normal, g_orm);
 }
@@ -1393,7 +1435,7 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
                                        texture3d<float> volume [[texture(9)]]) {
     float4 tex = atlas.sample(leaves, in.uv, 0);
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);
@@ -1571,7 +1613,7 @@ fragment Surface nature_fragment(NATURE_INPUTS) {
 }
 
 fragment Surface nature_fade_fragment(NATURE_INPUTS) {
-    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
+    if (faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     return nature_solid(NATURE_PASS);
 }
 
@@ -1579,7 +1621,7 @@ fragment Surface nature_fade_fragment(NATURE_INPUTS) {
 fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float4 tex = albedo.sample(tiled, in.uv, in.layer, bias(u.detail.x));
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
@@ -1599,17 +1641,26 @@ struct ScanShadowOut {
     float4 position [[position]];
     float2 uv;
     uint layer [[flat]];
+    float fade [[flat]];
 };
 
 vertex ScanShadowOut nature_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                           const device VillageVertex *v [[buffer(0)]],
                                           constant float4x4 &light [[buffer(1)]], const device Prop *props [[buffer(2)]],
                                           constant MeshBox &box [[buffer(4)]]) {
-    return { light * float4(place(props[instance], unpack(v[id], box)), 1), float2(v[id].uv), v[id].extra[0] };
+    return { light * float4(place(props[instance], unpack(v[id], box)), 1), float2(v[id].uv), v[id].extra[0], props[instance].info.z };
 }
 
 fragment void nature_shadow_fragment(ScanShadowOut in [[stage_in]], texture2d_array<float> albedo [[texture(10)]]) {
     if (albedo.sample(tiled, in.uv, in.layer).a < 0.45) { discard_fragment(); }
+}
+
+fragment void nature_shadow_fade_fragment(ScanShadowOut in [[stage_in]]) {
+    if (faded(in.fade, in.position.xy, 0.0)) { discard_fragment(); }
+}
+
+fragment void nature_leaf_shadow_fade_fragment(ScanShadowOut in [[stage_in]], texture2d_array<float> albedo [[texture(10)]]) {
+    if (faded(in.fade, in.position.xy, 0.0) || albedo.sample(tiled, in.uv, in.layer).a < 0.45) { discard_fragment(); }
 }
 
 // Far trees: one quad showing the nearest of 8 x 8 views of the upper half
@@ -1689,7 +1740,7 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
     float covered = w.x + w.y + w.z;
     float4 tex = float4((a0.rgb * w.x + a1.rgb * w.y + a2.rgb * w.z) / max(covered, 1e-4), covered);
     float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 m = (normals.sample(leaves, in.uv, in.layer, gradient2d(dx, dy)).xyz * w.x
                 + normals.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy)).xyz * w.y
                 + normals.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy)).xyz * w.z) / max(covered, 1e-4) * 2.0 - 1.0;
@@ -2070,7 +2121,7 @@ fragment Surface character_cut_fragment(CHARACTER_INPUTS) {
         base *= t.rgb;
         alpha = t.a;
     }
-    if (((d.flags & 2) && alpha < 0.5) || faded(d.fade, in.position.xy)) { discard_fragment(); }
+    if (((d.flags & 2) && alpha < 0.5) || faded(d.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     return character_surface(in, base, u, d, near, far, noise, area, sky, volume);
 }
 

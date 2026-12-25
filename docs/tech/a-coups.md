@@ -74,3 +74,27 @@ Vérifié sans changement : le CSV et le texte sont copiés en `String` avant l'
 
 ## État
 Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent). Contrôle syntaxique tree-sitter sur `app/Sources`, `Renderer.swift` et `Caches.swift` : aucune erreur (ni types ni accès vérifiés par cet outil).
+
+## Attente écran de 302 ms (capture de la 0.14.0) : cause inconnue
+
+`currentDrawable` (V `GameViewController.swift:301`) a bloqué ; l'attente du GPU est nulle. Le bilan des paliers est figé à la fin de l'essai (`finishRun`) : l'image de 128,2 s date donc d'avant cette fin, l'instant du départ n'étant pas connu. La ligne des événements était coupée sur la capture et `journal.txt` n'a pas été reçu.
+
+| Piste | Ce que dit le code | Verdict |
+|---|---|---|
+| Bascule de palier ou de mode | `reset` (`core/src/game.rs:323`) : cette image est écartée de la mesure (`GameViewController.swift:360-361`) | écartée pour cette image |
+| Recréation des cibles | `Renderer.swift:500` ; « cibles 0.00 » sur la ligne | écartée pour cette image |
+| Sol, herbe, panneau | parts quasi nulles, « total draw » = l'attente | écartés |
+| Arrière-plan, bannière, centre de contrôle | `willResignActive` (l. 105) annule l'essai et remet `lastDraw = 0` (l. 163) | l'essai a fini : pas pendant l'essai ; possible avant lui seulement après retour, non établi |
+| Changement de cadence | `preferredFramesPerSecond` (l. 351), événement rattaché au seul intervalle suivant | ni établi ni écarté |
+| Capture d'écran, système, chaleur | aucune trace exploitable | ni établi ni écarté |
+
+**Ajouté pour trancher** (non compilé) : la ligne du pire et des à-coups commence par les événements, puis ceux des 2 s précédentes avec leur âge, l'essai en cours et sa seconde, les i/s demandés, l'économie d'énergie. Envoyer aussi `journal.txt`.
+
+## Relecture de `perf/mesures` (25/12, branche `perf/mesures-relue`)
+- Corrigé : un essai annulé (application quittée) ne comptait pas comme « essai précédent » ; le bilan annonçait « premier essai » sur un téléphone chaud.
+- Corrigé (non compilé) : `PassTimer.collect` copiait un dictionnaire à chaque image chronométrée.
+- Vérifié par test : cadence normale après un essai terminé ou arrêté (`game.rs`) ; marge du rejet d'herbe (`grass_cull_bound.rs`). L'arrière-plan passe par le même arrêt (`interrupted`, lu, non exécuté).
+- Swift et Metal : relus à la main, **non compilés**.
+
+### Réunion après la 0.15.0
+`release/0.15` n'était pas dans `main` à la relecture. Fusion d’essai avec `1192616` : **aucun conflit** ; la 0.15 ne touche que les imposteurs dans `Scene.metal`. Tests du cœur et de la marge d’herbe passés sur l’arbre fusionné (`lockfiles` non jugé : l’extrait n’avait pas tous les fichiers). Si la 0.15 avance encore, garder des deux côtés ; dans `grass_cull`, garder `bend` avant le rejet et relancer `cargo test --test grass_cull_bound`.

@@ -57,6 +57,10 @@ final class RenderTests: XCTestCase {
     /// and the temporal path (one sample, leaves cut at 0.5) as on the iPhone.
     func testSameAsBaselineShaders() throws {
         guard let base = environment["NOOLUME_BASE_METALLIB"] else { throw XCTSkip("no baseline library") }
+        // A release that adds a shader cannot load the old library: said, not hidden.
+        do { _ = try makeRenderer(library: base) } catch let error where "\(error)".contains("missing shader") {
+            throw XCTSkip("baseline library without a new shader: \(error)")
+        }
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for (label, settings, temporal) in [("msaa", "mode = msaa\nrender_scale = 1", false),
                                             ("temporal", "mode = temporal\nrender_scale = 1", true)] {
@@ -223,17 +227,40 @@ final class RenderTests: XCTestCase {
             // A band 20 % wide at 15 m moves about 8 % of an object's pixels per
             // step; a house or crown swapped whole (0.14) moves all of them. 1.5 %
             // of the picture is a tenth of a house front at that distance.
-            // Blocking: 4 %, above 0.15 (3.1 and 2.1 %) and below 0.14 (5.9 and 4.6 %).
-            if worst.change >= 0.04 { failures.append("\(name): \(worst.change) at step \(worst.step)") }
+            // Blocking: 2.9 %, what 0.16 holds (run 51821663887: village 2.78 % at
+            // step 29, fields 0.92 %). 0.15 blocked at 4 % and held 3.1 %.
+            if worst.change >= 0.029 { failures.append("\(name): \(worst.change) at step \(worst.step)") }
             if worst.change >= 0.015 { missed.append("\(name): \(worst.change) at step \(worst.step)") }
         }
         try report.write(to: out.appendingPathComponent("walk.txt"), atomically: true, encoding: .utf8)
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
-        // The goal (1.5 %) is NOT met in 0.15: reported, not hidden. See HANDOFF.
-        XCTExpectFailure("known in 0.15: steps above 1.5 %", options: {
+        // The goal (1.5 %) is NOT met in 0.16 (village): reported, not hidden. See HANDOFF.
+        XCTExpectFailure("known in 0.16: village steps above 1.5 %", options: {
             let o = XCTExpectedFailure.Options(); o.isStrict = false; return o
         }())
         XCTAssertTrue(missed.isEmpty, missed.joined(separator: "; "))
+    }
+
+    /// Where two levels of detail share the pixels of a still view, another
+    /// phase of the pattern gives another picture: those pixels are the dots
+    /// seen at rest without temporal accumulation.
+    func testDitheredLevelsAtRest() throws {
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let renderer = try makeRenderer()
+        var report = ""
+        for (name, x, z) in [("village", Float(-11.8), Float(66)), ("village2", Float(-11.8), Float(60))] {
+            func picture(_ phase: Float) throws -> Image {
+                renderer.ditherPhase = phase
+                return try renderer.still(width: 844, height: 390, at: (x, z, 0, -0.08)).0
+            }
+            let a = try picture(0), noise = try picture(0).difference(from: a).changed
+            let b = try picture(0.5)
+            report += "STIPPLE \(name) changed=\(b.difference(from: a).changed) noise=\(noise)\n"
+            try a.writePNG(to: out.appendingPathComponent("stipple-\(name)-a.png"))
+            try b.writePNG(to: out.appendingPathComponent("stipple-\(name)-b.png"))
+        }
+        print(report)
+        try report.write(to: out.appendingPathComponent("stipple.txt"), atomically: true, encoding: .utf8)
     }
 
     func testComparisonCatchesAChange() throws {

@@ -75,6 +75,8 @@ public final class Renderer {
     public var blocking = false
     /// Tests: draw the temporal passes (jitter, motion) even without MetalFX.
     var forceTemporalPath = false
+    /// Tests: phase of the hand-over pattern where there is no temporal jitter.
+    var ditherPhase: Float = 0
 
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
@@ -118,6 +120,8 @@ public final class Renderer {
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let scanned: Nature?
     private let natureShadow, natureLeafShadow: MTLRenderPipelineState
+    /// Dithered casters: plants, scanned meshes, scanned cut-outs.
+    private let fadeShadows: (MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState)
     /// Photoscanned nature, or the procedural one it replaces.
     public var nature: Bool {
         didSet {
@@ -231,6 +235,7 @@ public final class Renderer {
         }
         nature = scanned != nil
         (natureShadow, natureLeafShadow) = (made.natureShadow, made.natureLeafShadow)
+        fadeShadows = made.fadeShadows
         (groundShadow, plantShadow, screen) = (made.groundShadow, made.plantShadow, made.screen)
         (villageShadow, villageLeafShadow) = (made.villageShadow, made.villageLeafShadow)
         func depth(_ compare: MTLCompareFunction, _ write: Bool) throws -> MTLDepthStencilState {
@@ -366,6 +371,7 @@ public final class Renderer {
         let grassPrepare: MTLComputePipelineState?
         let grassCulls: Bool
         let natureShadow, natureLeafShadow: MTLRenderPipelineState
+        let fadeShadows: (MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState)
         let scene: Pipelines
     }
 
@@ -421,6 +427,14 @@ public final class Renderer {
         let scan = try device.makeRenderPipelineState(descriptor: shadow)
         shadow.fragmentFunction = try function("nature_shadow_fragment")
         let scanLeaf = try device.makeRenderPipelineState(descriptor: shadow)
+        func fading(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
+            shadow.vertexFunction = try function(vertex)
+            shadow.fragmentFunction = try function(fragment)
+            return try device.makeRenderPipelineState(descriptor: shadow)
+        }
+        let fades = (try fading("plant_shadow_fade_vertex", "plant_shadow_fade_fragment"),
+                     try fading("nature_shadow_vertex", "nature_shadow_fade_fragment"),
+                     try fading("nature_shadow_vertex", "nature_leaf_shadow_fade_fragment"))
         let blit = MTLRenderPipelineDescriptor()
         blit.vertexFunction = try function("screen_vertex")
         blit.fragmentFunction = try function("screen_fragment")
@@ -433,7 +447,7 @@ public final class Renderer {
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
                         screen: try device.makeRenderPipelineState(descriptor: blit),
                         grassPrepare: grassPrepare, grassCulls: culls != nil,
-                        natureShadow: scan, natureLeafShadow: scanLeaf,
+                        natureShadow: scan, natureLeafShadow: scanLeaf, fadeShadows: fades,
                         scene: try scenePipelines(device, library, samples: samples))
     }
 
@@ -489,11 +503,12 @@ public final class Renderer {
             defer { mark = now }
             return Double(now - mark) / 1e6
         }
-        let f = noolume_frame(game, &i)
+        var f = noolume_frame(game, &i)
         let planMs = lap()
         step("image 1 : plan du monde")
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
+        if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
         var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
         var remade = false
@@ -581,11 +596,12 @@ public final class Renderer {
 
         /// `scene`: the scene pipelines, to pick one per draw; nil for shadows.
         func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
-                        scene: Pipelines? = nil) {
+                        scene: Pipelines? = nil, faded: Bool? = nil) {
             var solid: Bool?
             var bound = false
             for d in draws where d.species < UInt32(Plants.species) {
                 // Bit 2 of the level: some instance needs the dither.
+                if faded.map({ $0 != (d.lod & 4 != 0) }) ?? false { continue }
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
@@ -691,17 +707,23 @@ public final class Renderer {
             // The near cascade is drawn every frame: only its own ground.
             for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
             e.setRenderPipelineState(plantShadow)
-            for list in casters { drawPlants(e, list) }
+            for list in casters { drawPlants(e, list, faded: false) }
+            e.setRenderPipelineState(fadeShadows.0)
+            for list in casters { drawPlants(e, list, faded: true) }
             if let scanned {
-                e.setRenderPipelineState(natureShadow)
                 // Closed meshes only (cooked flag): their face towards the sun is
                 // always the nearest. An open scan would lose some of its shadow.
-                for list in casters {
-                    drawScanned(e, list, foliage: false, faded: nil, textured: false, cullClosed: true)
+                for (state, faded) in [(natureShadow, false), (fadeShadows.1, true)] {
+                    e.setRenderPipelineState(state)
+                    for list in casters {
+                        drawScanned(e, list, foliage: false, faded: faded, textured: false, cullClosed: true)
+                    }
                 }
                 cull(e, false)
-                e.setRenderPipelineState(natureLeafShadow)
-                for list in casters { drawScanned(e, list, foliage: true, faded: nil, textured: true) }
+                for (state, faded) in [(natureLeafShadow, false), (fadeShadows.2, true)] {
+                    e.setRenderPipelineState(state)
+                    for list in casters { drawScanned(e, list, foliage: true, faded: faded, textured: true) }
+                }
             }
             if let village {
                 e.setFragmentTexture(village.foliage, index: 6)
@@ -987,9 +1009,10 @@ public final class Renderer {
         let timed = measuring ? timer : nil
         let passes = timed?.slots[slot] ?? []
         let lost = lost
+        let group = Int(min(f.tier, 2)) * 3 + Int(mode.rawValue)
         commands.addCompletedHandler { buffer in
             if buffer.status == .error { lost.set() }
-            timed?.collect(slot: slot, passes: passes)
+            timed?.collect(slot: slot, passes: passes, group: group)
             done.signal()
         }
         submitted = true

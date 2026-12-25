@@ -16,9 +16,14 @@ final class PassTimer {
     private let buffers: [MTLCounterSampleBuffer]
     private var used: [Set<Int>]
     private let lock = NSLock()
-    private var sums: [String: (Double, Int)] = [:]
-    /// Frames read: a shadow pass that was skipped costs them nothing.
-    private var frames = 0
+    /// One set of figures per tier and mode, so that a comparison run does not
+    /// average its variants together. Warm-up frames are in them. Non compilé.
+    private struct Group {
+        var sums: [String: (Double, Int)] = [:]
+        /// Frames read: a shadow pass that was skipped costs them nothing.
+        var frames = 0
+    }
+    private var groups: [Int: Group] = [:]
 
     init?(device: MTLDevice, slots: Int) {
         guard device.supportsCounterSampling(.atStageBoundary),
@@ -77,7 +82,7 @@ final class PassTimer {
     }
 
     /// Call from the completion handler of the frame, before its slot is reused.
-    func collect(slot: Int, passes: Set<Int>) {
+    func collect(slot: Int, passes: Set<Int>, group: Int) {
         let count = Pass.allCases.count * PassTimer.stride
         guard let data = try? buffers[slot].resolveCounterRange(0..<count) else { return }
         data.withUnsafeBytes { raw in
@@ -87,14 +92,16 @@ final class PassTimer {
                 let v = t[pass.rawValue * PassTimer.stride + k].timestamp
                 return v == 0 || v == MTLCounterErrorValue ? nil : v
             }
+            lock.lock()
+            // Taken out while it is filled: a second reference would copy the dictionary.
+            var current = groups.removeValue(forKey: group) ?? Group()
+            current.frames += 1
             // Timestamps of Apple GPUs are in nanoseconds.
             func add(_ name: String, _ from: UInt64?, _ to: UInt64?) {
                 guard let from, let to, to >= from, to - from < 1_000_000_000 else { return }
-                let old = sums[name] ?? (0, 0)
-                sums[name] = (old.0 + Double(to - from) / 1e6, old.1 + 1)
+                let old = current.sums[name] ?? (0, 0)
+                current.sums[name] = (old.0 + Double(to - from) / 1e6, old.1 + 1)
             }
-            lock.lock()
-            frames += 1
             for pass in Pass.allCases where pass.rawValue < PassTimer.names.count {
                 let name = PassTimer.names[pass.rawValue]
                 add(name + " (sommets)", at(pass, 0), at(pass, 1))
@@ -108,6 +115,7 @@ final class PassTimer {
             } else {
                 add("attente avant finale", at(.scene, 3), at(.final, 2))
             }
+            groups[group] = current
             lock.unlock()
         }
     }
@@ -116,19 +124,24 @@ final class PassTimer {
 
     func reset() {
         lock.lock()
-        sums = [:]
-        frames = 0
+        groups = [:]
         lock.unlock()
     }
 
+    /// `group` is `tier * 3 + mode`.
     var report: String {
         lock.lock()
         defer { lock.unlock() }
-        // Time of the pass when it runs, then how often it ran.
-        return sums.keys.sorted().map { k in
-            let (total, count) = sums[k]!
-            return String(format: "%@ %.2f ms (%d/%d, moyenne %.2f)", k, total / Double(count), count, frames,
-                          total / Double(max(frames, 1)))
-        }.joined(separator: " · ")
+        let tiers = ["sobre", "moyen", "riche"], modes = ["temporel", "MSAA", "spatial"]
+        return groups.keys.sorted().map { key in
+            let g = groups[key]!
+            // Time of the pass when it runs, then how often it ran.
+            let passes = g.sums.keys.sorted().map { k in
+                let (total, count) = g.sums[k]!
+                return String(format: "%@ %.2f ms (%d/%d, moyenne %.2f)", k, total / Double(count), count, g.frames,
+                              total / Double(max(g.frames, 1)))
+            }.joined(separator: " · ")
+            return "[\(tiers[min(key / 3, 2)]), \(modes[key % 3])] " + passes
+        }.joined(separator: "\n")
     }
 }
