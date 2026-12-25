@@ -23,6 +23,7 @@ struct Recipe {
     kits: Vec<Kit>,
     pools: [Vec<u32>; nature::CLASSES],
     scanned: bool,
+    village: bool,
 }
 
 impl Recipe {
@@ -44,7 +45,26 @@ struct State {
 
 type Shared = Arc<(Mutex<State>, Condvar)>;
 
+/// QOS_CLASS_UTILITY: a new POSIX thread is not told what it is for. This one
+/// works ahead of need, so it may run on the efficiency cores and leave the
+/// performance ones to the frame. A blocking lock of the frame on a mutex this
+/// thread holds is left to the system to boost (pthread mutex).
+#[cfg(target_vendor = "apple")]
+const QOS_UTILITY: u32 = 0x11;
+
+fn lower_priority() {
+    #[cfg(target_vendor = "apple")]
+    {
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+        }
+        // SAFETY: changes the calling thread only; a refusal leaves it as it was.
+        unsafe { pthread_set_qos_class_self_np(QOS_UTILITY, 0) };
+    }
+}
+
 fn work(shared: Shared) {
+    lower_priority();
     let (state, wake) = &*shared;
     let Ok(mut s) = state.lock() else { return };
     loop {
@@ -65,6 +85,12 @@ fn work(shared: Shared) {
         // A cell of an older recipe is thrown away.
         if s.recipe.as_ref().is_some_and(|r| Arc::ptr_eq(r, &recipe)) && s.ready.len() < HELD {
             s.ready.insert(key, cell);
+        } else {
+            // Freed without the lock: the frame may be waiting for it.
+            drop(s);
+            drop((cell, recipe));
+            let Ok(locked) = state.lock() else { return };
+            s = locked;
         }
     }
 }
@@ -101,9 +127,27 @@ impl Ahead {
         self.shared.0.try_lock().ok()
     }
 
-    /// The cell, if the thread has it. Never waits.
-    pub(super) fn take(&self, key: Key) -> Option<Cell> {
-        self.try_lock()?.ready.remove(&key)
+    /// The cell, if the thread has it for this world. Never waits. A cell the
+    /// frame is about to make itself is no longer asked for.
+    pub(super) fn take(&self, seed: u32, key: Key) -> Option<Cell> {
+        let mut s = self.try_lock()?;
+        if s.recipe.as_ref().is_none_or(|r| r.world.seed != seed) {
+            return None;
+        }
+        let cell = s.ready.remove(&key);
+        if cell.is_none() {
+            s.queue.retain(|&(_, k)| k != key);
+        }
+        cell
+    }
+
+    /// The camera jumps: what was asked for around the old place is dropped,
+    /// so that the thread leaves the cores to the full load. Never waits.
+    pub(super) fn jump(&mut self) {
+        self.listed = None;
+        if let Some(mut s) = self.try_lock() {
+            s.queue.clear();
+        }
     }
 
     /// Drops all that was made: what cells are made from has changed. Waits
@@ -147,9 +191,6 @@ impl Planner {
         if self.ahead.listed.is_some_and(|l| same_recipe(&l) && l.k == now.k && (l.x - now.x).hypot(l.z - now.z) <= step) {
             return;
         }
-        if self.ahead.listed.is_some_and(|l| !same_recipe(&l)) {
-            self.ahead.forget();
-        }
         if self.ahead.thread.is_none() {
             if let Ok(mut s) = self.ahead.shared.0.lock() {
                 s.queue.reserve(HELD);
@@ -160,10 +201,13 @@ impl Planner {
             self.ahead.thread = std::thread::Builder::new().name("cells".into()).spawn(move || work(shared)).ok();
         }
         // Busy: listed at the next frame.
-        let Ok(mut s) = self.ahead.shared.0.try_lock() else { return };
-        let s = &mut *s;
-        if s.recipe.is_none() {
+        let Ok(mut guard) = self.ahead.shared.0.try_lock() else { return };
+        let s = &mut *guard;
+        // Another world: what was made of the old one goes, without waiting.
+        if s.recipe.as_ref().is_none_or(|r| r.world.seed != now.seed || r.village != now.village) {
+            s.ready.clear();
             s.recipe = Some(Arc::new(Recipe {
+                village: now.village,
                 world: *world,
                 species: self.species.clone(),
                 kits: self.kits.clone(),
@@ -180,8 +224,10 @@ impl Planner {
             let r = radius[layer as usize] + size * 0.71 + extra;
             (x * x + z * z) / (r * r)
         };
-        // What was left well behind goes.
-        s.ready.retain(|&key, _| (key.0 as usize) < layers && reach(key, 2.0 * margin[key.0 as usize]) < 1.0);
+        // What was left well behind goes, and what the frame made itself while
+        // the thread was making it too.
+        let loaded = &self.cells;
+        s.ready.retain(|&key, _| (key.0 as usize) < layers && reach(key, 2.0 * margin[key.0 as usize]) < 1.0 && !loaded.contains_key(&key));
         s.queue.clear();
         for layer in 0..layers as u32 {
             let (size, extra) = (cell_size(layer), margin[layer as usize]);
@@ -205,7 +251,10 @@ impl Planner {
         // In place: a stable sort would allocate.
         s.queue.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         self.ahead.listed = Some(now);
-        if !s.queue.is_empty() {
+        let asked = !s.queue.is_empty();
+        // Woken once the lock is free, so that it does not block on it at once.
+        drop(guard);
+        if asked {
             self.ahead.shared.1.notify_one();
         }
     }
@@ -214,7 +263,8 @@ impl Planner {
     /// frame itself never waits).
     pub fn settle(&self) {
         while let Ok(s) = self.ahead.shared.0.lock() {
-            if self.ahead.thread.is_none() || (s.queue.is_empty() && s.making.is_none()) {
+            // A thread that died will never empty the queue.
+            if self.ahead.thread.as_ref().is_none_or(|t| t.is_finished()) || (s.queue.is_empty() && s.making.is_none()) {
                 return;
             }
             drop(s);
@@ -319,6 +369,91 @@ mod tests {
                 assert!(with.late < without.late / 10, "{} late of {}", with.late, without.late);
             }
         }
+    }
+
+    /// A planner that has listed its ring and whose thread is done.
+    fn settled() -> (Planner, Plan) {
+        let (mut p, mut out) = (planner(true), Plan::default());
+        for _ in 0..2 {
+            step(&mut p, &mut out, (60.0, 60.0, 2.4, false));
+        }
+        p.settle();
+        (p, out)
+    }
+
+    fn held(p: &Planner) -> std::sync::MutexGuard<'_, State> {
+        p.ahead.shared.0.lock().unwrap()
+    }
+
+    #[test]
+    fn a_cell_of_another_world_is_never_taken() {
+        let (mut p, mut out) = settled();
+        let key = *held(&p).ready.keys().next().expect("a cell ahead");
+        assert!(p.ahead.take(W.seed + 1, key).is_none());
+        assert!(p.ahead.take(W.seed, key).is_some());
+        // The recipe follows the world, also right after a teleport.
+        p.reload();
+        let other = World { seed: W.seed + 1 };
+        for _ in 0..2 {
+            p.plan(&other, &mut out, TIER, [60.0, 9.0, 60.0], &[0.0; 16], &[0.0; 16], &[0.0; 16], &[0.0; 16], true);
+        }
+        assert_eq!(held(&p).recipe.as_ref().map(|r| r.world.seed), Some(other.seed));
+    }
+
+    #[test]
+    fn a_cell_the_frame_makes_is_no_longer_asked_for() {
+        let (p, _) = settled();
+        // Far from the ring: the thread is asleep and leaves the queue alone.
+        let key = (0, 900, 900);
+        held(&p).queue.push((1.0, key));
+        assert!(p.ahead.take(W.seed, key).is_none());
+        assert!(held(&p).queue.is_empty());
+    }
+
+    #[test]
+    fn a_teleport_drops_what_was_asked_for() {
+        let (mut p, _) = settled();
+        held(&p).queue.push((1.0, (0, 900, 900)));
+        p.reload();
+        assert!(held(&p).queue.is_empty());
+        assert!(p.ahead.listed.is_none());
+    }
+
+    #[test]
+    fn a_cell_already_loaded_is_not_held_twice() {
+        let (mut p, mut out) = settled();
+        let key = *held(&p).ready.keys().next().expect("a cell ahead");
+        let copy = bounded(&p.species, Vec::new(), 0);
+        p.cells.insert(key, copy);
+        p.ahead.listed = None;
+        step(&mut p, &mut out, (60.0, 60.0, 2.4, false));
+        assert!(!held(&p).ready.contains_key(&key));
+    }
+
+    #[test]
+    fn settle_returns_when_the_thread_is_gone() {
+        let (mut p, _) = settled();
+        held(&p).quit = true;
+        p.ahead.shared.1.notify_all();
+        while !p.ahead.thread.as_ref().unwrap().is_finished() {
+            std::thread::yield_now();
+        }
+        held(&p).queue.push((1.0, (0, 900, 900)));
+        p.settle();
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn the_thread_runs_below_the_frame() {
+        unsafe extern "C" {
+            fn qos_class_self() -> u32;
+        }
+        let class = std::thread::spawn(|| {
+            lower_priority();
+            // SAFETY: reads the class of the calling thread.
+            unsafe { qos_class_self() }
+        });
+        assert_eq!(class.join().unwrap(), QOS_UTILITY);
     }
 
     /// Cells missed or not yet loaded though a plant of theirs could show.

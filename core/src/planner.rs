@@ -510,6 +510,7 @@ impl Planner {
     pub fn reload(&mut self) {
         self.complete = true;
         self.fresh_share = true;
+        self.ahead.jump();
     }
 
     pub fn record_sown(&mut self, cx: i32, cz: i32, level: u32, count: u32) {
@@ -626,7 +627,7 @@ impl Planner {
             // here. Same cells, same frame, same order either way.
             for &(_, i, j) in &missing {
                 keys.push((i, j));
-                let cell = match self.ahead.take((layer, i, j)) {
+                let cell = match self.ahead.take(world.seed, (layer, i, j)) {
                     Some(mut cell) => {
                         cell.used = self.frame;
                         cell

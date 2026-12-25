@@ -27,8 +27,10 @@ il la calcule lui-même comme avant. La sortie ne dépend donc **jamais** du ryt
   Demandes triées de la plus proche à la plus lointaine.
 - « Recette » : graine, espèces, kits, réserves, mode scanné, village installé. Elle change : tout est jeté,
   et un résultat en cours est refusé à la livraison.
-- Verrou : dans une image, le fil principal ne fait que `try_lock`. Il n'attend le verrou qu'au changement de
-  recette, à la création du fil et à l'arrêt. Le fil de fond calcule hors verrou. Aucun `unsafe`.
+- Verrou : dans une image, le fil principal ne fait que `try_lock`, changement de graine compris. Il n'attend
+  le verrou qu'au changement de kits ou de nature, à la création du fil et à l'arrêt. Le fil de fond calcule et
+  libère hors verrou.
+- Priorité : QoS `utility` sur Apple (cœurs économes permis), un seul `unsafe` pour le dire au système.
 - Démarrage et téléportation : chargement complet inchangé (fils de portée), sans passer par le fil de fond,
   pour garder le même ordre. L'anneau est demandé à l'image suivante, pour ne rien ajouter au démarrage.
 - Demi-tour : les rayons sont des disques autour de la caméra, indépendants du regard ; rien à charger.
@@ -39,7 +41,7 @@ il la calcule lui-même comme avant. La sortie ne dépend donc **jamais** du ryt
 | image sans nouvelle cellule, caméra immobile ou peu déplacée | 0 | O(1) |
 | relevé de l'anneau (environ 1 fois par seconde en marche) | 0 | O((rayon/côté)²), environ 1 300 cellules testées, sans allocation |
 | image avec nouvelle cellule | jusqu'à 2 par couche, calculées (~1 à 2 ms) | jusqu'à 2 par couche, déplacées (O(1) par cellule) |
-| mémoire | | environ 110 cellules d'avance (estimé), 512 au plus |
+| mémoire | | 101 cellules d'avance, 0,76 Mo au plus sur le trajet des tests ; borne 512 cellules (environ 20 Mo si toutes avaient la taille de la plus grosse, 38 Ko) |
 | travail total (chauffe) | | même calcul sur un autre cœur, plus l'anneau jamais atteint |
 
 Aucune allocation ajoutée sur le fil principal par image : file et magasin réservés à la création. La
@@ -75,12 +77,19 @@ Sortie : les 710 lignes d'empreintes du banc (5 scènes, village et kits réels)
 - Allocations : `tests/cells_alloc.rs`, zéro sur les images sans nouvelle cellule, relevés de l'anneau compris.
   Une image **avec** nouvelle cellule peut encore allouer (liste des manquantes, table des cellules), comme avant,
   mais ne génère plus.
-- Courses : Rust sûr, tout l'état partagé sous un seul `Mutex`.
+- Courses : tout l'état partagé sous un seul `Mutex`.
+- Arrière-plan : aucun code propre. La file (environ 100 cellules) se vide, le fil dort, iOS suspend le tout.
 
 ## Limites
-- Rien mesuré ni compilé pour iOS ; priorité (QoS) du fil sur iPhone non réglée ni vérifiée.
+- Rien mesuré ni compilé pour iOS. La déclaration QoS passe seule le contrôle de types pour
+  `aarch64-apple-ios` ; son effet (chaleur, retards sur cœur économe, mode économie d'énergie) n'est pas mesuré.
+- Le test `the_thread_runs_below_the_frame` ne tourne que sur une cible Apple : jamais exécuté.
+- Héritage de priorité du `Mutex` sur iOS : supposé (pthread), non vérifié.
 - Aucune image rendue. Aucun fichier Swift touché.
-- Relecture par un autre agent (règle 4) : non faite.
+- Relecture par un autre agent (règle 4) : faite (branche `perf/cellules-relue`). Corrigés : priorité non
+  réglée, cellule d'une autre graine prise à l'image du changement, cellules faites par l'image refaites ou
+  gardées en double, anneau de l'ancien lieu calculé pendant une téléportation, `settle` sans fin si le fil
+  est mort, libérations sous verrou (sans test).
 - L'à-coup de 217 ms reste inexpliqué.
 - Vu dans le code, inchangé : si le palier monte, le rayon grandit d'un coup et les cellules arrivent
   2 par couche et par image (effet visuel non vérifié).
