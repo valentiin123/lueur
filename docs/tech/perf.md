@@ -127,6 +127,8 @@ Ceux du tableau principal restent ceux de 60 i/s. Le bilan de l'essai applique c
 | Images par seconde, minute 10 − minute 1 | ≥ −0,5 | < −1,5 |
 | Chaleur | « modéré » au plus | « élevé » ou « critique » |
 
+Depuis `perf/cpu-swift`, le temps CPU mesuré (« CPU sans attente ») exclut l'attente du GPU et celle de l'écran. Les seuils CPU sont inchangés ; les chiffres antérieurs, attente GPU comprise, ne se comparent pas tels quels (`optim-swift.md`).
+
 ## Coût de la 0.7.0 : non mesuré
 
 La 0.6.0 était déjà à 15 à 17 ms de GPU. La 0.7.0 ajoute du contenu dessiné (plus de coupure par distance, village v3, médiane de 326 k triangles contre 256 k pour le village seul) et des détails dans les shaders, et ne retire aucune passe. **Le temps GPU n'a pas été profilé et a probablement augmenté.** À vérifier avec l'essai de 10 minutes sur iPhone 13.

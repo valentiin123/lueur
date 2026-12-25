@@ -48,7 +48,7 @@ def inputs(root):
     found = [p for p in village.rglob("*") if p.is_file() and p.suffix not in (".md", ".pyc")
              and p.name != ".stamp.json" and p.relative_to(village).parts[0] != "out"]
     found += [p for p in (village / "out" / "textures").glob("*") if p.name != "lightmap.png"]
-    found += [*scripts.glob("village_woods.*"), *(scripts / "ci_python").glob("*.py")]
+    found += (scripts / "ci_python").glob("*.py")
     return sorted(found)
 
 
@@ -68,7 +68,7 @@ def touched(root, since):
 
 
 def fingerprint(root, source, env, listed=None):
-    """`source` is the text of build.py as compiled (village_woods.py patches it)."""
+    """`source` is the text of build.py as compiled."""
     listed = files(root) if listed is None else listed
     text = json.dumps([listed, hashlib.sha256(source.encode()).hexdigest(), env], sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()

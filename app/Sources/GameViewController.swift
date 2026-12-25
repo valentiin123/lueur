@@ -15,6 +15,11 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var lastDraw: CFTimeInterval = 0
     private var lastRefresh: CFTimeInterval = 0
     private var gpuMs: Float = 0
+    private var probe = CpuProbe()
+    /// For the next interval of the probe.
+    private var events = CpuProbe.Events()
+    private var panelMs = 0.0
+    private var slowCommands = 0, lostFrames = 0
     private var frames = 0
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
@@ -105,6 +110,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         center.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(resumed), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        center.addObserver(self, selector: #selector(screenshot), name: UIApplication.userDidTakeScreenshotNotification, object: nil)
 
         if arguments.contains("-probe"), let device = metalView.device {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
@@ -168,6 +174,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             panel.showProgress("")
             panel.showReport("Mesure annulée : l'application a été quittée.\nLa relancer sans toucher à l'écran.")
         }
+        Journal.shared.flush()
     }
 
     @objc private func resumed() {
@@ -175,13 +182,22 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         metalView.isPaused = false
     }
 
+    @objc private func screenshot() {
+        events.insert(.screenshot)
+    }
+
     @objc private func lowMemory() {
+        events.insert(.memory)
         Journal.shared.log("alerte mémoire : \(Journal.footprintMB) Mo utilisés")
     }
 
     private func act(_ action: Panel.Action) {
         guard let renderer else { return }
-        if action != .close { renderer.resetPassTimes() }
+        events.insert(.button)
+        if action != .close {
+            renderer.resetPassTimes()
+            probe.reset()
+        }
         switch action {
         case .mode:
             arm()
@@ -258,12 +274,17 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        let entered = CACurrentMediaTime()
+        let threadStart = CpuProbe.threadMs()
         let size = view.drawableSize
         guard let renderer, size.width >= 64, size.height >= 64, let commands = renderer.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
         let first = firstDraw == 0
         if first { firstDraw = now }
         // An interval of a second or more is a pause, not a frame.
+        let system = CpuProbe.System.now()
+        // Backgrounding clears `lastDraw`, so such a gap is a real stall.
+        let stall = lastDraw > 0 && now - lastDraw >= 1 ? (now - lastDraw) * 1000 : 0
         let elapsed = lastDraw > 0 && now - lastDraw < 1 ? Float(now - lastDraw) : 0
         lastDraw = now
 
@@ -276,6 +297,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let state = ProcessInfo.processInfo.thermalState
         if state != thermal {
             thermal = state
+            events.insert(.heat)
             Journal.shared.log("chaleur : \(state.rawValue) à \(Int(now - firstDraw)) s")
         }
         input.thermal = UInt32(state.rawValue)
@@ -300,14 +322,31 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             }
             return
         }
-        guard let drawable else { return }
+        guard let drawable else {
+            // `currentDrawable` gave up: a stall that no frame will report.
+            if waited > 0.05, lostFrames < 100 {
+                lostFrames += 1
+                Journal.shared.log(String(format: "image perdue : écran attendu %.0f ms à %.1f s",
+                                          waited * 1000, now - firstDraw))
+            }
+            return
+        }
         if first { Journal.shared.phase("monde") }
         frames += 1
+        let sent = CACurrentMediaTime()
+        let sentAt = now - firstDraw
         commands.addCompletedHandler { [weak self] done in
+            // Same time base as CACurrentMediaTime.
+            let late = (done.gpuEndTime - sent) * 1000
             let gpu = Float((done.gpuEndTime - done.gpuStartTime) * 1000)
             let error = done.error?.localizedDescription
             DispatchQueue.main.async {
                 self?.gpuMs = gpu
+                if gpu > 50 || late > 100, let self, self.slowCommands < 100 {
+                    self.slowCommands += 1
+                    Journal.shared.log(String(format: "GPU lent : exécution %.1f ms, fin %.1f ms après l'envoi, à %.1f s",
+                                              gpu, late, sentAt))
+                }
                 if let error { Journal.shared.log("erreur GPU : \(error)") } else { self?.disarm() }
                 if first {
                     self?.renderer?.note("image 1 : GPU", ms: Double(gpu))
@@ -317,9 +356,13 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
         commands.present(drawable)
         commands.commit()
-        let cpu = Float((CACurrentMediaTime() - started - waited) * 1000)
+        // Both waits are left out: the GPU one (in `encode`) and the screen one.
+        let busy = (CACurrentMediaTime() - started - waited) * 1000 - info.gpuWaitMs
+        let cpu = Float(busy)
 
-        if view.preferredFramesPerSecond != info.fps { view.preferredFramesPerSecond = info.fps }
+        let rateChanged = view.preferredFramesPerSecond != info.fps
+        if rateChanged { view.preferredFramesPerSecond = info.fps }
+        var finished = false
         if elapsed > 0 {
             let ms = elapsed * 1000
             let sample = NoolumeSample(frame_ms: ms, gpu_ms: gpuMs, cpu_ms: cpu,
@@ -329,14 +372,45 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             // rebuilds targets after a button, and the lowered idle rate.
             let hidden = !onScreen || afterReset || (info.fps < 60 && ms < 40)
             afterReset = info.reset
+            if let line = probe.interval(Double(ms), at: now - firstDraw, hidden: hidden, system: system, events: events) {
+                Journal.shared.log(line)
+            }
             let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: hidden ? 0 : ms,
                                      gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
-            if noolume_sample(renderer.game, sample, hitch) != 0 { finishRun(renderer) }
+            finished = noolume_sample(renderer.game, sample, hitch) != 0
+        } else if let line = probe.gap(stall, at: now - firstDraw, system: system, events: events) {
+            Journal.shared.log(line)
         }
+        // What happens from here on belongs to the next interval.
+        events = []
+        if rateChanged { events.insert(.rate) }
+        if info.reset { events.insert(.reset) }
+        if info.remade { events.insert(.targets) }
+        if finished {
+            events.insert(.runEnd)
+            finishRun(renderer)
+        }
+        panelMs = 0
         if now - lastRefresh > 0.5 {
             lastRefresh = now
+            let before = CACurrentMediaTime()
             refresh(force: false)
+            panelMs = (CACurrentMediaTime() - before) * 1000
         }
+        var parts = CpuProbe.Parts()
+        parts.gpuWait = info.gpuWaitMs
+        parts.screenWait = waited * 1000
+        parts.core = info.planMs + info.castMs
+        parts.targets = info.targetsMs
+        parts.ground = info.groundMs
+        parts.grass = info.grassMs
+        parts.scaler = info.scalerMs
+        parts.panel = panelMs
+        (parts.nodes, parts.sown) = (info.nodes, info.sown)
+        parts.encode = max(busy - parts.core - parts.targets - parts.ground - parts.grass - parts.scaler, 0)
+        parts.total = (CACurrentMediaTime() - entered) * 1000
+        parts.thread = CpuProbe.threadMs() - threadStart
+        probe.keep(parts)
     }
 
     /// The first 3D frame is done: drop the launch image.
@@ -359,8 +433,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let text = reportText(renderer)
         Journal.shared.log(text)
         let stamp = Int(Date().timeIntervalSince1970)
-        Journal.shared.write(renderer.text(3), to: "mesure-\(stamp).csv")
-        Journal.shared.write(text, to: "bilan-\(stamp).txt")
+        Journal.shared.writeLater(renderer.text(3), to: "mesure-\(stamp).csv")
+        Journal.shared.writeLater(text, to: "bilan-\(stamp).txt")
         panel.showReport(text)
     }
 
@@ -368,6 +442,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         "Noolum \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
+            + probe.report + "\n"
             + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
             + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo, pic \(Journal.peakMB) (dont Metal \(renderer.device.currentAllocatedSize / 1_048_576))\n"
             + "démarrage (ms) : " + Journal.shared.startupText + "\n" + startupDetail(renderer) + "\n" + Self.unmeasured
@@ -400,6 +475,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             \(renderer.text(0))
             3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo, Metal \(renderer.device.currentAllocatedSize / 1_048_576) (pic \(Journal.peakMB), libre \(Journal.availableMB))
             \(renderer.text(4))
+            \(probe.live)
+            \(probe.report)
             courbe des couleurs : \(renderer.tone.name)
             \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")
             GPU par passe : \(renderer.passReport)
