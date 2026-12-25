@@ -2,12 +2,18 @@ import AVFoundation
 import CNoolumeCore
 
 /// Plays what the core says should be heard (core/src/sound.rs). Built off the
-/// main thread after the first picture, then only used from the main thread.
+/// main thread after the first picture.
+///
+/// Threads: everything that may take long (engine start and stop, session,
+/// starting loops) runs on `control`; `update` runs on the main thread. Both
+/// hold `lock`; `update` only tries it, so a frame never waits for the audio
+/// hardware (it skips the sound of that frame instead).
 ///
 /// Cost: 4 music stems streamed from AAC (never decoded whole: that would be
 /// 98 MB), 4 ambiences and the effects held as PCM, 8 voices. Per frame: one
 /// call to the core and a few volume ramps; nothing is allocated unless a
-/// sound starts. Session `.ambient`: the silent switch mutes the game and the
+/// sound starts or the music starts and stops; during a rest, or while another
+/// app plays, the four streams are stopped. Session `.ambient`: the silent switch mutes the game and the
 /// player's own music keeps playing (ours then steps aside).
 ///
 /// Files missing from the bundle are skipped: the game runs without them.
@@ -27,18 +33,26 @@ final class Audio: NSObject {
     private var lastTake: [Int] = []
     private var musicLevel: [Float] = [0, 0, 0, 0]
     private var ambienceLevel: [Float] = [0, 0, 0, 0]
+    private let lock = NSLock()
+    private let control = DispatchQueue(label: "noolume.audio", qos: .userInitiated)
+    // All guarded by `lock`.
     private var generation = 0
-    private var active = true
+    private var enabled = false
+    private var active = false
     private var otherAudio = false
-    var enabled: Bool { didSet { if enabled != oldValue { enabled ? resume() : engine.pause() } } }
+    /// Ambiences and voices scheduled; false after anything that lost them.
+    private var ready = false
+    private var musicOn = false
+    private var musicWanted = false
+    private var musicAsked = false
 
     /// Effect banks, in the order of `bank(for:)`.
     private static let banks = ["step_grass", "step_stone", "step_wood", "step_sand", "step_water",
                                 "splash", "door_open", "door_close", "vox_surprise", "vox_content",
                                 "owl", "frog", "bird"]
 
-    private static func url(_ name: String) -> URL? {
-        Bundle.main.url(forResource: name, withExtension: "m4a", subdirectory: "audio")
+    private static func url(_ name: String, in bundle: Bundle) -> URL? {
+        bundle.url(forResource: name, withExtension: "m4a", subdirectory: "audio")
     }
 
     private static func read(_ url: URL, from: AVAudioFramePosition, count: AVAudioFrameCount?) -> AVAudioPCMBuffer? {
@@ -51,13 +65,11 @@ final class Audio: NSObject {
         return buffer
     }
 
-    init?(enabled: Bool) {
-        self.enabled = enabled
+    /// Nil when no file is in the bundle. Silent until `setEnabled(true)` and `resume()`.
+    init?(files: Bundle) {
         super.init()
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.ambient)
-        try? session.setActive(true)
-        otherAudio = session.secondaryAudioShouldBeSilencedHint
         guard let mono = AVAudioFormat(standardFormatWithSampleRate: 32000, channels: 1) else { return nil }
 
         engine.attach(space)
@@ -69,7 +81,7 @@ final class Audio: NSObject {
         fade.rolloffFactor = 1
 
         for (stem, name) in ["bed", "harmony", "melody", "pulse"].enumerated() {
-            guard let url = Self.url("mus_hearth_" + name), let file = try? AVAudioFile(forReading: url),
+            guard let url = Self.url("mus_hearth_" + name, in: files), let file = try? AVAudioFile(forReading: url),
                   file.length >= Self.pad + AVAudioFramePosition(Self.musicFrames) else { continue }
             let node = AVAudioPlayerNode()
             engine.attach(node)
@@ -79,8 +91,9 @@ final class Audio: NSObject {
         }
         // Wind and crickets surround; the stream and the fire have a place.
         for (kind, name) in ["wind", "stream", "fire", "crickets"].enumerated() {
-            guard let url = Self.url("amb_" + name),
-                  let loop = Self.read(url, from: Self.pad, count: Self.ambienceFrames) else { continue }
+            guard let url = Self.url("amb_" + name, in: files),
+                  let loop = Self.read(url, from: Self.pad, count: Self.ambienceFrames),
+                  loop.format.sampleRate == 32000 else { continue }
             let node = AVAudioPlayerNode()
             engine.attach(node)
             let placed = kind == 1 || kind == 2
@@ -91,7 +104,9 @@ final class Audio: NSObject {
         }
         for name in Self.banks {
             var takes: [AVAudioPCMBuffer] = []
-            while let url = Self.url("\(name)_\(takes.count)"), let buffer = Self.read(url, from: 0, count: nil) {
+            while let url = Self.url("\(name)_\(takes.count)", in: files), let buffer = Self.read(url, from: 0, count: nil) {
+                // A voice is wired in mono: another layout would raise.
+                guard buffer.format.channelCount == 1, buffer.format.sampleRate == 32000 else { break }
                 takes.append(buffer)
             }
             effects.append(takes)
@@ -110,17 +125,55 @@ final class Audio: NSObject {
         center.addObserver(self, selector: #selector(interruption), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(changed), name: .AVAudioEngineConfigurationChange, object: engine)
         center.addObserver(self, selector: #selector(hint), name: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil)
-        if enabled { restart() }
     }
 
-    /// Everything from the top: at start, after an interruption or a route change.
+    func setEnabled(_ on: Bool) { change { $0.enabled = on; $0.apply() } }
+    func pause() { change { $0.active = false; $0.apply() } }
+    func resume() { change { $0.active = true; $0.apply() } }
+
+    private func change(_ body: @escaping (Audio) -> Void) {
+        control.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            body(self)
+        }
+    }
+
+    /// Brings the engine to what `enabled` and `active` ask. On `control`.
+    private func apply() {
+        guard enabled, active else { engine.pause(); return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(true)
+        // No hint is sent for music started while we were away: ask.
+        otherAudio = session.secondaryAudioShouldBeSilencedHint
+        if otherAudio { stopMusic() }
+        guard ready else { restart(); return }
+        guard !engine.isRunning else { return }
+        do { try engine.start() } catch { ready = false; return }
+        if musicOn { music.forEach { $0.node.play() } }
+        ambience.forEach { $0.node.play() }
+        voices.forEach { $0.play() }
+    }
+
+    /// Everything from the top: at start, after an interruption or a route
+    /// change. The music comes back with the next `update`.
     private func restart() {
-        generation += 1
-        music.forEach { $0.node.stop() }
+        ready = false
+        stopMusic()
         ambience.forEach { $0.node.stop() }
         voices.forEach { $0.stop() }
-        guard enabled, active else { return }
         do { try engine.start() } catch { return }
+        for a in ambience {
+            a.node.scheduleBuffer(a.loop, at: nil, options: .loops)
+            a.node.play()
+        }
+        voices.forEach { $0.play() }
+        ready = true
+    }
+
+    private func startMusic() {
+        guard ready, !musicOn, engine.isRunning else { return }
         // One common start, so that the stems stay sample aligned.
         let start = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.1))
         for i in music.indices {
@@ -128,11 +181,17 @@ final class Audio: NSObject {
             queue(i, generation)
             music[i].node.play(at: start)
         }
-        for a in ambience {
-            a.node.scheduleBuffer(a.loop, at: nil, options: .loops)
-            a.node.play(at: start)
+        musicOn = true
+    }
+
+    private func stopMusic() {
+        generation += 1
+        for m in music {
+            m.node.stop()
+            m.node.volume = 0
+            musicLevel[m.stem] = 0
         }
-        voices.forEach { $0.play() }
+        musicOn = false
     }
 
     /// One more turn of a stem behind the ones already waiting (two are kept).
@@ -140,48 +199,29 @@ final class Audio: NSObject {
         let m = music[i]
         m.node.scheduleSegment(m.file, startingFrame: Self.pad, frameCount: Self.musicFrames, at: nil,
                                completionCallbackType: .dataConsumed) { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let self, self.generation == wanted else { return }
-                self.queue(i, wanted)
+            self?.change {
+                guard $0.generation == wanted else { return }
+                $0.queue(i, wanted)
             }
-        }
-    }
-
-    func pause() {
-        active = false
-        engine.pause()
-    }
-
-    func resume() {
-        active = true
-        guard enabled else { return }
-        try? AVAudioSession.sharedInstance().setActive(true)
-        // Stopped for good (never started, or torn down): from the top.
-        if music.first?.node.isPlaying != true && ambience.first?.node.isPlaying != true {
-            restart()
-        } else if !engine.isRunning {
-            do { try engine.start() } catch { return }
-            music.forEach { $0.node.play() }
-            ambience.forEach { $0.node.play() }
-            voices.forEach { $0.play() }
         }
     }
 
     @objc private func interruption(_ note: Notification) {
         let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-        guard raw.flatMap({ AVAudioSession.InterruptionType(rawValue: $0) }) == .ended else { return }
-        DispatchQueue.main.async {
-            try? AVAudioSession.sharedInstance().setActive(true)
-            self.restart()
+        switch raw.flatMap({ AVAudioSession.InterruptionType(rawValue: $0) }) {
+        // If `ended` never comes, the next `resume` starts again from the top.
+        case .began?: change { $0.ready = false }
+        case .ended?: change { $0.apply() }
+        default: break
         }
     }
 
     @objc private func changed() {
-        DispatchQueue.main.async { self.restart() }
+        change { $0.ready = false; $0.apply() }
     }
 
     @objc private func hint() {
-        DispatchQueue.main.async { self.otherAudio = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint }
+        change { $0.otherAudio = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint }
     }
 
     private static func ramp(_ level: inout Float, to target: Float, _ step: Float, _ node: AVAudioPlayerNode, _ gain: Float) {
@@ -191,7 +231,9 @@ final class Audio: NSObject {
     }
 
     func update(_ sound: NoolumeSound, dt: Float) {
-        guard enabled, active, engine.isRunning else { return }
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        guard enabled, active, ready, engine.isRunning else { return }
         let listener = AVAudio3DPoint(x: sound.listener.0, y: sound.listener.1, z: sound.listener.2)
         space.listenerPosition = listener
         space.listenerVectorOrientation = AVAudio3DVectorOrientation(
@@ -200,9 +242,20 @@ final class Audio: NSObject {
 
         // Ramps of about 3 s: no clicks, no sudden entries.
         let step = dt / 3
+        var wanted = false
         for m in music {
             let target = otherAudio ? 0 : withUnsafeBytes(of: sound.music) { $0.load(fromByteOffset: m.stem * 4, as: Float.self) }
-            Self.ramp(&musicLevel[m.stem], to: target, step, m.node, 0.7)
+            if musicOn { Self.ramp(&musicLevel[m.stem], to: target, step, m.node, 0.7) }
+            wanted = wanted || target > 0 || musicLevel[m.stem] > 0
+        }
+        // Stopped streams decode nothing. Starting them may take a while: not here.
+        musicWanted = wanted
+        if wanted != musicOn && !musicAsked {
+            musicAsked = true
+            change {
+                $0.musicAsked = false
+                if $0.musicWanted { $0.startMusic() } else { $0.stopMusic() }
+            }
         }
         for a in ambience {
             let target = withUnsafeBytes(of: sound.ambience) { $0.load(fromByteOffset: a.kind * 4, as: Float.self) }

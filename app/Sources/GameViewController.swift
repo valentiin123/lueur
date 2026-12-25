@@ -216,7 +216,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             panel.showProgress(renderer.text(1))
         case .sound:
             soundOn.toggle()
-            audio?.enabled = soundOn
+            audio?.setEnabled(soundOn)
             UserDefaults.standard.set(soundOn, forKey: "sound")
         case .close: break
         }
@@ -435,15 +435,15 @@ final class GameViewController: UIViewController, MTKViewDelegate {
 
     /// After the first picture and off the main thread: the start is not held up.
     private func startAudio() {
-        let on = soundOn, began = CACurrentMediaTime()
+        let began = CACurrentMediaTime()
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let made = Audio(enabled: on)
+            let made = Audio(files: .main)
             let ms = (CACurrentMediaTime() - began) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.audio = made
-                made?.enabled = self.soundOn
-                if UIApplication.shared.applicationState != .active { made?.pause() }
+                made?.setEnabled(self.soundOn)
+                if UIApplication.shared.applicationState == .active { made?.resume() }
                 Journal.shared.log(made == nil ? "son : aucun fichier dans l'application" : String(format: "son prêt en %.0f ms", ms))
             }
         }
