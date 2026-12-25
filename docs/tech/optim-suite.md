@@ -41,32 +41,43 @@ Cela coûte 4,8 Mo sur nature et réduit son décodage de 176 à 107 ms (VPS).
   deux maillages en segments d'environ 1 Mo ; format et décodeur inchangés.
 - Contexte zstd : un par fil au lieu d'un par segment.
 
-## Résultats
-| | avant | après |
+## Résultats (main `09c5dfd` fusionné, paquets recuits le 25/12, Mo = 10⁶ octets)
+| | brut | paquet |
 |---|---|---|
-| nature.nnat | 119,2 Mo | 75,9 Mo |
-| village.nvil | 83,2 Mo | 19,3 Mo |
-| installé (calculé, non mesuré sur appareil) | 214 Mo | ≈ 107 Mo |
-| IPA (estimée par zlib -6 des deux fichiers) | 126,5 Mo | ≈ 104 Mo |
-| allocations par image en mouvement (cœur) | 98 à 132 | 11 à 16 |
+| nature.nnat | 119,2 Mo | 75,7 Mo |
+| village.nvil (grossi avec `main` : 83,2 avant) | 91,0 Mo | 22,4 Mo |
+| les deux, installés (calculé, non mesuré sur appareil) | 210,2 Mo | 98,1 Mo |
+| les deux, dans l'IPA (estimé par zlib -6) | 119,0 Mo | 96,4 Mo |
 
-Preuves : `check()` de `pack_assets.py` compare les 28 octets de chaque coin de chaque triangle et tous les octets
-hors maillages ; le décodeur Rust rend exactement `reorder(original)` sur les deux fichiers de la 0.10.0, avec le
-format final. Banc du cœur : 710 empreintes identiques. 59 + 2 tests Rust verts.
+Allocations par image en mouvement (cœur, mesure de la première passe, non refaite) : 98 à 132 → 11 à 16.
 
-Décodage (VPS 4 cœurs chargé, meilleur de 5) : nature 107 puis 243 ms, village 156 puis 207 ms sur deux séries (la charge de la machine varie). L'ancien chargement lisait 200 Mo
-depuis la mémoire flash, le nouveau 95 Mo : **effet net sur le démarrage (2029 ms) non mesuré**, à lire sur
-l'iPhone dans « démarrage (ms) ».
+Preuves : sur les deux paquets recuits, `check()` compare les 28 octets de chaque coin de chaque triangle et tous les
+octets hors maillages ; le décodeur Rust rend exactement `reorder(brut)`, comme le décodeur Python. 60 + 2 tests
+Rust verts, dont les tests du village sur le paquet recuit ; NEON comparé au code simple (0 à 69, 1000, 4097 sommets).
+
+Décodage (VPS, charge 13 à 14 sur 4 cœurs, meilleur de 5, trois séries alternées), ancien → NEON + segments :
+village 170–193 → 145–157 ms, nature 143–151 → 104–120 ms. **Effet sur le démarrage de l'iPhone non mesuré.**
 
 Allocations : `lists` était tronquée puis réagrandie à chaque image, ce qui libérait la moitié des listes.
 
+## Relecture (règle 4, agent distinct de l'auteur)
+- Corrigé : pointeur nul (fichier vide) passé à `from_raw_parts` par le bord C ; commentaire de
+  `noolume_load_village` déplacé sur la mauvaise fonction ; tampon demandé avant validation de la table ; un
+  contexte zstd par segment ; indices sur un seul cœur ; clé du cache CI `nature` sans l'empaqueteur.
+- Fichiers tronqués : refusés à toute longueur (test). Un octet altéré dans une trame peut passer sans erreur
+  (pas de somme de contrôle) ; les fichiers sont dans l'application signée.
+- Swift relu seulement (**non compilé**).
+- **Pic mémoire au chargement, en hausse par rapport à la 0.10.0** : le fichier décodé est de la mémoire « sale »
+  (avant : pages mappées, récupérables). Jusqu'à 119 Mo pendant la copie des textures de nature (≈ 117 Mo côté GPU
+  en même temps), 91 Mo pour le village, plus jusqu'à 4 Mo de tampon par fil. Non mesuré sur appareil. Voir piste 2.
+
 ## Limites
 - Swift **non compilé**, aucun Metal modifié, pas de CI, aucune image rendue.
-- Compilation de `zstd-sys` (C) pour iOS et simulateur non vérifiée. Le cook suppose la commande `zstd` sur les
-  runners Ubuntu et macOS (non vérifié). Aucun workflow modifié.
-- Mémoire : rien de gagné. Pendant le chargement, un tampon de 119 puis 83 Mo est alloué (pic à vérifier).
-- Relecture par un autre agent (règle 4) : à faire.
-- Branche partie de `e7f5094` ; `main` a avancé depuis (village) : refusionner puis recuire.
+- iOS : `cargo check --target aarch64-apple-ios` passe pour le code Rust (gcc substitué au compilateur C, objets
+  jetés). La compilation C de `zstd-sys` avec le SDK iOS et l'édition de liens restent **non vérifiées** : sans
+  `clang` ni `xcrun` ici, `cargo build` échoue sur ce point.
+- `zstd` 1.6.0 est dans les images `ubuntu-24.04` et `macos-26` (listes `actions/runner-images`, lues le 25/12) ;
+  aucune étape d'installation nécessaire. Workflow non exécuté.
 
 ## Pistes suivantes, par intérêt
 1. CI puis iPhone : compilation, IPA, taille installée, « démarrage (ms) », « mémoire (dont Metal) ».
@@ -74,8 +85,10 @@ Allocations : `lists` était tronquée puis réagrandie à chaque image, ce qui 
    copie) ; lancer le décodage de nature pendant le reste du chargement.
 3. Sommets GPU de 28 à 22 ou 24 o (position.w, normal.w, tangent.w, extra.w constants dans le village ; vérifier
    nature, où tangent.w sert) : ≈ 8 à 12 Mo de mémoire. Demande Metal et comparaison d'images.
-4. `cutout_1024_orm` : 9 couches en double ; les ranger en fin de tableau et borner l'indice de couche (≈ 5 Mo GPU).
-5. Décodage des sommets en NEON (l'essentiel des 156 ms du village).
-6. `Assets.car` (9,5 Mo) : regarder ce que pèse `launch.png`.
+4. Couches de texture en double (12, dont 9 dans `cutout_1024_orm`) : 7,8 Mo en mémoire GPU, au plus 1,9 Mo sur
+   disque (segment « copie » dans le paquet). La mémoire demande un indice de couche indirect (Metal).
+5. (fait) Décodage des sommets en NEON.
+6. `Assets.car` (IPA 0.10.0) : `launch.png` 4,6 Mo et l'icône **deux fois** 2,4 Mo. Essayer
+   `ASSETCATALOG_COMPILER_OPTIMIZATION: space` et comparer (demande actool, donc la CI).
 7. CPU : les 11 à 16 allocations restantes viennent de la génération de cellules (`generate`) ; la sortir du fil
    principal ; `Caches.find` alloue côté Swift.
