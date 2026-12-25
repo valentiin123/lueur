@@ -250,13 +250,15 @@ pub struct Animator {
     time: [f32; ANIMS],
     /// Shared by walk and run, so that the feet agree while they fade.
     stride: f32,
+    /// World positions of the two ankles, when the gait holds them.
+    pub feet: Option<[V3; 2]>,
 }
 
 impl Animator {
     pub fn new(anim: Anim) -> Self {
         let mut weight = [0.0; ANIMS];
         weight[anim as usize] = 1.0;
-        Self { weight, time: [0.0; ANIMS], stride: 0.0 }
+        Self { weight, time: [0.0; ANIMS], stride: 0.0, feet: None }
     }
 
     pub fn weight(&self, anim: Anim) -> f32 {
@@ -292,6 +294,16 @@ impl Animator {
             } else if self.weight[a] > 0.0 {
                 let t = self.time[a] + dt * rate[a];
                 self.time[a] = if ONCE.iter().any(|&o| o as usize == a) { t.min(length) } else { t % length };
+            }
+        }
+    }
+
+    /// Puts walk and run at `phase` of their cycle.
+    fn sync(&mut self, model: &Model, phase: f32) {
+        self.stride = phase;
+        for a in [Anim::Walk as usize, Anim::Run as usize] {
+            if let Some(i) = model.anims[a] {
+                self.time[a] = phase * model.clips[i].duration();
             }
         }
     }
@@ -347,6 +359,11 @@ impl Animator {
         let (sin, cos) = yaw.sin_cos();
         let mut world_q = [[0.0f32, 0.0, 0.0, 1.0]; MAX_BONES];
         let mut world_t = [[0.0f32; 3]; MAX_BONES];
+        // The ankles in the model's frame.
+        let feet = self.feet.map(|f| f.map(|w| {
+            let d: V3 = std::array::from_fn(|c| (w[c] - at[c]) / scale);
+            [cos * d[0] - sin * d[2], d[1], sin * d[0] + cos * d[2]]
+        }));
         for (b, bone) in model.bones.iter().enumerate() {
             let length = q[b].iter().map(|v| v * v).sum::<f32>().sqrt();
             let local_q = if length > 1e-6 { q[b].map(|v| v / length) } else { [0.0, 0.0, 0.0, 1.0] };
@@ -358,6 +375,17 @@ impl Animator {
                 let r = rotate(world_q[p], local_t);
                 (multiply(world_q[p], local_q), std::array::from_fn(|c| world_t[p][c] + r[c]))
             };
+            if let Some(feet) = feet {
+                let side = usize::from(bone.name.ends_with(".R"));
+                if bone.name.starts_with("foot.") {
+                    (world_q[b], world_t[b]) = ([0.0, 0.0, 0.0, 1.0], feet[side]);
+                } else if bone.name.starts_with("leg.") {
+                    // The leg points from its hip at its ankle.
+                    if let Some(foot) = model.bones.iter().find(|f| f.parent == b as i32) {
+                        world_q[b] = between(foot.rest, std::array::from_fn(|c| feet[side][c] - world_t[b][c]));
+                    }
+                }
+            }
             let m = matrix(world_q[b]);
             let back: V3 = std::array::from_fn(|r| {
                 world_t[b][r] - (m[r][0] * bone.bind[0] + m[r][1] * bone.bind[1] + m[r][2] * bone.bind[2])
@@ -373,6 +401,15 @@ impl Animator {
             row[11] = at[2] + (cos * back[2] - sin * back[0]) * scale;
         }
     }
+}
+
+/// Shortest rotation that turns `a` onto `b`.
+fn between(a: V3, b: V3) -> [f32; 4] {
+    let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let q = [c[0], c[1], c[2], (dot(a, a) * dot(b, b)).sqrt() + dot(a, b)];
+    let l = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if l > 1e-9 { q.map(|v| v / l) } else { [0.0, 0.0, 0.0, 1.0] }
 }
 
 fn multiply(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -456,6 +493,7 @@ pub struct Cast {
     pub blobs: Vec<[f32; 4]>,
     last: Option<V3>,
     speed: f32,
+    gait: crate::gait::Gait,
     lod: usize,
     lod_fade: f32,
 }
@@ -523,6 +561,7 @@ impl Cast {
             blobs: Vec::with_capacity(blobs),
             last: None,
             speed: 0.0,
+            gait: Default::default(),
             lod: 0,
             lod_fade: 1.0,
         }
@@ -538,6 +577,7 @@ impl Cast {
         if model.role != Role::Hero {
             return;
         }
+        let from = self.last.map_or(hero.at[1], |l| l[1]);
         let moved = self.last.map_or([0.0, 0.0], |l| [hero.at[0] - l[0], hero.at[2] - l[2]]);
         // A jump of more than 2 m in a frame is a teleport, not a speed.
         let teleport = self.last.is_none() || moved[0].hypot(moved[1]) > 2.0;
@@ -570,6 +610,22 @@ impl Cast {
         rate[Anim::Run as usize] = (self.speed / reference(model.run_speed)).clamp(0.8, 2.0);
         rate[Anim::Jump as usize] = 1.3;
         actor.animator.advance(model, target, dt, &rate);
+        // The feet follow the ground covered; in the air the clip has them.
+        if hero.airborne || teleport {
+            self.gait.reset();
+            actor.animator.feet = None;
+        }
+        if !hero.airborne {
+            let (sin, cos) = actor.yaw.sin_cos();
+            // Ankles of the stand-in at rest: 9.2 cm aside, 4.5 cm up.
+            let home = [1.0f32, -1.0].map(|s| {
+                let x = 0.092 * s * actor.scale;
+                [hero.at[0] + cos * x, hero.at[1] + 0.045 * actor.scale, hero.at[2] - sin * x]
+            });
+            let step = if teleport { [0.0; 3] } else { [moved[0], hero.at[1] - from, moved[1]] };
+            actor.animator.feet = Some(self.gait.step(dt, home, step, actor.scale));
+            actor.animator.sync(model, self.gait.phase);
+        }
     }
 
     fn drive_others(&mut self, dt: f32, hero: &HeroState) {

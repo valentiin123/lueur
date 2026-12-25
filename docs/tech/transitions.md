@@ -15,3 +15,7 @@
 - Grand arbre et fleurs procédurales : masses sans UV au loin (`flora.rs`).
 - Sol, herbe : teintes en fonction continue de la distance (`Scene.metal`), inchangées.
 - Le budget de maisons détaillées (palier sobre) et les pièces intérieures gardent un fondu en temps.
+
+# Pieds du héros (`core/src/gait.rs`)
+Pied d'appui fixe dans le monde, l'autre balance ; le cycle avance avec les mètres parcourus. O(1) par image, sans allocation.
+À 4,2 m/s avec des jambes de 13 cm, le contact dure environ 45 ms : la course est faite de bonds. Alternative non retenue sans l'avis de Valentin : ralentir le héros.
