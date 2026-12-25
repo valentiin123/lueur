@@ -252,6 +252,13 @@ fn in_view(frustum: &Frustum, eye: V3, node: Node, low: f32, high: f32) -> bool 
     frustum.boxed([node.x - pad, bottom - pad, node.z - pad], [node.x + node.size + pad, top + pad, node.z + node.size + pad])
 }
 
+/// The box of a node, skirt included, against a shadow cascade: ground does
+/// not move and the light is not jittered.
+fn in_shadow(cascade: &Frustum, node: Node, low: f32, high: f32) -> bool {
+    let (bottom, pad) = (low - (node.size * 0.03).max(0.5), 0.25);
+    cascade.boxed([node.x - pad, bottom - pad, node.z - pad], [node.x + node.size + pad, high + pad, node.z + node.size + pad])
+}
+
 fn scaled(mut p: Prop, factor: f32) -> Prop {
     for row in &mut p.rows {
         row[..3].iter_mut().for_each(|v| *v *= factor);
@@ -821,12 +828,14 @@ impl Planner {
                 let slack = if node.size > 200.0 { 380.0 } else { 8.0 + node.size * 0.12 };
                 b.sphere([node.x + half, ground, node.z + half], half * 1.42 + slack)
             };
-            // Once its mesh exists, the real box tells whether it shows at all.
-            let shows = seen && meadow::node_bounds(world, &node).is_none_or(|(low, high)| {
-                in_view(&frustum, eye, node, low, high)
-            });
+            // Once its mesh exists, the real box tells whether it shows at all,
+            // and whether it reaches the near shadow map.
+            let near = inside(&near_box);
+            let bounds = if seen || near { meadow::node_bounds(world, &node) } else { None };
+            let shows = seen && bounds.is_none_or(|(low, high)| in_view(&frustum, eye, node, low, high));
             culled += if seen && !shows { NODE_TRIANGLES } else { 0 };
-            let flags = u32::from(shows) * NODE_SEEN + u32::from(inside(&near_box)) * NODE_NEAR;
+            let casts = near && bounds.is_none_or(|(low, high)| in_shadow(&near_box, node, low, high));
+            let flags = u32::from(shows) * NODE_SEEN + u32::from(casts) * NODE_NEAR;
             if seen || inside(&far_box) {
                 node.quads = flags;
                 plan.nodes.push(node);
@@ -1079,6 +1088,39 @@ mod tests {
             }
         }
         assert!(culled > 100, "{culled}");
+    }
+
+    #[test]
+    fn a_node_left_out_of_the_near_cascade_casts_nothing_in_it() {
+        let mut planner = Planner::new();
+        let (mut left, mut kept, mut dropped) = (0, 0, 0);
+        for turn in 0..16 {
+            let yaw = turn as f32 * 0.4;
+            let eye = [6.0 + turn as f32 * 7.0, 9.0, 11.0];
+            let at = [eye[0] + yaw.sin() * 10.0, 6.0, eye[2] - yaw.cos() * 10.0];
+            let vp = mul(&perspective_reversed(1.0, 2.16, 0.15, 6000.0), &look_at(eye, at));
+            let light = mul(&orthographic(20.0, 1.0, 900.0), &look_at([at[0] - 300.0, at[1] + 200.0, at[2] + 40.0], at));
+            let mut plan = Plan::default();
+            // Without meshes: the sphere alone, what was drawn before.
+            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            let before = plan.nodes.iter().filter(|n| n.quads & NODE_NEAR != 0).count();
+            let meshes: Vec<_> = plan.nodes.iter().map(|n| meadow::node_mesh(&W, n.x, n.z, n.size).0).collect();
+            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            for (node, mesh) in plan.nodes.iter().zip(&meshes) {
+                if node.quads & NODE_NEAR != 0 {
+                    kept += 1;
+                    continue;
+                }
+                let clip: Vec<_> = mesh.iter().map(|v| crate::math::apply(&light, v.position)).collect();
+                let beyond = |f: fn(&[f32; 4]) -> bool| clip.iter().all(f);
+                assert!(beyond(|c| c[0] < -c[3]) || beyond(|c| c[0] > c[3]) || beyond(|c| c[1] < -c[3])
+                    || beyond(|c| c[1] > c[3]) || beyond(|c| c[2] < 0.0) || beyond(|c| c[2] > c[3]), "turn {turn}, {node:?}");
+                left += 1;
+            }
+            dropped += before - plan.nodes.iter().filter(|n| n.quads & NODE_NEAR != 0).count();
+        }
+        println!("near cascade: {kept} nodes kept, {dropped} dropped by their box");
+        assert!(left > 100 && kept > 0 && dropped > 0, "{left} {kept} {dropped}");
     }
 
     #[test]
