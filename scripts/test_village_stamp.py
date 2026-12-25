@@ -55,12 +55,13 @@ def processes():
     assert jobs.workers(2, 64.0) == 2 and jobs.available() > 0
     assert jobs.fits(2.0, 4, 6.0) == 2 and jobs.fits(9.0, 4, 6.0) == 1 and jobs.fits(0.0, 4, 6.0) == 4
     rng = np.random.default_rng(1)  # the number of threads of link() changes nothing
-    points, comp = rng.random((20000, 3)).astype(np.float32) * 4, rng.integers(0, 500, 20000)
-    labels, real = [], jobs.available
-    for free in (0.0, 64.0):
+    tris = rng.random((20000, 1, 3)) * 4 + rng.random((20000, 3, 3)) * 0.1
+    comp = rng.integers(0, 500, 20000)
+    labels, real = [], (jobs.available, support.CHUNK)
+    for free, support.CHUNK in ((0.0, real[1]), (64.0, 1000)):
         jobs.available = lambda: free
-        labels.append(support.link(points, comp, 500, 0.05))
-    jobs.available = real
+        labels.append(support.link(tris, comp, 500, 0.055, [(0.05, None)])[0])
+    jobs.available, support.CHUNK = real
     assert (labels[0] == labels[1]).all()
     if sys.platform == "linux":
         multiprocessing.set_start_method("spawn", force=True)  # must not matter: fork is asked for
