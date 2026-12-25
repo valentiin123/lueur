@@ -359,13 +359,15 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             // rebuilds targets after a button, and the lowered idle rate.
             let hidden = !onScreen || afterReset || (info.fps < 60 && ms < 40)
             afterReset = info.reset
-            if let line = probe.interval(Double(ms), at: now - firstDraw, hidden: hidden, system: system, events: events) {
+            if let line = probe.interval(Double(ms), at: now - firstDraw, hidden: hidden, system: system, events: events,
+                                         context: { context(renderer, fps: info.fps) }) {
                 Journal.shared.log(line)
             }
             let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: hidden ? 0 : ms,
                                      gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
             finished = noolume_sample(renderer.game, sample, hitch) != 0
-        } else if let line = probe.gap(stall, at: now - firstDraw, system: system, events: events) {
+        } else if let line = probe.gap(stall, at: now - firstDraw, system: system, events: events,
+                                       context: { context(renderer, fps: info.fps) }) {
             Journal.shared.log(line)
         }
         // What happens from here on belongs to the next interval.
@@ -398,6 +400,13 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         parts.total = (CACurrentMediaTime() - entered) * 1000
         parts.thread = CpuProbe.threadMs() - threadStart
         probe.keep(parts)
+    }
+
+    /// What was going on around a slow frame. Built for kept frames only.
+    private func context(_ renderer: Renderer, fps: Int) -> String {
+        let run = renderer.text(1)
+        return (run.isEmpty ? "hors essai" : run) + " · \(fps) i/s demandés"
+            + (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · économie d'énergie" : "")
     }
 
     /// The first 3D frame is done: drop the launch image.

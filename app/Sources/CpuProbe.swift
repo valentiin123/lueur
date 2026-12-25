@@ -37,6 +37,7 @@ struct CpuProbe {
 
         private static let names = ["remise à zéro", "cibles refaites", "bouton", "fin de mesure",
                                     "cadence changée", "chaleur changée", "alerte mémoire", "capture d'écran"]
+        static var count: Int { names.count }
         var text: String {
             let out = Self.names.indices.filter { rawValue & (1 << $0) != 0 }.map { Self.names[$0] }
             return out.isEmpty ? "aucun" : out.joined(separator: ", ")
@@ -79,10 +80,13 @@ struct CpuProbe {
         var parts = Parts()
         var system = System()
         var events = Events()
+        var context = ""
         var ms = 0.0, at = 0.0
 
+        // Causes first: the end of a long line has been cut off a screenshot.
         var text: String {
-            parts.text(dividedBy: 1) + "\n  " + system.text + " · événements : " + events.text
+            "événements : " + events.text + " · " + context
+                + "\n  " + parts.text(dividedBy: 1) + "\n  " + system.text
         }
     }
 
@@ -97,6 +101,22 @@ struct CpuProbe {
     private var sum = Parts()
     private var count = 0
     private var startup = Worst(), play = Worst()
+    /// When each event last happened, seconds since the first frame: a stall
+    /// may follow its cause by a few frames. Allocated once.
+    private var seen = [Double](repeating: -.infinity, count: Events.count)
+
+    private mutating func note(_ events: Events, at: Double) {
+        guard !events.isEmpty else { return }
+        for k in seen.indices where events.rawValue & (1 << k) != 0 { seen[k] = at }
+    }
+
+    /// Events of the two seconds before `at`, with their age.
+    private func recent(_ at: Double) -> String {
+        let out = seen.indices.filter { at - seen[$0] <= 2 }.map {
+            String(format: "%@ il y a %.2f s", Events(rawValue: 1 << $0).text, at - seen[$0])
+        }
+        return "2 s avant : " + (out.isEmpty ? "rien" : out.joined(separator: ", "))
+    }
 
     /// Processor time this thread has used, milliseconds.
     static func threadMs() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
@@ -105,19 +125,25 @@ struct CpuProbe {
     /// frame kept by the previous call of `keep` (as in core/src/trial.rs).
     /// `system` is read at every `draw`, `events` are those since the last one.
     /// Returns the journal line of a slow frame.
-    mutating func interval(_ ms: Double, at: Double, hidden: Bool, system now: System, events: Events) -> String? {
+    /// `context` (run, cadence) is only built for a frame that is kept.
+    mutating func interval(_ ms: Double, at: Double, hidden: Bool, system now: System, events: Events,
+                           context: () -> String) -> String? {
+        // Recorded even on a frame left out of the figures.
+        note(events, at: at)
         let system = before.map { now.since($0) } ?? System()
         before = now
         guard let parts = last, !hidden else { return nil }
         sum.add(parts)
         count += 1
-        let frame = Worst(parts: parts, system: system, events: events, ms: ms, at: at)
-        if at < 10 {
-            if ms > startup.ms { startup = frame }
-        } else if ms > play.ms {
-            play = frame
+        let worst = ms > (at < 10 ? startup.ms : play.ms)
+        let slow = ms > Self.slowMs && logged < 100
+        guard worst || slow else { return nil }
+        let frame = Worst(parts: parts, system: system, events: events,
+                          context: recent(at) + " · " + context(), ms: ms, at: at)
+        if worst {
+            if at < 10 { startup = frame } else { play = frame }
         }
-        guard ms > Self.slowMs, logged < 100 else { return nil }
+        guard slow else { return nil }
         logged += 1
         return String(format: "à-coup %.1f ms à %.1f s : ", ms, at) + frame.text
     }
@@ -125,11 +151,14 @@ struct CpuProbe {
     /// A `draw` with no interval to judge: the counters restart from it. `ms`
     /// is positive for a stall too long to be a frame, returned as a line with
     /// the parts of the frame drawn before it.
-    mutating func gap(_ ms: Double, at: Double, system now: System, events: Events) -> String? {
+    mutating func gap(_ ms: Double, at: Double, system now: System, events: Events,
+                      context: () -> String) -> String? {
+        note(events, at: at)
         let system = before.map { now.since($0) } ?? System()
         before = now
         guard ms > 0 else { return nil }
-        let frame = Worst(parts: last ?? Parts(), system: system, events: events, ms: ms, at: at)
+        let frame = Worst(parts: last ?? Parts(), system: system, events: events,
+                          context: recent(at) + " · " + context(), ms: ms, at: at)
         return String(format: "intervalle de %.0f ms hors arrière-plan à %.1f s, non compté : ", ms, at) + frame.text
     }
 
