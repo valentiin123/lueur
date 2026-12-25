@@ -182,3 +182,26 @@ rendent aussi les mêmes réponses que l'ancien code sur 300 et 600 scènes alé
 Elle contient 1165b6e. `git merge perf/cuisson-2` se fait sans conflit ; sur l'arbre réuni,
 `test_village_stamp.py` et `test_village_planting.py` passent. Elle remplace `village_woods.py` par
 `planting.json` : la construction complète de l'arbre réuni reste à faire et à comparer.
+
+### Relecture et réunion avec origin/main (25/12, e91806d)
+
+Relecture par un agent qui n'a pas écrit la deuxième passe : aucun défaut trouvé. Comparaison avec
+1165b6e sur des égalités exactes (sommets sur les bords de cellules, à un ulp près, paquets de 1 à
+2 millions de points) : `link` identique sur 1 500 scènes, `_candidates` sur 1 500 scènes (34 027 paires).
+Le prédicat de paire n'est pas symétrique (plan du premier triangle), mais l'ordre `i < j` est le même
+dans toutes les cases : une seule épreuve suffit. Les réglages nouveaux sont des constantes des sources,
+donc couverts par l'empreinte.
+
+Constructions complètes, même venv, 2 cœurs (`taskset -c 0,1`), sans swap, VPS partagé :
+
+| | origin/main | arbre réuni |
+|---|---|---|
+| Limite mémoire | 10 Go | 7 Go |
+| Durée totale | 2 441 s | 1 536 s |
+| Maillages | 1 516 s | 1 121 s |
+| `unfloat` | 651 s | 122 s |
+| Pic PSS de l'arbre | 6,30 Go | 2,83 Go |
+| Charge en fin de construction | 22 | 16 |
+
+Les 386 fichiers de `out/` ont le même SHA-256, 24 pièces retirées dans les deux cas. La charge diffère
+entre les deux mesures : les durées sont indicatives.
