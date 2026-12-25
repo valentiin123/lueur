@@ -86,6 +86,9 @@ jobs:
 
       - name: Cook the village and the characters
         if: steps.village.outputs.cache-hit != 'true'
+        env:
+          PYTHONFAULTHANDLER: "1" # a crash in a native library names its line
+          PYTHONUNBUFFERED: "1"
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
