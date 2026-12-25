@@ -44,6 +44,16 @@ Pompli coûte donc **plus** que le provisoire, surtout au loin (42 000 contre 12
 
 Variantes écartées aussi : déformation en compute (une seule passe de géométrie) ; simulation par mèche (CPU et mémoire sans gain visible à cette taille) ; transparence pour les pointes (tri et surdessin).
 
+## 5 bis. Allègements (écrits avant le code)
+
+1. **Peau et dômes des yeux, niveau continu.** À la cuisson, contraction de demi-arêtes (la plus courte d'abord, sans retourner de face) : chaque sommet reçoit la cible sur laquelle il se replie (16 bits dans `info.zw`, déjà vides). Le shader mélange sommet et cible par `m(d)`, continu ; à `m = 1` on dessine l'index réduit, qui donne les mêmes triangles (les autres sont dégénérés). Coût : une lecture de sommet de plus par sommet, seulement quand `m > 0` ; index réduit dans le fichier. `m` commence là où l'écart maximal entre les deux maillages passe sous 0,5 pixel (iPhone 13, champ 52°), et vaut 1 à 1,5 fois cette distance. Écartés : bascule sèche (saut), fondu tramé entre deux maillages (les deux sont payés).
+2. **Accessoires cachés non envoyés.** Sueur, étoiles, « Z », chevrons, yeux fermés par les chevrons : index rangés par groupe, plages choisies sur le CPU par les conditions exactes du shader. O(1) par image.
+3. **Visage non envoyé vu de dos** : quand l'œil de la caméra est derrière la tête au-delà d'un seuil vérifié par rendus (aucun pixel différent).
+4. **Faces arrière de la peau** éliminées par le GPU (maillage fermé), sauf pendant le fondu tramé près de l'œil.
+5. **Habitant provisoire du héros** : ses maillages ne sont pas chargés quand Pompli l'est.
+
+Écartés, mesurés ou jugés : mèches tournées à l'opposé de l'œil (des pointes restent visibles par-delà la silhouette : 13 % de mèches ôtées coûtent encore des pixels) ; mèches à 1 triangle au loin (perd la courbure et le dégradé) ; CPU de Pompli (1,7 µs).
+
 ## 6. Vérifier
 
 ```
