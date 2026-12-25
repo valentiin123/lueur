@@ -184,8 +184,8 @@ jobs:
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
           # Shaders of main, to check that an optimisation does not show.
           if base=$(git merge-base origin/main HEAD); then
-            # Last shaders whose visible changes were looked at (0.11.0: far tint,
-            # windows, sky edges). A merge base that already contains them wins.
+            # Last shaders whose visible changes were looked at (0.12.0: hero and
+            # villagers, water, pane grain). A merge base that already contains them wins.
             pin=$(cat engine/Tests/reference/shaders-baseline)
             git merge-base --is-ancestor "$pin" "$base" || base=$pin
             git show "$base":engine/Shaders/Scene.metal > build/base.metal
