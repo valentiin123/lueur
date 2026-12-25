@@ -149,7 +149,7 @@ jobs:
         run: |
           "$(swift build --package-path engine --show-bin-path)/noolume-render" \
             build/scene.metallib build/out/render app/Generated/village.nvil app/Generated/nature.nnat | tee build/out/render.txt
-          python3 scripts/make_app_assets.py build/out/render
+          build/venv/bin/python scripts/make_app_assets.py build/out/render
           curl -sfL -o build/xcodegen.zip \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
           echo "$XCODEGEN_SHA256  build/xcodegen.zip" | shasum -a 256 -c

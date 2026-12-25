@@ -8,6 +8,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from PIL import Image
+
 CATALOG = Path(__file__).resolve().parent.parent / "app/Generated/Assets.xcassets"
 INFO = {"author": "xcode", "version": 1}
 
@@ -20,8 +22,21 @@ def write(folder, images):
 
 source = Path(sys.argv[1])
 write(CATALOG, None)
-write(CATALOG / "AppIcon.appiconset",
-      [{"filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}])
+# Explicit sizes: with the single "universal" 1024 entry and device families 1
+# and 2, actool put the 1024 bitmap twice in Assets.car (2.4 MB each).
+ICONS = {"iphone": {20: (2, 3), 29: (2, 3), 40: (2, 3), 60: (2, 3)},
+         "ipad": {20: (1, 2), 29: (1, 2), 40: (1, 2), 76: (1, 2), 83.5: (2,)}}
+(CATALOG / "AppIcon.appiconset").mkdir(parents=True, exist_ok=True)
+icon = Image.open(source / "icon.png")
+entries = [{"filename": "icon.png", "idiom": "ios-marketing", "size": "1024x1024", "scale": "1x"}]
+for idiom, sizes in ICONS.items():
+    for points, scales in sizes.items():
+        for scale in scales:
+            pixels = round(points * scale)
+            name = f"icon-{pixels}.png"
+            icon.resize((pixels, pixels), Image.LANCZOS).save(CATALOG / "AppIcon.appiconset" / name)
+            entries.append({"filename": name, "idiom": idiom, "size": f"{points}x{points}", "scale": f"{scale}x"})
+write(CATALOG / "AppIcon.appiconset", entries)
 write(CATALOG / "LaunchImage.imageset", [{"filename": "launch.png", "idiom": "universal"}])
 shutil.copy(source / "icon.png", CATALOG / "AppIcon.appiconset/icon.png")
 shutil.copy(source / "launch.png", CATALOG / "LaunchImage.imageset/launch.png")
