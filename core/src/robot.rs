@@ -8,6 +8,7 @@ use crate::math::{dot, sub};
 use std::collections::{HashMap, VecDeque};
 
 const CELL: f32 = 0.25;
+use std::sync::atomic::{AtomicUsize, Ordering};
 const BIN: f32 = 0.5;
 const DT: f32 = 1.0 / 60.0;
 
@@ -196,6 +197,8 @@ fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, sp
                         let lo: V3 = std::array::from_fn(|k| tri[0][k].min(tri[1][k]).min(tri[2][k]));
                         let hi: V3 = std::array::from_fn(|k| tri[0][k].max(tri[1][k]).max(tri[2][k]));
                         let v = |p: V3| format!("{:.2} {:.2} {:.2}", p[0] - village::ORIGIN.0, p[1] - village::LEVEL, p[2] - village::ORIGIN.1);
+                        let at = [from[0], from[2], from[1] - 0.55, to[0], to[2], to[1] - 0.55];
+                        println!("BITS {} vox {} {} enters {} free {} {} support {:.2} feet {:.2} yaw {k} f {f}", i, site.voxel(from) as u8, site.voxel(to) as u8, site.enters((at[0], at[2], at[1]), (at[3], at[5], at[4])) as u8, site.free(at[0], at[1], at[2]) as u8, site.free(at[3], at[4], at[5]) as u8, site.support(at[3], at[4], at[5], at[5]) - village::LEVEL, at[5] - village::LEVEL);
                         println!("CROSS {} {i} from {} to {} n {:.1} {:.1} {:.1} lo {} hi {}", jumping as u8, v(from), v(to), n[0], n[1], n[2], v(lo), v(hi));
                     }
                     if jumping {
@@ -409,7 +412,7 @@ fn robot_walks_the_cooked_village() {
     if std::env::var("ROBOT_MOVES").is_ok() {
         return;
     }
-    for (name, v, most) in [("stuck", t.stuck, 1), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 9), ("through wall jumping", t.through_wall_jumping, 44), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
+    for (name, v, most) in [("stuck", t.stuck, 1), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 9), ("through wall jumping", t.through_wall_jumping, 1), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
         if v > most {
             moves.push(format!("moves {name}: {v} > {most}"));
         }
@@ -477,6 +480,7 @@ fn robot_walks_the_cooked_village() {
             }
         }
     }
+    println!("ROBOT ground in the way {} eye where the wild grows {}", GROUND.load(Ordering::Relaxed), WILD.load(Ordering::Relaxed));
     assert!(worse.is_empty(), "ROBOT {worse:#?}");
 }
 
@@ -529,6 +533,20 @@ impl Faults {
     }
 }
 
+/// Views where the ground stands between the walker and the eye, and views
+/// with the eye far enough out for wild trees and rocks to grow in between.
+static GROUND: AtomicUsize = AtomicUsize::new(0);
+static WILD: AtomicUsize = AtomicUsize::new(0);
+
+fn others_in_the_way(site: &village::Site, head: V3, eye: V3) {
+    let ground = (1..24).any(|i| {
+        let p: V3 = std::array::from_fn(|k| head[k] + (eye[k] - head[k]) * i as f32 / 24.0);
+        site.surface(p[0], p[2]).is_some_and(|g| p[1] < g - 0.02 && head[1] > g)
+    });
+    GROUND.fetch_add(usize::from(ground), Ordering::Relaxed);
+    WILD.fetch_add(usize::from(site.outside(eye[0], eye[2]) > 2.5), Ordering::Relaxed);
+}
+
 /// Both cameras over the same frames: a whole turn at three heights of look,
 /// then a straight run in four directions with the camera left alone.
 fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32, f32, f32), table: &mut Table) {
@@ -565,7 +583,10 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 }
                 last[c] = Some((eye, arm));
                 if f % 7 == 0 {
-                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some());
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    if c == 1 {
+                        others_in_the_way(site, h, eye);
+                    }
                 }
             }
         }
@@ -588,7 +609,10 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 }
                 last[c] = Some((eye, h));
                 if f % 10 == 9 {
-                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some());
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    if c == 1 {
+                        others_in_the_way(site, h, eye);
+                    }
                 }
             }
         }

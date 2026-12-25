@@ -114,17 +114,22 @@ static bool faded(float fade, float2 pixel) {
 }
 
 // What stands between the eye and the walker while the camera cannot back off
-// (`cut`: the point on the walker, 1 while needed): anything within 0.5 m of
-// the eye, and within 0.6 m of the sight line, short of the walker.
-static bool cut_away(float3 world, float4 eye, float4 cut) {
-    if (cut.w < 0.5) { return false; }
+// (`cut`: the point on the walker, how far the view is open, 0 to 1): anything
+// near the eye or the sight line, short of the walker, dissolves in a dither
+// with soft edges. The pattern is shifted from that of level of detail.
+static bool cut_away(float3 world, float4 eye, float4 cut, float2 pixel) {
+    if (cut.w <= 0.0) { return false; }
     float3 from = world - eye.xyz;
-    if (length_squared(from) < 0.25) { return true; }
     float3 to = cut.xyz - eye.xyz;
     float far = length(to);
     float3 axis = to / max(far, 1e-4);
     float along = dot(from, axis);
-    return along > 0.0 && along < far - 0.35 && length_squared(from - axis * along) < 0.36;
+    float cover = 1.0 - smoothstep(0.4, 0.6, length(from));
+    if (along > 0.0) {
+        float line = 1.0 - smoothstep(0.45, 0.75, length(from - axis * along));
+        cover = max(cover, line * (1.0 - smoothstep(far - 0.6, far - 0.35, along)));
+    }
+    return dither(pixel + float2(47.0, 17.0)) < cover * cut.w;
 }
 
 static float cell_random(float2 c) {
@@ -1364,7 +1369,7 @@ fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Unif
                                   texture2d_array<float> g_albedo [[texture(13)]],
                                   texture2d_array<float> g_normal [[texture(14)]],
                                   texture2d_array<float> g_orm [[texture(15)]]) {
-    if (faded(in.fade, in.position.xy) || cut_away(in.world, u.eye, u.cut)) { discard_fragment(); }
+    if (faded(in.fade, in.position.xy) || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
     return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
                            g_albedo, g_normal, g_orm);
 }
@@ -1382,7 +1387,7 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
                                        texture3d<float> volume [[texture(9)]]) {
     float4 tex = atlas.sample(leaves, in.uv, 0);
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy) || cut_away(in.world, u.eye, u.cut)) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy) || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);

@@ -29,6 +29,11 @@ const TIGHT_SWEEP: f32 = 0.17;
 const CEILING_MARGIN: f32 = 0.6;
 /// The view is cut open when something comes this close to the sight line.
 const SEEN_NEAR: f32 = 0.17;
+/// Seconds to open the view, to hold it once clear, and to close it again.
+const CUT_IN: f32 = 0.15;
+const SEEN_WIDE: f32 = 0.25;
+const CUT_HOLD: f32 = 0.25;
+const CUT_OUT: f32 = 0.35;
 /// Fastest the arm lengthens and shortens, and the eye moves around the head, m/s.
 const ARM_SPEED: f32 = 9.0;
 const SHORTEN: f32 = 15.0;
@@ -68,8 +73,9 @@ struct Camera {
     raise: f32,
     /// Smoothed share of indoors.
     inside: f32,
-    /// Seconds left of cutting the view open.
+    /// How far the view is cut open, 0 to 1, and the seconds it is still held.
     cut: f32,
+    hold: f32,
     /// Offset of the point looked at, ahead of the walker.
     ahead: [f32; 2],
     /// Smoothed height followed.
@@ -438,18 +444,32 @@ impl Player {
             }
         }
         c.offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
-        let blocked = free < c.arm - 0.02
-            || site.is_some_and(|v| {
-                let to = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
-                let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
-                v.clearance(c.eye).is_some_and(|f| f < 0.3) || crosses_near(v, head, scale(to, 1.0 / far), far)
-            });
-        c.cut = if blocked { 0.25 } else { (c.cut - dt).max(0.0) };
+        let in_the_way = |room: f32, near: f32| {
+            free < c.arm - 0.02
+                || site.is_some_and(|v| {
+                    let to = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
+                    let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
+                    v.clearance(c.eye).is_some_and(|f| f < room) || crosses_near(v, head, scale(to, 1.0 / far), far, near)
+                })
+        };
+        let blocked = in_the_way(0.3, SEEN_NEAR);
+        // Hysteresis: once open, it takes more room to start closing.
+        c.hold = if blocked || (c.cut > 0.0 && in_the_way(0.4, SEEN_WIDE)) { CUT_HOLD } else { (c.hold - dt).max(0.0) };
+        c.cut = if settle {
+            f32::from(u8::from(blocked))
+        } else if blocked {
+            (c.cut + dt / CUT_IN).min(1.0)
+        } else if c.hold > 0.0 {
+            c.cut
+        } else {
+            (c.cut - dt / CUT_OUT).max(0.0)
+        };
     }
 
-    /// The point on the walker to clear the view to, while something is in it.
-    pub fn cut(&self) -> Option<V3> {
-        (self.camera.cut > 0.0).then_some(self.camera.focus)
+    /// The point on the walker to clear the view to and how far it is open,
+    /// while something is or was just in it.
+    pub fn cut(&self) -> Option<(V3, f32)> {
+        (self.camera.cut > 0.0).then_some((self.camera.focus, self.camera.cut))
     }
 
     /// Jumps to a place (trial path, teleport): on the ground, at rest.
@@ -477,14 +497,14 @@ impl Player {
 }
 
 /// Whether the sight line passes close enough to geometry to meet it.
-fn crosses_near(v: &village::Site, from: V3, dir: V3, far: f32) -> bool {
+fn crosses_near(v: &village::Site, from: V3, dir: V3, far: f32, near: f32) -> bool {
     let mut d = 0.1;
     while d < far {
         let room = v.clearance(add(from, scale(dir, d))).unwrap_or(9.0);
-        if room < SEEN_NEAR {
+        if room < near {
             return true;
         }
-        d += (room - SEEN_NEAR).max(0.1);
+        d += (room - near).max(0.1);
     }
     false
 }

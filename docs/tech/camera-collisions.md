@@ -16,6 +16,13 @@ La première version a été écrite avant le code de la correction ; les longue
 4. Vue gênée : `Uniforms.cut` porte le point visé ; le shader jette le village à moins de 0,5 m de l'œil, ou à moins de 0,6 m de l'axe œil-héros devant le héros.
 Coût par pas : O(1) en balayages (2, 4 en marchant). Écartés : bras collé, trame par maison, plan proche avancé, recherche d'un angle libre (jusqu'à 30 balayages par pas, sauts).
 
+## Découpe en fondu tramé (fix/camera-3)
+Écrit avant le code.
+1. CPU : `cut.w` devient une force de 0 à 1. La vue est **gênée** selon les mêmes seuils qu'avant. Hystérésis : une fois ouverte, elle reste tenue tant qu'un test plus large gêne (bras libre < bras + 0,1 m, œil à moins de 0,4 m, axe à moins de 0,3 m), puis 0,25 s. La force monte en 0,15 s, redescend en 0,35 s ; 1 d'emblée après un saut de lieu.
+2. Shader (village seul) : un fragment est jeté si `force × couverture > bruit`. Couverture : 1 à moins de 0,4 m de l'œil, 0 à 0,6 ; 1 à moins de 0,45 m de l'axe, 0 à 0,75 ; fondue de 0,6 à 0,35 m avant le héros. Bruit : gradient entrelacé fixe à l'écran, décalé de celui des niveaux de détail.
+Coût. CPU : au plus une marche de plus (quelques lectures du champ), seulement pendant qu'une vue ouverte n'est plus gênée. GPU : découpe inactive, une comparaison ; active, deux racines, trois lissages et un bruit par fragment de village, sans texture. Le test de profondeur anticipé reste perdu tant que la force est positive (donc un peu plus longtemps qu'avant). Non mesuré sur iPhone.
+Écartés : transparence par mélange (tri, profondeur), transparence par maison, bruit changeant à chaque image (scintille), disque à l'écran.
+
 ## Traversées : le centre du héros n'entre jamais dans un voxel (fix/camera-2)
 Écrit avant le code. Mesure de départ : 945 traversées (209 à la marche, 736 en saut), sur 288 lieux : les boîtes des maisons ne suivent pas la géométrie dessinée, et les voxels `SOLV` y étaient ignorés.
 1. Partout, maisons comprises, un déplacement est refusé si le centre (pieds + 0,55 m, le point que suit le robot) passe d'un voxel vide à un voxel plein. Un héros déjà dans un voxel reste libre d'en sortir : la règle ne crée pas de position interdite.

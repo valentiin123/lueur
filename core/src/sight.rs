@@ -99,6 +99,11 @@ const MIDDLE: f32 = 0.55;
 const BODY: [f32; 3] = [0.4, MIDDLE, 0.75];
 
 impl Site {
+    #[cfg(test)]
+    pub fn voxel(&self, p: V3) -> bool {
+        self.voxels.as_ref().is_some_and(|v| v.at(p))
+    }
+
     /// Whether the middle of a walker standing there would be in geometry.
     pub fn in_solid(&self, x: f32, feet: f32, z: f32) -> bool {
         // Rooms, stairs and doorways have exact shapes; a voxel would shut them.
