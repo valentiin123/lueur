@@ -61,3 +61,18 @@ Sortie : 698 lignes d'empreintes des scènes identiques à la base. Tests `--lib
 4. Ombres : 8 800 plantes à portée avec ombre par image ; retenir par cellule la classe des boîtes
    de lumière tant qu'elles ne bougent pas.
 5. Répartir les cellules sur plusieurs fils en gardant l'ordre : à mesurer sur iPhone (chaleur).
+
+## Suite (perf/plantes-cpu2) : cellules sans ombre à cette image
+
+Profil (`perf`, marche au village) : la boucle de `plants` reste en tête de `plan` ; les points chauds sont la
+lecture de la plante et le test de distance. Compteurs temporaires (retirés) : environ 92 plantes par cellule
+non rejetée, 30 % dans des cellules hors de la vue (gardées pour leurs ombres), 70 % sans ombre propre ;
+rejet par distance d'une cellule entière : 5 à 7 % des plantes seulement.
+
+Algorithme (écrit avant le code), une fois par cellule : `shadowless` = boîtes proche, intérieure et lointaine
+toutes OUT (la lointaine vaut OUT les images où elle n'est pas refaite). Alors aucune plante de la cellule
+n'écrit d'ombre ni ne compte de triangles d'ombre : elle est traitée comme « sans ombre ». Et une plante sans
+ombre dans une cellule hors de la vue n'a rien à faire : on la quitte avant la distance.
+Sortie identique : les deux tests retirés rendaient déjà faux (`meets` sur une classe OUT).
+Coût : trois comparaisons par cellule, une par plante ; aucune mémoire, aucune allocation. Toujours
+O(plantes des cellules non rejetées).
