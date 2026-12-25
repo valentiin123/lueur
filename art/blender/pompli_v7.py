@@ -40,10 +40,10 @@ G = dict(
     fur=0.052, under=0.34, n_long=15000, n_under=80000, r_long=0.00040, r_under=0.00026,
     spacing=0.026, tight=0.42,
     stand=0.31, comb=0.95, wild=0.23, swirl=0.10, fray=0.13, bend=0.38,
-    face=0.62, eye_len=0.54, mouth_len=0.70,
+    face=0.62, eye_len=0.54, mouth_len=0.88,
     exposure=0.0, dusk_exposure=0.0, dusk_gain=1.62,
     glow_floor=0.12, glow_core=0.58, glow_fall=0.32, sig_core=0.155, sig_fall=0.30,
-    arm_fur=0.016,
+    arm_fur=0.020,
 )
 for kv in filter(None, args.set.split(",")):
     k, v = kv.split("=")
@@ -339,7 +339,7 @@ def features():
     c = sh.on_face(np.array([(0.0, -0.0048)]), 0.0)[0]
     n = sh.normal(c[None], S)[0]
     up = unit(np.array((0, 0, 1.0)) - n * n[2])
-    out.append((c, n, np.array((1.0, 0, 0)), up, 0.0232, 0.0160))
+    out.append((c, n, np.array((1.0, 0, 0)), up, 0.0265, 0.0185))
     return out
 
 
@@ -369,6 +369,10 @@ def lengths(P, N):
     L *= 1 - 0.14 * ramp(S["top"] - 0.09, S["top"], P[:, 2])
     inner = (1 - ramp(0.02, 0.085, np.abs(P[:, 0]))) * (1 - ramp(0.075, 0.14, P[:, 2]))
     L *= 1 - 0.40 * inner                                        # the arch between the legs stays readable
+    for side in (-1, 1):                                         # a shallow parting so each resting arm reads
+        a, d = sh.shoulder(side), sh.rest_axis(side)
+        u = np.clip((P - a) @ d, 0.022, 0.11)
+        L *= 1 - 0.45 * (1 - ramp(0.022, 0.058, np.linalg.norm(P - (a + d * u[:, None]), axis=1)))
     return L * (0.40 + 0.60 * ramp(0.004, 0.085, P[:, 2]))
 
 
@@ -389,7 +393,7 @@ def direction(P, N, rnd):
     for i, f in enumerate(FEAT):
         c, look = f[0], f[1]
         v = P - c
-        w = (1 - ramp(1.0, 2.3, radius_to(P, f)))[:, None]     # the coat opens around eyes and mouth
+        w = (1 - ramp(1.0, 2.3 if i < 2 else 1.6, radius_to(P, f)))[:, None]     # the coat opens around eyes and mouth
         d = d * (1 - w) + (unit(v - look * (v @ look)[:, None]) * 0.9 + N * 0.3) * w
     d = unit(d)
     dn = (d * N).sum(1)
@@ -431,7 +435,7 @@ def eye_shade(P):
     """Soft socket shade: the eyes sit in the coat rather than on it."""
     out = np.ones(len(P))
     for i, f in enumerate(FEAT):
-        out *= 1 - (0.22 if i < 2 else 0.10) * (1 - ramp(1.0, 1.75 if i < 2 else 1.3, radius_to(P, f)))
+        out *= 1 - (0.22 if i < 2 else 0.03) * (1 - ramp(1.0, 1.75 if i < 2 else 1.3, radius_to(P, f)))
     return out
 
 
@@ -489,6 +493,21 @@ def body_fur(V, Q, rng):
         C[:, :, :3] *= eye_shade(R0)[:, None, None]
         ok = ~covers_feature(P)
         out.append((P[ok], C[ok], radii(n, rad, rng)[ok]))
+    # velvet around eyes and mouth, so no shaved patch shows (preview only: a fuzz term in the engine)
+    R0 = sample(V, Q, 260000, rng)
+    R0 = R0[face_weight(R0, sh.normal(R0, S)) > 0.25]
+    near = np.minimum.reduce([radius_to(R0, f) for f in FEAT])
+    R0 = R0[(near > 1.12) & (near < 3.2)][:14000]
+    n = len(R0)
+    N = sh.normal(R0, S)
+    d = unit(direction(R0, N, np.zeros((n, 3))) + N * 0.25 + rng.normal(0, 0.25, (n, 3)))
+    t_ = np.linspace(0, 1, K)[None, :, None]
+    P = R0[:, None, :] + d[:, None, :] * t_ * rng.uniform(0.004, 0.009, n)[:, None, None]
+    C = strand_colour(n, False, rng)
+    C[:, :, :3] += (PINK - C[:, :, :3]) * (0.62 * blush(R0))[:, None, None]
+    C[:, :, :3] *= eye_shade(R0)[:, None, None]
+    ok = ~covers_feature(P)
+    out.append((P[ok], C[ok], radii(n, 0.00022, rng)[ok]))
     P, C, R = (np.concatenate([p[i] for p in out]) for i in range(3))
     # the face is exactly mirrored: eyes, cheeks and mouth are framed the same way on both sides
     root = P[:, 0]
@@ -509,7 +528,7 @@ def arm_fur(length, side, rng):
     for long_, n, rad in ((True, int(2600 * length / 0.11), 0.00034), (False, int(6500 * length / 0.11), 0.00024)):
         R0, N, u = sh.arm_sample(length, n, rng)
         turn = unit(np.cross((0, 0, 1.0), N))
-        d = np.array((0, 0, 0.86)) + N * 0.42 + turn * 0.22 + rng.normal(0, 0.16, (n, 3))
+        d = np.array((0, 0, 0.82)) + N * 0.50 + turn * 0.24 + rng.normal(0, 0.24, (n, 3))
         d = unit(d)
         L = G["arm_fur"] * (1 + 1.1 * np.clip(1 - u / 0.45, 0, 1)) * np.clip(rng.normal(1, 0.12, n), 0.7, 1.3)
         L *= 1 if long_ else 0.45
@@ -561,7 +580,7 @@ class Pompli:
         rng = rng or np.random.default_rng(700)
         self.V, self.Q = body_mesh()
         self.length = sh.LENGTHS[self.v["arms"]]
-        col = np.tile(WHITE * 0.99, (len(self.V), 1))
+        col = np.tile(WHITE * 0.935, (len(self.V), 1))
         col += (PINK - col) * (0.55 * blush(self.V))[:, None]
         col *= eye_shade(self.V)[:, None]
         if arms:
@@ -627,7 +646,7 @@ class Pompli:
                 self.cache[kind] = sh.mouth_flat(kind)
             a, b = self.cache[kind]
             lips, tongue = lips + a * w, tongue + b * w
-        return sh.on_face(lips * 1.18, 0.0056), sh.on_face(tongue * 1.18, 0.0062)
+        return sh.on_face(lips * 1.40, 0.0058), sh.on_face(tongue * 1.40, 0.0064)
 
     def pose(self, p, t=0.0, env_gain=1.0):
         q = anim.full(p, self.v["mouth"])
@@ -751,7 +770,7 @@ def stage():
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     L(tc.outputs["Generated"], sep.inputs[0])
     mr = nt.nodes.new("ShaderNodeMapRange")
-    mr.inputs[1].default_value, mr.inputs[2].default_value = -0.06, 0.55
+    mr.inputs[1].default_value, mr.inputs[2].default_value = -0.008, 0.45
     L(sep.outputs[2], mr.inputs[0])
     ramp_ = nt.nodes.new("ShaderNodeValToRGB")
     ramp_.name = "sky"
@@ -809,11 +828,27 @@ def stage():
     dim = nt.nodes.new("ShaderNodeVectorMath")
     dim.operation = "SCALE"
     dim.name = "base"
-    nt.links.new(occ.outputs[0], dim.inputs[3])
+    ab = nt.nodes.new("ShaderNodeVectorMath")          # tight contact shade under each foot
+    ab.operation = "ABSOLUTE"
+    nt.links.new(geo.outputs["Position"], ab.inputs[0])
+    ft = nt.nodes.new("ShaderNodeVectorMath")
+    ft.operation = "DISTANCE"
+    nt.links.new(ab.outputs[0], ft.inputs[0])
+    ft.inputs[1].default_value = (0.11, 0.0, 0.0)
+    tight = nt.nodes.new("ShaderNodeMapRange")
+    tight.interpolation_type = "SMOOTHSTEP"
+    tight.inputs[1].default_value, tight.inputs[2].default_value = 0.05, 0.15
+    tight.inputs[3].default_value = 0.18
+    nt.links.new(ft.outputs["Value"], tight.inputs[0])
+    both = nt.nodes.new("ShaderNodeMath")
+    both.operation = "MULTIPLY"
+    nt.links.new(occ.outputs[0], both.inputs[0])
+    nt.links.new(tight.outputs[0], both.inputs[1])
+    nt.links.new(both.outputs[0], dim.inputs[3])
     nt.links.new(dim.outputs[0], b_.inputs["Base Color"])
     b_.inputs["Emission Color"].default_value = (1.0, 0.72, 0.46, 1)
     nt.links.new(pool.outputs[0], pool2.inputs[0])
-    nt.links.new(occ.outputs[0], pool2.inputs[1])
+    nt.links.new(both.outputs[0], pool2.inputs[1])
     nt.links.new(pool2.outputs[0], b_.inputs["Emission Strength"])
     nt.links.new(ln.outputs["Value"], far.inputs[0])
     haze = nt.nodes.new("ShaderNodeEmission")
@@ -825,7 +860,17 @@ def stage():
     nt.links.new(ms.outputs[0], nt.nodes["Material Output"].inputs[0])
     ground.visible_diffuse = ground.visible_glossy = ground.visible_transmission = False
     geo2 = nt.nodes.new("ShaderNodeNewGeometry")
-    add_to_output(nt, halo_nodes(nt, geo2.outputs["Position"], geo2.outputs["Incoming"]))
+    em = halo_nodes(nt, geo2.outputs["Position"], geo2.outputs["Incoming"])
+    add_to_output(nt, em)
+    fade = nt.nodes.new("ShaderNodeMapRange")          # full halo at the horizon (no step), little at the feet
+    fade.inputs[3].default_value = 0.12
+    nt.links.new(far.outputs[0], fade.inputs[0])
+    mul = nt.nodes.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    st = em.node.inputs["Strength"]
+    nt.links.new(st.links[0].from_socket, mul.inputs[0])
+    nt.links.new(fade.outputs[0], mul.inputs[1])
+    nt.links.new(mul.outputs[0], st)
     suns = []
     for name in ("key", "fill", "rim"):
         d = bpy.data.lights.new(name, "SUN")
@@ -847,13 +892,13 @@ ENVS = {
 }
 
 
-HALO = dict(jour=0.030, soir=0.30)
+HALO = dict(jour=0.030, soir=0.40)
 ENV = ["jour"]
 
 
 def set_halo(k):
     for nt in (scene.world.node_tree, bpy.data.materials["ground"].node_tree):
-        nt.nodes["halo"].inputs[1].default_value = HALO[ENV[0]] * k * (1.0 if nt == scene.world.node_tree else 0.25)
+        nt.nodes["halo"].inputs[1].default_value = HALO[ENV[0]] * k 
 
 
 def set_env(name, suns, ground):
@@ -868,7 +913,7 @@ def set_env(name, suns, ground):
     mt = ground.data.materials[0].node_tree
     mt.nodes["base"].inputs[0].default_value = tuple(lin(e["ground"]))
     mt.nodes["haze"].inputs["Color"].default_value = (*lin(e["sky"][0]), 1)
-    mt.nodes["pool"].inputs[1].default_value = 0.0 if name == "jour" else 0.10
+    mt.nodes["pool"].inputs[1].default_value = 0.0 if name == "jour" else 0.15
     for o, (energy, color, angle, _, _) in zip(suns, e["suns"]):
         o.data.energy, o.data.color, o.data.angle = energy, color, math.radians(angle)
     scene.view_settings.exposure = G["exposure"] if name == "jour" else G["dusk_exposure"]
@@ -931,7 +976,7 @@ def blur(a, r):
     return a
 
 
-def bloom(path, strength=0.85, threshold=0.34):
+def bloom(path, strength=1.0, threshold=0.34):
     """Soft bleed of the bright coat past its outline (engine: quarter-resolution blur, added with screen)."""
     img = bpy.data.images.load(path)
     w, h = img.size
@@ -963,6 +1008,13 @@ def render(path):
 
 
 AZ = {"face": 0, "trois-quarts": 34, "profil": 90, "dos": 180}
+
+
+def clear_objects(obs):
+    for o in obs:
+        data = o.data
+        bpy.data.objects.remove(o)
+        bpy.data.meshes.remove(data)
 
 
 def main():

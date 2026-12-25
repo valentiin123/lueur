@@ -8,7 +8,11 @@
 - Refaits après critique : lampadaire, banc, boîte aux lettres, puits, clôture, arbres. Herbe, chaume, mousse photoscannés.
 - Une planche par module (`board.py`) ; rendus : Drive `02-art/rendus/village-v4/`.
 
+- Surfaces : plus rien d'uni sur les bâtiments (`check.py --surfaces`, civilisation.md 3.8).
+- Format des étages `floors` v1 et contrôle `check.py --floors` (civilisation.md 3.7).
+
 ## Reste
+- **Prioritaire, pas commencé** : escaliers et étages dans les maisons, concordance fenêtres/niveaux, maisons distinctes, grange, tour et hameaux visitables.
 - Voir civilisation.md § 8. En premier : budget de triangles, pavés, poteaux de guirlandes (`build.dressing.pole`, à passer en fonte fine), vitrines.
 - Grange sans intérieur ; lignes `interior ... no room for` inchangées.
 
