@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # temporary: packs of the 0.13.0 run
 
 concurrency:
   group: engine-${{ github.ref }}
@@ -206,6 +207,17 @@ jobs:
           MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 "$probe" compute 2>&1 \
             | sed 's/^/with shader validation: /' | tee -a build/out/probe.txt || true
           find build/out -name 'probe-*.err' -empty -delete
+
+      # TEMPORARY (0.14): same packs as 0.13.0, new code, references of 0.13.0: proves the code draws the same images.
+      - name: Same images as 0.13.0 with its packs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MTL_DEBUG_LAYER: "1"
+        run: |
+          gh run download 51743891132 -n nature-pack -D build/pack013
+          NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/pack013" \
+          NOOLUME_VILLAGE="$PWD/build/pack013/village.nvil" NOOLUME_NATURE="$PWD/build/pack013/nature.nnat" \
+            swift test --package-path engine --filter testReferenceImages 2>&1 | tee build/out/pack013.log
 
       - name: Render tests
         env:
