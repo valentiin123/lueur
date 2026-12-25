@@ -1,0 +1,703 @@
+//! Test robot: walks the whole cooked village and checks the hero and the
+//! camera against the real triangles, not against the collision shapes.
+//! `NOOLUME_VILLAGE=... cargo test --release robot -- --nocapture`
+
+use super::*;
+use crate::village::main_camera::MainCamera;
+use crate::math::{dot, sub};
+use std::collections::{HashMap, VecDeque};
+
+const CELL: f32 = 0.25;
+use std::sync::atomic::{AtomicUsize, Ordering};
+const BIN: f32 = 0.5;
+const DT: f32 = 1.0 / 60.0;
+
+/// The solid triangles of the village, binned in half metre cubes.
+struct Oracle {
+    ids: Vec<u32>,
+    tris: Vec<[V3; 3]>,
+    bins: HashMap<[i32; 3], Vec<u32>>,
+}
+
+fn bin(p: V3) -> [i32; 3] {
+    p.map(|v| (v / BIN).floor() as i32)
+}
+
+impl Oracle {
+    fn new(all: Vec<([V3; 3], u32)>) -> Self {
+        let (tris, ids): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+        let mut bins: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+        for (n, t) in tris.iter().enumerate() {
+            let lo = bin(std::array::from_fn(|k| t[0][k].min(t[1][k]).min(t[2][k])));
+            let hi = bin(std::array::from_fn(|k| t[0][k].max(t[1][k]).max(t[2][k])));
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        bins.entry([x, y, z]).or_default().push(n as u32);
+                    }
+                }
+            }
+        }
+        Self { ids, tris, bins }
+    }
+
+    /// Whether any triangle comes within `r` of `p`.
+    fn near(&self, p: V3, r: f32) -> bool {
+        let (lo, hi) = (bin(p.map(|v| v - r)), bin(p.map(|v| v + r)));
+        (lo[0]..=hi[0]).any(|x| {
+            (lo[1]..=hi[1]).any(|y| {
+                (lo[2]..=hi[2]).any(|z| {
+                    self.bins.get(&[x, y, z]).is_some_and(|b| b.iter().any(|&n| distance(p, &self.tris[n as usize]) < r))
+                })
+            })
+        })
+    }
+
+    /// Whether the segment crosses a triangle.
+    fn crosses(&self, a: V3, b: V3) -> bool {
+        self.hits(a, b).is_some()
+    }
+
+    /// The instance the segment goes through.
+    fn hits(&self, a: V3, b: V3) -> Option<u32> {
+        let d = sub(b, a);
+        let steps = (dot(d, d).sqrt() / (BIN * 0.5)).ceil().max(1.0) as usize;
+        let mut last = [i32::MAX; 3];
+        for i in 0..=steps {
+            let c = bin(add(a, scale(d, i as f32 / steps as f32)));
+            if c == last {
+                continue;
+            }
+            last = c;
+            if let Some(&n) = self.bins.get(&c).and_then(|l| l.iter().find(|&&n| hit(a, d, &self.tris[n as usize]))) {
+                return Some(self.ids[n as usize]);
+            }
+        }
+        None
+    }
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn hit(o: V3, d: V3, t: &[V3; 3]) -> bool {
+    let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let s = sub(o, t[0]);
+    let u = dot(s, p) / det;
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    let w = dot(e2, q) / det;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&w)
+}
+
+/// Distance from a point to a triangle (Ericson, closest point).
+fn distance(p: V3, t: &[V3; 3]) -> f32 {
+    let [a, b, c] = *t;
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    let len = |q: V3| dot(sub(p, q), sub(p, q)).sqrt();
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return len(a);
+    }
+    let bp = sub(p, b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return len(b);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return len(add(a, scale(ab, d1 / (d1 - d3))));
+    }
+    let cp = sub(p, c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return len(c);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return len(add(a, scale(ac, d2 / (d2 - d6))));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 >= d3 && d5 >= d6 {
+        return len(add(b, scale(sub(c, b), (d4 - d3) / (d4 - d3 + d5 - d6))));
+    }
+    let k = 1.0 / (va + vb + vc);
+    len(add(a, add(scale(ab, vb * k), scale(ac, vc * k))))
+}
+
+#[derive(Default, Debug)]
+struct Tally {
+    cells: usize,
+    rooms_entered: usize,
+    rooms: usize,
+    stuck: usize,
+    trapped: usize,
+    through_wall: usize,
+    through_wall_jumping: usize,
+    fell: usize,
+    views: usize,
+    eye_in_geometry: usize,
+    hero_hidden: usize,
+    under_ground: usize,
+    short_arm: usize,
+    short_arm_indoors: usize,
+    turn_jumps: usize,
+    /// Backwards by more than 0.5 m in one frame: never allowed.
+    leaps_out: usize,
+    turn_frames: usize,
+    walk_jumps: usize,
+    walk_frames: usize,
+}
+
+fn length(v: V3) -> f32 {
+    dot(v, v).sqrt()
+}
+
+fn head(p: &Player) -> V3 {
+    [p.x, p.height + 0.75, p.z]
+}
+
+#[derive(Default)]
+struct Tried {
+    ends: Vec<Player>,
+    moved: f32,
+    through_wall: usize,
+    jumping: usize,
+    fell: usize,
+    crossed: Vec<u32>,
+}
+
+/// The eight moves tried from place `n`.
+fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, speed: f32, n: usize, (x, z, y): (f32, f32, f32)) -> Tried {
+    let mut found = Tried::default();
+        let mut p = start;
+        for k in 0..8 {
+            let yaw = k as f32 * std::f32::consts::FRAC_PI_4;
+            p.restore(w, x, y, z, yaw);
+            let jumping = k % 2 == 0 && (n % 5 == 0);
+            let fast = if n % 3 == 0 { speed * 0.3 } else { speed };
+            let frames = if jumping { 40 } else if n % 3 == 0 { 24 } else { 8 };
+            for f in 0..frames {
+                let from = [p.x, p.height + 0.55, p.z];
+                p.jump(jumping && f < 20);
+                p.step(w, DT, [0.0, 1.0], [0.0; 2], fast);
+                let to = [p.x, p.height + 0.55, p.z];
+                if let Some(i) = oracle.hits(from, to) {
+                    if std::env::var("ROBOT_CROSS").is_ok() {
+                        let d = sub(to, from);
+                        let tri = oracle.tris.iter().zip(&oracle.ids).find(|p| *p.1 == i && hit(from, d, p.0)).unwrap().0;
+                        let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+                        let n = scale(n, 1.0 / dot(n, n).sqrt());
+                        let lo: V3 = std::array::from_fn(|k| tri[0][k].min(tri[1][k]).min(tri[2][k]));
+                        let hi: V3 = std::array::from_fn(|k| tri[0][k].max(tri[1][k]).max(tri[2][k]));
+                        let v = |p: V3| format!("{:.2} {:.2} {:.2}", p[0] - village::ORIGIN.0, p[1] - village::LEVEL, p[2] - village::ORIGIN.1);
+                        println!("CROSS {} {i} from {} to {} n {:.1} {:.1} {:.1} lo {} hi {}", jumping as u8, v(from), v(to), n[0], n[1], n[2], v(lo), v(hi));
+                    }
+                    if jumping {
+                        found.jumping += 1;
+                    } else {
+                        found.through_wall += 1;
+                        found.crossed.push(i);
+                    }
+                }
+                if p.height < site.surface(p.x, p.z).unwrap_or(0.0) - 0.6 {
+                    found.fell += 1;
+                }
+            }
+            found.moved = found.moved.max((p.x - x).hypot(p.z - z));
+            // Settle before the cell is written down.
+            for _ in 0..30 {
+                p.jump(false);
+                p.step(w, DT, [0.0; 2], [0.0; 2], speed);
+            }
+            found.ends.push(p);
+        }
+    found
+}
+
+#[test]
+fn robot_walks_the_cooked_village() {
+    let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+    // The village is installed for the life of the process and changes the
+    // world under the other tests: the robot takes a process of its own.
+    if std::env::var_os("ROBOT_ALONE").is_none() {
+        let name = "player::robot::robot_walks_the_cooked_village";
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"]).env("ROBOT_ALONE", "1").status().unwrap();
+        assert!(status.success(), "ROBOT failed in its own process");
+        return;
+    }
+    let file = std::fs::read(path).unwrap();
+    let data = crate::pack::load(&file).unwrap();
+    assert!(village::install(&data));
+    let site = village::site().unwrap();
+    let w = World { seed: 7 };
+    let oracle = Oracle::new(site.solid_triangles(&data));
+    let mut t = Tally::default();
+    let speed = 4.2;
+
+    // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
+    let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
+
+    // `ROBOT_CLIMB="name:x z y:goal_y|…"`: every way from a place, on foot only and
+    // on a fine grid, until the height `goal_y` is reached (or nothing is left).
+    if let Ok(list) = std::env::var("ROBOT_CLIMB") {
+        for item in list.split('|') {
+            let mut parts = item.split(':');
+            let (name, at, goal) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap().parse::<f32>().unwrap());
+            let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();
+            let (x0, z0, y0) = (v[0] + village::ORIGIN.0, v[1] + village::ORIGIN.1, v[2] + village::LEVEL);
+            let mut p = Player::new(&w);
+            p.restore(&w, x0, y0, z0, 0.0);
+            let key = |p: &Player| ((p.x / 0.08).round() as i32, (p.z / 0.08).round() as i32, (p.height / 0.12).round() as i32);
+            let mut seen = std::collections::HashSet::from([key(&p)]);
+            let mut queue = VecDeque::from([(p.x, p.z, p.height)]);
+            let mut done = false;
+            while let Some((x, z, y)) = queue.pop_front() {
+                if (y - village::LEVEL - goal).abs() < 0.06 {
+                    done = true;
+                    break;
+                }
+                for k in 0..16 {
+                    p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_8);
+                    for _ in 0..10 {
+                        p.jump(false);
+                        p.step(&w, DT, [0.0, 1.0], [0.0; 2], 1.6);
+                    }
+                    if (p.x - x0).hypot(p.z - z0) < 5.0 && seen.insert(key(&p)) {
+                        queue.push_back((p.x, p.z, p.height));
+                    }
+                }
+            }
+            println!("CLIMB {name} {} {}", if done { "yes" } else { "NO" }, seen.len());
+        }
+        return;
+    }
+    // `ROBOT_PROBE="x z y"` (village coordinates): where each move from there ends.
+    if let Ok(at) = std::env::var("ROBOT_PROBE") {
+        let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();
+        let (x, z, y) = (v[0] + village::ORIGIN.0, v[1] + village::ORIGIN.1, v[2] + village::LEVEL);
+        let speed = 3.8;
+        let mut p = Player::new(&w);
+        println!("PROBE free {} surface {:?} ceiling {:.2} outside {:.2}", site.free(x, z, y), site.surface(x, z).map(|g| g - village::LEVEL), site.ceiling(x, z, y) - village::LEVEL, site.outside(x, z));
+        for k in 0..8 {
+            let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let line: String = (1..=7).map(|i| {
+                let at = |i: i32| (x + c * 0.08 * i as f32, y, z + s * 0.08 * i as f32);
+                format!("{}{} ", if site.enters(at(i - 1), at(i)) { 'V' } else { '.' }, if site.free(at(i).0, at(i).2, y) { '.' } else { 'B' })
+            }).collect();
+            println!("PROBE line {c:.1} {s:.1}: {line} solid {}", site.in_solid(x, y, z));
+        }
+        for k in 0..16 {
+            p.restore(&w, x, y, z, (k % 8) as f32 * std::f32::consts::FRAC_PI_4);
+            for f in 0..if k >= 8 { 40 } else { 24 } {
+                p.jump(k >= 8 && f < 20);
+                p.step(&w, DT, [0.0, 1.0], [0.0; 2], speed);
+            }
+            for _ in 0..30 {
+                p.jump(false);
+                p.step(&w, DT, [0.0; 2], [0.0; 2], speed);
+            }
+            println!("PROBE {k} -> {:.2} {:.2} y {:.2}", p.x - village::ORIGIN.0, p.z - village::ORIGIN.1, p.height - village::LEVEL);
+        }
+        return;
+    }
+    // The places found are kept in `ROBOT_SPOTS`, to measure the camera again
+    // without searching.
+    let cache = std::env::var("ROBOT_SPOTS").ok();
+    let cached = cache.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let mut moves = Vec::new();
+    let spots: Vec<(f32, f32, f32)> = match cached {
+        Some(text) => text.lines().map(|l| {
+            let v: Vec<f32> = l.split(' ').map(|v| v.parse().unwrap()).collect();
+            (v[0], v[1], v[2])
+        }).collect(),
+        None => {
+    // Reachable ground, by walking, running and jumping in eight directions.
+    let key = |p: &Player| ((p.x / cell).round() as i32, (p.z / cell).round() as i32, (p.height / 0.8).round() as i32);
+    let start = Player::new(&w);
+    let mut ids = HashMap::from([(key(&start), 0usize)]);
+    let mut at = vec![(start.x, start.z, start.height)];
+    let mut back: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut queue = VecDeque::from([0usize]);
+    let mut p = start;
+    let rooms = site.volume_count();
+    let mut entered = vec![false; rooms];
+    let mut crossed = HashMap::new();
+    let clock = std::time::Instant::now();
+    // Breadth first, one wave at a time shared between the cores, then written
+    // down in order: the same places as one thread would find.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    while !queue.is_empty() {
+        let wave: Vec<(usize, (f32, f32, f32))> = queue.drain(..).map(|n| (n, at[n])).collect();
+        eprintln!("BFS {}/{} {:.0?}", wave[0].0, at.len(), clock.elapsed());
+        let share = wave.len().div_ceil(cores);
+        let tried: Vec<Tried> = std::thread::scope(|s| {
+            let jobs: Vec<_> = wave
+                .chunks(share)
+                .map(|part| {
+                    let (w, oracle) = (&w, &oracle);
+                    s.spawn(move || part.iter().map(|&(n, from)| try_moves(site, w, oracle, start, speed, n, from)).collect::<Vec<_>>())
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        for (&(n, (x, z, y)), found) in wave.iter().zip(tried) {
+            t.through_wall += found.through_wall;
+            t.through_wall_jumping += found.jumping;
+            t.fell += found.fell;
+            for i in found.crossed {
+                *crossed.entry(i).or_insert(0u32) += 1;
+            }
+            for p in found.ends {
+                if site.outside(p.x, p.z) > 0.0 {
+                    continue;
+                }
+                for (i, e) in entered.iter_mut().enumerate() {
+                    *e |= site.in_volume(i, p.x, p.height, p.z);
+                }
+                let next = *ids.entry(key(&p)).or_insert_with(|| {
+                    at.push((p.x, p.z, p.height));
+                    back.push(Vec::new());
+                    queue.push_back(at.len() - 1);
+                    at.len() - 1
+                });
+                back[next].push(n);
+            }
+            if found.moved < 0.12 {
+                println!("ROBOT stuck at {:.2} {:.2} y {:.2} moved {:.3} free {}", x - village::ORIGIN.0, z - village::ORIGIN.1, y - village::LEVEL, found.moved, site.free(x, z, y));
+                t.stuck += 1;
+            }
+            assert!(at.len() < 200_000);
+        }
+    }
+    t.cells = at.len();
+    t.rooms = rooms;
+    for (i, _) in entered.iter().enumerate().filter(|e| !e.1) {
+        println!("ROBOT room not reached: {}", site.volume_name(i));
+    }
+    t.rooms_entered = entered.iter().filter(|&&e| e).count();
+    // Cells from which the walker never gets back to the start.
+    let mut home = vec![false; at.len()];
+    let mut queue = VecDeque::from([0usize]);
+    home[0] = true;
+    while let Some(n) = queue.pop_front() {
+        for &m in &back[n] {
+            if !home[m] {
+                home[m] = true;
+                queue.push_back(m);
+            }
+        }
+    }
+    // A cell with no way back by the moves sampled is tried again with every
+    // move from every place, jumps included.
+    for n in 0..at.len() {
+        if home[n] {
+            continue;
+        }
+        let (x, z, y) = at[n];
+        p.restore(&w, x, y, z, 0.0);
+        let mut seen = std::collections::HashSet::from([key(&p)]);
+        let mut todo = VecDeque::from([at[n]]);
+        'out: while let Some((x, z, y)) = todo.pop_front() {
+            for k in 0..16 {
+                let jumping = k >= 8;
+                p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_4);
+                for f in 0..if jumping { 40 } else { 24 } {
+                    p.jump(jumping && f < 20);
+                    p.step(&w, DT, [0.0, 1.0], [0.0; 2], speed);
+                }
+                for _ in 0..30 {
+                    p.jump(false);
+                    p.step(&w, DT, [0.0; 2], [0.0; 2], speed);
+                }
+                if site.outside(p.x, p.z) > 0.0 || ids.get(&key(&p)).is_some_and(|&m| home[m]) {
+                    home[n] = true;
+                    break 'out;
+                }
+                if seen.len() < 1500 && seen.insert(key(&p)) {
+                    todo.push_back((p.x, p.z, p.height));
+                }
+            }
+        }
+    }
+    t.trapped = home.iter().filter(|&&h| !h).count();
+    for (n, c) in at.iter().enumerate().filter(|c| !home[c.0]).take(6) {
+        for &m in back[n].iter().filter(|&&m| home[m]).take(3) {
+            let (x, z, y) = at[m];
+            println!("ROBOT into trap from {m} {:.2} {:.2} y {:.2}", x - village::ORIGIN.0, z - village::ORIGIN.1, y - village::LEVEL);
+        }
+        println!("ROBOT trapped {n} at {:.2} {:.2} y {:.2}", c.0 - village::ORIGIN.0, c.1 - village::ORIGIN.1, c.2 - village::LEVEL);
+    }
+    let mut crossed: Vec<_> = crossed.into_iter().collect();
+    crossed.sort_by_key(|c| std::cmp::Reverse(c.1));
+    for (i, n) in crossed.iter().take(12) {
+        println!("ROBOT crossed {n} x {}", site.describe(*i));
+    }
+
+    // One place per metre and level of the reached cells.
+    let mut lattice = HashMap::new();
+    for &(x, z, y) in &at {
+        lattice.entry((x.round() as i32, z.round() as i32, (y / 0.8).round() as i32)).or_insert((x, z, y));
+    }
+    let mut found: Vec<_> = lattice.into_iter().collect();
+    found.sort_by_key(|s| s.0);
+    let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
+    println!("ROBOT moves {t:?}");
+    if std::env::var("ROBOT_MOVES").is_ok() {
+        return;
+    }
+    for (name, v, most) in [("stuck", t.stuck, 0), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 6), ("through wall jumping", t.through_wall_jumping, 23), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
+        if v > most {
+            moves.push(format!("moves {name}: {v} > {most}"));
+        }
+    }
+    if let Some(f) = &cache {
+        std::fs::write(f, found.iter().map(|s| format!("{} {} {}\n", s.0, s.1, s.2)).collect::<String>()).unwrap();
+    }
+    found
+        }
+    };
+    let stride: usize = std::env::var("ROBOT_STRIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let spots: Vec<_> = spots.into_iter().step_by(stride).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut table = Table::default();
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (0..threads)
+            .map(|k| {
+                let (spots, oracle, w) = (&spots, &oracle, &w);
+                scope.spawn(move || {
+                    let mut table = Table::default();
+                    for &spot in spots.iter().skip(k).step_by(threads) {
+                        let mut here = Table::default();
+                        look_around(site, w, oracle, spot, &mut here);
+                        // `ROBOT_UPSTAIRS=1`: the upper places one by one, to group them by house.
+                        let up = &here[1][2];
+                        if up.views > 0 && std::env::var("ROBOT_UPSTAIRS").is_ok() {
+                            println!("SPOT {} {} {} {} {} {}", spot.0, spot.1, spot.2, up.views, up.short, up.in_geometry);
+                        }
+                        for (all, one) in table.iter_mut().flatten().zip(here.iter().flatten()) {
+                            all.add(one);
+                        }
+                    }
+                    table
+                })
+            })
+            .collect();
+        for part in parts {
+            for (all, one) in table.iter_mut().flatten().zip(part.join().unwrap().iter().flatten()) {
+                all.add(one);
+            }
+        }
+    });
+    for (c, camera) in ["main", "branch"].iter().enumerate() {
+        for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+            println!("ROBOT {camera} {zone} {}", table[c][z].line());
+        }
+    }
+    cost(&w, &spots);
+    // No measure worse than the camera of `main` at the same places, and none
+    // of the faults this one is built to exclude.
+    let mut worse = moves;
+    for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+        let (main, ours) = (table[0][z].values(), table[1][z].values());
+        for (i, name) in NAMES.iter().enumerate() {
+            if !matches!(i, 0 | 5 | 7) && ours[i] > main[i] {
+                worse.push(format!("{zone} {name}: {} > main {}", ours[i], main[i]));
+            }
+        }
+        for i in [3, 6, 8, 9] {
+            if ours[i] > 0 {
+                worse.push(format!("{zone} {}: {} > 0", NAMES[i], ours[i]));
+            }
+        }
+    }
+    // Nor worse than what this branch reached (docs/tech/camera-collisions.md):
+    // geometry, hidden, arm under 0.8 m, seen without the cut. These hold for
+    // one cooked village; measure again when the art changes.
+    let reached = [[9704, 9150, 11, 26], [3660, 2200, 3095, 0], [1597, 421, 7600, 0]];
+    for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+        for (most, i) in reached[z].into_iter().zip([1, 2, 4, 10]) {
+            let v = table[1][z].values()[i];
+            if v > most {
+                worse.push(format!("{zone} {}: {v} > {most} reached", NAMES[i]));
+            }
+        }
+    }
+    println!("ROBOT ground in the way {} eye where the wild grows {}", GROUND.load(Ordering::Relaxed), WILD.load(Ordering::Relaxed));
+    assert!(worse.is_empty(), "ROBOT {worse:#?}");
+}
+
+/// Camera faults of one camera in one kind of place.
+#[derive(Default, Clone, Copy)]
+struct Faults {
+    views: usize,
+    in_geometry: usize,
+    hidden: usize,
+    under: usize,
+    short: usize,
+    turn_frames: usize,
+    turn_jumps: usize,
+    walk_frames: usize,
+    walk_jumps: usize,
+    leaps_out: usize,
+    /// In geometry or hidden while the view is not cut open: what is seen.
+    blind: usize,
+}
+
+const NAMES: [&str; 11] = ["views", "geom", "hidden", "under", "short", "turn", "turn jumps", "walk", "walk jumps", "leaps", "blind"];
+
+/// By camera (main, branch) and place (street, ground floor room, upper room).
+type Table = [[Faults; 3]; 2];
+
+impl Faults {
+    fn values(&self) -> [usize; 11] {
+        [self.views, self.in_geometry, self.hidden, self.under, self.short, self.turn_frames, self.turn_jumps, self.walk_frames, self.walk_jumps, self.leaps_out, self.blind]
+    }
+
+    fn add(&mut self, o: &Self) {
+        let v: [usize; 11] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
+        let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind] = v;
+        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind };
+    }
+
+    fn line(&self) -> String {
+        let v = self.values();
+        format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {} blind {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10])
+    }
+
+    fn see(&mut self, site: &village::Site, oracle: &Oracle, head: V3, eye: V3, cut: bool) {
+        self.views += 1;
+        let (inside, hidden) = (oracle.near(eye, 0.12), oracle.crosses(head, eye));
+        self.in_geometry += usize::from(inside);
+        self.hidden += usize::from(hidden);
+        self.blind += usize::from((inside || hidden) && !cut);
+        self.short += usize::from(length(sub(eye, head)) < 0.8);
+        self.under += usize::from(eye[1] < site.surface(eye[0], eye[2]).unwrap_or(0.0) + 0.1);
+    }
+}
+
+/// Views where the ground stands between the walker and the eye, and views
+/// with the eye far enough out for wild trees and rocks to grow in between.
+static GROUND: AtomicUsize = AtomicUsize::new(0);
+static WILD: AtomicUsize = AtomicUsize::new(0);
+
+fn others_in_the_way(site: &village::Site, head: V3, eye: V3) {
+    let ground = (1..24).any(|i| {
+        let p: V3 = std::array::from_fn(|k| head[k] + (eye[k] - head[k]) * i as f32 / 24.0);
+        site.surface(p[0], p[2]).is_some_and(|g| p[1] < g - 0.02 && head[1] > g)
+    });
+    GROUND.fetch_add(usize::from(ground), Ordering::Relaxed);
+    WILD.fetch_add(usize::from(site.outside(eye[0], eye[2]) > 2.5), Ordering::Relaxed);
+}
+
+/// Both cameras over the same frames: a whole turn at three heights of look,
+/// then a straight run in four directions with the camera left alone.
+/// `ROBOT_BLIND=1`: each view the walker is hindered in, and how far the cut is.
+fn diagnose(kind: &str, site: &village::Site, oracle: &Oracle, zone: usize, f: usize, p: &Player, head: V3, eye: V3) {
+    let open = p.cut().map_or(0.0, |c| c.1);
+    let (inside, hidden) = (oracle.near(eye, 0.12), oracle.crosses(head, eye));
+    if (inside || hidden) && open < 0.5 && std::env::var_os("ROBOT_BLIND").is_some() {
+        println!("BLIND {kind} zone {zone} f {f} open {open:.2} in {inside} hidden {hidden} at {:.2} {:.2} {:.2} yaw {:.2} pitch {:.2} room {:.2}",
+            p.x - village::ORIGIN.0, p.z - village::ORIGIN.1, p.height - village::LEVEL, p.yaw, p.pitch, site.clearance(eye).unwrap_or(9.0));
+    }
+}
+
+fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32, f32, f32), table: &mut Table) {
+    let speed = 4.2;
+    let mut p = Player::new(w);
+    p.restore(w, x, y, z, 0.0);
+    let zone = if site.indoors(p.x, p.z) <= 0.5 {
+        0
+    } else if p.height > site.surface(p.x, p.z).unwrap_or(p.height) + 0.5 {
+        2
+    } else {
+        1
+    };
+    for pitch in [-0.6, -0.14, 0.25] {
+        p.restore(w, x, y, z, 0.0);
+        p.pitch = pitch;
+        let mut old = MainCamera::new(site, p.x, p.height, p.z, p.yaw, pitch);
+        let mut last: [Option<(V3, f32)>; 2] = [None; 2];
+        // One whole turn at 3 rad/s: what the thumb does.
+        for f in 0..126 {
+            p.jump(false);
+            p.step(w, DT, [0.0; 2], [0.05, 0.0], speed);
+            let eyes = [old.step(site, w, DT, p.x, p.height, p.z, p.yaw, p.pitch), p.view(w).eye];
+            let h = head(&p);
+            for (c, &eye) in eyes.iter().enumerate() {
+                let faults = &mut table[c][zone];
+                let arm = length(sub(eye, h));
+                if let Some((before, was)) = last[c] {
+                    faults.turn_frames += 1;
+                    if f > 5 {
+                        faults.turn_jumps += usize::from(length(sub(eye, before)) > 0.6);
+                        faults.leaps_out += usize::from(arm - was > 0.5);
+                    }
+                }
+                last[c] = Some((eye, arm));
+                if f % 7 == 0 {
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    if c == 1 {
+                        diagnose("turn", site, oracle, zone, f, &p, h, eye);
+                    }
+                    if c == 1 {
+                        others_in_the_way(site, h, eye);
+                    }
+                }
+            }
+        }
+    }
+    for k in 0..4 {
+        p.restore(w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_2);
+        let mut old = MainCamera::new(site, p.x, p.height, p.z, p.yaw, p.pitch);
+        let mut last: [Option<(V3, V3)>; 2] = [None; 2];
+        for f in 0..60 {
+            p.jump(false);
+            p.step(w, DT, [0.0, 1.0], [0.0; 2], speed);
+            let eyes = [old.step(site, w, DT, p.x, p.height, p.z, p.yaw, p.pitch), p.view(w).eye];
+            let h = head(&p);
+            for (c, &eye) in eyes.iter().enumerate() {
+                let faults = &mut table[c][zone];
+                if let Some((before, was)) = last[c] {
+                    faults.walk_frames += 1;
+                    faults.walk_jumps += usize::from(length(sub(sub(eye, before), sub(h, was))) > 0.5);
+                    faults.leaps_out += usize::from(length(sub(eye, h)) - length(sub(before, was)) > 0.5);
+                }
+                last[c] = Some((eye, h));
+                if f % 10 == 9 {
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    if c == 1 {
+                        diagnose("walk", site, oracle, zone, f, &p, h, eye);
+                    }
+                    if c == 1 {
+                        others_in_the_way(site, h, eye);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mean time of one step plus one view, over places all over the village.
+fn cost(w: &World, at: &[(f32, f32, f32)]) {
+    let mut p = Player::new(w);
+    let (mut sum, mut n) = (0.0, 0u32);
+    let clock = std::time::Instant::now();
+    for &(x, z, y) in at.iter().step_by(7) {
+        p.restore(w, x, y, z, x + z);
+        for _ in 0..100 {
+            p.step(w, DT, [0.3, 1.0], [0.02, 0.0], 4.2);
+            sum += p.view(w).eye[0];
+            n += 1;
+        }
+    }
+    std::hint::black_box(sum);
+    println!("ROBOT cost step+view {:.2} us", clock.elapsed().as_secs_f64() * 1e6 / f64::from(n));
+}

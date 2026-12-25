@@ -13,7 +13,7 @@ typedef struct NoolumePlant NoolumePlant;
 // Column-major matrices and float4 only: same layout in Rust, C and MSL.
 typedef struct {
     float view_projection[16], current[16], previous[16], inverse[16], shadow_near[16], shadow_far[16];
-    float eye[4], previous_eye[4], sun[4], screen[4], player[4], detail[4];
+    float eye[4], previous_eye[4], sun[4], screen[4], player[4], detail[4], cut[4];
 } NoolumeUniforms;
 
 typedef struct {
@@ -22,6 +22,7 @@ typedef struct {
     float look[2];
     uint32_t width, height, thermal, touched, temporal_supported;
     uint32_t spatial_supported;
+    uint32_t jump; // the jump finger is down
 } NoolumeInput;
 
 typedef struct { float x, z, size; uint32_t quads; } NoolumeNode;

@@ -978,7 +978,7 @@ def furnished(name):
             if room.upper and room.stair["kind"] != "loft":
                 j = spec["volumes"][0].get("jetty", 0.14)
                 taken.parts += take_inside(getattr(near, kind), room.hx + j, room.hz + j,
-                                           room.upper["ceiling"]).parts
+                                           room.upper["eave"]).parts
             setattr(backs, kind, taken)
         FURNISHED[name] = {"levels": (near, far), "backs": backs, "rooms": own}
     return FURNISHED[name]
@@ -1332,7 +1332,7 @@ def dressing():
     pole(14.6, 2.1, 8.3)
     pole(17.6, 2.1, 9.9)
     # few garlands, high enough never to cross the view
-    for a, b in (((-2.3, 4.0, 14.2), (2.2, 3.9, 13.6)), ((5.3, 3.8, -7.0), (-2.2, 4.6, -3.4)),
+    for a, b in (((-1.98, 4.0, 13.75), (2.2, 3.9, 13.6)), ((5.3, 3.8, -7.0), (-2.2, 4.6, -3.4)),
                  ((-6.6, 3.9, -4.6), (-3.0, 4.6, -2.6))):
         kit.bunting(p, rng, a, b)
     top = (TREE[0], 3.55, TREE[1])
@@ -1341,7 +1341,7 @@ def dressing():
         kit.lantern_string(p, rng, a, b)
     kit.bunting(p, rng, (-1.9, 3.0, 18.6), (2.1, 3.1, 17.8))
     kit.bunting(p, rng, (4.4, 3.5, 3.4), (5.3, 3.8, -7.0))
-    for x, y, z in ((5.3, 3.8, -7.0), (-6.6, 3.9, -4.6), (-2.3, 4.0, 14.2), (2.2, 3.9, 13.6), (4.4, 3.5, 3.4),
+    for x, y, z in ((5.3, 3.8, -7.0), (-6.6, 3.9, -4.6), (-1.98, 4.0, 13.75), (2.2, 3.9, 13.6), (4.4, 3.5, 3.4),
                     (-5.8, 3.4, 1.9), (-1.9, 3.1, 5.0), (1.9, 3.1, 4.6), (-1.9, 3.0, 18.6), (2.1, 3.1, 17.8)):
         pole(x, y, z)
     for x, y, z, a, col in ((1.35, bridge_height(10.3) + 0.31, 10.3, 2.4, "#e89a52"), (-2.35, 0.34, 6.25, 0.7, "#8d8794"),
@@ -1439,7 +1439,7 @@ def weld_positions(b):
             np.ones((k, 4)), np.zeros((k, 2)), idx)
 
 
-def thin_ground(b, error):
+def thin_ground(b, error, colour=simplify.COLOUR):
     """Thins the ground but not its stones: cook_village.py knows them by their
     11 or 13 vertices and varies them one by one."""
     tri = np.asarray(b[6]).reshape(-1, 3).astype(np.int64)
@@ -1450,13 +1450,13 @@ def thin_ground(b, error):
     size = np.bincount(part, minlength=len(part))[part]
     stone = np.isin(size, (11, 13))[tri[:, 0]]
     if stone.all() or not stone.any():
-        return b if stone.all() else simplify.thin(b, error)
+        return b if stone.all() else simplify.thin(b, error, colour)
 
     def only(mask):
         used, remap = np.unique(tri[mask], return_inverse=True)
         return tuple(x[used] for x in b[:6]) + (remap.reshape((-1,) + np.asarray(b[6]).shape[1:]),)
 
-    rest, stones = simplify.thin(only(~stone), error), only(stone)
+    rest, stones = simplify.thin(only(~stone), error, colour), only(stone)
     joined = tuple(np.concatenate([x, y]) for x, y in zip(rest[:6], stones[:6]))
     return joined + (np.concatenate([rest[6], stones[6] + len(rest[0])]).astype(np.asarray(b[6]).dtype),)
 
@@ -1487,7 +1487,9 @@ def lighten(name, b):
                      for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
             b = hidden.strip(b, views)
     error = 0.015 if far else 0.005 if name.startswith("ground") else 0.002
-    return coplanar.clip(thin_ground(b, error) if name.startswith("ground") else simplify.thin(b, error))
+    # far ground is flat: only the colour keeps a shaded corner from spreading over metres
+    colour = 0.09 if far else simplify.COLOUR
+    return coplanar.clip(thin_ground(b, error, colour) if name.startswith("ground") else simplify.thin(b, error))
 
 
 JOBS = None  # while main() collects them: (info to fill, arguments) of every mesh to write
@@ -1635,6 +1637,8 @@ def rooms(boxes, only=None):
             "rooms": [{"name": up["name"], "volume": [volumes[0][0], round((floor + ceil) / 2, 3), volumes[0][1],
                                                       volumes[0][2], round((ceil - floor) / 2, 3), volumes[0][3],
                                                       volumes[0][4]]}]})
+        if "reach" in up:
+            out[-1]["levels"][-1]["blocked_to"] = round(y + up["reach"], 3)
         flight = room.stair
         stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
                                                  for a, b in flight["flights"]]}

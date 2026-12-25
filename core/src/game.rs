@@ -42,6 +42,8 @@ pub struct Uniforms {
     pub player: [f32; 4],
     /// Mip bias of the material textures; the rest is unused.
     pub detail: [f32; 4],
+    /// Point on the walker to cut the view open to, and how far it is (0 to 1).
+    pub cut: [f32; 4],
 }
 
 #[repr(C)]
@@ -58,6 +60,8 @@ pub struct Input {
     pub touched: u32,
     pub temporal_supported: u32,
     pub spatial_supported: u32,
+    /// The jump finger is down.
+    pub jump: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +333,7 @@ impl Game {
             }
             self.idle = 0.0;
         } else {
+            self.player.jump(input.jump != 0);
             self.player.step(&self.world, dt, input.stick, input.look, self.settings.move_speed);
             self.idle = if input.touched != 0 { 0.0 } else { self.idle + dt };
         }
@@ -392,6 +397,7 @@ impl Game {
         self.previous = Some((current, view.eye, self.time));
 
         self.plan.hero = [self.player.x, self.player.z];
+        self.plan.village.focus = Some(self.player.focus());
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
         self.planner.lean = self.settings.lean_village;
         self.planner.plan(
@@ -462,6 +468,7 @@ impl Game {
                 // With temporal accumulation the textures can be read finer
                 // than the render size; without it that would shimmer.
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
+                cut: self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]),
             },
             mode,
             tier,
