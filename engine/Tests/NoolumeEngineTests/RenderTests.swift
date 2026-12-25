@@ -223,8 +223,9 @@ final class RenderTests: XCTestCase {
             // A band 20 % wide at 15 m moves about 8 % of an object's pixels per
             // step; a house or crown swapped whole (0.14) moves all of them. 1.5 %
             // of the picture is a tenth of a house front at that distance.
-            // Blocking: 4 %, above 0.15 (3.1 and 2.1 %) and below 0.14 (5.9 and 4.6 %).
-            if worst.change >= 0.04 { failures.append("\(name): \(worst.change) at step \(worst.step)") }
+            // Blocking: 2.5 %, below 0.15 (3.1 % village). NOT MEASURED yet since the
+            // grass budget fix: the other steps of 0.15 were at most 1.8 %.
+            if worst.change >= 0.025 { failures.append("\(name): \(worst.change) at step \(worst.step)") }
             if worst.change >= 0.015 { missed.append("\(name): \(worst.change) at step \(worst.step)") }
         }
         try report.write(to: out.appendingPathComponent("walk.txt"), atomically: true, encoding: .utf8)

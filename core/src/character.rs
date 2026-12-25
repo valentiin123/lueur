@@ -17,12 +17,13 @@ pub const ANIMS: usize = 8;
 const FADE: f32 = 0.15;
 /// The stand-in hero is 0.43 m in its file, asked bigger on 24/12.
 pub const HERO_SCALE: f32 = 1.6;
-const LOD_FAR: f32 = 3.5;
-const LOD_NEAR: f32 = 3.0;
-const LOD_FADE: f32 = 0.25;
-/// The inhabitants and the pets change level further out: their light level
-/// keeps the colours and the shape, and they are small on screen by then.
-const OTHER_FAR: f32 = 8.0;
+/// The far level takes over between these distances, pixel by pixel.
+const LOD_NEAR: f32 = 2.75;
+const LOD_FAR: f32 = 3.75;
+/// The inhabitants and the pets hand over further out and over a wider band:
+/// their far level is a simplified shape (hat, linen), so it takes over pixel by
+/// pixel while walking 3 m.
+const OTHER_FAR: f32 = 10.0;
 const OTHER_NEAR: f32 = 7.0;
 /// Inhabitants lose strands with distance, one by one: all of them up to
 /// `FUR_FULL` metres, a quarter from `OTHER_NEAR` on, which is exactly what the
@@ -425,6 +426,17 @@ impl Animator {
     }
 }
 
+/// (level, fade) of the two levels at `d` metres: a function of the distance
+/// alone, so that it never changes at once and each actor has its own.
+fn lod_levels(d: f32, near: f32, far: f32) -> [(usize, f32); 2] {
+    let keep = ((far - d) / (far - near)).clamp(0.0, 1.0);
+    match keep {
+        1.0 => [(0, 1.0), (0, 0.0)],
+        0.0 => [(1, 1.0), (0, 0.0)],
+        _ => [(0, keep), (1, -keep)],
+    }
+}
+
 /// Shortest rotation that turns `a` onto `b`.
 fn between(a: V3, b: V3) -> [f32; 4] {
     let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
@@ -497,8 +509,6 @@ struct Actor {
     animator: Animator,
     /// Its routine; none for the hero.
     walker: Option<Walker>,
-    lod: usize,
-    lod_fade: f32,
     /// First matrix in one half of the palette.
     first: usize,
     posed: bool,
@@ -542,7 +552,7 @@ impl Cast {
         let mut add = |model: usize, scale: f32, walker: Option<Walker>, actors: &mut Vec<Actor>| {
             let animator = Animator::new(Anim::Idle);
             let (at, yaw) = ([0.0; 3], walker.map_or(0.0, |w| w.yaw));
-            actors.push(Actor { model, at, yaw, scale, animator, walker, lod: 0, lod_fade: 1.0, first: matrices, posed: false });
+            actors.push(Actor { model, at, yaw, scale, animator, walker, first: matrices, posed: false });
             matrices += library.models[model].bones.len();
         };
         // The hero is the first actor.
@@ -698,19 +708,8 @@ impl Cast {
             let mut levels = [(0, 1.0f32), (0, 0.0)];
             let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
             if model.lods.len() > 1 {
-                let (far, near) = if model.role == Role::Hero { (LOD_FAR, LOD_NEAR) } else { (OTHER_FAR, OTHER_NEAR) };
-                let wanted = if d > far { 1 } else if d < near { 0 } else { actor.lod };
-                if !actor.posed {
-                    (actor.lod, actor.lod_fade) = (wanted, 1.0);
-                } else if wanted != actor.lod && actor.lod_fade >= 1.0 {
-                    (actor.lod, actor.lod_fade) = (wanted, 0.0);
-                }
-                actor.lod_fade = (actor.lod_fade + dt / LOD_FADE).min(1.0);
-                levels = if actor.lod_fade < 1.0 {
-                    [(actor.lod, actor.lod_fade), (1 - actor.lod, -actor.lod_fade)]
-                } else {
-                    [(actor.lod, 1.0), (0, 0.0)]
-                };
+                let (near, far) = if model.role == Role::Hero { (LOD_NEAR, LOD_FAR) } else { (OTHER_NEAR, OTHER_FAR) };
+                levels = lod_levels(d, near, far);
             }
             actor.posed = true;
             let indoor = indoors(actor.at[0], actor.at[2]);
@@ -835,5 +834,24 @@ mod feet_tests {
         let (walk, run) = (still_share(&data, 0.4), still_share(&data, 4.2));
         println!("FEET still share: walk {walk} run {run}");
         assert!(walk > 0.8 && run > 0.2, "walk {walk} run {run}");
+    }
+}
+
+#[cfg(test)]
+mod level_tests {
+    #[test]
+    fn levels_follow_the_distance_without_a_jump() {
+        for (near, far_at) in [(super::LOD_NEAR, super::LOD_FAR), (super::OTHER_NEAR, super::OTHER_FAR)] {
+            // A negative fade keeps what the other level leaves.
+            let far = |d: f32| {
+                let share = |f: f32| if f < 0.0 { 1.0 + f } else { f };
+                super::lod_levels(d, near, far_at).iter().filter(|l| l.0 == 1).map(|l| share(l.1)).sum::<f32>()
+            };
+            assert_eq!((far(near - 0.5), far(far_at + 0.5)), (0.0, 1.0));
+            for n in 0..1200 {
+                let d = 1.0 + n as f32 * 0.01;
+                assert!((far(d + 0.01) - far(d)).abs() < 0.02, "{d}");
+            }
+        }
     }
 }
