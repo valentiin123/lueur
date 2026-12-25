@@ -19,6 +19,6 @@
 | Autres services avec GPU (3D et autres) ; analyse seulement | en cours | sa-4-02219a49 |
 | Changements au loin restants (village, pointillé MSAA) | en cours (fix/lointain-2) | sa-2-a8682e6d |
 | Optimisation : mémoire et coût de l’herbe | en cours (perf/herbe) | sa-3-71923abe |
-| Son, 1re tranche (feat/son e25e697) : faite, jamais écoutée, IPA muette tant que les fichiers ne sont pas fournis à la CI | relecture en cours | sa-0-b994cd83 |
+| Son, 1re tranche : relue (feat/son-relu 3fb2064), sons dans une release brouillon à ne jamais publier ; proposé à la 0.17 | jamais écoutée par Valentin | sa-0-4f9980b8 |
 | Apprentissage, 1re tranche (feat/apprentissage) : cœur codé, pas branché au jeu | attend les décisions et éléments de Valentin | terminé |
-| Optimisations réunies (perf/reunion 61afcbc) ; plantes CPU suite (perf/plantes-cpu2, piste presque épuisée) | reunion proposée à la 0.17 ; cpu2 en relecture | sa-1-342c36a5 |
+| Optimisations réunies et relues (perf/reunion-2 7f75727) | proposées à la 0.17 | sa-0-4f9980b8 |
