@@ -533,6 +533,20 @@ static bool blade_out(float3 root, float3 knee, float3 tip, float width, float3 
     return false;
 }
 
+// Early form of `blade_out`, from the root alone: knee and tip stay within
+// `reach` of it, so a root farther than that beyond a plane (plus the largest
+// radius `blade_out` could give) means all three points are out. Rejects only
+// blades `blade_out` would reject. Non compilé.
+static bool root_out(float3 root, float reach, float width, float3 eye, float4x4 viewProjection) {
+    float4x4 t = transpose(viewProjection);
+    float radius = max(0.02 * width, (distance(eye, root) + reach) * 0.00055) * 1.01 + 0.01;
+    float4 planes[6] = { t[3] + t[0], t[3] - t[0], t[3] + t[1], t[3] - t[1], t[2], t[3] - t[2] };
+    for (int k = 0; k < 6; k++) {
+        if (dot(planes[k], float4(root, 1)) < -(radius + reach) * length(planes[k].xyz)) { return true; }
+    }
+    return false;
+}
+
 // Also lists the blades in view, for an indirect draw of those alone.
 kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                           constant GrassParams &g [[buffer(2)]], constant float4 &rect [[buffer(3)]],
@@ -553,6 +567,16 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     height *= 1.0 - smoothstep(g.reach * 0.55, g.reach * 0.96, distance);
     // The last blades of the drawn prefix grow in instead of popping.
     height *= 0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0));
+    float bend = 0.18 + fract(phase * 7.13) * 0.55;
+    if (kind == 1) { bend *= 0.45; }
+    if (kind == 2) { bend = 0.55 + bend * 0.6; }
+
+    // Out of view whatever the stature, the contact and the wind: no texture
+    // read for this blade. 1.68 = 1.40 * 1.20, the tallest stature below;
+    // 0.95 bounds the length of `wind_at` for a strength of 1.
+    float lean = bend + 0.95 * abs(u.player.w);
+    float reach = height * 1.68 * sqrt(1.0 + 0.5625 * lean * lean) * 1.01;
+    if (root_out(root, reach, g.width, u.eye.xyz, u.viewProjection)) { return; }
 
     // Meadow and short lawn alternate; nothing tall on a path or against a wall.
     float2 contact = contact_at(root.xz, rect, contacts);
@@ -564,9 +588,6 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
 
     yaw += (fract(phase * 13.7) - 0.5) * 2.4;
     float2 facing = float2(cos(yaw), sin(yaw));
-    float bend = 0.18 + fract(phase * 7.13) * 0.55;
-    if (kind == 1) { bend *= 0.45; }
-    if (kind == 2) { bend = 0.55 + bend * 0.6; }
 
     BladeState s;
     s.facing = facing;

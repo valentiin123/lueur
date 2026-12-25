@@ -985,9 +985,10 @@ public final class Renderer {
         let timed = measuring ? timer : nil
         let passes = timed?.slots[slot] ?? []
         let lost = lost
+        let group = Int(min(f.tier, 2)) * 3 + Int(mode.rawValue)
         commands.addCompletedHandler { buffer in
             if buffer.status == .error { lost.set() }
-            timed?.collect(slot: slot, passes: passes)
+            timed?.collect(slot: slot, passes: passes, group: group)
             done.signal()
         }
         submitted = true
