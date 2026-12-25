@@ -33,6 +33,11 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var stickOrigin = CGPoint.zero
     private var stick = SIMD2<Float>(0, 0)
     private var look = SIMD2<Float>(0, 0)
+    /// Jump: a right finger that has not moved (12 pt), held, or a short tap.
+    private var lookOrigin = CGPoint.zero
+    private var lookStart: CFTimeInterval = 0
+    private var lookMoved = false
+    private var tapUntil: CFTimeInterval = 0
 
     private var metalView: MTKView { view as! MTKView }
 
@@ -207,6 +212,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
                 if stickTouch == nil { (stickTouch, stickOrigin) = (touch, point) }
             } else if lookTouch == nil {
                 lookTouch = touch
+                (lookOrigin, lookStart, lookMoved) = (point, CACurrentMediaTime(), false)
             }
         }
     }
@@ -220,6 +226,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
                 if length > 1 { stick /= length }
             } else if touch === lookTouch {
                 let before = touch.previousLocation(in: view)
+                if hypot(point.x - lookOrigin.x, point.y - lookOrigin.y) >= 12 { lookMoved = true }
                 let speed = renderer.map { noolume_look_speed($0.game) } ?? 1
                 look += SIMD2(Float(point.x - before.x), Float(before.y - point.y)) * 0.0055 * speed
             }
@@ -232,12 +239,17 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private func lift(_ touches: Set<UITouch>) {
         for touch in touches {
             if touch === stickTouch { (stickTouch, stick) = (nil, .zero) }
-            if touch === lookTouch { lookTouch = nil }
+            if touch === lookTouch {
+                let now = CACurrentMediaTime()
+                if touch.phase == .ended && !lookMoved && now - lookStart <= 0.08 { tapUntil = now + 0.15 }
+                lookTouch = nil
+            }
         }
     }
 
     private func releaseTouches() {
         (stickTouch, lookTouch, stick, look) = (nil, nil, .zero, .zero)
+        tapUntil = 0
     }
 
     // MARK: frames
@@ -259,6 +271,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         input.stick = stick
         input.look = look
         look = .zero
+        input.jump = now < tapUntil || (lookTouch != nil && !lookMoved && now - lookStart > 0.08)
         let state = ProcessInfo.processInfo.thermalState
         if state != thermal {
             thermal = state

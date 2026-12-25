@@ -21,6 +21,7 @@ typedef struct {
     float look[2];
     uint32_t width, height, thermal, touched, temporal_supported;
     uint32_t spatial_supported;
+    uint32_t jump; // the jump finger is down
 } NoolumeInput;
 
 typedef struct { float x, z, size; uint32_t quads; } NoolumeNode;

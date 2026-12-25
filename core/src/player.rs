@@ -273,7 +273,12 @@ impl Player {
         }
         let free = |yaw: f32, pitch: f32| {
             let back = scale(direction(yaw, pitch), -1.0);
-            site.map_or(longest, |v| v.sweep(c.focus, back, longest))
+            site.map_or(longest, |v| {
+                let open = v.sweep(c.focus, back, longest);
+                // Well inside a room, the camera stays in it.
+                let (exit, weight) = v.room_exit(self.x, self.height, self.z, c.focus, back);
+                if weight > 0.0 { lerp(open, open.min(exit.max(0.45)), weight) } else { open }
+            })
         };
         let pitch = lerp(self.pitch, self.pitch.min(-16.0 * RADIANS), inside);
         // No room behind: rise and look down, by as little as does it.
@@ -300,7 +305,7 @@ impl Player {
         }
         c.dir = direction(self.yaw, (pitch - c.dip).max(-1.35));
         let back = scale(c.dir, -1.0);
-        let free = site.map_or(longest, |v| v.sweep(c.focus, back, longest));
+        let free = free(self.yaw, (pitch - c.dip).max(-1.35));
         if settle {
             (c.arm, c.clear_for) = (free, 0.0);
         } else if free < c.arm - 1e-3 {

@@ -55,6 +55,8 @@ pub struct Input {
     pub touched: u32,
     pub temporal_supported: u32,
     pub spatial_supported: u32,
+    /// The jump finger is down.
+    pub jump: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +312,7 @@ impl Game {
             }
             self.idle = 0.0;
         } else {
+            self.player.jump(input.jump != 0);
             self.player.step(&self.world, dt, input.stick, input.look, self.settings.move_speed);
             self.idle = if input.touched != 0 { 0.0 } else { self.idle + dt };
         }
@@ -372,6 +375,7 @@ impl Game {
         self.previous = Some((current, view.eye, self.time));
 
         self.plan.hero = [self.player.x, self.player.z];
+        self.plan.village.focus = Some(self.player.focus());
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
         self.planner.lean = self.settings.lean_village;
         self.planner.plan(

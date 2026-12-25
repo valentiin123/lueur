@@ -36,6 +36,11 @@ pub struct Visible {
     frame: u64,
     /// How far fades advance this frame (1 and more: at once).
     pub step: f32,
+    /// The point on the walker the camera looks at: thin things in front of it
+    /// are dithered away. None: nothing is.
+    pub focus: Option<V3>,
+    /// Per instance: how far it is dithered for hiding the walker.
+    veils: Vec<f32>,
     /// Per instance, then per cluster.
     fades: Vec<Fade>,
     /// Per room: how far the door is open and how far the room has taken the
@@ -157,7 +162,6 @@ impl Block {
 const INDOOR_RADIUS: f32 = 0.2;
 /// The camera widens nothing but shortens to this inside a room.
 pub const ROOM_BOOM: f32 = 2.1;
-const OUT_BOOM: f32 = 5.6;
 
 /// A house one can walk into (`ROOM` and `IBOX` sections).
 struct Room {
@@ -224,9 +228,12 @@ pub mod sight;
 pub mod walk;
 
 pub struct Site {
-    /// Upper floors and stairs, and walls with a height (`DECK`, `SOLD`).
+    /// Levels of the buildings (`LEVL`): floors and stairs, the openings in the
+    /// floors, the walls and rails of each storey, the rooms the camera keeps to.
     decks: Vec<walk::Deck>,
-    rails: Vec<Block>,
+    holes: Vec<Block>,
+    storeys: Vec<Block>,
+    volumes: Vec<Block>,
     field: Option<sight::Field>,
     /// Per instance: thin or leafy, seen through when it hides the walker.
     thin: Vec<bool>,
@@ -301,6 +308,23 @@ fn place(meshes: &[MeshInfo], model: &Model, pos: V3, yaw: f32, scale: f32) -> (
         }
     }
     (rows, lo, hi)
+}
+
+/// Whether the segment from `a` to `b` passes through the box.
+fn crosses(a: V3, b: V3, low: V3, high: V3) -> bool {
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for k in 0..3 {
+        let d = b[k] - a[k];
+        if d.abs() < 1e-6 {
+            if a[k] < low[k] || a[k] > high[k] {
+                return false;
+            }
+            continue;
+        }
+        let (s, t) = ((low[k] - a[k]) / d, (high[k] - a[k]) / d);
+        (enter, leave) = (enter.max(s.min(t)), leave.min(s.max(t)));
+    }
+    enter <= leave
 }
 
 fn distance_to(p: V3, lo: V3, hi: V3) -> f32 {
@@ -417,23 +441,22 @@ impl Site {
         } else {
             Vec::new()
         };
-        // Levels above the ground, none in a village that has no such section.
-        let decks = if r.section(b"DECK").is_some() {
-            r.records(b"DECK", 32, |a| {
-                let [x, z, hx, hz, yaw, bottom, top, rise] = r.floats(a)?;
-                Some(walk::Deck { block: block(x, z, [hx, hz], yaw, [LEVEL + bottom, LEVEL + top]), rise })
-            })?
-        } else {
-            Vec::new()
-        };
-        let rails = if r.section(b"SOLD").is_some() {
-            r.records(b"SOLD", 28, |a| {
-                let [x, z, hx, hz, yaw, bottom, top] = r.floats(a)?;
-                Some(block(x, z, [hx, hz], yaw, [LEVEL + bottom, LEVEL + top]))
-            })?
-        } else {
-            Vec::new()
-        };
+        // Records of the levels: kind, rectangle, two heights.
+        let (mut decks, mut holes, mut storeys, mut volumes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let levels: Vec<[f32; 8]> = if r.section(b"LEVL").is_some() { r.records(b"LEVL", 32, |a| r.floats(a))? } else { Vec::new() };
+        for [kind, x, z, hx, hz, yaw, a, b] in levels {
+            let shape = |y0: f32, y1: f32| block(x, z, [hx, hz], yaw, [LEVEL + y0, LEVEL + y1]);
+            match kind as u32 {
+                0 => decks.push(walk::Deck { block: shape(b, a), rise: 0.0 }),
+                1 => holes.push(shape(a, a)),
+                2 => storeys.push(shape(a, b)),
+                3 => decks.push(walk::Deck { block: shape(a - b, a), rise: b }),
+                _ => volumes.push(shape(a, b)),
+            }
+        }
+        if volumes.is_empty() {
+            volumes.extend(rooms.iter().map(|r| Block { ..r.inside }));
+        }
         let thin = instances
             .iter()
             .map(|i| {
@@ -454,7 +477,9 @@ impl Site {
         let floats = |at: usize| (0..cells).map(|i| r.f(at + i * 4)).collect::<Option<Vec<f32>>>();
         Some(Self {
             decks,
-            rails,
+            holes,
+            storeys,
+            volumes,
             field: sight::Field::parse(&r),
             thin,
             half: meta[0],
@@ -798,6 +823,7 @@ impl Site {
                 swung.push((room.door, Instance { model: leaf.model, rows, cluster: -1, ..*leaf }));
             }
         }
+        out.veils.resize(self.instances.len(), 0.0);
         for (index, i) in self.instances.iter().enumerate() {
             let model = &self.models[i.model];
             if special[index] {
@@ -831,6 +857,14 @@ impl Site {
             }
             fade.frame = frame;
             let t = fade.far;
+            // A thin thing between the eye and the walker lets them be seen.
+            let mut keep = 1.0;
+            if self.thin[index] {
+                let hides = out.focus.is_some_and(|focus| crosses(eye, focus, i.low, i.high));
+                let veil = &mut out.veils[index];
+                *veil = if hides { (*veil + step).min(1.0) } else { (*veil - step).max(0.0) };
+                keep = 1.0 - 0.7 * *veil;
+            }
             // Nothing is ever cut by distance: an object only gives way to the
             // merged mesh of its cluster.
             if group >= 1.0 {
@@ -847,9 +881,9 @@ impl Site {
                 if !boxed(i) {
                     culled += if t < 1.0 { weight(i, 0) } else { 0 } + if t > 0.0 { weight(i, 1) } else { 0 };
                 } else if t <= 0.0 {
-                    push(main, i, 0, 1.0);
+                    push(main, i, 0, keep);
                 } else if t >= 1.0 {
-                    push(main, i, 1, 1.0);
+                    push(main, i, 1, keep);
                 } else {
                     // Complementary dither patterns: negative keeps the rest.
                     push(main, i, 0, (1.0 - t).max(0.02));

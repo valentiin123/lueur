@@ -4,27 +4,33 @@
 
 use super::{Block, INDOOR_RADIUS, PLAYER_RADIUS, Site, push_out};
 
-/// Highest rise walked onto without jumping.
+/// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
+/// The same on built floors and stairs, walked in moves of 8 cm at most.
+pub const INNER_STEP: f32 = 0.1;
+/// Highest drop walked off: beyond it an edge holds like a railing.
+const DROP: f32 = 0.35;
 /// Height of the walker, from its feet.
 pub const HEIGHT: f32 = 0.9;
 
-/// A floor above the ground, or a flight of stairs (`rise` > 0): its top goes
-/// from `block.height[1] - rise` at local -z to `block.height[1]` at local +z.
-/// `block.height[0]` is the underside, the ceiling of whoever is below.
+/// A walkable surface above or inside the ground: a floor or a landing
+/// (`rise` 0), or a flight of stairs whose top goes from `block.height[1] - rise`
+/// at local -z to `block.height[1]` at local +z. `block.height[0]` is the
+/// underside of a floor. `holes` are cut out of floors of the same height.
 pub struct Deck {
-    pub block: Block,
-    pub rise: f32,
+    pub(super) block: Block,
+    pub(super) rise: f32,
 }
 
 impl Deck {
-    fn top(&self, x: f32, z: f32) -> Option<f32> {
+    fn top(&self, holes: &[Block], x: f32, z: f32) -> Option<f32> {
         let p = self.block.local(x, z);
         if p[0].abs() > self.block.half[0] || p[1].abs() > self.block.half[1] {
             return None;
         }
+        let holed = self.rise == 0.0 && holes.iter().any(|h| (h.height[1] - self.block.height[1]).abs() < 0.01 && overlaps(h, x, z, 0.0));
         let along = (p[1] / self.block.half[1].max(1e-3) + 1.0) * 0.5;
-        Some(self.block.height[1] - self.rise * (1.0 - along))
+        (!holed).then(|| self.block.height[1] - self.rise * (1.0 - along))
     }
 }
 
@@ -46,37 +52,33 @@ impl Site {
             .iter()
             .filter(move |r| (r.inside.x - x).hypot(r.inside.z - z) < 8.0)
             .flat_map(|r| r.walls.iter().chain(&r.furniture))
+            .filter(move |b| level(b, feet))
             .map(|b| (b, INDOOR_RADIUS));
-        self.boxes
-            .iter()
-            .chain(&self.rails)
-            .map(|b| (b, PLAYER_RADIUS))
-            .chain(rooms)
-            .filter(move |(b, _)| level(b, feet))
+        // Upper storeys: walls and railings of whoever has their feet in them.
+        let storeys = self.storeys.iter().filter(move |b| feet >= b.height[0] && feet < b.height[1]).map(|b| (b, INDOOR_RADIUS));
+        self.boxes.iter().filter(move |b| level(b, feet)).map(|b| (b, PLAYER_RADIUS)).chain(rooms).chain(storeys)
+    }
+
+    fn tops<'a>(&'a self, x: f32, z: f32) -> impl Iterator<Item = f32> + 'a {
+        self.decks.iter().filter_map(move |d| d.top(&self.holes, x, z))
     }
 
     /// The height stood on at `(x, z)` by someone whose feet are at `feet`: the
-    /// highest floor not above a step, `land` standing for the ground itself.
+    /// highest surface not above a step, `land` standing for the ground itself.
     pub fn support(&self, x: f32, z: f32, feet: f32, land: f32) -> f32 {
         let ground = self.surface(x, z).unwrap_or(land);
-        self.decks.iter().filter_map(|d| d.top(x, z)).filter(|&t| t <= feet + STEP).fold(ground, f32::max)
+        self.tops(x, z).filter(|&t| t <= feet + INNER_STEP).fold(ground, f32::max)
     }
 
-    /// The lowest underside above the head of someone at `(x, z, feet)`.
+    /// The lowest ceiling above someone at `(x, z, feet)`.
     pub fn ceiling(&self, x: f32, z: f32, feet: f32) -> f32 {
-        let floors = self
-            .decks
+        let floors = self.decks.iter().filter(|d| d.rise == 0.0 && d.top(&self.holes, x, z).is_some()).map(|d| d.block.height[0]);
+        let rooms = self
+            .volumes
             .iter()
-            .filter(|d| d.top(x, z).is_some() && d.block.height[0] >= feet + HEIGHT - 0.05)
-            .map(|d| d.block.height[0]);
-        // A room closes over whoever is in it, unless stairs lead out of it.
-        let room = self
-            .rooms
-            .iter()
-            .filter(|r| overlaps(&r.inside, x, z, 0.0) && !self.decks.iter().any(|d| d.top(x, z).is_some()))
-            .map(|r| r.inside.height[1])
-            .filter(|&c| c >= feet + HEIGHT - 0.05);
-        floors.chain(room).fold(f32::INFINITY, f32::min)
+            .filter(|v| overlaps(v, x, z, 0.0) && feet >= v.height[0] - 0.1 && feet < v.height[1])
+            .map(|v| v.height[1]);
+        floors.chain(rooms).filter(|&c| c >= feet + HEIGHT - 0.05).fold(f32::INFINITY, f32::min)
     }
 
     /// Whether the walker may be at `(x, z)` with its feet at `feet`.
@@ -86,16 +88,24 @@ impl Site {
         }
         let wet = self.flag(x, z) & 2 != 0 && !self.on_bridge(x, z);
         !wet && self.surface(x, z).is_none_or(|g| g <= feet + STEP)
-            // The side of stairs and the edge of a floor at body height.
-            && !self.decks.iter().any(|d| d.top(x, z).is_some_and(|t| t > feet + STEP && d.block.height[0] < feet + HEIGHT))
-            && !self.circles.iter().any(|&[cx, cz, r]| (x - cx).hypot(z - cz) < r + PLAYER_RADIUS - 0.004)
+            // A floor or a flight at body height: its edge, its side.
+            && !self.tops(x, z).any(|t| t > feet + INNER_STEP && t < feet + HEIGHT)
+            && !self.circles.iter().any(|&[cx, cz, r]| feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 && (x - cx).hypot(z - cz) < r + PLAYER_RADIUS - 0.004)
             && !self.solids(x, z, feet).any(|(b, r)| overlaps(b, x, z, r))
+    }
+
+    /// Free, and for someone on the ground, not off the edge of something high.
+    fn allowed(&self, x: f32, z: f32, feet: f32, grounded: bool) -> bool {
+        self.free(x, z, feet) && (!grounded || self.outside(x, z) > 0.0 || self.support(x, z, feet, feet) >= feet - DROP)
     }
 
     /// `(x, z)` pushed out of the shapes it overlaps.
     fn pushed(&self, mut x: f32, mut z: f32, feet: f32) -> (f32, f32) {
         for _ in 0..3 {
             for &[cx, cz, radius] in &self.circles {
+                if feet >= self.surface(cx, cz).unwrap_or(feet) + 1.5 {
+                    continue;
+                }
                 let (dx, dz) = (x - cx, z - cz);
                 let (d, r) = (dx.hypot(dz), radius + PLAYER_RADIUS);
                 if d < r && d > 1e-4 {
@@ -115,13 +125,14 @@ impl Site {
         if !self.free(x, z, feet) {
             return self.nearest_free(x, z, feet);
         }
+        let grounded = self.outside(x, z) == 0.0 && feet - self.support(x, z, feet, feet) < 0.05;
         // Straight and pushed back; then turned more and more, both ways, which
         // runs along walls the push cannot solve and slips round corners.
         const TURNS: [(f32, f32); 7] = [(1.0, 0.0), (0.866, 0.5), (0.866, -0.5), (0.5, 0.866), (0.5, -0.866), (0.17, 0.985), (0.17, -0.985)];
         for (c, s) in TURNS {
             let (mx, mz) = ((dx * c - dz * s) * c, (dx * s + dz * c) * c);
             let (px, pz) = self.pushed(x + mx, z + mz, feet);
-            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.free(px, pz, feet) {
+            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.allowed(px, pz, feet, grounded) {
                 return (px, pz);
             }
         }
@@ -151,24 +162,36 @@ mod tests {
     use super::super::{LEVEL, ORIGIN, tests::tiny};
     use super::*;
 
-    /// A mock of two levels: stairs going south to north, a floor, a railing.
+    /// `floors.sample()` of the art side (civilisation.md 3.7), put beside the
+    /// tiny village: a 4 x 4 m house with a loft and one straight flight.
+    const AT: (f32, f32) = (-12.0, -4.0);
+
     fn two_levels() -> Site {
         let mut s = Site::parse(&tiny()).unwrap();
-        let block = |x: f32, z: f32, hx: f32, hz: f32, y0: f32, y1: f32| Block {
-            x: x + ORIGIN.0,
-            z: z + ORIGIN.1,
-            half: [hx, hz],
-            sin: 0.0,
-            cos: 1.0,
-            height: [LEVEL + y0, LEVEL + y1],
+        let block = |x: f32, z: f32, hx: f32, hz: f32, yaw: f32, y0: f32, y1: f32| {
+            let (sin, cos) = yaw.sin_cos();
+            Block { x: x + AT.0 + ORIGIN.0, z: z + AT.1 + ORIGIN.1, half: [hx, hz], sin, cos, height: [LEVEL + y0, LEVEL + y1] }
         };
-        // Stairs over z -6..-3 rising towards +z, floor over z -3..1 at 1.8 m.
-        s.decks.push(Deck { block: block(-10.0, -4.5, 0.6, 1.5, 0.0, 1.8), rise: 1.8 });
-        s.decks.push(Deck { block: block(-10.0, -1.0, 2.0, 2.0, 1.6, 1.8), rise: 0.0 });
-        for (x, z, hx, hz) in [(-12.0, -1.0, 0.05, 2.0), (-8.0, -1.0, 0.05, 2.0), (-10.0, 1.0, 2.0, 0.05)] {
-            s.rails.push(block(x, z, hx, hz, 1.8, 3.3));
+        // The loft floor, its opening, the flight, the walls and the two rails.
+        s.decks.push(Deck { block: block(0.0, 0.0, 2.0, 2.0, 0.0, 1.8 - 0.0, 1.8), rise: 0.0 });
+        s.holes.push(block(-1.55, -0.15, 0.45, 1.05, 0.0, 1.8, 1.8));
+        s.decks.push(Deck { block: block(-1.55, 0.05, 0.4, 1.25, std::f32::consts::PI, 0.045, 1.8), rise: 1.755 });
+        let walls = [(0.0, -2.1, 2.2, 0.1), (-2.1, 0.0, 0.1, 2.0), (2.1, 0.0, 0.1, 2.0), (-1.3, 2.1, 0.9, 0.1), (1.3, 2.1, 0.9, 0.1)];
+        for (i, &(x, z, hx, hz)) in walls.iter().enumerate() {
+            s.storeys.push(block(x, z, hx, hz, 0.0, -0.015, 1.74));
+            if i < 3 {
+                s.storeys.push(block(x, z, hx, hz, 0.0, 1.74, 3.34));
+            }
         }
+        s.storeys.push(block(-1.07, -0.15, 0.03, 1.05, 0.0, 1.74, 3.34));
+        s.storeys.push(block(-1.55, 0.93, 0.45, 0.03, 0.0, 1.74, 3.34));
+        s.volumes.push(block(0.0, 0.0, 2.0, 2.0, 0.0, 0.045, 1.8));
+        s.volumes.push(block(0.0, 0.0, 2.0, 2.0, 0.0, 1.8, 3.4));
         s
+    }
+
+    fn at(x: f32, z: f32, y: f32) -> (f32, f32, f32) {
+        (x + AT.0 + ORIGIN.0, z + AT.1 + ORIGIN.1, y + LEVEL)
     }
 
     fn go(s: &Site, p: &mut (f32, f32, f32), dx: f32, dz: f32, steps: usize) {
@@ -179,31 +202,40 @@ mod tests {
     }
 
     #[test]
-    fn stairs_lead_to_the_floor_and_back_and_the_railing_holds() {
+    fn stairs_lead_to_the_loft_and_back_and_nothing_is_walked_off() {
         let s = two_levels();
-        let mut p = (ORIGIN.0 - 10.0, ORIGIN.1 - 7.0, LEVEL);
-        go(&s, &mut p, 0.0, 0.05, 120);
-        assert!((p.2 - LEVEL - 1.8).abs() < 0.01 && p.1 > ORIGIN.1 - 2.0, "{p:?}");
-        // Against the three railings, straight and aslant: it stays up there.
-        for (dx, dz) in [(0.05, 0.0), (-0.05, 0.0), (0.0, 0.05), (0.04, 0.04), (-0.04, 0.04)] {
-            go(&s, &mut p, dx, dz, 120);
-            assert!(p.2 > LEVEL + 1.7 && s.free(p.0, p.1, p.2), "{p:?}");
+        // In through the door, over to the foot of the stairs, up.
+        let mut p = at(0.0, 3.0, 0.0);
+        go(&s, &mut p, 0.0, -0.05, 26);
+        go(&s, &mut p, -0.05, 0.0, 31);
+        go(&s, &mut p, 0.0, -0.05, 70);
+        assert!((p.2 - LEVEL - 1.8).abs() < 0.02, "{p:?}");
+        let top = p;
+        // Against every wall and rail, straight and aslant: it stays up there.
+        for k in 0..16 {
+            let (sin, cos) = (k as f32 * std::f32::consts::TAU / 16.0).sin_cos();
+            go(&s, &mut p, 0.05 * cos, 0.05 * sin, 160);
+            assert!(s.free(p.0, p.1, p.2), "{k} {p:?}");
+            if p.2 < LEVEL + 1.7 {
+                // Only the stairs lead down.
+                assert!((p.0 - at(-1.55, 0.0, 0.0).0).abs() < 0.45, "{k} {p:?}");
+                p = top;
+            }
         }
-        // Back to the head of the stairs and down.
-        p = (ORIGIN.0 - 10.0, ORIGIN.1 - 2.0, LEVEL + 1.8);
-        go(&s, &mut p, 0.0, -0.05, 120);
-        assert!((p.2 - LEVEL).abs() < 0.01, "{p:?}");
+        p = top;
+        go(&s, &mut p, 0.0, 0.05, 90);
+        assert!(p.2 < LEVEL + 0.1, "{p:?}");
     }
 
     #[test]
-    fn under_a_floor_there_is_a_ceiling_and_stairs_have_sides() {
+    fn under_the_loft_there_is_a_ceiling_and_the_stairs_have_sides() {
         let s = two_levels();
-        let mut p = (ORIGIN.0 - 11.5, ORIGIN.1 - 1.0, LEVEL);
-        go(&s, &mut p, 0.05, 0.0, 20);
-        assert_eq!(p.2, LEVEL);
-        assert_eq!(s.ceiling(p.0, p.1, p.2), LEVEL + 1.6);
-        let mut p = (ORIGIN.0 - 12.0, ORIGIN.1 - 4.0, LEVEL);
-        go(&s, &mut p, 0.05, 0.0, 100);
-        assert!(p.0 < ORIGIN.0 - 10.6 && p.2 == LEVEL, "{p:?}");
+        let p = at(0.5, 0.0, 0.045);
+        assert!(s.free(p.0, p.1, p.2));
+        assert_eq!(s.ceiling(p.0, p.1, p.2), LEVEL + 1.8);
+        // Where the flight is at half height; further up one walks under it.
+        let mut p = at(0.0, 0.5, 0.045);
+        go(&s, &mut p, -0.05, 0.0, 100);
+        assert!(p.0 > at(-1.15, 0.0, 0.0).0 && p.2 < LEVEL + 0.1, "{p:?}");
     }
 }
