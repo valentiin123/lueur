@@ -36,3 +36,35 @@ Le pire cas est significatif pour un téléphone qui chauffe. Premier levier ens
 - Personnages dans les cartes d'ombre : la carte proche est mise en cache ; il faudrait la redessiner à chaque image.
 - Pose à fréquence réduite au loin : gain < 0,05 ms, saccade visible.
 - Textures PNG décodées au lancement : démarrage plus lent, 6× plus de mémoire.
+
+## 4. État et reprise (25/12)
+
+**Fait et vérifié sur le VPS**
+- Cuisson : `characters.nchr` 20,0 Mo (géométrie 8,0 Mo, 28 textures).
+- `scripts/check_characters.py` : poses du jeu contre le glTF, tous les clips à 0 ; 0,21 et 0,4 s, écart maximal 1,0 mm.
+- Tests Rust : fondus, salut unique, niveaux de détail, hors champ, aucune allocation par image (`core/tests/cast.rs`).
+- Pose CPU des 8 personnages : 50 µs par image sur le VPS ARM (`core/examples/cast_timing.rs`).
+
+**Non compilé, jamais vu à l'écran** : `Characters.swift`, les ajouts de `Renderer.swift` et la fin de `Scene.metal`. Coût GPU **non mesuré** (inclus dans la passe de scène ; triangles comptés avec le village).
+
+**Réglages** : héros à l'échelle 1,6 (≈ 0,7 m), cadence de marche/course plafonnée à 2,2× / 2× : à 4,2 m/s les pieds glissent. `core/src/character.rs` : `PLACES`, `HERO_SCALE`.
+
+**Pour l'agent qui tient la CI** (rien n'est changé ici ; sans ces étapes l'application n'a pas de personnages et se comporte comme avant)
+1. Avant XcodeGen : `art/characters/{hero,fetch,humans,animals}.py` puis `python3 scripts/cook_characters.py`.
+2. Dans `app/project.yml`, après `nature.nnat` : `- path: Generated/characters.nchr` avec `buildPhase: resources` (seulement avec l'étape 1, sinon la construction échoue).
+3. Les images de référence des tests changeront si `characters.nchr` est à côté de `village.nvil`.
+4. Crédits du jeu : citation CMU (voir `art/characters/README.md`).
+
+**Manque**
+- Saut : clip et fondu prêts, mais pas de saut sur `main`. À la fusion de `fix/camera-collisions` : `Player::airborne` devient `!self.grounded`.
+- Aucune collision avec les habitants et animaux ; ils ne se déplacent pas ; `talk`, `walk` et `run` inutilisés pour eux.
+- Pas de niveaux de détail pour les habitants et animaux.
+- Vent des poils : formule simple, à juger sur l'appareil.
+- Relecture par un autre agent (règle 4) : à faire avant livraison.
+
+**Fusions** (essayées le 25/12, `cargo check` du cœur et de la FFI) : aucune erreur avec `fix/0.11`, `feat/eau`, `perf/suite`, `perf/vertices`, `fix/camera-collisions`, prises une à une. Le Swift et le Metal fusionnés ne sont pas vérifiés.
+
+```
+python3 scripts/cook_characters.py ~/lueur/art/characters/build
+python3 scripts/check_characters.py ~/lueur/art/characters/build
+```
