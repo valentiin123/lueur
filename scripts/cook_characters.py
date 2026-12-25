@@ -19,17 +19,12 @@ from cook_village import astcenc, texture
 from pack_assets import pack_file
 
 ROOT = Path(__file__).resolve().parent.parent
-# name, files by level of detail, role (0 hero, 1 villager, 2 animal)
-MODELS = [
-    ("hero", ["hero", "hero_lod1"], 0),
-    ("awa", ["villager_awa"], 1),
-    ("marcel", ["villager_marcel"], 1),
-    ("kenji", ["villager_kenji"], 1),
-    ("odette", ["villager_odette"], 1),
-    ("cat", ["animal_cat"], 2),
-    ("dog", ["animal_dog"], 2),
-    ("duck", ["animal_duck"], 2),
-]
+# name, files by level of detail, role (0 hero, 1 inhabitant, 2 animal). Inhabitant names are the
+# routines' (core/src/routines.rs).
+RESIDENTS = ["brioche", "sillage", "falot", "mousse", "pli", "brosse", "clapotis", "farine", "tictac"]
+MODELS = [("hero", ["hero", "hero_lod1"], 0)] \
+    + [(n, [f"res_{n}", f"res_{n}_lod1"], 1) for n in RESIDENTS] \
+    + [(n, [f"animal_{n}", f"animal_{n}_lod1"], 2) for n in ("cat", "dog", "duck")]
 UNLIT, MASKED, FUR = 1, 2, 4
 FPS = 30
 

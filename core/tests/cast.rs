@@ -78,7 +78,7 @@ fn library() -> Vec<u8> {
     let mut out = b"NCHR".to_vec();
     let mut body = Vec::new();
     model(&mut body, "hero", 0, &["idle", "walk", "run", "jump"], 2);
-    model(&mut body, "awa", 1, &["idle", "wave"], 1);
+    model(&mut body, "pli", 1, &["idle", "walk", "work", "tend"], 2);
     model(&mut body, "cat", 2, &["idle", "sit"], 1);
     words(&mut out, &[1, 3, 0, 24 + body.len() as u32, 64]);
     out.extend(body);
@@ -98,7 +98,7 @@ fn close(a: [f32; 3], b: [f32; 3]) -> bool {
 const ALL: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
 #[test]
-fn poses_fades_greetings_and_no_allocation() {
+fn poses_fades_routines_and_no_allocation() {
     let data = library();
     for cut in [3, 30, 200, data.len() - 70] {
         assert!(Library::parse(&data[..cut]).is_none(), "truncated at {cut}");
@@ -125,51 +125,67 @@ fn poses_fades_greetings_and_no_allocation() {
     a.pose(hero, [0.0; 3], 0.0, 1.0, &mut out);
     assert!(close(apply(&out[..12], [0.0; 3]), [0.0; 3]), "{out:?}");
 
-    // The cast: villagers turn and wave once, the cat sits.
-    let mut place = |id: &str, _: [f32; 2]| if id == "awa" { [1.0, 0.0, 0.0] } else { [30.0, 0.0, 0.0] };
-    let mut cast = Cast::new(lib.clone(), Some(&mut place));
+    // The cast (hero, cat, then pli, in the routines' order): the inhabitant follows its routine, whatever the hero does.
+    let mut cast = Cast::new(lib.clone(), Some([0.0, 0.0]));
+    let mut alone = Cast::new(lib.clone(), Some([0.0, 0.0]));
     let mut state = HeroState { at: [-20.0, 0.0, 0.0], view_yaw: 0.0, airborne: false, ground: 0.0 };
-    let indoors = |_: f32, _: f32| 0.0;
+    let far = state;
+    let flat = |_: f32, _: f32| 0.0;
     let eye = [-20.0, 1.0, 10.0];
-    cast.update(1.0 / 60.0, &state, eye, &ALL, &indoors);
+    let pli = |c: &Cast| c.positions().find(|p| p.0 == "pli").map(|p| (p.1, p.2)).unwrap();
+    cast.update(1.0 / 60.0, &state, eye, &ALL, &flat, &flat);
+    alone.update(1.0 / 60.0, &far, eye, &ALL, &flat, &flat);
     let before = ALLOCATIONS.load(Ordering::Relaxed);
-    let mut waved = 0.0f32;
-    for i in 0..600 {
-        // Walk up to awa, then stay.
-        state.at[0] = (-20.0 + i as f32 * 0.07).min(0.0);
-        cast.update(1.0 / 60.0, &state, eye, &ALL, &indoors);
-        waved = waved.max(cast.animator(1).weight(Anim::Wave));
+    let (mut walked, mut worked) = (0.0f32, 0.0f32);
+    for _ in 0..7200 {
+        // The hero stands right next to it.
+        let ((at, _), was) = (pli(&cast), pli(&cast).0);
+        state.at = [at[0] + 0.5, 0.0, at[2]];
+        cast.update(1.0 / 60.0, &state, eye, &ALL, &flat, &flat);
+        alone.update(1.0 / 60.0, &far, eye, &ALL, &flat, &flat);
+        assert_eq!(pli(&cast), pli(&alone), "the hero changes nothing");
+        let step = (pli(&cast).0[0] - was[0]).hypot(pli(&cast).0[2] - was[2]);
+        assert!(step <= 1.0 / 60.0 + 1e-4, "jumped {step}");
+        walked = walked.max(cast.animator(2).weight(Anim::Walk));
+        worked = worked.max(cast.animator(2).weight(Anim::Work));
     }
     assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), before, "allocation during a frame");
-    assert_eq!(waved, 1.0);
-    assert_eq!(cast.animator(1).weight(Anim::Wave), 0.0, "waves once");
-    assert_eq!(cast.animator(0).weight(Anim::Idle), 1.0, "the hero stopped");
-    let awa = cast.positions().find(|p| p.0 == "awa").unwrap();
-    assert!((awa.2 - std::f32::consts::PI * 1.5).abs() < 0.01, "faces the hero at -X: {}", awa.2);
+    assert_eq!((walked, worked), (1.0, 1.0));
+    let at = pli(&cast).0;
+    let (x, z) = cast.push(at[0] + 0.1, 0.0, at[2]);
+    assert!((x - at[0]).hypot(z - at[2]) > 0.39, "pushed aside");
+    assert_eq!(cast.push(at[0] + 2.0, 0.0, at[2]), (at[0] + 2.0, at[2]));
+
+    // Each character keeps its own level: full near the eye, light far away.
+    let second = |c: &Cast| c.draws.iter().filter(|d| d.palette == 4).map(|d| d.index_count).collect::<Vec<_>>();
+    (0..30).for_each(|_| cast.update(1.0 / 60.0, &state, at, &ALL, &flat, &flat));
+    assert_eq!(second(&cast), [3]);
+    (0..30).for_each(|_| cast.update(1.0 / 60.0, &state, [at[0] + 40.0, 0.0, at[2]], &ALL, &flat, &flat));
+    assert_eq!(second(&cast), [6]);
 
     // Running, then a jump.
     for i in 0..60 {
         state.at[0] = i as f32 * 0.07;
-        cast.update(1.0 / 60.0, &state, eye, &ALL, &indoors);
+        cast.update(1.0 / 60.0, &state, eye, &ALL, &flat, &flat);
     }
     assert_eq!(cast.animator(0).weight(Anim::Run), 1.0);
     state.airborne = true;
-    (0..20).for_each(|_| cast.update(1.0 / 60.0, &state, eye, &ALL, &indoors));
+    (0..20).for_each(|_| cast.update(1.0 / 60.0, &state, eye, &ALL, &flat, &flat));
     assert_eq!(cast.animator(0).weight(Anim::Jump), 1.0);
 
     // Near the camera the full model, far the light one, both while handing over.
     let lod = |c: &Cast| c.draws.iter().filter(|d| d.palette == 0).map(|d| (d.index_count, d.fade)).collect::<Vec<_>>();
     assert_eq!(lod(&cast), [(6, 1.0)]);
-    cast.update(1.0 / 60.0, &state, state.at, &ALL, &indoors);
+    cast.update(1.0 / 60.0, &state, state.at, &ALL, &flat, &flat);
     let both = lod(&cast);
     assert!(both.len() == 2 && both[0].1 == -both[1].1, "{both:?}");
-    (0..30).for_each(|_| cast.update(1.0 / 60.0, &state, state.at, &ALL, &indoors));
+    (0..30).for_each(|_| cast.update(1.0 / 60.0, &state, state.at, &ALL, &flat, &flat));
     assert_eq!(lod(&cast), [(3, 1.0)]);
 
     // Behind the eye: nothing posed, nothing drawn.
     let mut away = ALL;
     away[12] = -1000.0;
     away[15] = 1.0;
-    cast.update(1.0 / 60.0, &state, eye, &away, &indoors);
+    cast.update(1.0 / 60.0, &state, eye, &away, &flat, &flat);
     assert!(cast.draws.is_empty() && cast.blobs.is_empty());
 }

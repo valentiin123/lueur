@@ -1292,17 +1292,7 @@ def scatter():
     line((20.0, 18.6), (20.0, 24.0))
     line((-20.5, -3.9), (-17.9, -3.9))
 
-    # the Mimos: (module, x, z, yaw, scale, y)
-    for name, x, z, yaw, s, y in (
-            ("mimo_wave", 0.85, 17.3, 0.15, 1.0, 0.0), ("mimo_baker", -1.75, 14.3, E - 0.5, 1.0, 0.0),
-            ("mimo_child", -0.55, 5.35, 0.5, 0.74, 0.0), ("mimo_sit", -1.95, 6.6, E, 0.95, 0.28),
-            ("mimo_gardener", 7.7, 17.0, 0.9, 1.0, None), ("mimo_child", 4.55, -2.0, E + 0.15, 0.72, 0.0),
-            ("mimo_cap", 4.6, -3.6, E + 0.3, 0.95, 0.0), ("mimo_wave", 4.45, -5.0, E - 0.2, 0.9, 0.0),
-            ("mimo_wave", -4.0, -0.1, E - 0.9, 0.9, 0.0), ("mimo_sit", -2.6 + math.sin(0.35) * 1.85, -2.6 + math.cos(0.35) * 1.85, 0.35, 1.0, 0.28),
-            ("mimo_cap", -9.6, 16.4, 1.2, 0.9, None), ("mimo_child", -8.6, 16.9, -1.4, 0.7, None),
-            ("mimo_gardener", -12.4, -3.6, 0.2, 0.95, None), ("mimo_child", 1.6, -5.2, -0.6, 0.72, 0.0),
-            ("mimo_baker", 3.2, -10.3, -0.5, 0.95, TERRACE_H), ("mimo_wave", 0.35, 9.4, 2.9, 0.85, bridge_height(9.4) - 0.01)):
-        put(name, x, z, yaw, s * 1.08, y)
+    # No standing figures: the inhabitants are animated characters (docs/design/habitants.md).
     for x, z, yaw in ((-4.6, None, 1.2), (4.2, None, -1.7), (-15.6, None, 0.6)):
         zz = float(stream_z(x))
         put("duck", x, zz, yaw, 1.0, WATER_Y - 0.012)

@@ -8,6 +8,8 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::math::V3;
+use crate::residents::{Walker, turn};
+use crate::routines::ROUTINES;
 
 pub const MAX_BONES: usize = 32;
 pub const ANIMS: usize = 8;
@@ -18,8 +20,12 @@ pub const HERO_SCALE: f32 = 1.6;
 const LOD_FAR: f32 = 3.5;
 const LOD_NEAR: f32 = 3.0;
 const LOD_FADE: f32 = 0.25;
-const GREET: f32 = 2.5;
-const LEAVE: f32 = 3.0;
+/// The inhabitants and the pets change level further out: their light level
+/// keeps the colours and the shape, and they are small on screen by then.
+const OTHER_FAR: f32 = 8.0;
+const OTHER_NEAR: f32 = 7.0;
+/// Room the hero takes when it walks into an inhabitant.
+const HERO_RADIUS: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anim {
@@ -28,19 +34,19 @@ pub enum Anim {
     Run,
     Jump,
     Sit,
-    Talk,
-    Wave,
+    Work,
+    Tend,
     Peck,
 }
 
 /// Clip names, in the order of `Anim`. Stable: the game finds clips by name.
-const NAMES: [&str; ANIMS] = ["idle", "walk", "run", "jump", "sit", "talk", "wave", "peck"];
-const ONCE: [Anim; 3] = [Anim::Jump, Anim::Sit, Anim::Wave];
+const NAMES: [&str; ANIMS] = ["idle", "walk", "run", "jump", "sit", "work", "tend", "peck"];
+const ONCE: [Anim; 2] = [Anim::Jump, Anim::Sit];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Hero,
-    Villager,
+    Resident,
     Animal,
 }
 
@@ -165,7 +171,7 @@ impl Library {
         let name = r.name(16)?;
         let role = match r.u32()? {
             0 => Role::Hero,
-            1 => Role::Villager,
+            1 => Role::Resident,
             _ => Role::Animal,
         };
         let (height, walk_speed, run_speed) = (r.f32()?, r.f32()?, r.f32()?);
@@ -434,12 +440,12 @@ struct Actor {
     model: usize,
     at: V3,
     yaw: f32,
-    home: f32,
     scale: f32,
     animator: Animator,
-    near: bool,
-    /// Seconds since the hero came close.
-    since: f32,
+    /// Its routine; none for the hero.
+    walker: Option<Walker>,
+    lod: usize,
+    lod_fade: f32,
     /// First matrix in one half of the palette.
     first: usize,
     posed: bool,
@@ -456,25 +462,8 @@ pub struct Cast {
     pub blobs: Vec<[f32; 4]>,
     last: Option<V3>,
     speed: f32,
-    lod: usize,
-    lod_fade: f32,
-}
-
-/// Name of the model, offset from the village origin (x, z), heading.
-pub const PLACES: [(&str, [f32; 2], f32); 7] = [
-    ("awa", [-1.45, 14.7], 0.6),
-    ("marcel", [2.4, 2.4], -1.0),
-    ("odette", [-2.05, -2.05], 0.8),
-    ("kenji", [-4.6, -5.2], 1.6),
-    ("cat", [1.4, 17.0], -0.5),
-    ("dog", [1.8, 6.0], -1.6),
-    ("duck", [-2.6, 13.0], 2.2),
-];
-
-fn turn(from: f32, to: f32, most: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    let d = (to - from + PI).rem_euclid(TAU) - PI;
-    (from + d.clamp(-most, most)).rem_euclid(TAU)
+    /// Village origin, where the routines' coordinates start.
+    origin: [f32; 2],
 }
 
 /// Side planes of the frustum of a column-major view-projection: enough to
@@ -491,24 +480,25 @@ fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
 }
 
 impl Cast {
-    /// `place` turns a wished (x, z) into where a character stands, feet height
-    /// included. Without a village pass `None`: the hero is alone.
-    pub fn new(library: Arc<Library>, mut place: Option<&mut dyn FnMut(&str, [f32; 2]) -> V3>) -> Self {
+    /// `origin`: where the village stands, for the inhabitants' routines.
+    /// Without a village pass `None`: the hero is alone.
+    pub fn new(library: Arc<Library>, origin: Option<[f32; 2]>) -> Self {
         let mut actors: Vec<Actor> = Vec::new();
         let mut matrices = 0;
-        let mut add = |model: usize, at: V3, yaw: f32, scale: f32, actors: &mut Vec<Actor>| {
+        let mut add = |model: usize, scale: f32, walker: Option<Walker>, actors: &mut Vec<Actor>| {
             let animator = Animator::new(Anim::Idle);
-            actors.push(Actor { model, at, yaw, home: yaw, scale, animator, near: false, since: 0.0, first: matrices, posed: false });
+            let (at, yaw) = ([0.0; 3], walker.map_or(0.0, |w| w.yaw));
+            actors.push(Actor { model, at, yaw, scale, animator, walker, lod: 0, lod_fade: 1.0, first: matrices, posed: false });
             matrices += library.models[model].bones.len();
         };
         // The hero is the first actor.
         if let Some(i) = library.models.iter().position(|m| m.role == Role::Hero) {
-            add(i, [0.0; 3], 0.0, HERO_SCALE, &mut actors);
+            add(i, HERO_SCALE, None, &mut actors);
         }
-        if let Some(place) = place.as_mut() {
-            for (name, offset, yaw) in PLACES {
-                if let Some(i) = library.models.iter().position(|m| m.name == name) {
-                    add(i, place(name, offset), yaw, 1.0, &mut actors);
+        if origin.is_some() {
+            for routine in &ROUTINES {
+                if let Some(i) = library.models.iter().position(|m| m.name == routine.name) {
+                    add(i, 1.0, Some(Walker::new(routine)), &mut actors);
                 }
             }
         }
@@ -523,9 +513,22 @@ impl Cast {
             blobs: Vec::with_capacity(blobs),
             last: None,
             speed: 0.0,
-            lod: 0,
-            lod_fade: 1.0,
+            origin: origin.unwrap_or_default(),
         }
+    }
+
+    /// Where the hero at `(x, z)`, feet at `y`, ends up once it no longer
+    /// overlaps anyone: the inhabitants do not make way, it is gently pushed.
+    pub fn push(&self, mut x: f32, y: f32, mut z: f32) -> (f32, f32) {
+        for actor in &self.actors {
+            let Some(walker) = &actor.walker else { continue };
+            let (dx, dz) = (x - actor.at[0], z - actor.at[2]);
+            let (d, r) = (dx.hypot(dz), walker.routine.radius + HERO_RADIUS);
+            if d < r && d > 1e-4 && (y - actor.at[1]).abs() < 1.0 {
+                (x, z) = (actor.at[0] + dx / d * r, actor.at[2] + dz / d * r);
+            }
+        }
+        (x, z)
     }
 
     pub fn library(&self) -> &Library {
@@ -572,39 +575,35 @@ impl Cast {
         actor.animator.advance(model, target, dt, &rate);
     }
 
-    fn drive_others(&mut self, dt: f32, hero: &HeroState) {
+    /// The routines run for everyone, seen or not, so that nobody is ever
+    /// found somewhere it could not have walked to.
+    fn drive_others(&mut self, dt: f32, ground: &dyn Fn(f32, f32) -> f32) {
         for actor in &mut self.actors {
+            let Some(walker) = actor.walker.as_mut() else { continue };
             let model = &self.library.models[actor.model];
-            if model.role == Role::Hero {
-                continue;
-            }
-            let (dx, dz) = (hero.at[0] - actor.at[0], hero.at[2] - actor.at[2]);
-            let reach = if actor.near { LEAVE } else { GREET };
-            let near = dx.hypot(dz) < reach && (hero.at[1] - actor.at[1]).abs() < 1.5;
-            actor.since = if near && actor.near { actor.since + dt } else { 0.0 };
-            actor.near = near;
-            let want = if near { dx.atan2(dz) } else { actor.home };
-            actor.yaw = turn(actor.yaw, want, 270f32.to_radians() * dt);
-            let target = if !near {
-                Anim::Idle
-            } else if model.clip(Anim::Wave).is_some() {
-                // Once: the clip holds nothing, idle takes over at its end.
-                if model.clip(Anim::Wave).is_some_and(|c| actor.since >= c.duration() - FADE) { Anim::Idle } else { Anim::Wave }
-            } else if model.clip(Anim::Sit).is_some() {
-                Anim::Sit
-            } else if model.clip(Anim::Peck).is_some_and(|c| actor.since < c.duration()) {
-                Anim::Peck
-            } else {
-                Anim::Idle
-            };
-            actor.animator.advance(model, target, dt, &[1.0; ANIMS]);
+            let (target, cadence) = walker.advance(model.walk_speed * actor.scale, dt);
+            let mut rate = [1.0; ANIMS];
+            // Fading out of the walk, the feet stay where they are.
+            rate[Anim::Walk as usize] = if target == Anim::Walk { cadence } else { 0.0 };
+            actor.animator.advance(model, target, dt, &rate);
+            let (x, z) = (self.origin[0] + walker.at[0], self.origin[1] + walker.at[1]);
+            actor.at = [x, ground(x, z), z];
+            actor.yaw = walker.yaw;
         }
     }
 
     /// Moves everyone by `dt`, then poses and lists what `view_projection` sees.
-    pub fn update(&mut self, dt: f32, hero: &HeroState, eye: V3, view_projection: &[f32; 16], indoors: &dyn Fn(f32, f32) -> f32) {
+    pub fn update(
+        &mut self,
+        dt: f32,
+        hero: &HeroState,
+        eye: V3,
+        view_projection: &[f32; 16],
+        ground: &dyn Fn(f32, f32) -> f32,
+        indoors: &dyn Fn(f32, f32) -> f32,
+    ) {
         self.drive_hero(dt, hero);
-        self.drive_others(dt, hero);
+        self.drive_others(dt, ground);
         let half = self.matrices * 12;
         self.palette.copy_within(..half, half);
         self.draws.clear();
@@ -627,17 +626,18 @@ impl Cast {
             let mut levels = [(0, 1.0f32), (0, 0.0)];
             if model.lods.len() > 1 {
                 let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
-                let wanted = if d > LOD_FAR { 1 } else if d < LOD_NEAR { 0 } else { self.lod };
+                let (far, near) = if model.role == Role::Hero { (LOD_FAR, LOD_NEAR) } else { (OTHER_FAR, OTHER_NEAR) };
+                let wanted = if d > far { 1 } else if d < near { 0 } else { actor.lod };
                 if !actor.posed {
-                    (self.lod, self.lod_fade) = (wanted, 1.0);
-                } else if wanted != self.lod && self.lod_fade >= 1.0 {
-                    (self.lod, self.lod_fade) = (wanted, 0.0);
+                    (actor.lod, actor.lod_fade) = (wanted, 1.0);
+                } else if wanted != actor.lod && actor.lod_fade >= 1.0 {
+                    (actor.lod, actor.lod_fade) = (wanted, 0.0);
                 }
-                self.lod_fade = (self.lod_fade + dt / LOD_FADE).min(1.0);
-                levels = if self.lod_fade < 1.0 {
-                    [(self.lod, self.lod_fade), (1 - self.lod, -self.lod_fade)]
+                actor.lod_fade = (actor.lod_fade + dt / LOD_FADE).min(1.0);
+                levels = if actor.lod_fade < 1.0 {
+                    [(actor.lod, actor.lod_fade), (1 - actor.lod, -actor.lod_fade)]
                 } else {
-                    [(self.lod, 1.0), (0, 0.0)]
+                    [(actor.lod, 1.0), (0, 0.0)]
                 };
             }
             actor.posed = true;
@@ -670,14 +670,13 @@ impl Cast {
                     let lift = (actor.at[1] - hero.ground).max(0.0);
                     (hero.ground, 0.16 * actor.scale / (1.0 + lift))
                 }
-                Role::Villager => (actor.at[1], 0.40),
-                Role::Animal => (actor.at[1], model.height * 0.55),
+                Role::Resident | Role::Animal => (actor.at[1], actor.walker.map_or(0.3, |w| w.routine.radius)),
             };
             self.blobs.push([actor.at[0], ground, actor.at[2], radius]);
         }
     }
 
-    /// Where the others stand, for tests and probes.
+    /// Where everyone stands, for tests and probes.
     pub fn positions(&self) -> impl Iterator<Item = (&str, V3, f32)> {
         self.actors.iter().map(|a| (self.library.models[a.model].name.as_str(), a.at, a.yaw))
     }
