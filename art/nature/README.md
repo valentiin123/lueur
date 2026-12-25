@@ -100,6 +100,29 @@ URL, tailles et SHA-256 : `assets.lock.json`.
 `broadleaf_large` est **dérivé** de tree_small_02 (tronc agrandi 2,1 fois, houppier triplé) : ce
 n'est ni un chêne ni un hêtre scanné.
 
+## Demandes au moteur (plantes, 25/12/2026)
+
+Fonctions citées : `engine/Shaders/Scene.metal`. Non fait ici, coûts non mesurés.
+
+1. **Translucidité** (`nature_leaf_fragment`, `village_leaf_fragment`). Aujourd'hui
+   `dot(-view, sun) * 0.5 + 0.5` éclaire autant une face tournée vers le soleil qu'un contre-jour.
+   Remplacer le terme ajouté par
+   `back = pow(saturate(dot(-view, sun)), 4) * (0.35 + 0.65 * saturate(-dot(n, sun)))`, puis
+   `color += base * float3(1.3, 1.25, 0.35) * sunColour * back * lit * thin`, avec `thin = in.color.a`
+   (bord de touffe fin, cœur opaque). Quelques opérations par pixel de feuille.
+2. **Normales** : `normalize(n + (0, 0.6, 0))` aplatit le volume. Les normales cuites de `art/nature`
+   sont désormais déjà relevées (+0,5 en Y) : utiliser `n` seule dans `nature_leaf_fragment`.
+3. **Teinte par instance** (`nature_vertex`) : elle ne dépend que de `info.y` pour les sommets à vent ;
+   les pieds (poids 0) restent blancs, d'où une base d'une autre teinte que le haut. Appliquer la teinte
+   à tout le feuillage (le fragment opaque n'est pas concerné), et ajouter ±8 % de luminosité.
+4. **Contact au sol** : assombrir le terrain sous chaque buisson, fougère et arbre (carte de contact,
+   rayon = 0,8 × `radius` × échelle, opacité 0,45), et semer au pied la matière de sol du lieu. L'occlusion
+   des sommets ne peut pas assombrir le sol.
+5. **Herbe du village** : les brins n'ont que 3 triangles ; la courbure vient de la géométrie. Un reflet
+   rasant (`pow(1 - |dot(n, view)|, 4)`, poids 0,08) éviterait l'aplat.
+6. **Imposteurs** : ils ne portent pas les nouvelles teintes par sommet (mêmes moyennes à 10 % près,
+   non mesuré à l'écran). Les recuire avec `COLOR_0` si un changement de ton se voit.
+
 ## Ce qui reste faible
 
 - Pas de chêne, hêtre ni frêne adultes : `broadleaf_large` est un petit arbre agrandi.

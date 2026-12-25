@@ -71,6 +71,11 @@ def layer_entry(arrays, array, name, albedo, normal, orm):
     return len(layers) - 1
 
 
+def brighten(rgba):
+    gain = np.array([GAIN ** (1 / 2.2)] * 3 + [1.0])
+    return Image.fromarray(np.clip(np.asarray(rgba) * gain, 0, 255).astype(np.uint8), "RGBA")
+
+
 def source_images(asset, part):
     """(RGBA colour, normal, orm, cutout) of one glTF material."""
     name, files = part.material
@@ -107,8 +112,26 @@ def shade(p, height, sway, foliage):
     """Vertex colour (white tint, occlusion near the ground) and wind weight."""
     t = np.clip(p[:, 1] / max(height * (0.55 if foliage else 0.35), 1e-3), 0, 1)
     colour = np.ones((len(p), 4))
-    colour[:, 3] = (0.45 if foliage else 0.55) + (0.55 if foliage else 0.45) * t * t * (3 - 2 * t)
+    colour[:, 3] = (0.35 if foliage else 0.55) + (0.65 if foliage else 0.45) * t * t * (3 - 2 * t)
     return colour, sway * np.clip(p[:, 1] / max(height, 1e-3), 0, 1) ** 1.6
+
+
+# Linear gain given back to tinted leaf textures: the mean colour stays that of
+# the scan, which the impostors are baked from.
+GAIN = 1.12
+
+
+def variety(p, size, dry):
+    """Leaf tint (rgb multipliers <= 1) as a smooth function of the place, so that
+    a leaf keeps its colour from one level of detail to the next: darker, yellow
+    and dry patches about `size` metres wide."""
+    q = p / size
+    a = np.sin(q @ [1.7, 0.9, 1.1]) + np.sin(q @ [-0.8, 1.3, 1.9] + 2.0)
+    b = np.sin(q @ [1.2, -1.6, 0.7] + 4.0) + np.sin(q @ [0.6, 1.0, -1.8] + 1.0)
+    out = np.ones((len(p), 3)) * (0.91 + 0.09 * np.clip(a, -1, 1))[:, None]
+    for tint, weight in (((1.0, 0.9, 0.55), np.clip(b - 0.7, 0, 1)), ((0.88, 0.66, 0.42), np.clip(-b - 1.3, 0, 1) * dry)):
+        out += (np.array(tint) - out) * weight[:, None]
+    return out
 
 
 def emit(name, level, pieces, out_parts):
@@ -160,6 +183,8 @@ def build_props(asset, category, variants, arrays, kit, baker):
                 images[key] = (rgba, cutout)
                 cut[key] = cutout
                 array = f"{'cutout' if cutout else 'opaque'}_{size}"
+                if cutout:
+                    rgba = brighten(rgba)
                 layer_of[key] = (layer_entry(arrays, array, key, rgba if cutout else rgba.convert("RGB"), normal, orm),
                                  array)
     variants = sorted(variants, key=lambda v: -sum(len(p.idx) for p in v[1]))
@@ -187,6 +212,13 @@ def build_props(asset, category, variants, arrays, kit, baker):
                 if not len(low.idx):
                     continue
                 colour, wind = shade(low.p, height, sway, cut[key])
+                if cut[key]:
+                    # Pale at the tip, deeper at the heart; no leaf lit from below.
+                    rise = np.clip(low.p[:, 1] / max(height, 1e-3), 0, 1)
+                    colour[:, :3] = variety(low.p, max(height, 0.1) * 0.22, 1.0 if category == "grass" else 0.5)
+                    colour[:, :3] *= (0.78 + 0.22 * rise)[:, None] ** 0.5
+                    n = np.where(low.n[:, 1:2] < 0, -low.n, low.n) + UP * 0.5
+                    low.n = (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
                 pieces.setdefault("f" if cut[key] else "o", []).append(
                     (low.p, low.n, low.uv, layer_of[key][0], colour, wind, low.idx))
             emit(name, level, pieces, out_parts)
@@ -214,7 +246,7 @@ def moss_patches(variants):
             c, s = np.cos(yaw), np.sin(yaw)
             turn = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], np.float32)
             for part in tufts[rng.integers(len(tufts))]:
-                p = (part.p * scale) @ turn.T + (r * np.cos(a), 0, r * np.sin(a))
+                p = (part.p * scale * (1, 0.65, 1)) @ turn.T + (r * np.cos(a), 0, r * np.sin(a))
                 placed.append(Part(p.astype(np.float32), part.n @ turn.T, part.uv, part.idx, part.material))
         offsets = np.cumsum([0] + [len(p.p) for p in placed])
         merged = Part(*(np.concatenate([getattr(p, k) for p in placed]) for k in ("p", "n", "uv")),
@@ -306,12 +338,20 @@ def clump_cards(baker, leaves, images, levels, seed):
     return atlas, atlas_n, result
 
 
-def cards_mesh(frames, level, crown, height, layer, grow, seed):
-    """Two crossed quads per clump."""
+def cards_mesh(frames, level, crown, height, layer, grow, seed, wood):
+    """Two crossed quads per clump. A clump farther from the wood than its own
+    size is drawn back to it: nothing hangs in the air."""
     rng = np.random.default_rng(seed)
     centre, extent = crown
     pos, nor, tex, col, wind, idx = [], [], [], [], [], []
+    tree = cKDTree(np.concatenate([w.p for w in wood])) if wood else None
     for c, e1, e2, e3, half in frames:
+        if tree:
+            d, i = tree.query(c)
+            reach = 1.6 * max(half[0], half[1])
+            if d > reach:
+                c = tree.data[i] + (c - tree.data[i]) * reach / d
+        hue = variety(c[None], max(float(extent.max()) * 0.2, 0.05), 0.4)[0]
         for card, (a, b, ha, hb) in enumerate(((e1, e2, half[0], half[1]),
                                                (e3, e2, max(half[2], half[0] * 0.7), half[1]))):
             t = int(rng.integers(8))
@@ -325,7 +365,7 @@ def cards_mesh(frames, level, crown, height, layer, grow, seed):
                 bent = out / max(np.linalg.norm(out), 1e-6) + UP * 0.45
                 nor.append(bent)
                 tex.append((u0 + (sa + 1) / 8, v0 + (1 - sb) / 8))
-                col.append((1, 1, 1, 0.35 + 0.65 * depth ** 1.5))
+                col.append((*hue, 0.35 + 0.65 * depth ** 1.5))
                 wind.append(0.25 + 0.75 * np.clip(q[1] / height, 0, 1))
             idx += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
     return (np.array(pos, np.float32), np.array(nor, np.float32), np.array(tex, np.float32), layer,
@@ -379,13 +419,13 @@ def build_tree(asset, category, variants, arrays, kit, baker):
         crown = ((lp.min(0) + lp.max(0)) / 2, (lp.max(0) - lp.min(0)) / 2 + 1e-3)
         atlas, atlas_n, frames = clump_cards(baker, leaf, images, levels, 10 + v)
         card_key = f"{asset}_{v}_cards"
-        card_layer = layer_entry(arrays, "cutout_1024", card_key, atlas, atlas_n,
+        card_layer = layer_entry(arrays, "cutout_1024", card_key, brighten(atlas), atlas_n,
                                  Image.new("RGB", (1024, 1024), (255, 190, 0)))
         lods = []
         for level in range(2):
             pieces, out_parts = {}, {}
             used = len(frames[level]) * 4
-            pieces["f"] = [cards_mesh(frames[level], level, crown, height, card_layer, 1.12 + 0.08 * level, v)]
+            pieces["f"] = [cards_mesh(frames[level], level, crown, height, card_layer, 1.12 + 0.08 * level, v, wood if asset == "tree_small_02" else [])]
             if wood:
                 pieces["o"] = wood_mesh(wood, max(budgets[level] - used, 600), layer_of, height)
             emit(name, level, pieces, out_parts)
@@ -419,7 +459,7 @@ def build_broadleaf(baker, arrays, kit, wood, frames, crown, height, atlas, atla
                 q = centre + r @ ((fc * k - centre) * np.array([spread, 1, spread])) + rng.normal(0, 0.12, 3)
                 q[1] += lift
                 turned.append((q, r @ e1, r @ e2, r @ e3, [h * (1.55 if level else 2.0) for h in half]))
-        cards = cards_mesh(turned, level, (centre, extent), height * k, layer, 1.05, 7)
+        cards = cards_mesh(turned, level, (centre, extent), height * k, layer, 1.05, 7, big_wood)
         pieces = {"f": [cards], "o": wood_mesh(big_wood, 4500 if not level else 800, layer_of, height * k)}
         out_parts = {}
         emit("broadleaf_large_0", level, pieces, out_parts)
