@@ -487,13 +487,6 @@ impl Site {
         } else {
             Vec::new()
         };
-        // A house one can enter has its own walls: a round collider of the once
-        // solid building (the tower) would shut its stairs (from 71df6cd).
-        let mut circles = circles;
-        circles.retain(|c| !rooms.iter().any(|r| {
-            let p = r.inside.local(c[0], c[1]);
-            p[0].abs() < r.inside.half[0] && p[1].abs() < r.inside.half[1]
-        }));
         let (m, ..) = r.section(b"META")?;
         let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
