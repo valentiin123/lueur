@@ -15,6 +15,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var lastDraw: CFTimeInterval = 0
     private var lastRefresh: CFTimeInterval = 0
     private var gpuMs: Float = 0
+    private var probe = CpuProbe()
     private var frames = 0
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
@@ -176,7 +177,10 @@ final class GameViewController: UIViewController, MTKViewDelegate {
 
     private func act(_ action: Panel.Action) {
         guard let renderer else { return }
-        if action != .close { renderer.resetPassTimes() }
+        if action != .close {
+            renderer.resetPassTimes()
+            probe.reset()
+        }
         switch action {
         case .mode:
             arm()
@@ -246,6 +250,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        let entered = CACurrentMediaTime()
+        let threadStart = CpuProbe.threadMs()
         let size = view.drawableSize
         guard let renderer, size.width >= 64, size.height >= 64, let commands = renderer.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
@@ -304,7 +310,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
         commands.present(drawable)
         commands.commit()
-        let cpu = Float((CACurrentMediaTime() - started - waited) * 1000)
+        // Both waits are left out: the GPU one (in `encode`) and the screen one.
+        let busy = (CACurrentMediaTime() - started - waited) * 1000 - info.gpuWaitMs
+        let cpu = Float(busy)
 
         if view.preferredFramesPerSecond != info.fps { view.preferredFramesPerSecond = info.fps }
         if elapsed > 0 {
@@ -316,6 +324,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             // rebuilds targets after a button, and the lowered idle rate.
             let hidden = !onScreen || afterReset || (info.fps < 60 && ms < 40)
             afterReset = info.reset
+            probe.interval(Double(ms), at: now - firstDraw, hidden: hidden)
             let hitch = NoolumeHitch(at_s: Float(now - firstDraw), frame_ms: hidden ? 0 : ms,
                                      gpu_ms: gpuMs, cpu_ms: cpu, built: info.built)
             if noolume_sample(renderer.game, sample, hitch) != 0 { finishRun(renderer) }
@@ -324,6 +333,18 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             lastRefresh = now
             refresh(force: false)
         }
+        var parts = CpuProbe.Parts()
+        parts.gpuWait = info.gpuWaitMs
+        parts.screenWait = waited * 1000
+        parts.core = info.planMs + info.castMs
+        parts.targets = info.targetsMs
+        parts.ground = info.groundMs
+        parts.grass = info.grassMs
+        parts.scaler = info.scalerMs
+        parts.encode = max(busy - parts.core - parts.targets - parts.ground - parts.grass - parts.scaler, 0)
+        parts.total = (CACurrentMediaTime() - entered) * 1000
+        parts.thread = CpuProbe.threadMs() - threadStart
+        probe.keep(parts)
     }
 
     /// The first 3D frame is done: drop the launch image.
@@ -355,6 +376,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         "Noolum \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
+            + probe.report + "\n"
             + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
             + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo, pic \(Journal.peakMB) (dont Metal \(renderer.device.currentAllocatedSize / 1_048_576))\n"
             + "démarrage (ms) : " + Journal.shared.startupText + "\n" + startupDetail(renderer) + "\n" + Self.unmeasured
@@ -387,6 +409,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             \(renderer.text(0))
             3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo, Metal \(renderer.device.currentAllocatedSize / 1_048_576) (pic \(Journal.peakMB), libre \(Journal.availableMB))
             \(renderer.text(4))
+            \(probe.live)
+            \(probe.report)
             courbe des couleurs : \(renderer.tone.name)
             \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")
             GPU par passe : \(renderer.passReport)

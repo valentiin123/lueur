@@ -48,6 +48,14 @@ Lecture : total grand et processeur du fil petit = fil bloqué ou préempté ; �
 
 « CPU ms » **exclut désormais l'attente GPU** : ne pas le comparer tel quel aux 8,1-8,4 ms. L'ancienne valeur = CPU + attente GPU, tous deux au panneau. Les seuils de `perf.md` portent désormais sur la nouvelle valeur.
 
+## État : non compilé
+
+Seule vérification : analyse syntaxique des 4 fichiers par `tree-sitter-swift`, sans erreur (ni types ni accès vérifiés).
+
+- Fait : liaisons par décalage, état village, tableau d'herbe gardé, `find` sans tableau, sonde (`app/Sources/CpuProbe.swift`), affichée au panneau et dans le bilan.
+- À vérifier à la première compilation, puis par un agent qui n'a pas écrit le code (règle 4) : image identique (`noolume-render` avant/après) et aucune erreur de la couche de validation Metal.
+- Conflits possibles avec `release/0.13` (branche absente du dépôt distant à l'audit) : `Renderer.swift` (`FrameInfo`, début de `encode`, fonctions de dessin, herbe, boucles village), `GameViewController.swift` (`draw`, `refresh`, `act`, bilan). Changements locaux ; garder les deux côtés.
+
 ## Sources ouvertes le 25/12/2026
 
 1. https://developer.apple.com/documentation/metal/mtlrendercommandencoder/setvertexbufferoffset(_:index:)
