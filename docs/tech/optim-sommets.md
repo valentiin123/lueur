@@ -124,6 +124,16 @@ de 512 triangles fait une grappe plus grosse). Coût : O(n × voisins) à la cui
 Écarté : pas de coupe des maillages concernés (ce sont les plus gros) ; biais de profondeur (change
 l'image). Ces coplanaires sont aussi un défaut des sources (`art/village/`), signalé, non corrigé ici.
 
+## Sol dans l'ombre proche (piste 3)
+Algorithme (écrit avant le code). `planner.rs`, par image et par nœud de sol : le test par sphère reste
+le premier filtre (on n'ajoute jamais de nœud). S'il passe et que le maillage du nœud existe déjà, sa
+boîte réelle (`node_bounds`, jupe comprise, 25 cm de marge) est testée contre la boîte de la cascade
+proche ; dehors, le nœud perd `NODE_NEAR`. Le shader d'ombre du sol ne déplace pas les sommets.
+Coût : au plus une boîte contre 6 plans par nœud déjà retenu (quelques dizaines par image), la recherche
+de `node_bounds` est celle de la vue, faite une fois ; aucune allocation. Le budget de triangles (compté
+sur `inner`, par sphère) ne change pas. Écarté : découper les nœuds (plus de tirages, maillage à
+changer) ; élimination par triangle (CPU par image).
+
 ## Pistes suivantes
 1. Village : il reste 19 % hors champ (grappes de 256, ou élimination des grappes vues de dos par cône de
    normales : 35 % de dos), puis occlusion par grappe (31 % cachés).
