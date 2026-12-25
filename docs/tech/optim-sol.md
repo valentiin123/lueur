@@ -61,7 +61,8 @@ Mémoire : 49 tuiles d'avance au plus sur le trajet du test (environ 1,2 Mo) ; b
 - `nodes_are_ready_before_the_engine_asks_and_are_the_same` : marche, arrêt, demi-tour, 20 m/s ; 0 tuile en
   retard, une sur 8 comparée au bit près ; avec la marge à zéro, il y a des retards (le test l'exige).
 - `a_node_made_ahead_has_no_box_until_it_is_taken` : bornes publiées à la prise seulement, autre graine refusée.
-- Sortie : les 693 lignes d'empreintes des 5 scènes sont identiques à celles de la base.
+- Sortie : les 693 lignes d'empreintes des 5 scènes sont identiques à celles de la base, ainsi que les 5 clés finales
+  (les deux à 1 passe).
 - `cargo test --release` : cœur 92 réussis, 1 ignoré, plus les tests d'intégration ; FFI 4 réussis.
 
 ## Limites
@@ -69,6 +70,9 @@ Mémoire : 49 tuiles d'avance au plus sur le trajet du test (environ 1,2 Mo) ; b
 - Relecture par un autre agent (règle 4) : non faite.
 - La prise ne fait aucune attente, mais `publish_bounds` garde le verrou de `NODE_BOUNDS`, comme le maillage avant.
 - Le fil libère et alloue les tuiles hors de l'image ; le fil principal libère (sans allouer) celles qu'il jette.
+- Le fil fait aussi les tuiles : des cellules de plantes peuvent arriver plus souvent en retard (course loin,
+  4 sur la passe la pire contre 0 à la base, 2 ms entre les images au lieu de 16,7). Elles sont alors faites dans
+  l'image, identiques. À surveiller sur iPhone.
 - Chauffe : les tuiles préparées et jamais vues sont du travail en plus, non compté.
 
 ## Autre dépense du cœur
