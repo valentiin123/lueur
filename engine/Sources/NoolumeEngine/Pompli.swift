@@ -1,0 +1,156 @@
+// Pompli, the hero: geometry cooked by scripts/cook_pompli.py, pose by the core
+// (`noolume_pompli`), shaders at the end of Scene.metal. docs/tech/pompli-moteur.md.
+// Non compilé : écrit sans Mac ni CI.
+import CNoolumeCore
+import Foundation
+import Metal
+import simd
+
+final class Pompli {
+    private struct States {
+        let skin, strand, face: MTLRenderPipelineState
+        let skinFade, strandFade, faceFade: MTLRenderPipelineState
+        let light, shadow: MTLRenderPipelineState
+    }
+
+    private var states: [Int: States] = [:]
+    private let geometry: MTLBuffer
+    private let skinVertices, skinIndices, strands, faceVertices, faceIndices, morphs: Int
+    private let skinCount, faceCount: Int
+    private var strandCount: UInt32
+    private var shapeSize: UInt32
+    private var rig: [Float]
+    /// This frame's pose then the previous one's, sent whole with each draw.
+    private var pose = [NoolumePompli](repeating: NoolumePompli(), count: 2)
+
+    /// nil when the asset or the shaders are missing (host tests, older builds).
+    init?(device: MTLDevice, library: MTLLibrary, url: URL, sampleCounts: [Int]) throws {
+        guard FileManager.default.fileExists(atPath: url.path),
+              library.makeFunction(name: "pompli_skin_vertex") != nil else { return nil }
+        let data = try Data(contentsOf: url)
+        func word(_ at: Int) -> Int {
+            data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: at, as: UInt32.self)) }
+        }
+        guard data.count > 36, data.prefix(4) == Data("NPOM".utf8), word(4) == 1 else {
+            throw EngineError("Pompli : fichier illisible")
+        }
+        let (skin, skinIndex, strandTotal) = (word(8), word(12), word(16))
+        let (face, faceIndex, shape, meta) = (word(20), word(24), word(28), word(32))
+        guard meta == 76, data.count > 36 + 4 * meta else { throw EngineError("Pompli : gréement illisible") }
+        rig = data.withUnsafeBytes { raw in
+            (0..<meta).map { raw.loadUnaligned(fromByteOffset: 36 + 4 * $0, as: Float.self) }
+        }
+        // Each part starts on 16 bytes: the file goes to the GPU as it is.
+        var end = 36 + 4 * meta
+        func part(_ bytes: Int) -> Int {
+            let start = (end + 15) / 16 * 16
+            end = start + bytes
+            return start
+        }
+        skinVertices = part(24 * skin)
+        skinIndices = part(2 * skinIndex)
+        strands = part(32 * strandTotal)
+        faceVertices = part(24 * face)
+        faceIndices = part(2 * faceIndex)
+        morphs = part(12 * 13 * shape)
+        guard end <= data.count, let buffer = data.withUnsafeBytes({
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }) else { throw EngineError("Pompli : géométrie") }
+        geometry = buffer
+        (skinCount, faceCount) = (skinIndex, faceIndex)
+        (strandCount, shapeSize) = (UInt32(strandTotal), UInt32(shape))
+        for samples in sampleCounts { states[samples] = try Pompli.make(device, library, samples: samples) }
+    }
+
+    private static func make(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> States {
+        enum Blend { case opaque, add, multiply }
+        func state(_ vertex: String, _ fragment: String, _ blend: Blend = .opaque) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: vertex)
+            d.fragmentFunction = library.makeFunction(name: fragment)
+            d.colorAttachments[0].pixelFormat = Renderer.sceneFormat
+            d.colorAttachments[1].pixelFormat = .rg16Float
+            d.depthAttachmentPixelFormat = .depth32Float
+            d.rasterSampleCount = samples
+            if blend != .opaque {
+                let c = d.colorAttachments[0]!
+                c.isBlendingEnabled = true
+                c.sourceRGBBlendFactor = blend == .add ? .one : .zero
+                c.destinationRGBBlendFactor = blend == .add ? .one : .oneMinusSourceAlpha
+                c.sourceAlphaBlendFactor = .zero
+                c.destinationAlphaBlendFactor = .one
+                d.colorAttachments[1].writeMask = []
+            }
+            return try device.makeRenderPipelineState(descriptor: d)
+        }
+        return try States(
+            skin: state("pompli_skin_vertex", "pompli_fragment"),
+            strand: state("pompli_strand_vertex", "pompli_fragment"),
+            face: state("pompli_face_vertex", "pompli_fragment"),
+            skinFade: state("pompli_skin_vertex", "pompli_fade_fragment"),
+            strandFade: state("pompli_strand_vertex", "pompli_fade_fragment"),
+            faceFade: state("pompli_face_vertex", "pompli_fade_fragment"),
+            light: state("pompli_quad_vertex", "pompli_light_fragment", .add),
+            shadow: state("pompli_quad_vertex", "pompli_shadow_fragment", .multiply))
+    }
+
+    /// Once per frame, after `noolume_frame` and before `noolume_cast` (which
+    /// then leaves the stand-in out).
+    func update(game: OpaquePointer, dt: Float, uniforms: NoolumeUniforms) {
+        var eye = uniforms.eye
+        withUnsafeBytes(of: &eye) { e in
+            pose.withUnsafeMutableBufferPointer { out in
+                noolume_pompli(game, dt, e.bindMemory(to: Float.self).baseAddress, strandCount, out.baseAddress)
+            }
+        }
+    }
+
+    private func bind(_ e: MTLRenderCommandEncoder) {
+        let bytes = 2 * MemoryLayout<NoolumePompli>.stride
+        pose.withUnsafeBytes {
+            e.setVertexBytes($0.baseAddress!, length: bytes, index: 10)
+            e.setFragmentBytes($0.baseAddress!, length: bytes, index: 10)
+        }
+    }
+
+    /// With the scene's textures and uniforms bound, opaque depth state set.
+    /// Returns the triangles drawn.
+    func draw(_ e: MTLRenderCommandEncoder, samples: Int) -> Int {
+        let p = pose[0]
+        guard let set = states[samples], p.extra.0 > 0 else { return 0 }
+        let near = p.extra.0 < 1
+        e.setCullMode(.none)
+        bind(e)
+        rig.withUnsafeBytes { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 11) }
+
+        e.setRenderPipelineState(near ? set.skinFade : set.skin)
+        e.setVertexBuffer(geometry, offset: skinVertices, index: 0)
+        e.drawIndexedPrimitives(type: .triangle, indexCount: skinCount, indexType: .uint16,
+                                indexBuffer: geometry, indexBufferOffset: skinIndices)
+
+        e.setRenderPipelineState(near ? set.faceFade : set.face)
+        e.setVertexBuffer(geometry, offset: faceVertices, index: 0)
+        e.setVertexBuffer(geometry, offset: morphs, index: 12)
+        e.setVertexBytes(&shapeSize, length: 4, index: 13)
+        e.drawIndexedPrimitives(type: .triangle, indexCount: faceCount, indexType: .uint16,
+                                indexBuffer: geometry, indexBufferOffset: faceIndices)
+
+        // `turn.w`: strands kept at this distance (the shader thins the last ones).
+        let kept = min(Int(p.turn.3.rounded(.up)), Int(strandCount))
+        e.setRenderPipelineState(near ? set.strandFade : set.strand)
+        e.setVertexBuffer(geometry, offset: strands, index: 0)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 5, instanceCount: max(kept, 1))
+        return (skinCount + faceCount) / 3 + 3 * kept
+    }
+
+    /// Contact shadow, warm pool and halo, after every opaque surface.
+    func drawGlow(_ e: MTLRenderCommandEncoder, samples: Int, depth: MTLDepthStencilState) {
+        guard let set = states[samples], pose[0].extra.0 > 0 else { return }
+        e.setDepthStencilState(depth)
+        bind(e)
+        e.setRenderPipelineState(set.shadow)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1, baseInstance: 2)
+        e.setRenderPipelineState(set.light)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
+    }
+}

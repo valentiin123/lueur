@@ -1,0 +1,133 @@
+use lueur_core::pompli::{Input, Pompli, Reaction, gait, level};
+
+const DT: f32 = 1.0 / 60.0;
+
+fn input(at: [f32; 3]) -> Input {
+    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false, indoor: 0.0 }
+}
+
+/// Worst move of a bearing sole between two frames, and the frames measured.
+fn slide(speed: f32, turn: f32) -> (f32, usize) {
+    let mut p = Pompli::default();
+    let (mut at, mut heading) = ([0.0f32; 3], 0.0f32);
+    let (mut worst, mut measured) = (0.0f32, 0);
+    for frame in 0..600 {
+        heading += turn * DT;
+        at[0] += heading.sin() * speed * DT;
+        at[2] += heading.cos() * speed * DT;
+        let before: Vec<_> = (0..2).map(|i| (p.bearing(i), p.sole(i))).collect();
+        p.update(DT, &input(at), [at[0], 1.0, at[2] - 3.0], 24_000);
+        for (i, (was, sole)) in before.into_iter().enumerate() {
+            if frame > 60 && was && p.bearing(i) {
+                let now = p.sole(i);
+                worst = worst.max((now[0] - sole[0]).hypot(now[2] - sole[2]));
+                measured += 1;
+            }
+        }
+    }
+    (worst, measured)
+}
+
+#[test]
+fn the_bearing_foot_does_not_slide() {
+    for speed in [0.6, 1.5, 4.2, 6.1] {
+        for turn in [0.0, 0.8] {
+            let (worst, measured) = slide(speed, turn);
+            println!("{speed} m/s, {turn} rad/s: {:.2} mm over {measured} frames", worst * 1000.0);
+            assert!(measured > 50, "{speed}: {measured}");
+            assert!(worst < 0.002, "{speed} m/s, turn {turn}: {worst} m");
+        }
+    }
+}
+
+#[test]
+fn the_steps_stop_when_the_walker_does() {
+    let mut p = Pompli::default();
+    let mut at = [0.0f32; 3];
+    for _ in 0..90 {
+        at[2] += 4.2 * DT;
+        p.update(DT, &input(at), [0.0, 1.0, -3.0], 24_000);
+    }
+    for _ in 0..90 {
+        p.update(DT, &input(at), [0.0, 1.0, -3.0], 24_000);
+    }
+    let u = p.uniform;
+    for foot in u.feet {
+        assert!(foot[0].abs() < 0.002 && foot[1].abs() < 0.002 && foot[2].abs() < 0.01, "{foot:?}");
+    }
+    let (length, duty) = gait(4.2);
+    assert!(length > 0.9 && length < 1.4 && duty < 0.5);
+}
+
+#[test]
+fn a_jump_stretches_then_squashes_and_settles() {
+    let mut p = Pompli::default();
+    let (mut most, mut least) = (1.0f32, 1.0f32);
+    let (mut height, mut rise) = (0.0f32, 6.9f32);
+    for _ in 0..30 {
+        p.update(DT, &input([0.0; 3]), [0.0, 1.0, -3.0], 24_000);
+    }
+    for frame in 0..180 {
+        let mut i = input([0.0; 3]);
+        if frame < 40 {
+            rise -= 21.5 * DT;
+            height = (height + rise * DT).max(0.0);
+        } else {
+            height = 0.0;
+        }
+        i.airborne = height > 0.0;
+        i.at[1] = height;
+        p.update(DT, &i, [0.0, 1.0, -3.0], 24_000);
+        most = most.max(p.uniform.shape[0]);
+        least = least.min(p.uniform.shape[0]);
+    }
+    println!("sq {least:.3} .. {most:.3}, rest {:.3}", p.uniform.shape[0]);
+    assert!(most > 1.03 && least < 0.95, "{least} {most}");
+    assert!(most <= 1.09 && least >= 0.88);
+    assert!((p.uniform.shape[0] - 1.0).abs() < 0.03);
+}
+
+#[test]
+fn every_reaction_ends_and_stays_finite() {
+    for r in Reaction::ALL {
+        let mut p = Pompli::default();
+        p.react(r);
+        for _ in 0..200 {
+            p.update(DT, &input([0.0; 3]), [0.0, 1.0, -3.0], 24_000);
+            let u = p.uniform;
+            assert!(u.shape.iter().chain(&u.light).chain(&u.arms[1][2]).all(|v| v.is_finite()), "{r:?}");
+        }
+        if r != Reaction::Sleep {
+            assert_eq!(p.reaction(), None, "{r:?}");
+        }
+    }
+}
+
+#[test]
+fn the_strands_thin_out_without_a_step() {
+    let mut last = level(0.5, 24_000);
+    for i in 1..2000 {
+        let now = level(0.5 + i as f32 * 0.01, 24_000);
+        assert!(last.0 - now.0 >= 0.0 && last.0 - now.0 < 200.0, "{i}");
+        assert!((now.1 - last.1).abs() < 0.02);
+        last = now;
+    }
+}
+
+#[test]
+fn cost() {
+    let mut p = Pompli::default();
+    let mut at = [0.0f32; 3];
+    let start = std::time::Instant::now();
+    for _ in 0..20_000 {
+        at[2] += 4.2 * DT;
+        p.update(DT, &input(at), [at[0], 1.0, at[2] - 3.0], 24_000);
+    }
+    println!("{:.1} us per frame", start.elapsed().as_secs_f64() * 1e6 / 20_000.0);
+}
+
+#[test]
+fn the_uniform_is_what_the_header_declares() {
+    // `NoolumePompli`: 19 float4.
+    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 19 * 16);
+}

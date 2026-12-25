@@ -33,6 +33,8 @@ targets:
         type: folder
         optional: true
         buildPhase: resources
+      - path: ../game/assets/hero/pompli.npom
+        buildPhase: resources
     info:
       path: Generated/Info.plist
       properties:
