@@ -292,6 +292,17 @@ def rows(inst):
 IDENTITY = [0, 0, 0, 0, 1.0]  # x, y, z, yaw, scale
 
 
+def in_view(vp, centre, radius):
+    """A sphere against the six planes of the view: a room is only drawn when
+    one of its openings can be on screen (civilisation.md 3.4)."""
+    for i in range(3):
+        for sign in (1, -1):
+            plane = vp[3] + sign * vp[i]
+            if plane[:3] @ centre + plane[3] < -radius * np.linalg.norm(plane[:3]):
+                return False
+    return True
+
+
 class Scene:
     def __init__(self):
         self.place = json.loads((OUT / "placement.json").read_text())
@@ -427,6 +438,7 @@ class Scene:
             within = abs(c * dx - q * dz) < w / 2 and abs(q * dx + c * dz) < d / 2 and abs(eye[1] - cy) < h
             near = any(math.dist(eye, o["center"]) < room["draw_distance"]  # seen through: from its outer side only
                        and (eye[0] - o["center"][0]) * math.sin(o["yaw"]) + (eye[2] - o["center"][2]) * math.cos(o["yaw"]) > -0.2
+                       and in_view(view_proj, o["center"], max(o["width"], o["height"]))
                        for o in room["portals"])
             if not optimised or not (within or near):
                 continue

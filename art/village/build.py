@@ -12,6 +12,7 @@ terrace is north, the stream crosses at z = 9.45.
 import json
 import contextlib
 import io
+import itertools
 import math
 import pathlib
 import random
@@ -269,7 +270,7 @@ def cobble(m, x, y, z, rx, rz, turn, colour, h=0.032, sides=6, layer=STONE, rng=
         j = (i + 1) % sides
         idx += [(0, 1 + i, 1 + j), (1 + i, 1 + sides + i, 1 + sides + j), (1 + i, 1 + sides + j, 1 + j)]
     uv = [(p[0] / 1.4, p[2] / 1.4) for p in pts]
-    shade = np.outer([1.07] + [1.0] * sides + [0.58] * sides, colour)
+    shade = np.outer([1.07] + [1.0] * sides + [0.72] * sides, colour)
     m.add(pts, nrm, (1, 0, 0), uv, shade, layer, idx)
 
 
@@ -298,14 +299,19 @@ def paving(p, rng, lod):
     while z < 23.2:
         x = -18.6 + (row % 2) * step_x * 0.5
         while x < 8.4:
-            jx, jz = x + rng.uniform(-0.035, 0.035), z + rng.uniform(-0.035, 0.035)
-            x += step_x
+            # laid by hand: stones of many lengths on courses that wander
+            stretch = 1.0 if lod else rng.choice([0.72, 0.85, 1.0, 1.0, 1.18, 1.42])
+            jx = x + step_x * (stretch - 1) / 2 + rng.uniform(-0.025, 0.025)
+            jz = z + rng.uniform(-0.03, 0.03) + (0 if lod else 0.07 * math.sin(x * 1.1 + z * 2.3) + 0.04 * math.sin(x * 2.9 - z))
+            x += step_x * stretch
             sd = float(paved_distance(jx, jz))
             if sd > 0.35 or on_terrace(jx, jz) or inside_house(jx, jz, -0.05) or stream_distance(jx, jz) < 0.25:
                 continue
             if math.dist((jx, jz), TREE) < ROSE + 0.1 or (STAIRS[0] < jx < STAIRS[1] and jz < -7.2):
                 continue
-            col = linear(rng.choice(PAVERS)) * (1.0 + 0.13 * float(noise(jx * 0.45, jz * 0.45)))
+            col = linear(rng.choice(PAVERS))
+            col = col * 0.45 + np.mean([linear(c) for c in PAVERS], axis=0) * 0.55  # one quarry
+            col = col * (1.0 + 0.13 * float(noise(jx * 0.45, jz * 0.45)))
             if lod:
                 if sd < 0.0:
                     p.o.quad((jx - 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz - 0.51),
@@ -328,7 +334,7 @@ def paving(p, rng, lod):
             col = col * (1 - green) + linear("#8ca356") * green
             col = col * (1.0 + 0.14 * w) * rng.uniform(0.9, 1.08)
             big = (1.0 + 0.16 * float(noise(jx * 1.9, jz * 1.3)) + 0.1 * w - 0.22 * edge) * rng.choice([0.82, 0.95, 1.0, 1.0, 1.12])
-            cobble(p.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big, rng.uniform(0.126, 0.148) * big,
+            cobble(p.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big * stretch, rng.uniform(0.126, 0.148) * big,
                    rng.uniform(0, 1.0), col, rng.uniform(0.022, 0.036) * (1.0 - 0.5 * w) + 0.006, sides=5, rng=rng)
             # joints: thin grass and moss where nobody treads
             if w < 0.1 and rng.random() < 0.045 + 0.3 * edge:
@@ -827,12 +833,12 @@ def ring(wedge, rng, busy):
 
 
 def horizon():
-    """Eight wedges of rolling country: terrain, fields, woods, hamlets."""
+    """Sixteen wedges (half as much drawn past the edges of the view) of rolling country: terrain, fields, woods, hamlets."""
     rng = random.Random(19)
-    wedges = [Mesh() for _ in range(8)]
+    wedges = [Mesh() for _ in range(16)]
 
     def wedge(x, z):
-        return wedges[int((math.atan2(z, x) + math.pi) / math.tau * 8) % 8]
+        return wedges[int((math.atan2(z, x) + math.pi) / math.tau * 16) % 16]
 
     n = int(2 * WORLD / SECTOR)
     for i in range(n):
@@ -1489,14 +1495,22 @@ def lighten(name, b):
     if name.startswith("horizon") or name.endswith("_f"):
         return b  # leaves are cards: thinning could lose one
     far = "_lod1" in name
-    if name.endswith("_o") and not far:
-        if name.startswith("h_"):
-            b = hidden.strip(b, hidden.outside(b[0]))
-        elif name.startswith("in_"):
+    module = name.rsplit("_", 2)[0]
+    if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel")):
+        if name.startswith("in_"):
             lo, hi = b[0].min(0), b[0].max(0)
             xs, zs = (np.linspace(lo[a] + 0.33, hi[a] - 0.33, 4) for a in (0, 2))
             ys = [y for y in (0.3, 1.0, 1.5, 2.2, 2.9) if y < hi[1] - 0.05]
             b = hidden.strip(b, hidden.inside([(x, y, z) for x in xs for y in ys for z in zs]))
+        elif len(b[6]) > 1500:
+            views = hidden.outside(b[0])
+            if module in interiors.NAMES:  # window frames and reveals are also seen from the room
+                x, z, w, d, _ = houses.footprints(SPECS[module])[0]
+                g = SPECS[module]["volumes"][0].get("ground", houses.GROUND)
+                views = itertools.chain(views, hidden.inside(
+                    [(x + i * (w / 2 - 0.35), y, z + j * (d / 2 - 0.35))
+                     for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
+            b = hidden.strip(b, views)
     return simplify.thin(b, 0.015 if far else 0.005 if name.startswith("ground") else 0.002)
 
 
@@ -1829,7 +1843,7 @@ def main():
     occluders = [{"center": [round(float(cx), 3), round(float(y + (eave - 0.2) / 2), 3), round(float(cz), 3)],
                   "yaw": round(yaw, 4), "size": [round(hx * 2 - 0.55, 3), round(eave - 0.2, 3), round(hz * 2 - 0.55, 3)]}
                  for cx, cz, hx, hz, yaw, y, eave in BOXES]
-    circles = [[-4.4, 1.0, 0.72], [TREE[0], TREE[1], 0.5], [2.4, -13.8, 1.05]]
+    circles = [[-4.4, 1.0, 0.72], [TREE[0], TREE[1], 0.5]]
     for name, list_ in instances.items():
         radius = {"lamp": 0.12, "beehive": 0.25, "scarecrow": 0.15, "mailbox": 0.12, "sheep": 0.3}.get(name)
         if name.startswith("tree") and name != "tree_square":
