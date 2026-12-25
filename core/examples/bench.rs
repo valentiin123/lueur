@@ -148,7 +148,11 @@ fn hash_kept(h: &mut u64, p: &lueur_core::planner::Plan) {
 fn build_nodes(g: &Game, built: &mut std::collections::HashSet<[u32; 3]>) {
     for n in &g.plan.nodes {
         if built.insert([n.x.to_bits(), n.z.to_bits(), n.size.to_bits()]) {
-            black_box(meadow::node_mesh(&g.world, n.x, n.z, n.size));
+            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4] };
+            let mut out = vec![blank; meadow::NODE_VERTICES];
+            // As the engine: ready or made now.
+            unsafe { ground::node_into(&g.world, n.x, n.z, n.size, out.as_mut_ptr()) };
+            black_box(&out);
         }
     }
 }
@@ -170,7 +174,12 @@ impl Engine {
             let key = [n.x.to_bits(), n.z.to_bits(), n.size.to_bits()];
             if self.nodes.insert(key, self.frame).is_none() {
                 let t = cpu();
-                unsafe { ground::node_into(&g.world, n.x, n.z, n.size, self.out.as_mut_ptr()) };
+                // `BEFORE=1`: meshed in the frame, as before the thread made them.
+                if std::env::var_os("BEFORE").is_some() {
+                    black_box(meadow::node_mesh(&g.world, n.x, n.z, n.size));
+                } else {
+                    unsafe { ground::node_into(&g.world, n.x, n.z, n.size, self.out.as_mut_ptr()) };
+                }
                 black_box(&self.out);
                 spent += cpu() - t;
                 made += 1;
@@ -200,8 +209,13 @@ fn main() {
     let kits = read_kits(&dir);
     println!("village: {}, kits: {} (setup {:.0} ms)", village.is_some(), kits.len(), (cpu() - t) * 1e3);
 
+    // `ONLY=scenes` or `ONLY=moving` runs one part, `SCENE=<name>` one scene.
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let scene = std::env::var("SCENE").unwrap_or_default();
+    let wanted = |part: &str, name: &str| (only.is_empty() || only == part) && (scene.is_empty() || scene == name);
+
     // Frames.
-    for (name, at, frames, script) in SCENES {
+    for (name, at, frames, script) in SCENES.into_iter().filter(|s| wanted("scenes", s.0)) {
         let mut best = f64::MAX;
         let (mut allocs, mut bytes, mut mean, mut h, mut kept) = (0, 0, [0u64; 5], 0, 0);
         for rep in 0..reps {
@@ -284,7 +298,7 @@ fn main() {
 
     // The worst frames when moving: each frame keeps its best time over the
     // repetitions, so that a busy machine does not make the tail.
-    for (name, at, speed, frames, script) in MOVING {
+    for (name, at, speed, frames, script) in MOVING.into_iter().filter(|s| wanted("moving", s.0)) {
         let mut times = vec![f64::MAX; frames as usize];
         let mut built_at = vec![0; frames as usize];
         let mut ground = vec![f64::MAX; frames as usize];
@@ -344,6 +358,9 @@ fn main() {
         );
     }
 
+    if !only.is_empty() {
+        return;
+    }
     // Generation, as done when walking.
     let w = World { seed: 7 };
     let time = |name: &str, n: u32, f: &mut dyn FnMut(u32, &mut u64)| {

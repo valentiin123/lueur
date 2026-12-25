@@ -36,3 +36,44 @@ La téléportation (chargement complet, imprévisible) et la marche n'ont pas le
 - Échantillonner 8 directions à `R` : pas de garantie entre les directions.
 - Garder aussi les tuiles tenues par le moteur : mémoire double.
 - Préparer les destinations de téléportation : inconnues. Le chargement complet reste inchangé.
+
+## Ajusté en codant
+- Le moteur prend les tuiles après `plan` : celles de l'image courante sont gardées jusqu'à l'image suivante.
+- Une tuile prête qui n'est plus demandée reste 8 relevés.
+
+## Après (VPS, charge 14 à 22, pas iPhone)
+`examples/bench.rs`, 2 passes, meilleur temps par image. « Avant » : même banc avec `BEFORE=1` (maillage dans
+l'image). Temps CPU additionné sur un seul fil ; le moteur répartit les tuiles sur ses cœurs.
+
+| Scénario | pire maillage par image | pire cœur + sol |
+|---|---|---|
+| marche, village | 2,17 → 0,02 ms | 3,81 → 2,49 ms |
+| marche, loin | 4,62 → 0,03 ms | 6,28 → 2,84 ms |
+| course, loin | 4,53 → 0,03 ms | 6,24 → 2,87 ms |
+| vitesse maximale | 4,34 → 0,03 ms | 5,96 → 2,85 ms |
+| course et demi-tours | 2,52 → 0,02 ms | 4,06 → 3,11 ms |
+| téléportation | 68 → 71 ms (inchangé) | 72 → 76 ms (inchangé) |
+
+La pire image reste le chargement complet après une téléportation (102 tuiles d'un coup).
+Mémoire : 49 tuiles d'avance au plus sur le trajet du test (environ 1,2 Mo) ; borne 1024 (environ 25 Mo).
+
+## Preuves
+- `nodes_are_ready_before_the_engine_asks_and_are_the_same` : marche, arrêt, demi-tour, 20 m/s ; 0 tuile en
+  retard, une sur 8 comparée au bit près ; avec la marge à zéro, il y a des retards (le test l'exige).
+- `a_node_made_ahead_has_no_box_until_it_is_taken` : bornes publiées à la prise seulement, autre graine refusée.
+- Sortie : les 693 lignes d'empreintes des 5 scènes sont identiques à celles de la base.
+- `cargo test --release` : cœur 92 réussis, 1 ignoré, plus les tests d'intégration ; FFI 4 réussis.
+
+## Limites
+- Aucun Swift touché, rien compilé ni mesuré pour iOS. Aucune image rendue.
+- Relecture par un autre agent (règle 4) : non faite.
+- La prise ne fait aucune attente, mais `publish_bounds` garde le verrou de `NODE_BOUNDS`, comme le maillage avant.
+- Le fil libère et alloue les tuiles hors de l'image ; le fil principal libère (sans allouer) celles qu'il jette.
+- Chauffe : les tuiles préparées et jamais vues sont du travail en plus, non compté.
+
+## Autre dépense du cœur
+En marche, `plants()` fait environ 1,2 à 1,5 ms sur 1,6 à 1,7 ms d'image (village 0,07 à 0,17 ; herbe 0,04 ;
+clé d'ombre 0,05). La recopie des listes dans `plan.instances` ne pèse que 0,05 à 0,07 ms ; le reste est la
+boucle par plante, dont les tests de sphère sont déjà en SIMD. **Aucun changement retenu.**
+Piste non essayée : calculer à la création de la cellule ce qui ne dépend pas de la caméra (plante remplacée,
+taille d'extinction des pierres, droit à une ombre). Gain non mesuré.
