@@ -854,7 +854,8 @@ public final class Renderer {
             var params = cell.params
             e.setVertexBuffer(cell.buffer, offset: 0, index: 0)
             e.setVertexBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
-            if grassPrepare != nil {
+            // No blade, no state buffer: an offset cannot move an unbound one.
+            if grassPrepare != nil, bladeStates[slot] != nil {
                 if i == 0 { e.setVertexBuffer(bladeStates[slot], offset: cell.states, index: 4) }
                 else { e.setVertexBufferOffset(cell.states, index: 4) }
             }

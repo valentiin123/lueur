@@ -63,8 +63,9 @@ final class Panel: UIView {
         box.axis = .vertical
         box.spacing = 8
         box.alignment = .leading
-        box.addArrangedSubview(text)
+        // Buttons first: the figures can be taller than the screen.
         box.addArrangedSubview(buttons)
+        box.addArrangedSubview(text)
         box.backgroundColor = UIColor(white: 0, alpha: 0.6)
         box.layer.cornerRadius = 10
         box.isLayoutMarginsRelativeArrangement = true
