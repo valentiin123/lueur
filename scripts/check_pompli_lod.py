@@ -42,17 +42,17 @@ def faces(q, mask, far):
 
 def groups(q, az, el, behind=True):
     """As core `pompli::groups`."""
-    squeezed, front = q[13, 3] > 0.5, True
+    squeezed, front = q[14, 3] > 0.5, True
     if behind:
         eye = P.camera(3.0, az, el, fov=FOV)[1]
         to = eye - (0.0, 0.375, 0.0)
         front = (q[1, 0] * to[0] + q[1, 1] * to[2]) / np.linalg.norm(to) > -0.75
-    shown = [front, front and not squeezed, front and not squeezed and q[11, 0] <= 0.45, front and squeezed,
-             q[13, 0] >= 0.05, q[13, 2] >= 0.05, q[13, 1] >= 0.05]
+    shown = [front, front and not squeezed, front and not squeezed and q[12, 0] <= 0.45, front and squeezed,
+             q[14, 0] >= 0.05, q[14, 2] >= 0.05, q[14, 1] >= 0.05]
     return sum(int(bool(v)) << i for i, v in enumerate(shown))
 
 
-def render(q, az, el, dist, fold=0.0, short=False, mask=127, cull=False, strands=True):
+def render(q, az, el, dist, fold=0.0, short=False, mask=127, strands=True):
     q = q.copy()
     share = min(max((3.2 / dist) ** 1.3, 0.12), 1.0)
     q[1, 3], q[17, 3] = share * len(st), share ** -0.5
@@ -64,10 +64,7 @@ def render(q, az, el, dist, fold=0.0, short=False, mask=127, cull=False, strands
     msaa.use()
     ctx.enable(moderngl.DEPTH_TEST)
     msaa.clear(0.035, 0.04, 0.075, 1.0)
-    if cull:
-        ctx.enable(moderngl.CULL_FACE)
     skin_vaos[int(short)].render()
-    ctx.disable(moderngl.CULL_FACE)
     f = faces(q, mask, short)
     if f:
         f.render()
@@ -89,33 +86,47 @@ def total(rows):
 
 
 views = [(az, el) for az in (0, 40, 90, 135, 150, 180, 215, 270, 320) for el in (-5, 15, 50)]
-props, behind, culled = [], [], []
+props, behind = [], []
 for k, q in enumerate(shots):
-    for az, el in views[k % 3::3]:
+    for az, el in views[k % 5::5]:
         ref = render(q, az, el, 2.6)
         mine = groups(q, az, el, behind=False)
         props.append(diff(ref, render(q, az, el, 2.6, mask=mine)))
         if groups(q, az, el) != mine:
             behind.append(diff(ref, render(q, az, el, 2.6, mask=groups(q, az, el))))
-        culled.append(diff(ref, render(q, az, el, 2.6, cull=True)))
+# Just past the threshold, on both sides.
+for q in shots:
+    for az in (139, 221):
+        mine = groups(q, az, 8)
+        assert mine != groups(q, az, 8, behind=False)
+        behind.append(diff(render(q, az, 8, 2.6), render(q, az, 8, 2.6, mask=mine)))
 print("accessoires cachés non envoyés :", total(props))
 print("visage vu de dos non envoyé    :", total(behind))
-print("faces arrière de la peau       :", total(culled))
 # Fully slid, the long and the short lists must give the same image.
-print("index réduit à fond 1          :", total([diff(render(q, az, 15, 6.0, 1.0), render(q, az, 15, 6.0, 1.0, short=True))
+print("index réduit à fond 1          :", total([diff(render(q, az, 15, 4.6, 1.0), render(q, az, 15, 4.6, 1.0, short=True))
                                                  for q in shots[::3] for az in (0, 90, 200)]))
-for dist in (4.5, 5.0, 6.0, 9.0):
-    t = min(max((dist - 4.0) / 2.0, 0.0), 1.0)
+
+
+def seen(a, b):
+    """Over his pixels only: (count, off by > 4/255, by > 24/255, sum of errors)."""
+    d = np.abs(a - b).max(-1)[np.abs(a - a[0, 0]).max(-1) > 0]
+    return np.array((len(d), (d > 4).sum(), (d > 24).sum(), d.sum()))
+
+
+def share(r):
+    n, four, many, s = r
+    return f">4/255 {100 * four / n:.2f} %, >24/255 {100 * many / n:.2f} %, écart moyen {s / n:.2f}/255"
+
+
+for dist in (3.4, 3.9, 4.6, 6.0):
+    t = min(max((dist - 2.9) / 1.5, 0.0), 1.0)
     fold = t * t * (3 - 2 * t)
-    rows, ref_rows, bare = [], [], []
+    mine, yard = 0, 0
     for q in shots[::2]:
         for az in (0, 90, 200):
             ref = render(q, az, 15, dist)
-            rows.append(diff(ref, render(q, az, 15, dist, fold, short=fold >= 1)))
+            mine = mine + seen(ref, render(q, az, 15, dist, fold, short=fold >= 1))
             # Yardstick: the same full mesh, the camera one millimetre further.
-            ref_rows.append(diff(ref, render(q, az, 15, dist + 0.001)))
-            bare.append(diff(render(q, az, 15, dist, strands=False),
-                             render(q, az, 15, dist, fold, short=fold >= 1, strands=False)))
-    print(f"niveau à {dist} m (m = {fold:.2f})   :", total(rows))
-    print("   peau et visage sans poil     :", total(bare))
-    print("   repère, caméra reculée 1 mm  :", total(ref_rows))
+            yard = yard + seen(ref, render(q, az, 15, dist + 0.001))
+    print(f"niveau à {dist} m (m = {fold:.2f}) : {share(mine)}")
+    print(f"   repère, caméra reculée 1 mm : {share(yard)}")

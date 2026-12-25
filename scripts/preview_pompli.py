@@ -285,7 +285,7 @@ def main():
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
-        far = min(max((float(np.linalg.norm(eye)) - 4.0) / 2.0, 0.0), 1.0)
+        far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
         q[19] = (far * far * (3 - 2 * far), 127, 0, 0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)

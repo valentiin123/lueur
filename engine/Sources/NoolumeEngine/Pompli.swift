@@ -133,16 +133,9 @@ final class Pompli {
         let far = p.lod.0 >= 1
         e.setRenderPipelineState(near ? set.skinFade : set.skin)
         e.setVertexBuffer(geometry, offset: skinVertices, index: 0)
-        // Closed mesh, outward counter-clockwise. The dithered fade shows the inside.
-        if !near {
-            e.setFrontFacing(.counterClockwise)
-            e.setCullMode(.back)
-        }
         let skinDrawn = far ? skinFar : skinCount
         e.drawIndexedPrimitives(type: .triangle, indexCount: skinDrawn, indexType: .uint16,
                                 indexBuffer: geometry, indexBufferOffset: far ? skinFarIndices : skinIndices)
-        e.setFrontFacing(.clockwise)
-        e.setCullMode(.none)
 
         e.setRenderPipelineState(near ? set.faceFade : set.face)
         e.setVertexBuffer(geometry, offset: faceVertices, index: 0)

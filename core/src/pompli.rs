@@ -807,8 +807,9 @@ pub fn level(distance: f32, strands: u32) -> (f32, f32) {
 }
 
 /// Nearest distance where the far skin is within half a pixel of the full one
-/// (1.1 mm x SCALE, iPhone 13, 52 degrees), and where the slide ends.
-pub const FOLD: (f32, f32) = (4.0, 6.0);
+/// (0.8 mm x SCALE, iPhone 13, 52 degrees), and where the slide ends: before
+/// the closest the following camera stands (boom of 4.6 m, `player.rs`).
+pub const FOLD: (f32, f32) = (2.9, 4.4);
 
 pub fn fold(distance: f32) -> f32 {
     smooth((distance - FOLD.0) / (FOLD.1 - FOLD.0))

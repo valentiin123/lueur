@@ -137,7 +137,7 @@ fn far_level_slides_without_a_step() {
     use lueur_core::pompli::{FOLD, fold};
     assert_eq!((fold(FOLD.0), fold(FOLD.1)), (0.0, 1.0));
     let steps: Vec<f32> = (0..=1000).map(|i| fold(3.0 + i as f32 * 0.004)).collect();
-    assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.004));
+    assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.005));
 }
 
 #[test]

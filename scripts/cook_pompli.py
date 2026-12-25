@@ -145,7 +145,7 @@ def skin():
 # ---------------------------------------------------------------- far level
 # Half-edge collapse (quadric error): every vertex gets the vertex it folds onto. The shader
 # slides it there with the distance; fully slid, the short index list draws the same triangles.
-LOD_DEVIATION = 0.0011   # model units, furthest a removed point may end from the far mesh
+LOD_DEVIATION = 0.0008   # model units, furthest a removed point may end from the far mesh
 
 
 def point_triangles(p, a, b, c):
@@ -164,7 +164,16 @@ def point_triangles(p, a, b, c):
     return best
 
 
-def collapse(V, T):
+def shade_at(p, corners, values):
+    """What a triangle shows at p: its corner values, linearly (p brought onto it)."""
+    a, b, c = corners
+    ab, ac = b - a, c - a
+    w = np.linalg.lstsq(np.stack((ab, ac), 1), p - a, rcond=None)[0]
+    w = np.clip(np.r_[1 - w.sum(), w], 0, 1)
+    return (w / w.sum()) @ values
+
+
+def collapse(V, T, paint=None, tolerance=None):
     """Returns (target of each vertex, far triangles in the order of T)."""
     V = V.astype(float)
     tris = [list(t) for t in T]
@@ -217,6 +226,11 @@ def collapse(V, T):
         lost = [u] + [i for k in changed for i in held[k]]
         away = [point_triangles(V[i], A, B, C) for i in lost]
         if any(d.min() > LOD_DEVIATION for d in away):
+            continue
+        # Colours are per vertex: the far mesh must paint what the removed points did.
+        if paint is not None and any(
+                (np.abs(shade_at(V[i], V[faces[d.argmin()]], paint[faces[d.argmin()]]) - paint[i]) > tolerance).any()
+                for i, d in zip(lost, away)):
             continue
         for k in changed:
             held[k] = []
@@ -399,7 +413,9 @@ def main(path):
     face_v, face_i, morphs, drop_at = face()
     m = meta(drop_at)
     V = skin_v["position"].astype(float)
-    target, skin_far = collapse(V, skin_i.astype(int))
+    # Colour, blush (6/255) and the shade under the face (25/255).
+    paint = np.c_[skin_v["color"], skin_v["info"][:, 1]] / 255.0
+    target, skin_far = collapse(V, skin_i.astype(int), paint, np.array((6, 6, 6, 6, 25)) / 255.0)
     with_targets(skin_v, target)
     skin_dev = deviation(V, skin_far)
     kind = face_v["info"][:, 0]
