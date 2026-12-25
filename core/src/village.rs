@@ -1224,6 +1224,13 @@ impl Site {
         p[0].abs() < v.half[0] && p[1].abs() < v.half[1] && feet > v.height[0] - 0.1 && feet < v.height[0] + 0.3
     }
 
+    /// Middle of a room: x, z, floor.
+    #[cfg(test)]
+    pub(crate) fn volume_floor(&self, n: usize) -> [f32; 3] {
+        let v = &self.volumes[n];
+        [v.x, v.z, v.height[0]]
+    }
+
     pub fn volume_name(&self, n: usize) -> String {
         let v = &self.volumes[n];
         format!("{n} at {:.1} {:.1} floor {:.2}", v.x - ORIGIN.0, v.z - ORIGIN.1, v.height[0] - LEVEL)

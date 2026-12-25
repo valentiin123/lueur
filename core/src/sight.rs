@@ -95,8 +95,8 @@ impl Voxels {
 }
 
 /// Heights above the feet of the two rings of voxels the body keeps out of:
-/// high enough for a step or a slope to pass under.
-const RING: [f32; 2] = [0.42, 0.62];
+/// a cell is 0.2 m tall, so nothing lower than a step (0.3 m) ever blocks.
+const RING: [f32; 2] = [0.5, 0.7];
 /// A voxel is larger than what it holds: its contact is this much closer.
 const VOXEL_SLACK: f32 = 0.04;
 
@@ -142,7 +142,13 @@ impl Site {
         let r = radius - VOXEL_SLACK;
         let mut worst: Option<(f32, f32, f32)> = None;
         for up in RING {
+            let low = v.low[1] + ((feet + up - v.low[1]) / v.cell[1]).floor() * v.cell[1];
             v.around([x, feet + up, z], r, |x0, z0, side| {
+                // What is no higher than a step above its own ground (the
+                // next treads, the deck of the bridge) is walked onto.
+                if self.surface(x0 + side * 0.5, z0 + side * 0.5).is_some_and(|g| low < g + 0.25) {
+                    return;
+                }
                 let (dx, dz) = (x - x.clamp(x0, x0 + side), z - z.clamp(z0, z0 + side));
                 let d = dx.hypot(dz);
                 // The axis inside a cell is `in_solid`'s business.
