@@ -132,6 +132,11 @@ impl Site {
     /// the way. Returns a free position, or the one it started from.
     pub fn walk(&self, x: f32, z: f32, feet: f32, dx: f32, dz: f32) -> (f32, f32) {
         if !self.free(x, z, feet) {
+            // Just inside a shape: out by the shortest way before looking far.
+            let (px, pz) = self.pushed(x, z, feet);
+            if (px - x).hypot(pz - z) <= PUSH && self.free(px, pz, feet) {
+                return (px, pz);
+            }
             return self.nearest_free(x, z, feet);
         }
         let grounded = self.outside(x, z) == 0.0 && feet - self.support(x, z, feet, feet) < 0.05;
@@ -179,6 +184,19 @@ impl Site {
                 let p = (now.0 + r * c, now.1, now.2 + r * s);
                 if may(p) {
                     return p;
+                }
+            }
+        }
+        // Falling into something (a rail, the lip of a floor): land further
+        // out, on the first free ring round the arrival.
+        if now.1 <= before.1 && (self.enters(before, now) || before.1 - now.1 > 0.04) {
+            for r in [0.2, 0.25, 0.3, 0.4] {
+                for k in 0..16 {
+                    let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos();
+                    let p = (now.0 + r * c, now.1, now.2 + r * s);
+                    if may(p) {
+                        return p;
+                    }
                 }
             }
         }
