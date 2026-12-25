@@ -155,6 +155,15 @@ static float shadow_at(float3 world, float3 n, constant Uniforms &u,
     return lit;
 }
 
+// Sun left after the shadow maps and the clouds. Where the maps already give
+// nothing, the two cloud reads cannot change it (docs/tech/optim-pixels.md, A). Non compilé.
+static float sun_through(float3 world, float3 n, constant Uniforms &u,
+                         depth2d<float> near, depth2d<float> far, texture2d<float> noise) {
+    float lit = shadow_at(world, n, u, near, far);
+    if (lit > 0.0) { lit *= cloud_shade(world, u, noise); }
+    return lit;
+}
+
 // The light volume holds three slabs along z on one grid of probes.
 static float3 slab_uv(float3 uvw, texture3d<float> volume, int slab) {
     float half_texel = 1.5 / float(volume.get_depth());
@@ -455,7 +464,9 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     // Image up is towards -z when the matter is laid from above.
     if (scanned) { bump = bump * 0.25 + float2(relief.x, -relief.y) * 0.9; }
     float3 bumped = normalize(n + float3(bump.x, 0, bump.y));
-    float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
+    // Turned from the sun past the wrap of `light_in`: no lookup.
+    float lit = 0.0;
+    if (half(dot(bumped, u.sun.xyz)) + 0.12h > 0.0h) { lit = sun_through(in.world, n, u, near, far, noise); }
     float ao = (1.0 - (1.0 - smoothstep(20.0, 60.0, distance)) * (scanned ? 0.0 : 0.22)) * (1.0 - contact.x * 0.68) * cavity;
     float3 color = light_in(albedo, bumped, lit * (1.0 - contact.x * 0.45), ao,
                             indirect(in.world, n, volume, area), u);
@@ -790,7 +801,7 @@ fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [
         albedo *= 0.55 + leaf * 0.9;
         n = normalize(n + (float3(leaf, noise.sample(tiled, q.xy / 1.3).g, 1.0 - leaf) - 0.5) * 1.1);
     }
-    float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
+    float lit = sun_through(in.world, n, u, near, far, noise);
     float ao = in.extra.z;
     if (in.extra.y < 0.5) {
         // Contact with the ground: darker, with moss climbing the foot.
@@ -885,14 +896,17 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     float3 reflection = sky_at(r, sky, 1.0);
     // Banks and woods darken the lower reflections.
     // A line of trees and banks mirrored above the far shore.
-    float2 heading = normalize(r.xz);
-    float skyline = 0.035 + noise.sample(tiled, heading * 1.7, level(0)).g * 0.09
-        + noise.sample(tiled, heading * 5.0 + slope, level(0)).g * 0.025;
-    float3 bank = mix(float3(0.030, 0.075, 0.040), float3(0.11, 0.20, 0.13), smoothstep(0.0, skyline, r.y));
-    reflection = mix(bank, reflection, smoothstep(skyline - 0.035, skyline + 0.045, r.y));
+    // Above 0.196 (the highest skyline, 0.15, plus 0.045) the sky is left whole.
+    if (r.y < 0.196) {
+        float2 heading = normalize(r.xz);
+        float skyline = 0.035 + noise.sample(tiled, heading * 1.7, level(0)).g * 0.09
+            + noise.sample(tiled, heading * 5.0 + slope, level(0)).g * 0.025;
+        float3 bank = mix(float3(0.030, 0.075, 0.040), float3(0.11, 0.20, 0.13), smoothstep(0.0, skyline, r.y));
+        reflection = mix(bank, reflection, smoothstep(skyline - 0.035, skyline + 0.045, r.y));
+    }
     float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
     float3 body = mix(float3(0.040, 0.150, 0.140), float3(0.004, 0.035, 0.080), smoothstep(0.0, 1.6, depth));
-    float lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise);
+    float lit = sun_through(in.world, n, u, near, far, noise);
     // Beer-Lambert along the way down and back: what is left of the bed, which
     // is the ground already drawn underneath. `color` is premultiplied.
     float3 through = exp(-max(in.depth, 0.0) * (1.0 + 1.0 / max(view.y, 0.15)) * float3(0.90, 0.45, 0.35));
@@ -1250,7 +1264,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         float turned = smoothstep(-0.2, 0.05, dot(n, sun));
         float lit = 0.0;
         if (in.indoor <= 0.5 && turned > 0.0) {
-            lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise) * turned;
+            lit = sun_through(in.world, n, u, near, far, noise) * turned;
         }
         // Soft contact under whatever stands on the flat ground.
         if (n.y > 0.7 && (in.height < 0.14 || (in.height > 1.0 && in.height < 1.3 && layer < 12.5))) {
@@ -1264,24 +1278,29 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             ao = max(ao, 0.85);
             bump = normalize(mix(bump, float3(0, 1, 0), 0.7));
         }
-        float4 gi = indirect(in.world, n, volume, area);
-        if (in.indoor > 0.5) {      // no sun through the roof, no sky to mirror
-            gi.a = 0.0;
+        bool inside = in.indoor > 0.5;
+        float4 gi = float4(0);
+        if (inside) {      // no sun through the roof, no sky to mirror
             color = indoor_light(base, bump, ao, in.lamp);
         } else {
+            gi = indirect(in.world, n, volume, area);
             color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, gi, u)
                 + base * lamp_light(in.world, bump, volume, area) * mix(0.5, 1.0, ao);
         }
         // Sun highlight and sky reflection, both widened by the roughness.
-        float3 h = normalize(sun + view);
-        float a2 = rough * rough * rough * rough;
-        float nh = saturate(dot(bump, h)), lh = saturate(dot(sun, h));
-        float spread = nh * nh * (a2 - 1.0) + 1.0;
-        float highlight = a2 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
-        color += float3(2.60, 1.70, 1.05) * 0.04 * min(highlight, 12.0) * saturate(dot(bump, sun)) * lit;
-        float grazing = pow(1.0 - saturate(dot(bump, view)), 5.0);
-        float mirror = 0.03 + (1.0 - rough) * (1.0 - rough) * grazing;
-        color += sky_at(reflect(-view, bump), sky, 2.0 + rough * 5.0) * mirror * gi.a * ao;
+        float rough4 = rough * rough * rough * rough;
+        if (lit > 0.0) {
+            float3 h = normalize(sun + view);
+            float nh = saturate(dot(bump, h)), lh = saturate(dot(sun, h));
+            float spread = nh * nh * (rough4 - 1.0) + 1.0;
+            float highlight = rough4 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
+            color += float3(2.60, 1.70, 1.05) * 0.04 * min(highlight, 12.0) * saturate(dot(bump, sun)) * lit;
+        }
+        if (!inside) {
+            float grazing = pow(1.0 - saturate(dot(bump, view)), 5.0);
+            float mirror = 0.03 + (1.0 - rough) * (1.0 - rough) * grazing;
+            color += sky_at(reflect(-view, bump), sky, 2.0 + rough * 5.0) * mirror * gi.a * ao;
+        }
     }
     Surface s;
     s.color = finish(color, in.world, u, sky);
@@ -1337,7 +1356,7 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);
-    float lit = in.indoor > 0.5 ? 0.0 : shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
+    float lit = in.indoor > 0.5 ? 0.0 : sun_through(in.world, u.sun.xyz, u, near, far, noise);
     float ao = 0.35 + 0.65 * float(in.color.a);
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float green = step(base.r, base.g) * step(base.b, base.g);
@@ -1491,7 +1510,7 @@ static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> n
     float ao = float(in.color.a) * material.r;
     float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
     float lit = 0.0;
-    if (turned > 0.0) { lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise) * turned; }
+    if (turned > 0.0) { lit = sun_through(in.world, n, u, near, far, noise) * turned; }
     float3 color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, indirect(in.world, n, volume, area), u)
         + base * lamp_light(in.world, bump, volume, area) * ao;
     float3 view = normalize(u.eye.xyz - in.world);
@@ -1522,7 +1541,7 @@ fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float3 view = normalize(u.eye.xyz - in.world);
-    float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
+    float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
     float ao = 0.35 + 0.65 * float(in.color.a);
     float3 color = light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
     color += base * (float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
@@ -1615,7 +1634,7 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
     if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy)) { discard_fragment(); }
     float3 m = normals.sample(leaves, in.uv, in.layer).xyz * 2.0 - 1.0;
     float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.6, 0));
-    float lit = shadow_at(in.world, u.sun.xyz, u, near, far) * cloud_shade(in.world, u, noise);
+    float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
     float3 base = tex.rgb * in.tint;
     // The same light as the leaves of the mesh it stands for (mean occlusion of
     // the kits: 0.35 + 0.65 * 0.77), lamps included, or its tint jumps on approach.
@@ -1946,7 +1965,7 @@ static Surface character_surface(CharacterOut in, float3 base, constant Uniforms
             color = indoor_light(base, n, 1.0, 0.6);
         } else {
             float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
-            if (turned > 0) { lit = shadow_at(in.world, n, u, near, far) * cloud_shade(in.world, u, noise) * turned; }
+            if (turned > 0) { lit = sun_through(in.world, n, u, near, far, noise) * turned; }
             float4 gi = indirect(in.world, n, volume, area);
             color = light_in(base, n, lit, 1.0, gi, u) + base * lamp_light(in.world, n, volume, area);
             float rough = max(d.roughness, 0.08);
