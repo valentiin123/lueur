@@ -731,23 +731,26 @@ impl Planner {
                     let stand_in = old.filter(|_| kit && d > 14.0 * k);
                     let (near_species, near_lod) = stand_in.map_or((s, rule.near_kit.flatten().unwrap_or(close)), |o| (o, close));
                     if meets(near_class, near_box, plant) {
+                        // What is drawn: a stand-in has the size of the plant it
+                        // replaces back, and its box is tested at that size.
+                        let caster = match stand_in {
+                            Some(o) => {
+                                let mut c = scaled(*p, 1.0 / fit(&self.species, o, s));
+                                c.info[0] = o as f32;
+                                c
+                            }
+                            None => *p,
+                        };
                         // Out of the list, not out of the budget: a plant whose
                         // sphere reaches the map and whose box does not.
                         let outside = near_class != IN && near_species < SPECIES && {
                             let ends = self.species[near_species as usize].boxes[near_lod as usize];
-                            !caster_meets(near_box, p, ends)
+                            !caster_meets(near_box, &caster, ends)
                         };
                         #[cfg(test)]
                         let outside = outside && !self.every_caster;
                         if !outside {
-                            near[slot(near_species, near_lod)].push(match stand_in {
-                                Some(o) => {
-                                    let mut c = scaled(*p, 1.0 / fit(&self.species, o, s));
-                                    c.info[0] = o as f32;
-                                    c
-                                }
-                                None => *p,
-                            });
+                            near[slot(near_species, near_lod)].push(caster);
                         }
                     }
                     let inner = meets(inner_class, inner_box, plant);
@@ -1149,8 +1152,14 @@ mod tests {
 
     #[test]
     fn a_plant_left_out_of_the_near_cascade_casts_nothing_in_it() {
+        // With the scanned kit too: far off, its plants cast with the old mesh.
+        for scanned in [false, true] {
         let (mut fast, mut slow) = (Planner::new(), Planner::new());
         slow.every_caster = true;
+        if scanned {
+            fast.set_kits(&kits());
+            slow.set_kits(&kits());
+        }
         let (mut checked, mut listed) = (0, 0);
         for turn in 0..24 {
             let yaw = turn as f32 * 0.55;
@@ -1193,8 +1202,9 @@ mod tests {
                 assert!(kept.next().is_none(), "a caster was added or moved");
             }
         }
-        println!("near cascade: {listed} plants listed, {checked} left out");
+        println!("near cascade, scanned {scanned}: {listed} plants listed, {checked} left out");
         assert!(checked > 100 && listed > 100, "{checked} {listed}");
+        }
     }
 
     #[test]
