@@ -103,6 +103,14 @@ pub struct Part {
     pub roughness: f32,
 }
 
+impl Part {
+    /// Same data drawn the same way, whatever the number of indices.
+    fn same(&self, other: &Part) -> bool {
+        (self.vertex_offset, self.index_offset, self.texture, self.flags, self.roughness)
+            == (other.vertex_offset, other.index_offset, other.texture, other.flags, other.roughness)
+    }
+}
+
 pub struct Model {
     pub name: String,
     pub role: Role,
@@ -713,6 +721,15 @@ impl Cast {
             }
             actor.posed = true;
             let indoor = indoors(actor.at[0], actor.at[2]);
+            // Indices a level draws of one of its parts.
+            let drawn = |level: usize, p: &Part| {
+                if level == 0 && p.flags & FUR != 0 && model.role == Role::Resident {
+                    fur_indices(p.index_count, d)
+                } else {
+                    p.index_count
+                }
+            };
+            let both = levels[0].1 != 0.0 && levels[1].1 != 0.0;
             for (level, fade) in levels {
                 if fade == 0.0 {
                     continue;
@@ -720,11 +737,15 @@ impl Cast {
                 for p in &model.lods[level] {
                     let [x, y, z] = model.low;
                     let [a, b, c] = model.size;
-                    let index_count = if level == 0 && p.flags & FUR != 0 && model.role == Role::Resident {
-                        fur_indices(p.index_count, d)
-                    } else {
-                        p.index_count
-                    };
+                    let index_count = drawn(level, p);
+                    // Asked twice by the hand-over: once, whole, is the same picture.
+                    let mut fade = fade;
+                    if both && model.lods[1 - level].iter().any(|q| p.same(q) && drawn(1 - level, q) == index_count) {
+                        if level == 1 {
+                            continue;
+                        }
+                        fade = 1.0;
+                    }
                     self.draws.push(CastDraw {
                         vertex_offset: p.vertex_offset,
                         index_offset: p.index_offset,

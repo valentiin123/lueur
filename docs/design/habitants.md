@@ -23,7 +23,7 @@ Retour du 25/12 : des PNJ non humains, tous différents, à leurs occupations, s
 Le chat, le chien et le canard restent, à leurs affaires (assis, à l'arrêt, picorant), sans réaction au joueur.
 
 ## Construction
-`art/characters/residents.py` : corps implicite (capsules), pelage, plumage ou piquants en mèches opaques, peau lisse pour la grenouille, squelette commun (bassin, torse, tête, bras et jambes à deux segments, os propres à l'espèce), jambes et bras résolus par cinématique inverse. Clips `idle`, `walk`, `work`, `tend`. Deux niveaux : proche (mèches complètes) et lointain (peau simplifiée, mêmes couleurs, quelques mèches élargies), échange tramé de 0,25 s, au-delà de 8 m (retour sous 7 m).
+`art/characters/residents.py` : corps implicite (capsules), pelage, plumage ou piquants en mèches opaques, peau lisse pour la grenouille, squelette commun (bassin, torse, tête, bras et jambes à deux segments, os propres à l'espèce), jambes et bras résolus par cinématique inverse. Clips `idle`, `walk`, `work`, `tend`. Deux niveaux : proche (mèches complètes) et lointain (peau simplifiée, mêmes couleurs ; habitants : premier quart des mêmes mèches ; animaux : moins de mèches, élargies), relais tramé continu de 7 à 10 m.
 
 ## Marche sans glissement
 Le clip est construit pour une vitesse `v_ref` : le pied d'appui recule exactement à `v_ref`. La cadence est `vitesse réelle / v_ref`, donc la phase avance avec la distance parcourue. Reste un léger glissement pendant le fondu de 0,15 s au départ et à l'arrivée.
@@ -60,3 +60,13 @@ Avant (humains) : 4 × 32 k + 3 animaux à 16-32 k, sans niveau lointain, soit �
 - Poses d'un même geste trop proches en image fixe ; écart proche/lointain encore visible sur certains (chapeau, linge).
 - Prises manquées jusqu'à 23 mm pendant la marche ou le balayage (brioche, brosse, pli, sillage).
 - Partie Swift et Metal non compilée, jamais vue sur iPhone.
+
+## Optimisations à image égale (écrit avant le code)
+| Quoi | Algorithme | Coût | Écarté |
+|---|---|---|---|
+| Fourrure lointaine | les mèches lointaines sont le premier quart des proches : le cuiseur voit que leurs octets (sommets, indices) sont un préfixe d'une partie déjà écrite et pointe dessus | cuisson O(parties²) sur ~100 parties ; rien à l'image | un champ de plus dans le format |
+| Partie commune aux deux niveaux | pendant la bande, si les deux niveaux demandent le même dessin (mêmes décalages, nombre, matière), un seul, opaque | O(parties² d'un modèle ≤ 5²) par acteur dans la bande | tramer deux fois la même géométrie |
+| Sommets identiques | à la cuisson, sommets de 24 octets égaux fusionnés (hors fourrure, dont l'ordre porte l'amincissement) ; triangles d'indices répétés retirés | cuisson O(n log n) ; mêmes triangles à l'écran | simplifier encore le maillage (changerait l'image) |
+| Niveau lointain | bande de 7 à 10 m, part tramée fonction de la distance seule | les deux maillages (hors fourrure) dans la bande | fondu en temps (se voit) ; géomorphose (pas de correspondance entre les sommets) |
+
+Appels de dessin : fusionner peau, fourrure et yeux demanderait la rugosité par sommet (changement Metal) pour ≤ 53 appels : non fait.
