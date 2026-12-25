@@ -9,6 +9,7 @@ pub mod pack;
 pub mod planner;
 pub mod player;
 pub mod settings;
+pub mod touch;
 pub mod trial;
 pub mod village;
 pub mod water;

@@ -91,6 +91,11 @@ void noolume_free(NoolumeGame *game);
 const char *noolume_settings_template(void);
 const char *noolume_errors(NoolumeGame *game);
 float noolume_look_speed(const NoolumeGame *game);
+// The fingers (core/src/touch.rs). phase: 0 began, 1 moved, 2 ended, else cancelled.
+typedef struct { float stick[2], drag[2]; uint32_t jump, touched; } NoolumeTouchRead;
+void noolume_touch(NoolumeGame *game, uint64_t id, uint32_t phase, float x, float y, float width, double time);
+void noolume_touch_clear(NoolumeGame *game);
+NoolumeTouchRead noolume_touch_read(NoolumeGame *game, double time);
 NoolumeFrame noolume_frame(NoolumeGame *game, const NoolumeInput *input);
 void noolume_record_sown(NoolumeGame *game, int32_t cx, int32_t cz, uint32_t level, uint32_t count);
 uint32_t noolume_sample(NoolumeGame *game, NoolumeSample sample, NoolumeHitch hitch);
