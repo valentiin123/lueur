@@ -44,8 +44,6 @@ struct State {
     /// Ground nodes asked for, the nearest last, and the one being made.
     nodes: Vec<(f32, [f32; 3])>,
     making_node: Option<ground::Key>,
-    /// A cell and a node in turn.
-    node_turn: bool,
     store: Store,
     quit: bool,
 }
@@ -83,8 +81,9 @@ fn work(shared: Shared) {
             s = woken;
             continue;
         };
-        s.node_turn = !s.node_turn;
-        if !s.nodes.is_empty() && (s.node_turn || s.queue.is_empty()) {
+        // Cells first: a node takes about a tenth of a frame, and only when no
+        // cell is waiting.
+        if s.queue.is_empty() {
             let Some((_, [x, z, size])) = s.nodes.pop() else { continue };
             s.making_node = Some(ground::key(x, z, size));
             let store = s.store.clone();

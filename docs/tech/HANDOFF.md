@@ -1,3 +1,25 @@
+# Passation 0.16.0
+
+Version 0.16.0 (16), Noolum, `com.valentiin.noolum`, ni signature ni profil. Rien n'est essayé sur appareil. Réunit `fix/lointain`, `perf/mesures-relue`, `perf/sol` (relue : cellules avant les tuiles, voir `optim-sol.md`).
+
+IPA `noolum-0.16.0-bbc514c-unsigned.ipa` (Drive `04-builds/`, 116 493 498 octets), run 51826165017 vert avec simulateurs (13 tests, 1 sauté, 0 échec inattendu). Au simulateur (MSAA, sans MetalFX temporel), une trame en points reste signalée sur des surfaces (analyse visuelle, non mesurée) : la correction ne touche pas ce mode.
+
+## Test de marche (run 51821663887, mêmes chiffres au 51826165017)
+- Village : pire pas 2,78 % (pas 29), pas 25 à 32 au-dessus de 1,5 %, médiane 1,18 %. 0.15 : 3,1 %.
+- Champs : 0,92 % (objectif atteint). 0.15 : 2,1 %.
+- Seuil bloquant : 2,9 % (0.15 : 4 % ; les 2,5 % écrits dans `fix/lointain`, jamais exécutés, n'étaient pas tenus).
+- Cause des pas 25 à 32 : non établie (changements surtout sur la grande couronne à droite et l'herbe).
+
+## Pointillé à l'arrêt
+- Prouvé : des bandes de fondu restent tramées caméra fixe (`testDitheredLevelsAtRest` : 0,40 % et 1,72 % des pixels dépendent de la phase, bruit 0,003 %). Surtout végétation et sol ; sur murs et toits, seulement quelques pixels de bord.
+- Changement : en mode temporel, la trame suit le jitter (les ombres gardent une trame fixe). Non prouvé sur appareil : MetalFX temporel absent du runner ; risque de scintillement à vérifier.
+
+## Images de référence
+`lake`, `meadow`, `ipad` refaites depuis le run 51821663887 (différences vues sur l'herbe seulement). La comparaison avec les shaders de `main` est sautée (nouveaux shaders d'ombre).
+
+## Reste
+- Pas 25 à 32 du village ; pointillé à juger sur iPhone ; retards de cellules et chauffe des tuiles à mesurer sur iPhone.
+
 # Passation 0.15.0
 
 IPA `noolum-0.15.0-d2a82de-unsigned.ipa` (Drive `04-builds/`), run 51809575631 vert (un échec attendu : test de marche). Noolum, `com.valentiin.noolum`, 0.15.0 (15), ni signature ni profil. Rien n'est essayé sur appareil. La branche `proof/0.15-pop` (preuves, étape CI temporaire) peut être supprimée.

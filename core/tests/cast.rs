@@ -160,10 +160,12 @@ fn poses_fades_greetings_and_no_allocation() {
     // Near the camera the full model, far the light one, both while handing over.
     let lod = |c: &Cast| c.draws.iter().filter(|d| d.palette == 0).map(|d| (d.index_count, d.fade)).collect::<Vec<_>>();
     assert_eq!(lod(&cast), [(6, 1.0)]);
-    cast.update(1.0 / 60.0, &state, state.at, &ALL, &indoors);
+    // Halfway between the two distances: both, sharing the pixels.
+    let halfway = [state.at[0], state.at[1], state.at[2] + 3.25];
+    cast.update(1.0 / 60.0, &state, halfway, &ALL, &indoors);
     let both = lod(&cast);
     assert!(both.len() == 2 && both[0].1 == -both[1].1, "{both:?}");
-    (0..30).for_each(|_| cast.update(1.0 / 60.0, &state, state.at, &ALL, &indoors));
+    cast.update(1.0 / 60.0, &state, state.at, &ALL, &indoors);
     assert_eq!(lod(&cast), [(3, 1.0)]);
 
     // Behind the eye: nothing posed, nothing drawn.

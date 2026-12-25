@@ -5,11 +5,12 @@
 
 | Demande | État | Agent |
 |---|---|---|
-| 0.16.0 : transitions au loin, essais comparables, sol en fond | en cours | sa-0-2adc78c7 |
+| 0.16.0 : transitions au loin, essais comparables, sol en fond | livrée (bbc514c), non essayée sur iPhone ; au village le pire pas est à 2,78 % pour 1,5 % visé | terminé |
 | Caméra, étages, murs en fondu, traversées à zéro | en cours | sa-0-2e296d6f |
 | Pompli v9 | livrée et montrée ; couleur et réactions validées, élasticité refaite en v10 | terminé |
 | PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
 | Optimisation, vague 1 : plantes CPU (perf/plantes-cpu, ~0,1 ms), pixels (perf/pixels, pas de gain notable), taille (perf/taille, 2,4 Mo) | faits, non relus, hors 0.16 | relecture et suite lancées |
 | Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
-| Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
-| Recherche : services gratuits et offres étudiantes après Modal (GPU, machines plus puissantes, compilation iOS) ; analyse seulement, aucune inscription | en cours | 3 agents de recherche |
+| Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
+| Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
+| Autres GPU gratuits et autres options de compilation | fait : docs/services/gpu2.md et build2.md ; aucune inscription | terminé |

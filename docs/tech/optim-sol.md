@@ -16,7 +16,7 @@ La téléportation (chargement complet, imprévisible) et la marche n'ont pas le
 - On ne prépare pas ce que le moteur tient : le cœur note l'image où chaque tuile était dans `plan.nodes`.
   Le moteur ne libère qu'après 600 images sans usage ; le cœur la redemande dès 300.
 - Relevé : tous les 4 m parcourus ou toutes les 60 images. Trié de la plus proche à la plus lointaine.
-- Le fil existant (`cells`) alterne une cellule et une tuile.
+- Le fil existant (`cells`) fait les cellules d'abord ; une tuile seulement quand aucune cellule n'attend (0.16).
 - Verrous : la prise fait `try_read` (les fils de `concurrentPerform` ne se gênent pas), le relevé `try_write` ;
   seul le fil de fond attend. Verrou occupé : la tuile est calculée dans l'image, identique.
 - Les bornes (`NODE_BOUNDS`, qui servent au culling) ne sont publiées qu'à la prise, comme avant au maillage :
@@ -81,3 +81,12 @@ clé d'ombre 0,05). La recopie des listes dans `plan.instances` ne pèse que 0,0
 boucle par plante, dont les tests de sphère sont déjà en SIMD. **Aucun changement retenu.**
 Piste non essayée : calculer à la création de la cellule ce qui ne dépend pas de la caméra (plante remplacée,
 taille d'extinction des pierres, droit à une ombre). Gain non mesuré.
+
+## Relecture et réunion avec la 0.16 (25/12)
+Relu par un agent qui ne l'a pas écrit : verrous (seul le fil de fond attend), aucune allocation par image après
+le départ, sortie inchangée. Changement : priorité aux cellules. Réuni avec `fix/lointain`, le sommet de sol
+fait 32 octets (tuile 35 Ko, pas 24).
+
+Cellules en retard après priorité (VPS, pas iPhone) : course loin 0 (avant 4), demi-tours 0 (avant 7),
+vitesse maximale 0, marche loin 0 ; marche village 3, comme la base sans `perf/sol` (3) ; téléportation 1
+(scénario absent du banc de base). Tuiles : `nodes_are_ready_before_the_engine_asks_and_are_the_same` passe.

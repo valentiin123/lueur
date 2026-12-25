@@ -244,7 +244,7 @@ pub fn terrain_nodes_into(px: f32, pz: f32, out: &mut Vec<Node>) {
     }
 }
 
-/// Terrain vertex, 20 bytes, read as is by the vertex shader.
+/// Terrain vertex, 32 bytes, read as is by the vertex shader.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ground {
