@@ -148,7 +148,7 @@ fn hash_kept(h: &mut u64, p: &lueur_core::planner::Plan) {
 fn build_nodes(g: &Game, built: &mut std::collections::HashSet<[u32; 3]>) {
     for n in &g.plan.nodes {
         if built.insert([n.x.to_bits(), n.z.to_bits(), n.size.to_bits()]) {
-            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4] };
+            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4], coarse_height: 0.0, coarse_normal: [0; 4], coarse_cover: [0; 4] };
             let mut out = vec![blank; meadow::NODE_VERTICES];
             // As the engine: ready or made now.
             unsafe { ground::node_into(&g.world, n.x, n.z, n.size, out.as_mut_ptr()) };
@@ -309,7 +309,7 @@ fn main() {
             g.set_kits(&kits);
             g.place(at[0], at[1], at[2], at[3]);
             let mut engine = Engine::default();
-            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4] };
+            let blank = meadow::Ground { position: [0.0; 3], normal: [0; 4], cover: [0; 4], coarse_height: 0.0, coarse_normal: [0; 4], coarse_cover: [0; 4] };
             engine.out = vec![blank; meadow::NODE_VERTICES];
             for _ in 0..60 {
                 g.frame(&input());
