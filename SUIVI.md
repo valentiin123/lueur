@@ -9,7 +9,7 @@
 | Caméra, étages, murs en fondu, traversées à zéro | en cours | sa-0-2e296d6f |
 | Pompli v9 | livrée et montrée ; couleur et réactions validées, élasticité refaite en v10 | terminé |
 | PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
-| Agents d'optimisation à chaque vague | à lancer | |
-| Continuer à améliorer tout ce qu'il a déjà signalé (voir docs/00-cahier-des-charges.md) | à lancer : inventaire demande par demande | |
+| Optimisation, vague 1 : plantes CPU (perf/plantes-cpu, ~0,1 ms), pixels (perf/pixels, pas de gain notable), taille (perf/taille, 2,4 Mo) | faits, non relus, hors 0.16 | relecture et suite lancées |
+| Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
 | Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
 | Recherche : services gratuits et offres étudiantes après Modal (GPU, machines plus puissantes, compilation iOS) ; analyse seulement, aucune inscription | en cours | 3 agents de recherche |
