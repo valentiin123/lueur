@@ -87,6 +87,9 @@ pub struct Sound {
     /// Seconds left of the current music or silence stretch.
     stretch: f32,
     resting: bool,
+    /// Seconds into the current music stretch: the app starts its loops from
+    /// the top after a rest, so the turns are counted from there.
+    played: f32,
     pulse: f32,
 }
 
@@ -186,13 +189,15 @@ impl Sound {
         if self.stretch <= 0.0 {
             self.resting = !self.resting;
             self.stretch = if self.resting { 60.0 + self.random() * 60.0 } else { LOOP * (1.0 + (self.random() * 2.0).floor()) };
+            self.played = 0.0;
         }
         // The pulse joins a long run and leaves slowly.
         let run = if s.speed > 2.0 { 1.0 } else { -0.5 };
         self.pulse = (self.pulse + run * dt / 3.0).clamp(0.0, 1.0);
         if !self.resting {
             // The motif opens the game, then steps back one loop in two.
-            let turn = (self.time / LOOP) as u32 % 2 == 0;
+            let turn = (self.played / LOOP) as u32 % 2 == 0;
+            self.played += dt;
             let melody = if turn { 1.0 } else if self.awake >= 0.65 { 0.35 } else { 0.0 };
             out.music = [1.0, if self.awake >= 0.35 { 1.0 } else { 0.0 }, melody, if self.pulse > 0.66 { 0.8 } else { 0.0 }];
         }
@@ -262,5 +267,21 @@ mod tests {
             if f.music[0] > 0.0 { played += 1 } else { silent += 1 }
         }
         assert!(silent > 60 * 60 && played > 60 * 180);
+    }
+
+    #[test]
+    fn every_stretch_opens_with_the_motif() {
+        let mut s = Sound::default();
+        let (mut before, mut returns) = (true, 0);
+        for _ in 0..60 * 1800 {
+            let f = step(&mut s, 0.0, [true; 2], 0, false);
+            let music = f.music[0] > 0.0;
+            if music && !before {
+                assert_eq!(f.music[2], 1.0);
+                returns += 1;
+            }
+            before = music;
+        }
+        assert!(returns >= 3);
     }
 }

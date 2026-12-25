@@ -658,7 +658,6 @@ impl Site {
         self.rooms.iter().map(|r| (r, r.depth_in(x, z))).find(|r| r.1 > 0.0)
     }
 
-    /// How much indoors the walker at `(x, z)` is, 0 to 1.
     /// Room the point is well inside.
     pub fn room_index(&self, x: f32, z: f32) -> Option<usize> {
         self.rooms.iter().position(|r| r.depth_in(x, z) > 0.5)
@@ -695,6 +694,7 @@ impl Site {
         self.on_bridge(x, z) || ((x0..x1).contains(&lx) && (z0..z1).contains(&lz))
     }
 
+    /// How much indoors the walker at `(x, z)` is, 0 to 1.
     pub fn indoors(&self, x: f32, z: f32) -> f32 {
         self.room_at(x, z).map_or(0.0, |r| r.1)
     }
