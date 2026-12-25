@@ -12,3 +12,4 @@
 | Agents d'optimisation à chaque vague | à lancer | |
 | Continuer à améliorer tout ce qu'il a déjà signalé (voir docs/00-cahier-des-charges.md) | à lancer : inventaire demande par demande | |
 | Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
+| Recherche : services gratuits et offres étudiantes après Modal (GPU, machines plus puissantes, compilation iOS) ; analyse seulement, aucune inscription | en cours | 3 agents de recherche |
