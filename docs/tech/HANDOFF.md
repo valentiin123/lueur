@@ -2,7 +2,9 @@
 
 Version 0.16.0 (16), Noolum, `com.valentiin.noolum`, ni signature ni profil. Rien n'est essayé sur appareil. Réunit `fix/lointain`, `perf/mesures-relue`, `perf/sol` (relue : cellules avant les tuiles, voir `optim-sol.md`).
 
-## Test de marche (run 51821663887, runner macOS)
+IPA `noolum-0.16.0-bbc514c-unsigned.ipa` (Drive `04-builds/`, 116 493 498 octets), run 51826165017 vert avec simulateurs (13 tests, 1 sauté, 0 échec inattendu). Au simulateur (MSAA, sans MetalFX temporel), une trame en points reste signalée sur des surfaces (analyse visuelle, non mesurée) : la correction ne touche pas ce mode.
+
+## Test de marche (run 51821663887, mêmes chiffres au 51826165017)
 - Village : pire pas 2,78 % (pas 29), pas 25 à 32 au-dessus de 1,5 %, médiane 1,18 %. 0.15 : 3,1 %.
 - Champs : 0,92 % (objectif atteint). 0.15 : 2,1 %.
 - Seuil bloquant : 2,9 % (0.15 : 4 % ; les 2,5 % écrits dans `fix/lointain`, jamais exécutés, n'étaient pas tenus).
