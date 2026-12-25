@@ -703,7 +703,8 @@ public final class Renderer {
         // Opaque first, alpha tested after: the depth they leave spares the
         // shading of hidden leaves.
         for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
-            e.setRenderPipelineState(set.village)
+            // Discarding only while the view is cut open: it costs the early depth test.
+            e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.villageFade : set.village)
             drawVillage(e, d)
         }
 
