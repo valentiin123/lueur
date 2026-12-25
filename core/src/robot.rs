@@ -162,6 +162,64 @@ fn head(p: &Player) -> V3 {
     [p.x, p.height + 0.75, p.z]
 }
 
+#[derive(Default)]
+struct Tried {
+    ends: Vec<Player>,
+    moved: f32,
+    through_wall: usize,
+    jumping: usize,
+    fell: usize,
+    crossed: Vec<u32>,
+}
+
+/// The eight moves tried from place `n`.
+fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, speed: f32, n: usize, (x, z, y): (f32, f32, f32)) -> Tried {
+    let mut found = Tried::default();
+        let mut p = start;
+        for k in 0..8 {
+            let yaw = k as f32 * std::f32::consts::FRAC_PI_4;
+            p.restore(w, x, y, z, yaw);
+            let jumping = k % 2 == 0 && (n % 5 == 0);
+            let fast = if n % 3 == 0 { speed * 0.3 } else { speed };
+            let frames = if jumping { 40 } else if n % 3 == 0 { 24 } else { 8 };
+            for f in 0..frames {
+                let from = [p.x, p.height + 0.55, p.z];
+                p.jump(jumping && f < 20);
+                p.step(w, DT, [0.0, 1.0], [0.0; 2], fast);
+                let to = [p.x, p.height + 0.55, p.z];
+                if let Some(i) = oracle.hits(from, to) {
+                    if std::env::var("ROBOT_CROSS").is_ok() {
+                        let d = sub(to, from);
+                        let tri = oracle.tris.iter().zip(&oracle.ids).find(|p| *p.1 == i && hit(from, d, p.0)).unwrap().0;
+                        let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+                        let n = scale(n, 1.0 / dot(n, n).sqrt());
+                        let lo: V3 = std::array::from_fn(|k| tri[0][k].min(tri[1][k]).min(tri[2][k]));
+                        let hi: V3 = std::array::from_fn(|k| tri[0][k].max(tri[1][k]).max(tri[2][k]));
+                        let v = |p: V3| format!("{:.2} {:.2} {:.2}", p[0] - village::ORIGIN.0, p[1] - village::LEVEL, p[2] - village::ORIGIN.1);
+                        println!("CROSS {} {i} from {} to {} n {:.1} {:.1} {:.1} lo {} hi {}", jumping as u8, v(from), v(to), n[0], n[1], n[2], v(lo), v(hi));
+                    }
+                    if jumping {
+                        found.jumping += 1;
+                    } else {
+                        found.through_wall += 1;
+                        found.crossed.push(i);
+                    }
+                }
+                if p.height < site.surface(p.x, p.z).unwrap_or(0.0) - 0.6 {
+                    found.fell += 1;
+                }
+            }
+            found.moved = found.moved.max((p.x - x).hypot(p.z - z));
+            // Settle before the cell is written down.
+            for _ in 0..30 {
+                p.jump(false);
+                p.step(w, DT, [0.0; 2], [0.0; 2], speed);
+            }
+            found.ends.push(p);
+        }
+    found
+}
+
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
@@ -177,6 +235,35 @@ fn robot_walks_the_cooked_village() {
     // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
     let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
 
+    // `ROBOT_PROBE="x z y"` (village coordinates): where each move from there ends.
+    if let Ok(at) = std::env::var("ROBOT_PROBE") {
+        let v: Vec<f32> = at.split(' ').map(|v| v.parse().unwrap()).collect();
+        let (x, z, y) = (v[0] + village::ORIGIN.0, v[1] + village::ORIGIN.1, v[2] + village::LEVEL);
+        let speed = 3.8;
+        let mut p = Player::new(&w);
+        println!("PROBE free {} surface {:?} ceiling {:.2} outside {:.2}", site.free(x, z, y), site.surface(x, z).map(|g| g - village::LEVEL), site.ceiling(x, z, y) - village::LEVEL, site.outside(x, z));
+        for k in 0..8 {
+            let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let line: String = (1..=7).map(|i| {
+                let at = |i: i32| (x + c * 0.08 * i as f32, y, z + s * 0.08 * i as f32);
+                format!("{}{} ", if site.enters(at(i - 1), at(i)) { 'V' } else { '.' }, if site.free(at(i).0, at(i).2, y) { '.' } else { 'B' })
+            }).collect();
+            println!("PROBE line {c:.1} {s:.1}: {line} solid {}", site.in_solid(x, y, z));
+        }
+        for k in 0..16 {
+            p.restore(&w, x, y, z, (k % 8) as f32 * std::f32::consts::FRAC_PI_4);
+            for f in 0..if k >= 8 { 40 } else { 24 } {
+                p.jump(k >= 8 && f < 20);
+                p.step(&w, DT, [0.0, 1.0], [0.0; 2], speed);
+            }
+            for _ in 0..30 {
+                p.jump(false);
+                p.step(&w, DT, [0.0; 2], [0.0; 2], speed);
+            }
+            println!("PROBE {k} -> {:.2} {:.2} y {:.2}", p.x - village::ORIGIN.0, p.z - village::ORIGIN.1, p.height - village::LEVEL);
+        }
+        return;
+    }
     // The places found are kept in `ROBOT_SPOTS`, to measure the camera again
     // without searching.
     let cache = std::env::var("ROBOT_SPOTS").ok();
@@ -200,69 +287,51 @@ fn robot_walks_the_cooked_village() {
     let mut entered = vec![false; rooms];
     let mut crossed = HashMap::new();
     let clock = std::time::Instant::now();
-    while let Some(n) = queue.pop_front() {
-        let (x, z, y) = at[n];
-        if n % 2000 == 0 {
-            eprintln!("BFS {n}/{} {:.0?}", at.len(), clock.elapsed());
-        }
-        let mut moved = 0.0_f32;
-        for k in 0..8 {
-            let yaw = k as f32 * std::f32::consts::FRAC_PI_4;
-            p.restore(&w, x, y, z, yaw);
-            let jumping = k % 2 == 0 && (n % 5 == 0);
-            let fast = if n % 3 == 0 { speed * 0.3 } else { speed };
-            let frames = if jumping { 40 } else if n % 3 == 0 { 24 } else { 8 };
-            for f in 0..frames {
-                let from = [p.x, p.height + 0.55, p.z];
-                p.jump(jumping && f < 20);
-                p.step(&w, DT, [0.0, 1.0], [0.0; 2], fast);
-                let to = [p.x, p.height + 0.55, p.z];
-                if let Some(i) = oracle.hits(from, to) {
-                    if std::env::var("ROBOT_CROSS").is_ok() {
-                        let d = sub(to, from);
-                        let tri = oracle.tris.iter().zip(&oracle.ids).find(|p| *p.1 == i && hit(from, d, p.0)).unwrap().0;
-                        let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
-                        let n = scale(n, 1.0 / dot(n, n).sqrt());
-                        let lo: V3 = std::array::from_fn(|k| tri[0][k].min(tri[1][k]).min(tri[2][k]));
-                        let hi: V3 = std::array::from_fn(|k| tri[0][k].max(tri[1][k]).max(tri[2][k]));
-                        let v = |p: V3| format!("{:.2} {:.2} {:.2}", p[0] - village::ORIGIN.0, p[1] - village::LEVEL, p[2] - village::ORIGIN.1);
-                        println!("CROSS {} {i} from {} to {} n {:.1} {:.1} {:.1} lo {} hi {}", jumping as u8, v(from), v(to), n[0], n[1], n[2], v(lo), v(hi));
-                    }
-                    if jumping {
-                        t.through_wall_jumping += 1;
-                    } else {
-                        t.through_wall += 1;
-                        *crossed.entry(i).or_insert(0u32) += 1;
-                    }
+    // Breadth first, one wave at a time shared between the cores, then written
+    // down in order: the same places as one thread would find.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    while !queue.is_empty() {
+        let wave: Vec<(usize, (f32, f32, f32))> = queue.drain(..).map(|n| (n, at[n])).collect();
+        eprintln!("BFS {}/{} {:.0?}", wave[0].0, at.len(), clock.elapsed());
+        let share = wave.len().div_ceil(cores);
+        let tried: Vec<Tried> = std::thread::scope(|s| {
+            let jobs: Vec<_> = wave
+                .chunks(share)
+                .map(|part| {
+                    let (w, oracle) = (&w, &oracle);
+                    s.spawn(move || part.iter().map(|&(n, from)| try_moves(site, w, oracle, start, speed, n, from)).collect::<Vec<_>>())
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        for (&(n, (x, z, y)), found) in wave.iter().zip(tried) {
+            t.through_wall += found.through_wall;
+            t.through_wall_jumping += found.jumping;
+            t.fell += found.fell;
+            for i in found.crossed {
+                *crossed.entry(i).or_insert(0u32) += 1;
+            }
+            for p in found.ends {
+                if site.outside(p.x, p.z) > 0.0 {
+                    continue;
                 }
-                if p.height < site.surface(p.x, p.z).unwrap_or(0.0) - 0.6 {
-                    t.fell += 1;
+                for (i, e) in entered.iter_mut().enumerate() {
+                    *e |= site.in_volume(i, p.x, p.height, p.z);
                 }
+                let next = *ids.entry(key(&p)).or_insert_with(|| {
+                    at.push((p.x, p.z, p.height));
+                    back.push(Vec::new());
+                    queue.push_back(at.len() - 1);
+                    at.len() - 1
+                });
+                back[next].push(n);
             }
-            moved = moved.max((p.x - x).hypot(p.z - z));
-            // Settle before the cell is written down.
-            for _ in 0..30 {
-                p.jump(false);
-                p.step(&w, DT, [0.0; 2], [0.0; 2], speed);
+            if found.moved < 0.12 {
+                println!("ROBOT stuck at {:.2} {:.2} y {:.2} moved {:.3} free {}", x - village::ORIGIN.0, z - village::ORIGIN.1, y - village::LEVEL, found.moved, site.free(x, z, y));
+                t.stuck += 1;
             }
-            if site.outside(p.x, p.z) > 0.0 {
-                continue;
-            }
-            for (i, e) in entered.iter_mut().enumerate() {
-                *e |= site.in_volume(i, p.x, p.height, p.z);
-            }
-            let next = *ids.entry(key(&p)).or_insert_with(|| {
-                at.push((p.x, p.z, p.height));
-                back.push(Vec::new());
-                queue.push_back(at.len() - 1);
-                at.len() - 1
-            });
-            back[next].push(n);
+            assert!(at.len() < 200_000);
         }
-        if moved < 0.12 {
-            t.stuck += 1;
-        }
-        assert!(at.len() < 200_000);
     }
     t.cells = at.len();
     t.rooms = rooms;
@@ -316,6 +385,10 @@ fn robot_walks_the_cooked_village() {
     }
     t.trapped = home.iter().filter(|&&h| !h).count();
     for (n, c) in at.iter().enumerate().filter(|c| !home[c.0]).take(6) {
+        for &m in back[n].iter().filter(|&&m| home[m]).take(3) {
+            let (x, z, y) = at[m];
+            println!("ROBOT into trap from {m} {:.2} {:.2} y {:.2}", x - village::ORIGIN.0, z - village::ORIGIN.1, y - village::LEVEL);
+        }
         println!("ROBOT trapped {n} at {:.2} {:.2} y {:.2}", c.0 - village::ORIGIN.0, c.1 - village::ORIGIN.1, c.2 - village::LEVEL);
     }
     let mut crossed: Vec<_> = crossed.into_iter().collect();

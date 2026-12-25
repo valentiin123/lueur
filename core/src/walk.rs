@@ -138,10 +138,13 @@ impl Site {
         // Straight and pushed back; then turned more and more, both ways, which
         // runs along walls the push cannot solve and slips round corners.
         const TURNS: [(f32, f32); 7] = [(1.0, 0.0), (0.866, 0.5), (0.866, -0.5), (0.5, 0.866), (0.5, -0.866), (0.17, 0.985), (0.17, -0.985)];
+        let mut shut = None;
         for (c, s) in TURNS {
             let (mx, mz) = ((dx * c - dz * s) * c, (dx * s + dz * c) * c);
             let (px, pz) = self.pushed(x + mx, z + mz, feet);
-            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.allowed(px, pz, feet, grounded) && !self.enters((x, feet, z), (px, feet, pz)) {
+            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.allowed(px, pz, feet, grounded)
+                && (!self.enters((x, feet, z), (px, feet, pz)) || *shut.get_or_insert_with(|| self.shut_in(x, z, feet)))
+            {
                 return (px, pz);
             }
         }
@@ -153,7 +156,10 @@ impl Site {
     /// height in the old place, or pushed out of the shapes; else, going up, not
     /// at all. Going down with nowhere to go, gravity wins.
     pub fn landing(&self, before: (f32, f32, f32), now: (f32, f32, f32)) -> (f32, f32, f32) {
-        let may = |p: (f32, f32, f32)| !self.enters(before, p) && self.free(p.0, p.2, p.1);
+        let may = |p: (f32, f32, f32)| {
+            // Not over something thin either: the half way is free too.
+            !self.enters(before, p) && self.free(p.0, p.2, p.1) && self.free((before.0 + p.0) * 0.5, (before.2 + p.2) * 0.5, p.1)
+        };
         if may(now) {
             return now;
         }
@@ -186,7 +192,29 @@ impl Site {
             let t = i as f32 / steps as f32;
             (from.0 + (to.0 - from.0) * t, feet, from.1 + (to.1 - from.1) * t)
         };
-        (0..steps).all(|i| !self.enters(at(i), at(i + 1)))
+        // Once out in the open, nothing shut is gone through again.
+        let mut open = false;
+        (0..steps).all(|i| {
+            let (x, feet, z) = at(i + 1);
+            let free = self.free(x, z, feet);
+            let through = open && !free;
+            open |= free;
+            !through && !self.enters(at(i), at(i + 1))
+        })
+    }
+
+    /// Whether the voxel rule leaves no straight way of 0.4 m out of here. Such
+    /// a pocket lifts the rule: a wall gone through is bad, a walker shut in
+    /// for good is worse.
+    fn shut_in(&self, x: f32, z: f32, feet: f32) -> bool {
+        // Judged on the floor below: a jump does not open a pocket.
+        let feet = self.support(x, z, feet, feet);
+        !(0..8).any(|k| {
+            let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let at = |i: u32| (x + c * 0.08 * i as f32, feet, z + s * 0.08 * i as f32);
+            // The bits first: the shapes are the dear part.
+            (1..=5).all(|i| !self.enters(at(i - 1), at(i))) && (1..=5).all(|i| self.free(at(i).0, at(i).2, feet))
+        })
     }
 
     /// The closest free place, searched on growing rings: one reached without

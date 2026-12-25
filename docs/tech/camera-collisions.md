@@ -21,7 +21,14 @@ Coût par pas : O(1) en balayages (2, 4 en marchant). Écartés : bras collé, t
 1. Partout, maisons comprises, un déplacement est refusé si le centre (pieds + 0,55 m, le point que suit le robot) passe d'un voxel vide à un voxel plein. Un héros déjà dans un voxel reste libre d'en sortir : la règle ne crée pas de position interdite.
 2. À la marche, le refus entre dans les essais tournés existants : on glisse le long de l'obstacle.
 3. Après la hauteur (`Site::landing`), si l'arrivée entre dans un voxel **ou n'est plus libre** (sinon le pas suivant la « libère » en la projetant jusqu'à 6 m, à travers un mur) : ancienne place à la nouvelle hauteur ; sinon repoussée hors des boîtes (0,2 m au plus) ; sinon glissée de 0,08 puis 0,15 m dans 8 directions (« coin au plafond ou rebord » de `camera-mouvement.md`) ; sinon, en montée, rester ; en descente, laisser tomber (jamais de héros suspendu). La recherche de place libre préfère une place atteinte sans rien traverser.
+4. Contre les poches : si aucune ligne droite de 0,4 m ne sort d'ici sous la règle 1, elle est levée à la marche (un mur traversé vaut mieux qu'un héros enfermé). Calculé seulement quand un essai est refusé par la règle.
 Coût : un bit lu par essai, sans allocation ; image GPU inchangée. Écartés : les trois hauteurs de `BODY` dans les maisons (ferment pièces et portes) ; des triangles en mémoire (exact, mais plusieurs Mo et un balayage par pas).
+
+## Caméra à l'étage (fix/camera-2) : essais mesurés, non retenus
+Algorithmes essayés, mêmes lieux (bras < 0,8 m / dans la géométrie / héros masqué, sur 14 508 vues ; départ 10 248 / 2 667 / 1 209) :
+- bras minimal de 0,81 m comme au rez : 8 / 4 378 / 3 774, pires que `main` (4 248 / 1 567) ;
+- monter jusqu'à 0,81 m de la tête, au plus à plafond − 0,15 (`camera-mouvement.md` 4.4), visée basculée : 10 023 / 3 816 / 1 355. Peu de bras gagné : les combles sont bas.
+Le code de départ est gardé. À régler avec l'art (plus de hauteur ou de recul à l'étage), puis à juger à l'œil avec la découpe.
 
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si :
