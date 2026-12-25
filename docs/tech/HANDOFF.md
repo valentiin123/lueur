@@ -7,6 +7,10 @@
 - À-coups : attribution à la bonne image (cause des 217 ms inconnue).
 - Ciel : bords des nuages adoucis près de l'horizon.
 
+- Corrigé avant livraison : `flat_uv` touchait le feuillage (pétales et feuilles de lierre disparus) ; il ne s'applique plus qu'aux maillages opaques.
+- Images de référence refaites (run 51702972248) : le run 51694644680 tournait à 889150c, celles de 0.10.0 ne correspondaient plus au village. Base de comparaison des shaders : `engine/Tests/reference/shaders-baseline`.
+- Contient le village de main (f77087d : grain sur toutes les surfaces).
+
 ## Reste
 - Chauffe (rien de plus que main), relecture par un autre agent (règle 4), chargement au loin des ombres et des arbustes (non traité).
 - `art/village` : uv des murs de `houses.wall` décalées avec `/1.6` quelle que soit la matière (raccords visibles possibles sur argile et brique) ; textures d'enduit peu contrastées.
