@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The inhabitants of Noolum: nine original creatures, each with its trade, built from code.
 
-    python3 art/characters/residents.py [name ...]   -> build/res_<name>.glb and its levels res_<name>_lod1..5.glb
+    xvfb-run -a python3 art/characters/residents.py [name ...]   -> build/res_<name>.glb and its levels res_<name>_lod1..5.glb
 
 One biped skeleton; legs and arms are solved by two-bone IK from targets given per clip.
 The walk moves the planted foot backwards at exactly `walk_speed_mps`, so that a cadence of
 speed / walk_speed_mps does not slide.
 """
+import multiprocessing
 import os
 import sys
 
@@ -15,6 +16,7 @@ from scipy.spatial import cKDTree
 
 import gltf
 import lod
+import preview
 from animals import Body
 from outfit import Kit, grain, grip_offset, hand, leaf, occlusion, skin
 from common import BUILD, blades, ellipsoid, keys, lin, mat_q, mesh_sdf, qaxis, qmat, qmul, ramp, spaced, unit
@@ -727,10 +729,15 @@ def build(name):
     every = np.concatenate([p["v"] for p in prims])
     meta = {"role": "resident", "height_m": round(float(every[:, 1].max()), 3),
             "walk_speed_mps": round(walk_speed, 4)}
-    tris = []
-    for level, parts in enumerate(lod.levels(prims)):
-        path = os.path.join(BUILD, f"res_{name}{f'_lod{level}' if level else ''}.glb")
-        tris.append(gltf.write(path, b.names, b.parents, heads, parts, clips, meta))
+    levels = lod.levels(prims)
+    paths = [os.path.join(BUILD, f"res_{name}{f'_lod{k}' if k else ''}.glb") for k in range(len(levels))]
+
+    def write():
+        return [gltf.write(p, b.names, b.parents, heads, parts, clips, meta) for p, parts in zip(paths, levels)]
+
+    write()                                                     # to be posed from the files, as `preview` does
+    levels = lod.seen_levels(levels, [preview.Model(p) for p in paths])
+    tris = write()
     print(f"{name}: {tris} triangles, {len(b.names)} bones, {every[:, 1].max():.2f} m, walk {walk_speed:.3f} m/s")
 
 
@@ -1051,8 +1058,12 @@ def animate(name, s, b, info):
 
 def main():
     os.makedirs(BUILD, exist_ok=True)
-    for name in sys.argv[1:] or SPECS:
-        build(name)
+    names = sys.argv[1:] or list(SPECS)
+    # One process a creature (`lod.seen_levels` is most of the time), each with a single llvmpipe thread.
+    os.environ.setdefault("LP_NUM_THREADS", "1")
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    with multiprocessing.get_context("spawn").Pool(min(cores, len(names))) as pool:
+        pool.map(build, names, chunksize=1)
 
 
 if __name__ == "__main__":

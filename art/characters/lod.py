@@ -5,15 +5,25 @@ Error budget: half a pixel of the game's picture (1170 lines, 52 degree vertical
 where the level comes in. Fur is left alone: the engine thins the near coat by itself.
 """
 import ctypes
+import os
+import sys
 
 import meshoptimizer
 import numpy as np
 from scipy.spatial import ConvexHull
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "village"))
+import hidden                                                  # noqa: E402  (art/village)
+
+# 2 mm a pixel on a creature of 1 m, under the half pixel of the nearest level culled (2.2 m).
+hidden.SIZE = 512
+
 HALF_PIXEL_AT_1M = np.tan(np.radians(26.0)) / 1170          # metres
 # Where each level comes in, metres (the others: `RESIDENT_LEVELS` in core/src/character.rs). The first is the
 # near mesh, made for 1 m: the closest one looks at an inhabitant.
 DISTANCES = (1.0, 2.2, 3.5, 6.0, 10.0, 18.0)
+# What `seen_levels` looks from: poses per clip, views (from -55 degrees up to the sky) per pose.
+POSES, VIEWS = 4, 64
 
 
 def bone_of(w):
@@ -52,6 +62,45 @@ def drop_enclosed(parts):
             inside = ((v @ planes[:, :3].T + planes[:, 3]).max(1) < -5e-4) & (w[:, bone] > 0.999)
             hidden |= inside[f].all(1)
         out.append((p[0], f[~hidden], *p[2:]))
+    return out
+
+
+def seen_levels(levels, models):
+    """The levels (1..) without the triangles no view ever shows, in any pose of any clip. Fur does not hide
+    (it thins with distance), so the body stays whole under it. `models`: `preview.Model` of each level."""
+    hidden.required = True
+    keys = []                                                   # one set of shown triangles for all levels
+    shown = set()
+    for k, (parts, model) in enumerate(zip(levels, models)):
+        if k == 0:
+            keys.append(None)
+            continue
+        body = [p for p in parts if p["name"] != "fur"]
+        base = np.cumsum([0] + [len(p["v"]) for p in body])
+        f = np.concatenate([p["f"] + o for p, o in zip(body, base)])
+        hit = np.zeros(len(f), bool)
+        for clip in model.clips:
+            for time in np.arange(POSES) / POSES * model.duration(clip):
+                v = np.concatenate([v for p, v, _ in model.skinned(clip, time) if p["name"] != "fur"])
+                hit |= hidden.seen(v, f, hidden.outside(v, VIEWS))
+        # a sliver can fall between pixels: keep the thin ones that touch a shown triangle
+        v = np.concatenate([p["v"] for p in body])
+        a, b, c = (v[f[:, i]] for i in range(3))
+        longest = np.max([np.linalg.norm(x, axis=1) for x in (b - a, c - b, a - c)], axis=0)
+        height = np.linalg.norm(np.cross(b - a, c - a), axis=1) / np.maximum(longest, 1e-9)
+        _, corner = np.unique(np.round(v, 4), axis=0, return_inverse=True)
+        corner = corner.ravel()[f]
+        touched = np.zeros(corner.max() + 1, bool)
+        touched[corner[hit]] = True
+        hit |= (height < HALF_PIXEL_AT_1M * DISTANCES[k]) & touched[corner].any(1)
+        ids = [(p["name"], tuple(sorted(t))) for p in body for t in p["f"].tolist()]
+        keys.append(ids)
+        shown.update(i for i, h in zip(ids, hit) if h)
+    out = [levels[0]]
+    for parts, ids in zip(levels[1:], keys[1:]):
+        keep = iter([i in shown for i in ids])
+        culled = [p if p["name"] == "fur" else dict(p, f=p["f"][[next(keep) for _ in p["f"]]]) for p in parts]
+        out.append([p for p in culled if len(p["f"])])
     return out
 
 

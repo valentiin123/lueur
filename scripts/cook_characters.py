@@ -145,8 +145,13 @@ def primitives(doc, accessor, images):
     return out
 
 
-def chunks(part, limit=65535):
-    """Cuts a part so that 16-bit indices are enough, keeping triangle order."""
+def chunks(part, limit=65535, prefix=False):
+    """Cuts a part so that 16-bit indices are enough, keeping triangle order. `prefix` keeps the unused
+    vertices below the last used one: a level of detail then starts with the very bytes of the near
+    level's vertices and is stored in them."""
+    if prefix and len(part["indices"]) and (end := part["indices"].max() + 1) <= limit:
+        yield {k: v if k == "indices" else v[:end] for k, v in part.items()}
+        return
     triangles = part["indices"].reshape(-1, 3)
     start = 0
     while start < len(triangles):
@@ -206,6 +211,16 @@ def main():
         geometry.extend(b"\0" * (-len(geometry) % 16))
         return at
 
+    # Inhabitants' coats are numbered alike, strand after strand: the longest goes in first, so that
+    # the others are found as its first bytes and stored once.
+    coats = []
+    for _, files, role in MODELS:
+        if role == 1:
+            doc, _, accessor = read(source / f"{files[0]}.glb")
+            coats += [piece["indices"].astype("<u2").tobytes() for key, merged in primitives(doc, accessor, 0)
+                      if key[1] & FUR for piece in chunks(merged)]
+    put(max(coats, key=len, default=b""))
+
     for name, files, role in MODELS:
         loaded = [read(source / f"{f}.glb") for f in files]
         doc, blob, accessor = loaded[0]
@@ -245,7 +260,7 @@ def main():
         for level in levels:
             parts = []
             for (image, flags, roughness), merged in level:
-                for piece in chunks(merged):
+                for piece in chunks(merged, prefix=role == 1):
                     v = put(vertices(piece, low, size))
                     i = put(piece["indices"].astype("<u2").tobytes())
                     parts.append(struct.pack("<IIIiIf", v, i, len(piece["indices"]), image, flags, roughness))

@@ -108,7 +108,7 @@ jobs:
           $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
           date
           for part in hero residents animals; do
-            $v/python art/characters/$part.py | tail -3
+            xvfb-run -a $v/python art/characters/$part.py | tail -3 # residents: hidden triangles need OpenGL
           done
           $v/python scripts/cook_characters.py
           $v/python scripts/check_characters.py art/characters/build | tail -15
