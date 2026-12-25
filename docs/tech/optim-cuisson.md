@@ -85,6 +85,30 @@ grappes) : le test unitaire ne le voit pas, seule une construction réelle suivi
 - Fusion de `engine.yml` : une seule ligne ajoutée après `test_flat_uv.py`,
   `$v/python scripts/test_village_stamp.py`.
 
+## Relecture (25/12)
+
+Corrigé, avec tests dans `scripts/test_village_stamp.py` :
+
+- un processus qui perdait OpenGL laissait ses maillages entiers et la construction réussissait :
+  elle échoue maintenant (`hidden.required`) ;
+- l'empreinte ignorait les variables des pilotes et du calcul (`MESA_*`, `GALLIUM_*`, `LIBGL_*`,
+  `NPY_*`, `OPENBLAS_*`…) et un fichier modifié puis remis pendant la construction ;
+- une construction tuée pouvait laisser des processus qui écrivaient ensuite dans `out/` ;
+- le nombre de processus (`jobs.py`) et de fils de `support.link` suivait les cœurs de la machine,
+  pas ceux accordés au processus ni la mémoire.
+
+Mémoire : le pic vient d'**un seul** processus, `unfloat.py` (`support.link`, 4 fils : 6,8 Go, 7,7 Go
+avec le parent), pas du nombre de processus (maillages : 1,8 Go à 4). Runner `ubuntu-24.04`
+([documentation GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+lue le 25/12) : 4 CPU et 16 Go en dépôt public, 2 CPU et 8 Go en privé. Sous une limite de 7 Go,
+`unfloat.py` seul descend à 4,2 Go (82 s au lieu de 63 s).
+
+## Réunion avec la 0.14.0
+
+La 0.14 contient déjà 1fe843f, sans `village_woods.py`. `git merge perf/cuisson-relue` sur fa354e0 se
+fait sans conflit et le test du cache passe sur l'arbre réuni (construction complète de cet arbre non
+faite). Le commit temporaire d7000f5 (village de la 0.13 en CI) doit être annulé avant.
+
 ## Pistes restantes
 
 Écriture des maillages (rendu OpenGL logiciel et `coplanar.clip`), puis `unfloat` (passes en série).
