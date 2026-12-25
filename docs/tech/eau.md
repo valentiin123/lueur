@@ -17,7 +17,7 @@ Par tranche : `film` (eau libre, qui coule) et `soak` (eau tenue par les poils).
 |---|---|---|
 | Immersion | part de la tranche sous la surface : `film = soak = part` ; rien ne coule ni ne sèche sous l'eau | O(16) |
 | Ruissellement | débit vers la tranche du dessous `q = k·film³` : forme du film mince visqueux (lubrification [E1]). Un film seul décroît alors en t^-1/2, comme la solution de Jeffreys `h = √(μ·x/(ρ·g·t))` [E2] (testé) | O(16) |
-| Absorption | le film qui passe sur du poil sec l'imbibe | O(16) |
+| Absorption | le film qui passe sur du poil sec l’imbibe jusqu’à sa rétention ; au-delà il continue de couler | O(16) |
 | Égouttage | au-dessus d'une rétention, `soak` rend lentement de l'eau au film ; le bas du corps la perd en gouttes et recharge les pieds | O(16) |
 | Séchage | film d'abord, puis poil : vitesse constante, puis ralentie sous une teneur critique [E3]. Haut plus exposé, course et lampe proche accélèrent | O(16) |
 | Gouttes et éclaboussures | 96 particules balistiques, sol = niveau des pieds à l'émission (aucune lecture du relief) ; une goutte qui touche l'eau fait un petit rond | O(96) |
@@ -27,7 +27,7 @@ Par tranche : `film` (eau libre, qui coule) et `soak` (eau tenue par les poils).
 
 CPU estimé < 0,02 ms. Octets envoyés : uniformes ≈ 0,5 Ko, traces ≤ 1,5 Ko, gouttes ≤ 3 Ko.
 
-**Durées (choix de jeu, pas de la physique** : un pelage réel met bien plus longtemps) : après un bain, gouttes pendant quelques dizaines de secondes, sec en ≈ 2 à 3 min à l'arrêt, ≈ 25 % plus vite en courant, encore plus près d'une lampe ; une trace tient ≤ 45 s. Les valeurs exactes sont celles des tests et de `Tuning`.
+**Durées (choix de jeu, pas de la physique** : un pelage réel met bien plus longtemps) : après un bain, gouttes pendant quelques dizaines de secondes, sec en ≈ 2 min 45 à l’arrêt et ≈ 2 min en courant (mesuré par le test, bain à mi-corps), encore plus près d'une lampe ; une trace tient ≤ 45 s. Les valeurs exactes sont celles des tests et de `Tuning`.
 
 **Marche dans l'eau** : jusqu'à 0,5 m de fond (avant : bord interdit), ralentie jusqu'à 45 %. Le ruisseau du village reste infranchissable hors du pont (règle de `village.rs`, non touchée).
 

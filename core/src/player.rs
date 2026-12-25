@@ -2,10 +2,10 @@
 
 use crate::math::{V3, add, scale};
 use crate::village;
-use crate::world::terrain::World;
+use crate::world::terrain::{WATER_LEVEL, World};
 
-/// Ground lower than this is water: the player does not go there.
-pub const WADE: f32 = 0.35;
+/// Lowest ground the player walks on: it wades half a metre deep, no more.
+pub const WADE: f32 = -0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -51,6 +51,9 @@ impl Player {
             (r[0] * stick[0] + f[0] * stick[1]) / l * speed,
             (r[1] * stick[0] + f[1] * stick[1]) / l * speed,
         ];
+        // Water holds the legs back.
+        let deep = (WATER_LEVEL - self.height).clamp(0.0, -WADE) / -WADE;
+        let want = want.map(|w| w * (1.0 - 0.45 * deep));
         let k = 1.0 - (-dt * 9.0).exp();
         for (v, w) in self.velocity.iter_mut().zip(want) {
             *v += (w - *v) * k;
@@ -73,6 +76,16 @@ impl Player {
         self.height += (ground - self.height) * (1.0 - (-dt * 8.0).exp());
         let longest = self.clear().1;
         self.arm = if longest < self.arm { longest } else { self.arm + (longest - self.arm) * (1.0 - (-dt * 4.0).exp()) };
+    }
+
+    /// World position of the feet.
+    pub fn feet(&self) -> V3 {
+        [self.x, self.height, self.z]
+    }
+
+    /// Horizontal speed, m/s.
+    pub fn speed(&self) -> f32 {
+        self.velocity[0].hypot(self.velocity[1])
     }
 
     /// Jumps to a place (trial path).
@@ -180,7 +193,7 @@ mod tests {
     const W: World = World { seed: 7 };
 
     #[test]
-    fn walking_never_enters_the_water() {
+    fn walking_never_goes_out_of_its_depth() {
         let mut p = Player::new(&W);
         let mut state = 12345u32;
         let mut stick = [0.0, 1.0];
@@ -192,6 +205,18 @@ mod tests {
             p.step(&W, 1.0 / 60.0, stick, [0.0, 0.0], 4.2);
             assert!(W.height(p.x, p.z) >= WADE);
         }
+    }
+
+    #[test]
+    fn walking_into_the_lake_wades() {
+        let mut p = Player::new(&W);
+        let (lx, lz) = crate::world::terrain::LAKE;
+        let yaw = (lx - p.x).atan2(-(lz - p.z));
+        p.place(&W, p.x, p.z, yaw, 0.0);
+        for _ in 0..1800 {
+            p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
+        }
+        assert!(p.feet()[1] < -0.3, "{:?}", p.feet());
     }
 
     #[test]
@@ -208,7 +233,7 @@ mod tests {
         let mut last = path(0.0).0;
         for i in 1..1200 {
             let p = path(i as f32 * 0.1).0;
-            assert!(W.height(p[0], p[1]) > WADE, "{p:?}");
+            assert!(W.height(p[0], p[1]) > 0.35, "{p:?}");
             assert!((p[0] - last[0]).hypot(p[1] - last[1]) < 0.8);
             last = p;
         }
