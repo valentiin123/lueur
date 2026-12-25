@@ -71,7 +71,7 @@ jobs:
           path: |
             app/Generated/village.nvil
             app/Generated/characters.nchr
-          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'core/src/character.rs') }}
+          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'scripts/bake_light.py', 'core/src/character.rs') }}
 
       # A source host can be out of reach of one runner: what was fetched is kept.
       - name: Restore the downloaded sources
