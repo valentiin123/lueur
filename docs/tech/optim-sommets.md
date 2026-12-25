@@ -163,3 +163,30 @@ même bloc, garder `NODE_SEEN` tel quel et `casts` pour `NODE_NEAR`.
 5. Feuillage des arbres : mêmes grappes que le village (grands arbres proches).
 6. `Site::visible` : 220 µs sur VPS, à profiler (parcours de toutes les instances à chaque image).
 7. Vérifier les maillages ouverts vus de dos dans la scène.
+
+## Relecture de 988307d et 4f75a67 (règle 4, branche perf/sommets-3)
+- 988307d : groupes coplanaires corrects (tri par centre puis groupe, ordre d'origine dans la grappe).
+- 4f75a67 : correct (boîte avec jupe, ombre du sol sans déplacement, pas de `depthClamp`).
+- **Défaut d'ordre entre instances** (le point non vérifié) : une instance coupée passait en vue avant
+  toutes les entières du même maillage (`first` plus petit), donc l'ordre dépendait de la caméra.
+  Correctif, algorithme (écrit avant le code) : en vue seulement, parcourir les instances dans l'ordre de
+  la liste ; une instance coupée ferme d'abord la suite des entières. O(instances), rien d'alloué à chaud ;
+  coût : au plus un tirage de plus par instance coupée. Les ombres (profondeur seule) gardent le tirage
+  regroupé. Écarté : chercher à la cuisson quelles instances se recouvrent (dépend du placement).
+
+## Plantes hors de la cascade proche (piste 2, sans niveau de détail)
+Constat : 20 % des triangles de cette ombre sortent de la boîte. Seules les instances entièrement dehors
+peuvent être retirées sans coupe : au plus 30 k des 376 k sommets par redessin (mesuré sur les 8 vues).
+Algorithme (écrit avant le code). À la création du planificateur, boîte de chaque maillage procédural
+(espèce, niveau), calculée dans la boucle qui lit déjà ses sommets. Au plan, après le test de sphère
+(on n'ajoute jamais rien), pour une plante d'une case à cheval sur la cascade : boîte transformée par
+`rows` (centre + |M| × demi-taille, 2 cm de marge) contre les plans de la cascade ; dehors, pas listée.
+`plant_shadow_vertex` ne déplace pas les sommets (pas de vent) : un tel maillage est entièrement rejeté
+par le découpage du GPU, la carte d'ombre est identique. Budgets inchangés (`near_triangles` ne change
+pas). Coût : au plus 9 produits et 5 plans par projeteur déjà retenu, seulement quand le plan est refait ;
+aucune allocation. Exclus : la nature scannée (boîte non connue du cœur sous cette forme, sphère gardée).
+Écarté : niveau de détail d'ombre (silhouette non identique) ; découpe des plantes (plus de tirages).
+
+Piste 1 essayée : occlusion par grappe avec les occulteurs des bâtiments (`hidden`) : **0 triangle de
+gagné** sur les 8 vues (code non gardé). Cône de normales écarté : le village est tiré sans élimination
+des faces, une grappe vue de dos peut se voir.
