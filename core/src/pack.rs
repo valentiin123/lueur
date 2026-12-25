@@ -518,6 +518,19 @@ mod tests {
         assert!(crate::character::Library::parse(SKIN_RAW).is_some());
     }
 
+    /// What the engine does: the header and models alone, then the rest.
+    #[test]
+    fn the_head_of_the_characters_is_enough_to_read_them() {
+        let start = u32_at(SKIN_RAW, 16).unwrap();
+        let head = &SKIN_RAW[..start];
+        let library = crate::character::Library::parse_head(head, SKIN_RAW.len()).unwrap();
+        assert_eq!(library.geometry.0 as usize, start);
+        assert_eq!((library.models.len(), library.textures.len()), (1, 1));
+        let end = start + library.geometry.1 as usize;
+        assert!(crate::character::Library::parse_head(head, end - 1).is_none(), "geometry past the file");
+        assert!(crate::character::Library::parse_head(&head[..24], SKIN_RAW.len()).is_none(), "cut head");
+    }
+
     #[test]
     fn a_damaged_characters_file_is_refused() {
         for length in 4..SKIN_PACKED.len() {
