@@ -92,6 +92,7 @@ final class RenderTests: XCTestCase {
                 if over4 > 0 {
                     try a.writePNG(to: out.appendingPathComponent("base-\(label)-\(view).png"))
                     try amplified.writePNG(to: out.appendingPathComponent("diff-\(label)-\(view).png"))
+                    try b.writePNG(to: out.appendingPathComponent("new-\(label)-\(view).png"))
                 }
                 XCTAssertLessThan(d.mean, 0.1, "\(label) \(view)")
                 XCTAssertLessThan(d.changed, 0.0005, "\(label) \(view)")

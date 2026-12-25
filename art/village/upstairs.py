@@ -103,18 +103,20 @@ def stair(kind, wall, flip, hx, hz, top):
                       rect(at, -half, edge, vcut, vcut + 0.05)]}
 
 
-def plan(name, door, hx, hz, top):
-    """The first stair that fits and leaves the way in free."""
+def candidates(name, door, hx, hz, top):
+    """Every stair that fits and leaves the way in free, preferred kind first.
+    build.py keeps the first one the walk accepts."""
+    if PLANS[name] == "loft":
+        yield loft(door, hx, hz)
+        return
     kind = PLANS[name]
     zone = door_zone(door, hx, hz)
-    kinds = (kind, "L" if kind == "I" else "I")
-    for k in kinds:
+    for k in (kind, "L" if kind == "I" else "I"):
         for wall in ("back", "left", "right", "front"):
             for flip in (False, True):
                 got = stair(k, wall, flip, hx, hz, top)
                 if got and not any(overlap(r, zone) for r in got["taken"]):
-                    return got
-    raise ValueError("%s: no stair fits in %.2f x %.2f" % (name, 2 * hx, 2 * hz))
+                    yield got
 
 
 def loft(door, hx, hz):

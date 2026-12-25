@@ -10,6 +10,8 @@ terrace is north, the stream crosses at z = 9.45.
 """
 
 import json
+import contextlib
+import io
 import math
 import pathlib
 import random
@@ -23,14 +25,16 @@ import flora
 import floors
 import folk
 import houses
+import hidden
 import interiors
+import simplify
 import upstairs
 import kit
 import lodcolour
 import mesh as meshlib
 import weather
 from kit import Piece
-from mesh import (COBBLE, FLAT, GLOW, GRASS, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
+from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
                   write_glb)
 
 OUT = pathlib.Path(__file__).resolve().parent / "out"
@@ -927,19 +931,31 @@ def furnished(name):
     content apart (`backs`), and the room."""
     if name not in FURNISHED:
         spec = SPECS[name]
-        near = houses.build(spec, 0)
-        if name in upstairs.PLANS:  # the door decides the stair, the stair decides the windows
-            x, z, w, d, _ = houses.footprints(spec)[0]
-            hx, hz = w / 2 - interiors.WALL, d / 2 - interiors.WALL
-            top = spec["volumes"][0].get("ground", houses.GROUND) + 0.03
-            got = upstairs.loft(near.door, hx, hz) if upstairs.PLANS[name] == "loft" \
-                else upstairs.plan(name, near.door, hx, hz, top)
-            spec["flight"], spec["stair"] = got, got["taken"]
+        count = sum(p[0] == name for p in PLACES)
+        x, z, w, d, _ = houses.footprints(spec)[0]
+        hx, hz = w / 2 - interiors.WALL, d / 2 - interiors.WALL
+        top = spec["volumes"][0].get("ground", houses.GROUND) + 0.03
+        spec.pop("flight", None), spec.pop("stair", None)
+        door = houses.build(spec, 0).door
+        faults = "no stair fits"
+        for got in upstairs.candidates(name, door, hx, hz, top) if name in upstairs.PLANS else [None]:
+            # the door decides the stair, the stair decides the windows; the walk decides
+            if got:
+                spec["flight"], spec["stair"] = got, got["taken"]
             near = houses.build(spec, 0)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                own = [interiors.build(name, spec, near, k) for k in range(count)]
+            FURNISHED[name] = {"levels": (near, None), "rooms": own}
+            faults = [f for e in rooms([], only=name) for f in floors.walk(e)] if got else []
+            del FURNISHED[name]
+            if not faults:
+                break
+        if faults:
+            raise ValueError("%s: no stair can be walked (%s)" % (name, faults))
+        print(said.getvalue(), end="")
         meshlib.SMOOTH = False
         far = houses.build(spec, 1)
         meshlib.SMOOTH = True
-        own = [interiors.build(name, spec, near, k) for k in range(sum(p[0] == name for p in PLACES))]
         room = own[0]
         backs = Piece()
         for kind in ("o", "f"):
@@ -1348,8 +1364,9 @@ def dressing():
 
     def pole(x, y, z, base=None):
         base = float(height(x, z)) - 0.08 if base is None else base
-        p.o.tube([(x, base, z), (x, y + 0.14, z)], 0.045, PLANK, linear(kit.BEAM), 7)
-        p.o.ball((x, y + 0.18, z), 0.065, PLANK, linear(kit.WOOD), 4, 8)
+        p.o.tube([(x, base, z), (x, y + 0.14, z)], 0.02, METAL, linear(kit.IRON), 10)
+        p.o.tube([(x, base, z), (x, base + 0.22, z)], 0.038, METAL, linear(kit.IRON), 10)
+        p.o.ball((x, y + 0.17, z), 0.032, METAL, linear(kit.IRON), 6, 10)
 
     kit.laundry(p, rng, (-10.5, 2.3, 8.0), (-14.6, 2.35, 7.7))
     pole(-10.5, 2.3, 8.0)
@@ -1465,12 +1482,31 @@ def weld_positions(b):
             np.ones((k, 4)), np.zeros((k, 2)), idx)
 
 
+def lighten(name, b):
+    """What no eye can reach goes, then what changes nothing one can see."""
+    if name.startswith("shadow"):
+        return simplify.thin(b, 0.04)
+    if name.startswith("horizon") or name.endswith("_f"):
+        return b  # leaves are cards: thinning could lose one
+    far = "_lod1" in name
+    if name.endswith("_o") and not far:
+        if name.startswith("h_"):
+            b = hidden.strip(b, hidden.outside(b[0]))
+        elif name.startswith("in_"):
+            lo, hi = b[0].min(0), b[0].max(0)
+            xs, zs = (np.linspace(lo[a] + 0.33, hi[a] - 0.33, 4) for a in (0, 2))
+            ys = [y for y in (0.3, 1.0, 1.5, 2.2, 2.9) if y < hi[1] - 0.05]
+            b = hidden.strip(b, hidden.inside([(x, y, z) for x in xs for y in ys for z in zs]))
+    return simplify.thin(b, 0.015 if far else 0.005 if name.startswith("ground") else 0.002)
+
+
 def save(name, mesh, occlusion, foliage=False, lamps=()):
     b = bake(mesh, occlusion, lamps, foliage)
     if b is None:
         return None
     if name.startswith("shadow"):
         b = weld_positions(b)
+    b = lighten(name, b)
     write_glb(OUT / "mesh" / f"{name}.glb", b)
     p, idx = b[0], b[6]
     return {"file": f"mesh/{name}.glb", "triangles": len(idx), "vertices": len(p),
@@ -1486,11 +1522,12 @@ def emit(name, level, piece, occlusion):
     return parts
 
 
-def rooms(boxes):
+def rooms(boxes, only=None):
     """`interiors` of placement.json. World coordinates, except the mesh, which
     is in the frame of its house (`transform`). `boxes` is the collision list."""
     out, first, seen = [], 0, {}
-    for name, x, y, z, yaw in PLACES:
+    places = PLACES if only is None else [p for p in PLACES if p[0] == only]
+    for name, x, y, z, yaw in places:
         count = len(houses.footprints(SPECS[name]))
         mine, first = list(range(first, first + count)), first + count
         if name not in interiors.NAMES:
@@ -1540,9 +1577,9 @@ def rooms(boxes):
         portals.insert(0, {"kind": "door", "center": world(dx, dh / 2, dz), "yaw": round(yaw + face, 4), "width": dw,
                            "height": dh})
         mesh = {}
-        occlusion = Occlusion([room.p.o], 4.0, 10.0)
+        occlusion = None if only else Occlusion([room.p.o], 4.0, 10.0)
         lamps = [(q, rad, pw) for q, rad, pw in room.p.lamps]
-        for kind, part, label in (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage")):
+        for kind, part, label in (() if only else (("o", room.p.o, "opaque"), ("f", room.p.f, "foliage"))):
             info = save(f"in_{label_}_{kind}", part, occlusion, kind == "f", lamps)
             if info:
                 mesh[label] = info
@@ -1721,6 +1758,7 @@ def main():
         for lod, piece in enumerate(built[name]):
             if piece is not None:
                 entry["lods"].append(emit(name, lod, piece, None))
+        lodcolour.rebalance(OUT, entry["lods"], layers)  # thinning moved the means a little
         kit_out[name] = entry
 
     # Clusters: the far level of everything that never moves, merged per sector.

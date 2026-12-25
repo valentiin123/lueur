@@ -35,15 +35,19 @@ def wall(m, x0, x1, y0, y1, holes, layer, colour, lod=0, damp=True):
             if xb - xa < 1e-4 or yb - ya < 1e-4 or any(
                     abs(mx - cx) < w / 2 and y < my < y + h for cx, y, w, h in holes):
                 continue
-            # rising damp and a little patchiness in the lime wash
-            k = 0.95 + 0.07 * math.sin(mx * 2.9 + my * 1.3) * math.sin(my * 3.7 - mx)
-            if damp and my < 0.7:
-                k *= 0.84 + 0.2 * my
-            tone = colour * k
-            if layer == BRICK:
-                h = math.sin(mx * 7.3 + my * 3.1) * math.sin(my * 8.9 - mx * 2.2)
-                tone = tone * (1.0 + 0.22 * h) * np.array([1.0, 1.0 - 0.06 * h, 1.0 - 0.1 * h])
-            m.quad((xa, ya, 0), (xb, ya, 0), (xb, yb, 0), (xa, yb, 0), layer, tone, uv_off=(xa / 1.6, -ya / 1.6))
+            # per corner, so that no cell of the grid reads as a rectangle
+            tones = []
+            for px, py in ((xa, ya), (xb, ya), (xa, yb), (xb, yb)):
+                # rising damp and a little patchiness in the lime wash
+                k = 0.96 + 0.05 * math.sin(px * 2.9 + py * 1.3) * math.sin(py * 3.7 - px)
+                if damp:
+                    k *= min(1.0, 0.84 + 0.23 * max(py, 0.0))
+                tone = colour * k
+                if layer == BRICK:
+                    q = math.sin(px * 7.3 + py * 3.1) * math.sin(py * 8.9 - px * 2.2)
+                    tone = tone * (1.0 + 0.22 * q) * np.array([1.0, 1.0 - 0.06 * q, 1.0 - 0.1 * q])
+                tones.append(tone)
+            m.quad((xa, ya, 0), (xb, ya, 0), (xb, yb, 0), (xa, yb, 0), layer, np.array(tones), uv_off=(xa / 1.6, -ya / 1.6))
 
 
 def opening(p, rng, cx, y, w, h, colour, shutters=None, box=False, lit=None, arch=False, lod=0, deep=0.24):
@@ -695,12 +699,12 @@ def specs():
     out["h_ell"] = dict(seed=17, volumes=[
         V(w=2.4, d=3.8, yaw=math.pi / 2, front=-math.pi / 2, floors=1, wall="#f3d9c0", roof="#5f9088",
           shutters="#c8574a", door_x=0.55, rise=1.5, timber=False, rounds=(0.0, math.pi)),
-        V(w=2.1, d=2.6, at=(-0.9, 0.7), wall="#f6e6cc", roof="#5f9088", shutters="#c8574a", door=False, rise=1.3)],
+        V(w=2.1, d=2.6, at=(-0.9, 0.7), floors=1, wall="#f6e6cc", roof="#5f9088", shutters="#c8574a", door=False, rise=1.7)],
         ivy=[((1.6, 1.25), 0.0, 0.6, 1.5)], bloom="#ffd45e")
     out["h_narrow"] = dict(seed=23, volumes=[
-        V(w=2.6, d=2.9, ground=1.65, wall="#d8d2c4", roof="#4f5f72", jetty=0.18, shutters="#e0a043", doorc="#4f7d8c", door_x=0.3,
+        V(w=2.9, d=3.1, ground=1.65, wall="#d8d2c4", roof="#4f5f72", jetty=0.18, shutters="#e0a043", doorc="#4f7d8c", door_x=0.3,
           rise=1.75)],
-        ivy=[((-1.3, 0.0), -math.pi / 2, 1.5, 2.6)])
+        ivy=[((-1.45, 0.0), -math.pi / 2, 1.5, 2.6)])
     out["h_thatch_b"] = dict(seed=29, volumes=[
         V(w=2.3, d=3.6, yaw=math.pi / 2, front=-math.pi / 2, floors=1, wall="#dfe8cf", thatch=True, shutters="#8f6a9c",
           timber=True, door_x=-0.8, rise=1.6, rounds=(0.0, math.pi))])

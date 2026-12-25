@@ -546,7 +546,7 @@ def mill(room, rng):
     room.pegs_and_tools(rng, hx - 0.02, 1.05, -0.45, -math.pi / 2)
     room.lamp(0.55, 0.45, 0.14, 1.1)
     room.lamp(-0.95, 0.15, 0.12, 0.8)
-    room.mimo("mimo_cap", -0.75, 0.3, 0.5, 0.95)
+    room.mimo("mimo_cap", 0.65, 0.3, -0.5, 0.95)
 
 
 BUILDERS = {"h_bakery": bakery, "h_inn": inn, "h_mill": mill}

@@ -106,6 +106,7 @@ jobs:
           python3 -m venv build/venv
           build/venv/bin/pip install -q numpy==2.5.5 scipy pillow==13.0.0
           build/venv/bin/python art/village/fetch_assets.py | tail -3
+          (cd scripts && ../build/venv/bin/python test_flat_uv.py)
           mkdir -p app/Generated
           build/venv/bin/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tee build/out/village.txt
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
@@ -116,6 +117,10 @@ jobs:
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
           # Shaders of main, to check that an optimisation does not show.
           if base=$(git merge-base origin/main HEAD); then
+            # Last shaders whose visible changes were looked at (0.11.0: far tint,
+            # windows, sky edges). A merge base that already contains them wins.
+            pin=$(cat engine/Tests/reference/shaders-baseline)
+            git merge-base --is-ancestor "$pin" "$base" || base=$pin
             git show "$base":engine/Shaders/Scene.metal > build/base.metal
             xcrun -sdk macosx metal -o build/base.metallib build/base.metal
           fi

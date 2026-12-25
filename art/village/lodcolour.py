@@ -133,6 +133,32 @@ def read(path):
             get(prim["indices"]).reshape(-1, 3))
 
 
+def rebalance(out, lods, layers):
+    """Scales the vertex colours of the written far level until its mean is the
+    near one's again."""
+    if len(lods) < 2 or not lods[0] or not lods[1]:
+        return
+    want = mean(out, lods[0], layers)[0]
+    for _ in range(3):
+        ratio = np.clip(want / np.maximum(mean(out, lods[1], layers)[0], 1e-4), 0.8, 1.25)
+        if np.abs(ratio - 1).max() < 0.02:
+            return
+        for info in lods[1].values():
+            scale(out / info["file"], ratio)
+
+
+def scale(path, ratio):
+    data = bytearray(path.read_bytes())
+    size = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20 + size])
+    a = doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"]]
+    view = doc["bufferViews"][a["bufferView"]]
+    colour = np.frombuffer(data, "<u2", a["count"] * 4, 28 + size + view.get("byteOffset", 0) + a.get("byteOffset", 0))
+    colour = colour.reshape(-1, 4)
+    colour[:, :3] = np.clip(colour[:, :3] * ratio + 0.5, 0, 65535)
+    path.write_bytes(data)
+
+
 def layer_colours(albedo):
     """Linear mean of each of the 16 layers of textures/albedo.png."""
     from PIL import Image

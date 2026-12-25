@@ -425,7 +425,9 @@ class Scene:
             dx, dz = eye[0] - cx, eye[2] - cz
             w, h, d = room["room"]["size"]
             within = abs(c * dx - q * dz) < w / 2 and abs(q * dx + c * dz) < d / 2 and abs(eye[1] - cy) < h
-            near = min(math.dist(eye, o["center"]) for o in room["portals"]) < room["draw_distance"]
+            near = any(math.dist(eye, o["center"]) < room["draw_distance"]  # seen through: from its outer side only
+                       and (eye[0] - o["center"][0]) * math.sin(o["yaw"]) + (eye[2] - o["center"][2]) * math.cos(o["yaw"]) > -0.2
+                       for o in room["portals"])
             if not optimised or not (within or near):
                 continue
             hidden.add((room["backs"]["module"], room["backs"]["instance"]))
