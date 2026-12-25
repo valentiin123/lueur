@@ -79,3 +79,6 @@ Fait dans `perf/memoire-relue` (`release/0.12` à `8c34611`, sans conflit) : pou
 `sips` quand Pillow manque (Lanczos avec Pillow). Les paquets doivent être recuits pour partager les couches (le
 cache CI de nature suit `pack_assets.py`). Rejoué sur des paquets 0.12 : `pack_assets.py` (contrôles compris) puis
 `scatter … check`, 1400 morceaux nature et 396 village égaux ; tests Rust de `core` et `core/ffi` verts.
+Comparaison d'anciens shaders (`engine/Tests/reference/shaders-baseline`) : des shaders d'avant cette branche
+ignorent `ormLayers` et liraient de mauvaises couches orm sur des paquets recuits ; avancer la référence après la
+réunion avant de se fier à cette comparaison.
