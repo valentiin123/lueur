@@ -1,0 +1,99 @@
+{
+ "schema": 1,
+ "title": "Cours d'essai",
+ "notions": [
+  {
+   "id": "eau",
+   "label": "Cycle de l'eau",
+   "excerpt": "Sous l'effet du Soleil, l'eau des océans s'évapore.",
+   "explanation": "L'eau change d'état et circule.",
+   "content": {
+    "kind": "sequence",
+    "steps": [
+     {
+      "text": "L'eau s'évapore",
+      "quote": "l'eau des océans s'évapore"
+     },
+     {
+      "text": "La vapeur se condense",
+      "quote": "La vapeur monte et se condense en nuages."
+     },
+     {
+      "text": "Il pleut",
+      "quote": "Les nuages donnent des précipitations."
+     },
+     {
+      "text": "L'eau retourne à la mer",
+      "quote": "retourne à l'océan"
+     }
+    ]
+   }
+  },
+  {
+   "id": "accord",
+   "label": "Accord du participe passé",
+   "excerpt": "Avec l'auxiliaire être, le participe passé s'accorde avec le sujet.",
+   "explanation": "L'auxiliaire décide avec quoi on accorde.",
+   "content": {
+    "kind": "sort",
+    "categories": [
+     "S'accorde avec le sujet",
+     "Ne s'accorde pas avec le sujet"
+    ],
+    "cases": [
+     {
+      "text": "Elles sont parties",
+      "category": 0,
+      "quote": "Avec l'auxiliaire être, le participe passé s'accorde avec le sujet."
+     },
+     {
+      "text": "Ils sont venus",
+      "category": 0,
+      "quote": "Avec l'auxiliaire être, le participe passé s'accorde avec le sujet."
+     },
+     {
+      "text": "Elles ont chanté",
+      "category": 1,
+      "quote": "Avec l'auxiliaire avoir, il ne s'accorde pas avec le sujet."
+     },
+     {
+      "text": "Ils ont dormi",
+      "category": 1,
+      "quote": "Avec l'auxiliaire avoir, il ne s'accorde pas avec le sujet."
+     }
+    ]
+   }
+  },
+  {
+   "id": "revolution",
+   "label": "De la Bastille à l'Empire",
+   "excerpt": "En 1789, les Parisiens prennent la Bastille.",
+   "explanation": "La monarchie tombe, puis la République, puis l'Empire.",
+   "content": {
+    "kind": "timeline",
+    "events": [
+     {
+      "text": "Napoléon devient empereur",
+      "year": 1804,
+      "quote": "En 1804, Napoléon est sacré empereur."
+     },
+     {
+      "text": "Prise de la Bastille",
+      "year": 1789,
+      "quote": "En 1789, les Parisiens prennent la Bastille."
+     },
+     {
+      "text": "Coup d'État de Bonaparte",
+      "year": 1799,
+      "quote": "En 1799, Bonaparte réalise le coup d'État"
+     },
+     {
+      "text": "Proclamation de la République",
+      "year": 1792,
+      "quote": "En 1792, la République est proclamée."
+     }
+    ]
+   }
+  }
+ ]
+}
