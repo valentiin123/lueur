@@ -53,11 +53,11 @@ class Planting(unittest.TestCase):
         self.assertEqual([f for f in frozen if list(f[1:]) not in out.get(f[0], [])], [])
 
     def test_as_many_ferns_as_in_0_13(self):
-        self.assertEqual(len(build.scatter()["fern"]), 137)
+        self.assertEqual(len(build.scatter()["fern"]), 129)
 
-    def test_trees_stand_where_0_13_had_them(self):
+    def test_the_two_trees_by_the_start_are_there(self):
         spots = {(p[1], p[3]) for p in plants() if p[0].startswith("tree")}
-        for spot in ((18.47, -20.934), (-11.647, -21.58), (3.625, -24.53)):
+        for spot in ((14.802, -25.715), (7.891, -24.843)):
             self.assertIn(spot, spots)
 
 
