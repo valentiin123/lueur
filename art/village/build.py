@@ -24,6 +24,7 @@ import floors
 import folk
 import houses
 import interiors
+import upstairs
 import kit
 import lodcolour
 import mesh as meshlib
@@ -61,6 +62,7 @@ PLACES = [
     ("h_thatch_a", -19.0, 0, -1.4, E + 0.1), ("h_thatch_b", -6.9, TERRACE_H, -13.4, S + 0.14),
     ("h_narrow", -1.9, TERRACE_H, -14.8, S), ("h_flower", 6.6, TERRACE_H, -13.0, S - 0.14),
     ("h_mill", -13.2, 0, 12.7, S + 0.05), ("h_barn", 12.4, 0, 15.6, W + 0.12),
+    ("h_tower", 2.4, TERRACE_H, -13.4, -0.08),
 ]
 
 
@@ -926,6 +928,14 @@ def furnished(name):
     if name not in FURNISHED:
         spec = SPECS[name]
         near = houses.build(spec, 0)
+        if name in upstairs.PLANS:  # the door decides the stair, the stair decides the windows
+            x, z, w, d, _ = houses.footprints(spec)[0]
+            hx, hz = w / 2 - interiors.WALL, d / 2 - interiors.WALL
+            top = spec["volumes"][0].get("ground", houses.GROUND) + 0.03
+            got = upstairs.loft(near.door, hx, hz) if upstairs.PLANS[name] == "loft" \
+                else upstairs.plan(name, near.door, hx, hz, top)
+            spec["flight"], spec["stair"] = got, got["taken"]
+            near = houses.build(spec, 0)
         meshlib.SMOOTH = False
         far = houses.build(spec, 1)
         meshlib.SMOOTH = True
@@ -933,7 +943,12 @@ def furnished(name):
         room = own[0]
         backs = Piece()
         for kind in ("o", "f"):
-            setattr(backs, kind, take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02))
+            taken = take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02)
+            if room.upper and room.stair["kind"] != "loft":
+                j = spec["volumes"][0].get("jetty", 0.14)
+                taken.parts += take_inside(getattr(near, kind), room.hx + j, room.hz + j,
+                                           room.upper["ceiling"]).parts
+            setattr(backs, kind, taken)
         FURNISHED[name] = {"levels": (near, far), "backs": backs, "rooms": own}
     return FURNISHED[name]
 
@@ -960,7 +975,6 @@ def modules():
         add(name, lambda lod, a=(near, far): a[lod], near=6.0)
         add("door_" + name, lambda lod, a=(near, far): a[lod].leaf, near=6.0)
         add("backs_" + name, lambda lod, b=furnished(name)["backs"]: b, far=False, shadow=False, near=6.0)
-    add("tower", lambda lod: kit.tower(6, lod), near=10.0)
     add("mill_wheel", houses.mill_wheel, cluster=False, shadow=False, near=14.0)
     for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
                                       ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
@@ -1113,7 +1127,6 @@ def scatter():
     put("stall_veg", 6.1, -1.9, W + 0.15, y=0)
     put("stall_potion", 4.9, 1.7, W - 0.45, y=0)
     put("well", -4.4, 1.0, y=0)
-    put("tower", 2.4, -13.4, -0.08, 1.18, TERRACE_H)
     put("tree_square", *TREE, y=0)
     for a in (0.35, 1.75, 4.6):
         put("bench", TREE[0] + math.sin(a) * 1.85, TREE[1] + math.cos(a) * 1.85, a, y=0)
@@ -1284,7 +1297,7 @@ def scatter():
     line((-6.4, 7.3), (-2.2, 7.3))
     line((2.2, 11.4), (6.0, 11.4))
     line((-9.4, 11.5), (-4.6, 11.5))
-    line((6.2, 16.0), (10.8, 16.0))
+    line((6.2, 16.0), (8.9, 16.0))
     line((2.35, 16.6), (2.35, 19.1))  # open before the door of the cottage
     line((2.35, 20.35), (2.35, 21.6))
     line((6.2, 20.6), (10.8, 20.6))
@@ -1550,6 +1563,31 @@ def rooms(boxes):
                           walls + [box(*b) for b in room.blocks]},
         })
         out[-1].update(levels=[floors.ground_level(out[-1])], stairs=[])
+        up = room.upper
+        if not up:
+            continue
+
+        def area(q):
+            return box((q[0] + q[1]) / 2, (q[2] + q[3]) / 2, (q[1] - q[0]) / 2, (q[3] - q[2]) / 2)
+
+        floor, ceil = round(y + up["floor"], 3), round(y + up["ceiling"], 3)
+        volumes = [area(f) for f in up["floors"]]
+        out[-1]["levels"].append({
+            "index": 1, "floor_height": floor, "ceiling_height": ceil, "floors": volumes,
+            "holes": [area(q) for q in up["holes"]], "walls": [area(q) for q in up["walls"]],
+            "rails": [area(q) for q in up["rails"]],
+            "rooms": [{"name": up["name"], "volume": [volumes[0][0], round((floor + ceil) / 2, 3), volumes[0][1],
+                                                      volumes[0][2], round((ceil - floor) / 2, 3), volumes[0][3],
+                                                      volumes[0][4]]}]})
+        flight = room.stair
+        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
+                                                 for a, b in flight["flights"]]}
+        if flight["landing"]:
+            stair["landings"] = [{"rect": area(flight["landing"][0]), "height": round(y + flight["landing"][1], 3)}]
+        out[-1]["stairs"] = [stair]
+        if up["name"] != "loft":
+            out[-1]["portals"] += [{"kind": "window", "center": world(px, py + h / 2, pz), "yaw": round(yaw + a, 4),
+                                    "width": w, "height": h} for px, pz, py, w, h, a in room.upper_holes]
     return out
 
 
