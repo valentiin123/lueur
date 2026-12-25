@@ -350,10 +350,16 @@ fn place(meshes: &[MeshInfo], model: &Model, pos: V3, yaw: f32, scale: f32) -> (
 }
 
 /// Share of the far level at `d` metres for a limit at `at`: 0 up to 80 % of
-/// it, 1 from 120 %, continuous in between.
-fn handover(d: f32, at: f32) -> f32 {
-    ((d - at * 0.8) / (at * 0.4)).clamp(0.0, 1.0)
+/// it, 1 from `end` times it, continuous in between.
+fn handover(d: f32, at: f32, end: f32) -> f32 {
+    ((d - at * 0.8) / (at * (end - 0.8))).clamp(0.0, 1.0)
 }
+
+/// Where the band ends. Twice the limit, so that a 25 cm step moves few pixels
+/// from one mesh to the other. A model with a `max_distance` keeps 1.2: it
+/// must have finished its hand-over before it goes.
+const BAND_END: f32 = 2.0;
+const SHORT_BAND_END: f32 = 1.2;
 
 fn distance_to(p: V3, lo: V3, hi: V3) -> f32 {
     let d: V3 = std::array::from_fn(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
@@ -947,7 +953,7 @@ impl Site {
                 fade.far = 0.0;
             }
             fade.frame = frame;
-            let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch)) } else { 0.0 };
+            let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch, if model.max_distance > 0.0 { SHORT_BAND_END } else { BAND_END })) } else { 0.0 };
             // Gone to the far level before its cluster starts taking over.
             let t = if has_far { t.max(stage.min(1.0)) } else { t };
             // Nothing is ever cut by distance: an object only gives way to the

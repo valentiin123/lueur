@@ -85,3 +85,21 @@ Le pointillé : en MSAA la part de chaque niveau est un tirage par pixel entier.
 |---|---|---|---|
 | Bande des niveaux du village | 0,8 à 2,0 fois la distance (au lieu de 1,2), seulement sans `max_distance`. La part lointaine est partout inférieure ou égale à l'ancienne : jamais moins de détail | les deux maillages sur une bande plus longue ; même code par instance | fondu en temps (le changement reste à l'arrêt du joueur) ; recuire le sol (même bande, paquets à refaire) |
 | Trame en MSAA | les deux niveaux se partagent les 4 échantillons (`sample_mask`) : n = floor(4 x part + trame), masques complémentaires, tournés selon le pixel pour ne pas suivre l'alpha-to-coverage | quelques opérations entières par fragment ; les pixels de bande mélangés sont ombrés deux fois (au lieu d'une) en MSAA seulement ; mode temporel inchangé | `alphaToCoverage` seul (pas complémentaire) ; mélange alpha (tri) |
+
+## Résultat (rejeu sans GPU ; moyennes par image)
+| Parcours | Triangles | Ombre | Dessins village | Dessins d'ombre village | Dessins plantes |
+|---|---|---|---|---|---|
+| village (48 pas) | 918 623 -> 946 687 (+3 %) | 483 404 -> 483 404 | 114 -> 120 | 102 -> 102 | 164 -> 164 |
+| champs (32 pas) | 967 681 -> 967 681 | 485 068 -> 485 068 | 79 -> 79 | 73 -> 73 | 172 -> 172 |
+
+Part de la bande franchie par pas de 25 cm (calculée) : sol 12,5 % -> 4,2 %, arbre du pas 29 5,7 % -> 2,1 %.
+
+Tests du cœur : verts (99 passés, 1 ignoré). Pas de relecture par un autre agent (règle 4) avant livraison.
+
+**Non mesuré** : la part d'image changée (objectif 1,5 %) et le pointillé. Swift et Metal **non compilés**.
+
+À vérifier en CI :
+- compilation de `Scene.metal` : membre `[[sample_mask, function_constant(coverage)]]` de `Faded`, pipelines créés avec la constante (`hands`), comparaison avec les shaders de `main` ;
+- `testNothingPopsWhileWalking` : pire pas du village (avant 2,78 %), champs (0,92 %) ; si sous 1,5 %, baisser le seuil bloquant de 2,9 % ;
+- `testDitheredLevelsAtRest` (avant 0,40 % et 1,72 %) et les vues `stipple-*` à l'oeil, feuillages compris (alpha-to-coverage et masque se combinent : densité des feuilles dans la bande à comparer) ;
+- images de référence : les pixels des bandes changent, à refaire si l'écart n'est que là.
