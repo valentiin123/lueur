@@ -439,6 +439,34 @@ def lamp_light(p, n, lamps):
 
 # ---- glTF -------------------------------------------------------------------
 
+def unwrap(p, n, t, uv, c, uv2, idx):
+    """Triangles whose texture is squeezed to a point (bevels, plain paint, end
+    caps) get a planar projection along their main axis: every surface then
+    shows the grain of its material. Adds vertices, never triangles."""
+    v, q = p[idx], uv[idx]
+    face = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    area = np.linalg.norm(face, axis=1) / 2
+    e1, e2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    covered = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) / 2
+    bad = np.nonzero((uv2[idx[:, 0], 0] < GLOW) & (covered < 0.04 * area))[0]
+    if not len(bad):
+        return p, n, t, uv, c, uv2, idx
+    corners = idx[bad].reshape(-1)
+    axis = np.repeat(np.abs(face[bad]).argmax(1), 3)
+    across = np.where(axis == 0, 2, 0)
+    up = np.where(axis == 1, 2, 1)
+    rows = np.arange(len(corners))
+    rep = np.asarray(REPEAT)[uv2[corners, 0].astype(int)]
+    new_uv = np.stack([p[corners][rows, across] / rep, -p[corners][rows, up] / rep], 1)
+    new_t = t[corners].copy()
+    new_t[:, :3] = 0
+    new_t[rows, across] = 1
+    idx = idx.copy()
+    idx[bad] = len(p) + rows.reshape(-1, 3)
+    p, n, c, uv2 = (np.concatenate([x, x[corners]]) for x in (p, n, c, uv2))
+    return p, n, np.concatenate([t, new_t]), np.concatenate([uv, new_uv]), c, uv2, idx
+
+
 def bake(mesh, occlusion, lamps, foliage=False):
     """Final arrays. Opaque: UV2 = (layer, lamp). Foliage: UV2 = (sway, lamp)."""
     a = mesh.arrays()
@@ -450,9 +478,11 @@ def bake(mesh, occlusion, lamps, foliage=False):
     wrong = np.sum(face * (n[idx[:, 0]] + n[idx[:, 1]] + n[idx[:, 2]]), axis=1) < 0
     idx = idx.copy()
     idx[wrong] = idx[wrong][:, [0, 2, 1]]
+    if not foliage:
+        p, n, t, uv, c, uv2, idx = unwrap(p, n, t, uv, c, uv2, idx)
     light = lamp_light(p, n, lamps)
     if not foliage:  # flat and self lit layers ignore uv: drop it so that seams weld
-        uv = np.where(np.isin(uv2[:, 0], (FLAT, GLOW, INTERIOR))[:, None], 0.0, uv)
+        uv = np.where(np.isin(uv2[:, 0], (GLOW, INTERIOR))[:, None], 0.0, uv)
     if occlusion is not None:
         if foliage:
             c[:, 3] = occlusion.ao(p, np.tile([0.0, 1.0, 0.0], (len(p), 1))) * 0.6 + 0.4
