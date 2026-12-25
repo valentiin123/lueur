@@ -252,6 +252,7 @@ fn main() {
     for (name, at, speed, frames, script) in MOVING {
         let mut times = vec![f64::MAX; frames as usize];
         let mut built_at = vec![0; frames as usize];
+        let mut late = 0;
         for _ in 0..reps {
             let mut g = Game::new(&format!("move_speed = {speed}"));
             g.set_kits(&kits);
@@ -272,7 +273,9 @@ fn main() {
                 // threads the same time.
                 std::thread::sleep(std::time::Duration::from_millis(PAUSE_MS));
             }
+            late = late.max(g.planner.late);
         }
+        println!("late {name}: {late}");
         let mean = times.iter().sum::<f64>() / f64::from(frames);
         let making: Vec<f64> = times.iter().zip(&built_at).filter(|(_, b)| **b > 0).map(|(t, _)| *t).collect();
         let mut sorted = times.clone();

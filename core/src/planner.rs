@@ -929,9 +929,12 @@ impl Planner {
             self.around[DETAIL_LAYER as usize] = Around::default();
         }
         self.built = (self.cells.len().saturating_sub(before)) as u32;
-        self.prefetch(world, eye, k);
         let fresh = self.complete;
         self.complete = false;
+        // Not on the frame that loads everything: the start stays as quick.
+        if !fresh {
+            self.prefetch(world, eye, k);
+        }
 
         let mut bits = [0; 53];
         for (to, from) in bits.iter_mut().zip(eye.iter().chain(view_projection).chain(near_light).chain(inner)) {

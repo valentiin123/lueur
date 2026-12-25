@@ -27,10 +27,10 @@ il la calcule lui-même comme avant. La sortie ne dépend donc **jamais** du ryt
   Demandes triées de la plus proche à la plus lointaine.
 - « Recette » : graine, espèces, kits, réserves, mode scanné, village installé. Elle change : tout est jeté,
   et un résultat en cours est refusé à la livraison.
-- Verrou : le fil principal ne fait que `try_lock` (jamais d'attente, pas d'inversion de priorité). Le fil de
-  fond calcule hors verrou. Aucun `unsafe`.
+- Verrou : dans une image, le fil principal ne fait que `try_lock`. Il n'attend le verrou qu'au changement de
+  recette, à la création du fil et à l'arrêt. Le fil de fond calcule hors verrou. Aucun `unsafe`.
 - Démarrage et téléportation : chargement complet inchangé (fils de portée), sans passer par le fil de fond,
-  pour garder le même ordre. L'anneau est demandé juste après.
+  pour garder le même ordre. L'anneau est demandé à l'image suivante, pour ne rien ajouter au démarrage.
 - Demi-tour : les rayons sont des disques autour de la caméra, indépendants du regard ; rien à charger.
 
 ## Coût
@@ -39,7 +39,7 @@ il la calcule lui-même comme avant. La sortie ne dépend donc **jamais** du ryt
 | image sans nouvelle cellule, caméra immobile ou peu déplacée | 0 | O(1) |
 | relevé de l'anneau (environ 1 fois par seconde en marche) | 0 | O((rayon/côté)²), environ 1 300 cellules testées, sans allocation |
 | image avec nouvelle cellule | jusqu'à 2 par couche, calculées (~1 à 2 ms) | jusqu'à 2 par couche, déplacées (O(1) par cellule) |
-| mémoire | | environ 110 cellules d'avance, 512 au plus |
+| mémoire | | environ 110 cellules d'avance (estimé), 512 au plus |
 | travail total (chauffe) | | même calcul sur un autre cœur, plus l'anneau jamais atteint |
 
 Aucune allocation ajoutée sur le fil principal par image : file et magasin réservés à la création. La
@@ -51,3 +51,36 @@ génération (30 à 50 allocations par cellule) passe sur le fil de fond. La rec
 - Fils de portée dans l'image (`thread::scope`) : le fil principal attend toujours, et crée des fils par image.
 - Découper une cellule sur plusieurs images : même coût sur le fil principal, plus de retard.
 - Réserve de fils : un seul suffit (quelques ms de travail par seconde).
+
+## Après (VPS, pas iPhone)
+Même banc, même machine, avant et après enchaînés (5 passes, 2 ms de pause entre les images, donc le fil a
+moins de temps que sur un téléphone à 60 i/s).
+
+| Scénario | p99 | pire image | cellules faites dans l'image |
+|---|---|---|---|
+| marche, village | 2,47 → 2,20 ms | 3,61 → 2,26 ms | 1 |
+| marche, loin | 2,67 → 2,25 ms | 3,50 → 2,33 ms | 0 |
+| course, loin | 2,89 → 2,32 ms | 3,64 → 2,41 ms | 0 |
+| vitesse maximale | 3,41 → 2,28 ms | 4,42 → 2,37 ms | 0 |
+| course et demi-tours | 2,47 → 2,28 ms | 4,28 → 2,35 ms | 0 |
+
+Sortie : les 710 lignes d'empreintes du banc (5 scènes, village et kits réels) sont identiques à 885e2b1.
+
+## Preuves
+- Mêmes plantes, même ordre : `cells_made_ahead_are_the_ones_the_frame_made` (contre un planificateur sans fil,
+  fil libre de gagner ou perdre, puis attendu ; bascules de nature en cours de route).
+- Prêtes avant d'être visibles : `cells_are_ready_before_they_can_be_seen` (départ, course, demi-tours,
+  téléportation). Vérifié qu'il échoue avec `MARGIN` à zéro (237 cellules en retard) et avec un rayon de
+  chargement sous la portée visible.
+- Allocations : `tests/cells_alloc.rs`, zéro sur les images sans nouvelle cellule, relevés de l'anneau compris.
+  Une image **avec** nouvelle cellule peut encore allouer (liste des manquantes, table des cellules), comme avant,
+  mais ne génère plus.
+- Courses : Rust sûr, tout l'état partagé sous un seul `Mutex`.
+
+## Limites
+- Rien mesuré ni compilé pour iOS ; priorité (QoS) du fil sur iPhone non réglée ni vérifiée.
+- Aucune image rendue. Aucun fichier Swift touché.
+- Relecture par un autre agent (règle 4) : non faite.
+- L'à-coup de 217 ms reste inexpliqué.
+- Vu dans le code, inchangé : si le palier monte, le rayon grandit d'un coup et les cellules arrivent
+  2 par couche et par image (effet visuel non vérifié).
