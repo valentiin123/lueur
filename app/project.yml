@@ -47,6 +47,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.valentiin.noolum
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Smaller app, same pixels and code: actool's stronger lossless
+        # compression, and no symbol table in the shipped executable.
+        ASSETCATALOG_COMPILER_OPTIMIZATION: space
+        DEPLOYMENT_POSTPROCESSING: YES
+        STRIP_INSTALLED_PRODUCT: YES
+        STRIP_STYLE: all
+        STRIP_SWIFT_SYMBOLS: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../engine/Sources/CNoolumeCore
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../core/ffi/target/aarch64-apple-ios/release
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../core/ffi/target/aarch64-apple-ios-sim/release
