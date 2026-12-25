@@ -291,7 +291,8 @@ def clump_cards(baker, leaves, images, levels, seed):
             out = points.mean(0) - axis
             out[1] = 0
             frames.append(frame_of(points, out / max(np.linalg.norm(out), 1e-6)))
-        big = np.argsort([-len(g) for g in groups])[len(groups) // 20:]
+        # stable: equal sizes came out in an order that depended on the runner's CPU
+        big = np.argsort([-len(g) for g in groups], kind="stable")[len(groups) // 20:]
         picks = big[np.linspace(0, len(groups) // 2, 8).astype(int)]
         for t, k in enumerate(picks):
             c, e1, e2, _, half = frames[k]
