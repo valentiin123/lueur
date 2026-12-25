@@ -37,7 +37,7 @@ impl Hitch {
     }
     pub fn describe(&self) -> String {
         format!(
-            "{:.1} ms à {:.1} s ({}), GPU {:.1}, CPU {:.1}, {} cellules créées",
+            "{:.1} ms à {:.1} s ({}), GPU {:.1}, CPU sans attente {:.1}, {} cellules créées",
             self.frame_ms, self.at_s, self.phase(), self.gpu_ms, self.cpu_ms, self.built
         )
     }
@@ -76,7 +76,7 @@ impl Hitches {
     pub fn summary(&self) -> String {
         let line = |name: &str, h: &Hitch| {
             if h.frame_ms > 0.0 {
-                format!("pire {name} : {:.1} ms à {:.1} s (CPU {:.0} ms, {} cell.)", h.frame_ms, h.at_s, h.cpu_ms, h.built)
+                format!("pire {name} : {:.1} ms à {:.1} s (CPU sans attente {:.0} ms, {} cell.)", h.frame_ms, h.at_s, h.cpu_ms, h.built)
             } else {
                 format!("pire {name} : -")
             }
@@ -98,7 +98,7 @@ impl Live {
     }
     pub fn summary(&self) -> String {
         let b = Bucket::from(self.0.iter());
-        format!("{:.0} i/s (pire {:.1} ms) · GPU {:.1} ms · CPU {:.1} ms · {} k triangles", b.fps(), b.worst, b.gpu(), b.cpu(), b.triangles() / 1000)
+        format!("{:.0} i/s (pire {:.1} ms) · GPU {:.1} ms · CPU sans attente {:.1} ms · {} k triangles", b.fps(), b.worst, b.gpu(), b.cpu(), b.triangles() / 1000)
     }
 }
 
@@ -301,7 +301,7 @@ impl Run {
     }
 
     pub fn csv(&self) -> String {
-        let mut out = String::from("slice,fps,slow_percent,worst_ms,gpu_ms,cpu_ms,triangles,thermal,frames\n");
+        let mut out = String::from("slice,fps,slow_percent,worst_ms,gpu_ms,cpu_nowait_ms,triangles,thermal,frames\n");
         for (label, b) in self.labels.iter().zip(&self.buckets) {
             let _ = writeln!(
                 out,

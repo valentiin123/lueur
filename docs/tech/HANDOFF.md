@@ -1,3 +1,25 @@
+# Passation 0.14.0
+
+Livrée : `noolum-0.14.0-702e27d-unsigned.ipa` (Drive `04-builds/`, 116 065 376 octets), run 51765469120 vert (11 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Panneau, bilan et « Fermer » tiennent à l'écran au simulateur ; le défilement n'y est pas exercé.
+
+## Contenu
+- `perf/a-coups-relue` (à-coups, cellules hors du fil principal, CPU Swift) : compilée pour la première fois, sans correction.
+- `perf/cuisson` 1fe843f puis `perf/cuisson-relue` 1165b6e. `scripts/village_woods.py` supprimé.
+- Plantation figée : `art/village/planting.json` (positions de la 0.11 : bois, plantes au sol, cailloux, objets au pied des murs, moutons, poules, ruches). `build.py` ne tire plus rien au hasard pour elles ; une maison nouvelle s'habille avec son propre générateur. Test `scripts/test_village_planting.py` (échoue sur 764cb21 pour une maison en plus ou en moins).
+- Les emplacements 0.11 tombés sous les murs des maisons agrandies depuis (quelques centaines) sont déplacés contre le mur libre le plus proche, pas à leur position exacte. Par rapport à la 0.11, aucun module n'a moins d'exemplaires, sauf `tower` (devenue `h_tower`) et `fence` 38 -> 37 (changements de la 0.12). Fougères 202 (0.11 : 201).
+
+## Vérifié
+- Avec les paquets cuits de la 0.13.0, le nouveau code rend les 6 vues de référence comme la 0.13 à quelques centaines de pixels près (au plus 591, écart au plus 14/255), du même ordre qu'entre deux machines pour la 0.13 elle-même. Pas identique à l'octet. Run 51761472649.
+- Références refaites avec le village 0.14 ; iphone, square, meadow regardées (pas d'arbre ni de gros objet disparu). Les maillages des maisons ne sont pas recomparés à la 0.11.
+
+## Reste
+- Le paquet nature recuit en CI diffère de celui de la 0.13 sans changement de `art/nature` (cause non établie ; visible sur les feuillages de `tree`).
+- Plantation et déplacements non relus par un autre agent.
+- `fix/camera-collisions`, `fix/camera-2` hors version.
+
+## À prouver sur iPhone 13
+Les à-coups (envoyer bilan et `journal.txt`), défilement du panneau et du bilan, fichiers écrits en quittant l'app, démarrage, mémoire, chauffe, i/s, plantes au pied des murs.
+
 # Passation 0.13.0
 
 Livrée : `noolum-0.13.0-6f409bd-unsigned.ipa` (Drive `04-builds/`, 116 083 438 octets), run 51743891132 vert (11 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Au simulateur, première image à 11,9 s (iPhone) et 11,5 s (iPad) : non comparable à l'appareil. Vues hors références non comparées à la 0.11.

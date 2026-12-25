@@ -38,6 +38,28 @@ final class Panel: UIView {
             return b
         }
 
+        /// The label in a view that scrolls once it is taller than its room.
+        func scrolling(_ l: UILabel) -> UIScrollView {
+            let s = UIScrollView()
+            s.indicatorStyle = .white
+            l.translatesAutoresizingMaskIntoConstraints = false
+            s.addSubview(l)
+            let content = s.contentLayoutGuide, shown = s.frameLayoutGuide
+            // As tall as the text, unless the screen says otherwise.
+            let tall = shown.heightAnchor.constraint(equalTo: content.heightAnchor)
+            tall.priority = UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 1)
+            NSLayoutConstraint.activate([
+                l.topAnchor.constraint(equalTo: content.topAnchor),
+                l.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                l.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                l.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                shown.widthAnchor.constraint(equalTo: content.widthAnchor),
+                tall,
+            ])
+            return s
+        }
+        let figures = scrolling(text), summary = scrolling(reportText)
+
         dot.backgroundColor = UIColor(white: 1, alpha: 0.35)
         dot.layer.cornerRadius = 6
         dot.addTarget(self, action: #selector(toggle), for: .touchUpInside)
@@ -63,8 +85,9 @@ final class Panel: UIView {
         box.axis = .vertical
         box.spacing = 8
         box.alignment = .leading
-        box.addArrangedSubview(text)
+        // Buttons first: the figures can be taller than the screen.
         box.addArrangedSubview(buttons)
+        box.addArrangedSubview(figures)
         box.backgroundColor = UIColor(white: 0, alpha: 0.6)
         box.layer.cornerRadius = 10
         box.isLayoutMarginsRelativeArrangement = true
@@ -80,7 +103,7 @@ final class Panel: UIView {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
-        for v in [reportText, close] as [UIView] {
+        for v in [summary, close] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             report.addSubview(v)
         }
@@ -93,16 +116,17 @@ final class Panel: UIView {
             box.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
             box.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 6),
             box.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -10),
+            box.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -6),
             progress.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
             progress.centerXAnchor.constraint(equalTo: centerXAnchor),
             report.centerXAnchor.constraint(equalTo: centerXAnchor),
             report.centerYAnchor.constraint(equalTo: centerYAnchor),
             report.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -16),
             report.heightAnchor.constraint(lessThanOrEqualTo: safe.heightAnchor, constant: -8),
-            reportText.topAnchor.constraint(equalTo: report.topAnchor, constant: 10),
-            reportText.leadingAnchor.constraint(equalTo: report.leadingAnchor, constant: 12),
-            reportText.trailingAnchor.constraint(equalTo: report.trailingAnchor, constant: -12),
-            close.topAnchor.constraint(equalTo: reportText.bottomAnchor, constant: 6),
+            summary.topAnchor.constraint(equalTo: report.topAnchor, constant: 10),
+            summary.leadingAnchor.constraint(equalTo: report.leadingAnchor, constant: 12),
+            summary.trailingAnchor.constraint(equalTo: report.trailingAnchor, constant: -12),
+            close.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 6),
             close.centerXAnchor.constraint(equalTo: report.centerXAnchor),
             close.bottomAnchor.constraint(equalTo: report.bottomAnchor, constant: -8),
         ])

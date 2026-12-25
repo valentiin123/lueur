@@ -117,6 +117,17 @@ const SCENES: [(&str, [f32; 4], u32, Script); 5] = [
     ("still, forest", [-60.0, -90.0, 1.0, 0.0], 600, |_| ([0.0, 0.0], 0.0)),
 ];
 
+/// Name, start, metres a second, frames, script.
+const MOVING: [(&str, [f32; 4], f32, u32, Script); 5] = [
+    ("walk, village", [-12.0, 45.0, 0.0, -0.1], 4.2, 1200, |n| ([0.0, 1.0], if n % 240 < 90 { 0.012 } else { 0.0 })),
+    ("walk, far", [60.0, 60.0, 2.4, -0.1], 4.2, 1800, |n| ([0.0, 1.0], if n % 600 < 60 { 0.01 } else { 0.0 })),
+    ("run, far", [60.0, 60.0, 2.4, -0.1], 9.0, 1800, |n| ([0.0, 1.0], if n % 600 < 60 { 0.01 } else { 0.0 })),
+    ("fastest, far", [60.0, 60.0, 2.4, -0.1], 20.0, 1200, |_| ([0.0, 1.0], 0.0)),
+    // Runs, turns back on itself in a quarter of a second, runs again.
+    ("run, about turns", [60.0, 60.0, 2.4, -0.1], 9.0, 1200, |n| ([0.0, 1.0], if n % 200 < 15 { std::f32::consts::PI / 15.0 } else { 0.0 })),
+];
+const PAUSE_MS: u64 = 2;
+
 /// What an optimisation of the view must leave alone: grass, plants and every
 /// shadow caster.
 fn hash_kept(h: &mut u64, p: &lueur_core::planner::Plan) {
@@ -234,6 +245,47 @@ fn main() {
                 println!("  drawn: {} nodes, {} k village triangles", mean[3] / u64::from(frames), mean[4] / u64::from(frames) / 1000);
             }
         }
+    }
+
+    // The worst frames when moving: each frame keeps its best time over the
+    // repetitions, so that a busy machine does not make the tail.
+    for (name, at, speed, frames, script) in MOVING {
+        let mut times = vec![f64::MAX; frames as usize];
+        let mut built_at = vec![0; frames as usize];
+        let mut late = 0;
+        for _ in 0..reps {
+            let mut g = Game::new(&format!("move_speed = {speed}"));
+            g.set_kits(&kits);
+            g.place(at[0], at[1], at[2], at[3]);
+            let mut built = std::collections::HashSet::new();
+            for _ in 0..60 {
+                g.frame(&input());
+                build_nodes(&g, &mut built);
+            }
+            for n in 0..frames {
+                let (stick, look) = script(n);
+                let t = cpu();
+                black_box(g.frame(&Input { stick, look: [look, 0.0], ..input() }).render_width);
+                times[n as usize] = times[n as usize].min(cpu() - t);
+                built_at[n as usize] = g.planner.built;
+                build_nodes(&g, &mut built);
+                // Frames are 16.7 ms apart on the device: leave the other
+                // threads the same time.
+                std::thread::sleep(std::time::Duration::from_millis(PAUSE_MS));
+            }
+            late = late.max(g.planner.late);
+        }
+        println!("late {name}: {late}");
+        let mean = times.iter().sum::<f64>() / f64::from(frames);
+        let making: Vec<f64> = times.iter().zip(&built_at).filter(|(_, b)| **b > 0).map(|(t, _)| *t).collect();
+        let mut sorted = times.clone();
+        sorted.sort_by(f64::total_cmp);
+        let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p) as usize] * 1e3;
+        println!(
+            "moving {name}: mean {:.2} ms, p99 {:.2}, p99.9 {:.2}, worst {:.2}; {} frames with new cells (mean {:.2} ms)",
+            mean * 1e3, q(0.99), q(0.999), q(1.0), making.len(),
+            making.iter().sum::<f64>() / making.len().max(1) as f64 * 1e3,
+        );
     }
 
     // Generation, as done when walking.

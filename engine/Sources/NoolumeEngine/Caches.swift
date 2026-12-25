@@ -74,7 +74,9 @@ final class GrassCache {
 
     /// The cell at the wanted level, or whatever level is already there.
     func find(_ draw: NoolumeGrass, frame: Int) -> (MTLBuffer, Int)? {
-        for level in [draw.level, 0, 1, 2] {
+        // The wanted level first, then 0, 1, 2; no array per call.
+        for step in 0..<4 {
+            let level = step == 0 ? draw.level : UInt32(step - 1)
             let key = Key(cx: draw.cx, cz: draw.cz, level: level)
             guard var cell = cells[key] else { continue }
             cell.used = frame
