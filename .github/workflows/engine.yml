@@ -52,6 +52,8 @@ jobs:
 
       - name: Build and cook the photoscanned kit (CC0, SHA-256 checked)
         if: steps.pack.outputs.cache-hit != 'true'
+        env:
+          NPY_DISABLE_CPU_FEATURES: X86_V4 # same sort order on every runner
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
