@@ -89,3 +89,13 @@ Non compilé : Swift et Metal. D n'a pas encore été relu par un autre agent.
 
 ## Réunion avec release/0.12 et perf/memoire-relue
 `git merge perf/pixels-2`. Touchés : `Scene.metal` (`sun_through` et ses appels, eau, fin de `village_surface`, `plant_surface` / `plant_fragment` / `plant_solid_fragment`), `Renderer.swift` (`Pipelines.plantSolid`, `drawPlants`, l'appel de la passe de scène), `Caches.swift` (`Plants.Mesh.holes`), `planner.rs` (bit 2 de `lod` et deux tests). En cas de conflit : garder `plants.mesh(d.species, d.lod & 3)` partout, et un changement de pipeline par dessin là où était `setRenderPipelineState(set.plant)`.
+
+## E et F. Ombres à image identique (écrit avant le code, branche perf/pixels)
+
+**E. Projeteurs du village : boîte en plus de la sphère. Essayé, mesuré, retiré.** Compté sur le VPS (175 à 180 positions de `village_path`, demi-largeur proche 27,5 m, trois villages cuits présents dans le cache) : triangles soumis à la cascade proche −0,04 %, −0,03 % et −0,8 %. Trop peu pour le code et le test CPU ajoutés.
+
+**F. Passes d'ombre : village plein avant tout `discard`.** Passes en profondeur seule, test `.less` : le résultat est le minimum des fragments non jetés, quel que soit l'ordre (une égalité écrit la même valeur). Le village plein (`flags & 3 == 0`, sans fragment) passe avant les plantes et la nature en fondu. Même nombre de dessins, au plus un changement de pipeline de plus par passe. Gain non mesuré, attendu très petit. Codé, Swift non compilé.
+
+**Non fait : plantes pleines avant les fondus dans la scène.** Une égalité exacte de profondeur entre une plante pleine et une plante en fondu ou trouée dessinée avant elle changerait de gagnant. Je ne sais pas la prouver impossible (deux plantes qui se traversent), et forcer le départage demanderait un tri par recouvrement des sphères à chaque liste. Le gain réel est aussi plus petit que l'estimation de 0,3 à 1 ms : après D, tous les autres opaques (village, nature scannée, herbe, sol) précèdent déjà les fondus ; ne restent que les pixels de plantes en fondu recouverts par des plantes pleines.
+
+**Ombres, ordre de grandeur** (capture 0.14.0) : proche 0,44 à 0,53 ms et lointaine 0,50 à 0,54 ms **quand la passe tourne** (la lointaine au plus 1 image sur 6). La piste « 0,2 à 0,4 ms par image » est donc surestimée.
