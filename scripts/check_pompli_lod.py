@@ -96,7 +96,7 @@ for k, q in enumerate(shots):
             behind.append(diff(ref, render(q, az, el, 2.6, mask=groups(q, az, el))))
 # Just past the threshold, on both sides.
 for q in shots:
-    for az in (139, 221):
+    for az in (141, 219):
         mine = groups(q, az, 8)
         assert mine != groups(q, az, 8, behind=False)
         behind.append(diff(render(q, az, 8, 2.6), render(q, az, 8, 2.6, mask=mine)))

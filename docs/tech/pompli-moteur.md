@@ -24,7 +24,7 @@ CPU (`core/src/pompli.rs`) : courbes des clips portées en Rust, trois ressorts 
 
 ## 3. Niveaux de détail, sans saut
 
-Les mèches sont mélangées au hasard à la cuisson. À la distance `r`, on dessine les `n(r)` premières, `n` continu : `n = N · clamp((r0 / r)^1,3 ; 0,12 ; 1)` avec `r0` = 3,2 m. La largeur est multipliée par `sqrt(N / n)` (couverture constante). Les 12 % dernières mèches du préfixe s'amincissent jusqu'à zéro : aucune n'apparaît d'un coup. La peau a la même teinte que les mèches, donc leur raréfaction ne change pas la couleur. Peau : un seul niveau (environ 5 000 triangles), le gain d'un second est négligeable.
+Les mèches sont mélangées au hasard à la cuisson. À la distance `r`, on dessine les `n(r)` premières, `n` continu : `n = N · clamp((r0 / r)^1,3 ; 0,12 ; 1)` avec `r0` = 3,2 m. La largeur est multipliée par `sqrt(N / n)` (couverture constante). Les 12 % dernières mèches du préfixe s'amincissent jusqu'à zéro : aucune n'apparaît d'un coup. La peau a la même teinte que les mèches, donc leur raréfaction ne change pas la couleur. Peau et dômes des yeux : niveau continu (§5 bis).
 
 ## 4. Lumière intérieure et halo
 
@@ -40,7 +40,7 @@ Formule v9 par sommet, rien par pixel pour elle. Le soleil, son ombre, le ciel e
 | pixels | < 5 % de l'écran | idem, plus halo et lueur au sol | moins |
 | mémoire GPU | héros dans `characters.nchr` | + 0,98 Mo | idem |
 
-Pompli coûte donc **plus** que le provisoire, surtout au loin (42 000 contre 12 000 triangles). Le provisoire reste chargé (même fichier que les habitants) mais n'est plus posé ni dessiné. Premier levier après mesure : `r0` et le plancher de `level()`.
+Avant les allègements (§5 bis), Pompli coûtait **plus** que le provisoire, surtout au loin (42 000 contre 12 000 triangles). Le provisoire reste chargé (même fichier que les habitants) mais n'est plus posé ni dessiné. Premier levier après mesure : `r0` et le plancher de `level()`.
 
 Variantes écartées aussi : déformation en compute (une seule passe de géométrie) ; simulation par mèche (CPU et mémoire sans gain visible à cette taille) ; transparence pour les pointes (tri et surdessin).
 
@@ -53,12 +53,26 @@ Variantes écartées aussi : déformation en compute (une seule passe de géomé
 
 Écartés, mesurés ou jugés : élimination des faces arrière de la peau (132 pixels différents sur 135 vues, gain non mesurable sans iPhone) ; mèches tournées à l'opposé de l'œil (des pointes restent visibles par-delà la silhouette : 13 % de mèches ôtées coûtent encore des pixels) ; mèches à 1 triangle au loin (perd la courbure et le dégradé) ; CPU de Pompli (1,7 µs).
 
+### Résultat (compté ; rien n'est mesuré sur iPhone)
+
+| poste | avant | après |
+|---|---|---|
+| triangles de près, de face, au repos | 78 823 | 77 988 (76 228 vu de dos) |
+| triangles à 6 m, de face | 41 932 | 32 855 (31 751 vu de dos) |
+| dont peau à 6 m | 10 156 (5084 sommets) | 2570 (1291 sommets) |
+| héros provisoire en mémoire (géométrie) | 2,54 Mo | 0 (os et clips gardés) |
+| `pompli.npom` | 984 576 octets | 1 002 336 octets |
+| CPU | 1,7 µs | inchangé à la mesure près |
+
+Rendus comparés (`scripts/check_pompli_lod.py`, shaders de l'aperçu, 1170 px, pas le Metal) : accessoires et visage de dos non envoyés, **0 pixel différent**. Le niveau continu **n'est pas identique au pixel** : sur les pixels du héros, à 4,6 m 1,37 % s'écartent de plus de 4/255 (0,13 % de plus de 24/255), à 6 m 1,47 % (0,16 %). Repère, maillage complet et caméra reculée de 1 mm : 3,48 % à 4,6 m, 2,16 % à 6 m ; l'écart moyen à 6 m dépasse un peu ce repère (0,65 contre 0,57/255). Le gain de chauffe n'est pas mesuré.
+
 ## 6. Vérifier
 
 ```
 python3 scripts/cook_pompli.py
 cd core && cargo test --release --test pompli
 cargo run --release --example pompli_poses -- poses.bin
+xvfb-run -a python scripts/check_pompli_lod.py poses.bin
 xvfb-run -a python scripts/preview_pompli.py poses.bin vues attente --az=0
 ```
 
