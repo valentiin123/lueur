@@ -236,3 +236,25 @@ GPU par passe, ms quand la passe tourne. **Moyennes d'un essai entier, variantes
 | ombre lointaine, par image | 0,54 | 0,50 |
 
 (700 × 7 et 485 × 7 images retrouvent la durée des deux essais : l'attribution des deux listes est déduite, les titres n'étant pas visibles.) Les écarts entre colonnes mélangent mode, palier et fréquence du GPU.
+
+## Comparaisons de paliers et de modes (écrit avec le code)
+
+1. Ordre aller-retour a b c c b a, 8 s de chauffe + 15 s mesurées par tranche : toujours 30 s par variante, 138 s au lieu de 114. Une dérive thermique régulière pèse pareil sur chaque variante (pas un saut de fréquence du GPU).
+2. Cadence tenue : celle de la première image de l'essai. La règle des saccades ne la change plus en cours d'essai ; la chaleur « élevée » la baisse toujours à 30, et le bilan dit alors NON COMPARABLE.
+3. Le bilan donne l'état thermique du début et le plus haut, le repos depuis l'essai précédent, et prévient quand les i/s ne départagent rien.
+4. Temps par passe séparés par palier et mode (images de chauffe comprises ; non compilé).
+
+Coût : O(1) par image, aucune allocation de plus côté cœur. Écarté : imposer un repos entre essais (l'état thermique n'a que 4 crans, l'attente serait arbitraire) ; forcer 30 i/s (le palier sobre tient 60, la colonne i/s servirait à rien).
+
+## Prochains gains GPU (estimés, non mesurés, non additifs)
+
+| Rang | Passe (0.14.0) | Piste | Estimation | État |
+|---|---|---|---|---|
+| 1 | scène, sommets 5,3 à 6,8 ms | moins de sommets au loin (release/0.15), maillage du sol (perf/sol) | 1 à 2 ms | chez les autres agents |
+| 2 | scène, pixels 4,5 à 7,5 ms | opaque avant `discard` (preuve d'égalités de profondeur à faire) | 0,3 à 1 ms | reporté (`optim-pixels.md`) |
+| 3 | herbe, calcul 1,1 à 2,0 ms | rejet des brins hors champ avant toute lecture de texture | 0,2 à 0,7 ms | **codé**, non compilé |
+| 4 | ombres, environ 1 ms par image en moyenne | tri plus fin des projeteurs | 0,2 à 0,4 ms | à étudier |
+| 5 | finale 1,4 ms | 5 lectures d'accentuation, table, tramage | rien à image identique trouvé | laissé |
+
+### Rejet précoce des brins (`grass_cull`)
+Avant : 7 lectures de texture (contact, 2 de stature, 4 de vent) puis `blade_out`. Le genou et la pointe restent à moins de `reach = h·1,68·√(1+0,5625·l²)·1,01` de la racine (h avant stature, 1,68 = 1,40 × 1,20, `l = bend + 0,95·vent`). Si la racine dépasse un plan de plus de `reach` + le plus grand rayon possible, les trois points sont dehors : `blade_out` aurait rejeté. Liste dessinée identique. Coût ajouté aux brins gardés : 6 produits scalaires ; gain selon la part des brins hors champ, non mesurée. Vérifié en Python sur 1 000 000 tirages au hasard : 0 faux rejet (la preuve est l'inégalité, pas le tirage). Image à confirmer par `testSameAsBaselineShaders`.
