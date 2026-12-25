@@ -57,3 +57,8 @@ Cache : 42,7 → 33,8 Mo en moyenne (−8,9 Mo), 80,2 → 64,7 Mo en pointe (**�
   tampon partagé, identique (`ca361d84c6854dd6`). Le modèle recopie dès la purge, sans la file.
 - `every_coarser_level_is_the_start_of_every_finer_one` (`core/src/world/meadow.rs`).
 - Sur l'appareil, `memcmp` avant tout partage.
+
+## Limites
+- Swift **non compilé**, rien mesuré sur iPhone ; aucune image rendue. Relecture par un autre agent (règle 4) à faire.
+- Le partage se voit sur iPhone dans la mémoire totale seulement : pas de compteur ajouté au panneau.
+- `bladeStates` et `bladeLists` inchangés.
