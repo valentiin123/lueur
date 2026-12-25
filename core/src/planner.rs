@@ -759,6 +759,8 @@ impl Planner {
                 if out {
                     continue;
                 }
+                // No shadow box reaches this cell: nothing in it casts, this frame.
+                let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
                 let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
                 for (index, plant) in cell.plants.iter().enumerate() {
                     if (plant.flags & TIER) as usize > tier {
@@ -767,9 +769,13 @@ impl Planner {
                     let s = u32::from(plant.species);
                     let rule = &rules[s as usize];
                     let old = (plant.old != NONE).then(|| u32::from(plant.old));
-                    // No shadow at all: no caster mesh of its own, or a kind
-                    // that casts none.
-                    let uncast = plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
+                    // No shadow at all: none reaches the cell, no caster mesh
+                    // of its own, or a kind that casts none.
+                    let uncast = shadowless || plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
+                    // Neither seen nor casting.
+                    if uncast && view == OUT {
+                        continue;
+                    }
                     let (radius, size) = (plant.radius, plant.size);
                     // `hypot`, without its library call.
                     let (dx, dz) = (f64::from(plant.centre[0] - eye[0]), f64::from(plant.centre[2] - eye[2]));

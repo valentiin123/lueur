@@ -76,3 +76,25 @@ ombre dans une cellule hors de la vue n'a rien à faire : on la quitte avant la 
 Sortie identique : les deux tests retirés rendaient déjà faux (`meets` sur une classe OUT).
 Coût : trois comparaisons par cellule, une par plante ; aucune mémoire, aucune allocation. Toujours
 O(plantes des cellules non rejetées).
+
+### Résultat
+Image du cœur entière (`moving`, moyenne, meilleur temps par image sur 5 passes), VPS, charge 10 à 35, **pas iPhone** :
+
+| | avant | après |
+|---|---|---|
+| marche, village | 1,61 / 1,57 ms | 1,50 / 1,43 ms |
+| marche, loin | 1,76 / 1,64 ms | 1,62 / 1,53 ms |
+| course, loin | 1,67 / 1,59 ms | 1,52 / 1,48 ms |
+| course, demi-tours (1 série) | 1,79 ms | 1,64 ms |
+
+Gain : 0,11 à 0,15 ms (7 à 9 %).
+Sortie identique : 698 lignes d'empreintes des scènes, et les 8100 images en mouvement (instances, listes de
+dessin, deux ombres, triangles ; instrumentation temporaire du banc, retirée). `cargo test --release` :
+`--lib` (98, 1 ignoré) et `cells_alloc` réussis. Relecture par un autre agent : pas faite.
+
+### Pistes restantes : faible rendement attendu (estimations, non mesurées)
+- Rejet de cellule par distance : ne concernerait que 5 à 7 % des plantes (compté).
+- `fit` précalculé : deux divisions par ombre de kit écrite.
+- NEON par 4 : demande des tableaux séparés par cellule, réécriture de la boucle pour un test de distance déjà court.
+La micro-optimisation de cette boucle est à peu près épuisée ; un gain net demanderait de la répartir sur
+plusieurs fils, à juger sur iPhone (chaleur).
