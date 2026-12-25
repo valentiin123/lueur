@@ -184,11 +184,21 @@ class Kit:
             rr = 0.0028
             ring = np.stack((nr[rim[:, 0]] * rr, s * rr, -s * rr), 1)
             vv = np.concatenate((a[:, None] + ring, c[:, None] + ring), 1)
-            tri = np.array([(0, 1, 3), (1, 4, 3), (1, 2, 4), (2, 5, 4), (2, 0, 5), (0, 3, 5)])
+            tri = np.array([(0, 1, 3), (1, 4, 3), (2, 0, 5), (0, 3, 5)])      # the face against the cloth is never seen
             ff = (np.arange(len(rim))[:, None, None] * 6 + tri[None]).reshape(-1, 3)
             hc = np.asarray(hem if hem is not None else np.mean(col, axis=0) * 0.6)
             wa, wc = (np.repeat(weights[rim[:, i]][:, None], 3, 1) for i in (0, 1))
             self.add(vv.reshape(-1, 3), ff, hc, weights=np.concatenate((wa, wc), 1).reshape(-1, len(self.b.names)))
+
+    def drop_hidden(self, soft):
+        """Removes the skin that lies well inside the clothes: it is never seen."""
+        v, f, w, color, uv, normal = self.parts["skin"][0]          # the body, added first
+        deep = np.zeros(len(v), bool)
+        share = self.torso_share(v, soft) > 0.8
+        for inside in self.covers:
+            deep |= (inside(v) > 0.014) & share
+        used, f = np.unique(f[~deep[f].all(1)], return_inverse=True)
+        self.parts["skin"][0] = (v[used], f.reshape(-1, 3), w[used], color[used], uv[used], normal[used])
 
     def surface(self, y, a, gap=0.012):
         """Point of the trunk at height y, seen from the body axis in direction a (0 = front)."""

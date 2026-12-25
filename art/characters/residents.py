@@ -166,7 +166,7 @@ def skeleton(name, s):
         b.bone("line", "hand.R", tuple(grip["R"] + v3(0, 0.66, 0)))
     if name == "falot":
         b.bone("lamp", "hand.L", tuple(grip["L"]))
-    for i in range({"mousse": 4, "farine": 3, "brosse": 4}.get(name, 0)):
+    for i in range({"mousse": 4, "farine": 3, "brosse": 4, "clapotis": 5}.get(name, 0)):
         b.bone(f"bit{i}", "root", (0, hip, 0))
     info = dict(hips=hips, chest=chest, head=head, r=r, rb=rb, rc=rc, muzzle=head + v3(0, -r * 0.26, r * 0.9 + length))
     return b, info
@@ -259,7 +259,7 @@ def disc(k, c, axis, radius, thick, colour, bone, n=14, group="skin"):
 
 def ring(k, c, u, w, radius, r, colour, bone, n=16):
     a = np.linspace(0, TAU, (n if not k.lod else n * 2 // 3) + 1)
-    k.tube([v3(*c) + (np.cos(t) * v3(*u) + np.sin(t) * v3(*w)) * radius for t in a], r, colour, bone, n=5)
+    k.tube([v3(*c) + (np.cos(t) * v3(*u) + np.sin(t) * v3(*w)) * radius for t in a], r, colour, bone, n=4)
 
 
 def straw_hat(k, c, r, straw, ribbon):
@@ -344,9 +344,9 @@ def dress(name, s, k, b, info):
         pocket(k, info, hips[1] + 0.005, cream)
         base = head + v3(0, r * 0.82, -0.005)
         k.tube([base, base + v3(0, r * 0.55, 0)], r * 0.55, white, "head", n=14)
-        k.ball(base + v3(0, r * 0.72, 0), (r * 0.60, r * 0.30, r * 0.60), white, "head")
+        k.ball(base + v3(0, r * 0.72, 0), (r * 0.60, r * 0.30, r * 0.60), white, "head", seg=(7, 11))
         for a in np.arange(7) * TAU / 7:
-            k.ball(base + v3(np.cos(a) * r * 0.45, r * 0.70, np.sin(a) * r * 0.45), (r * 0.30, r * 0.27, r * 0.30), white, "head")
+            k.ball(base + v3(np.cos(a) * r * 0.45, r * 0.70, np.sin(a) * r * 0.45), (r * 0.30, r * 0.27, r * 0.30), white, "head", seg=(5, 8))
         k.tube([g - v3(0, 0.11, 0), g + v3(0, 0.20, 0)], 0.011, wood, "hand.R", cap=True)
         blade = g + v3(0, 0.285, 0)
         k.box(blade, (0.072, 0.09, 0.008), lin("B98552"), "hand.R", round_=0.3)
@@ -407,6 +407,10 @@ def dress(name, s, k, b, info):
         k.ball(tip + v3(0, -0.398, 0), (0.021, 0.014, 0.021), white, "line")
         k.tube([tip + v3(0, -0.398, 0), tip + v3(0, -0.36, 0)], 0.003, lin("E4402F"), "line", n=4)
         c = k.surface(hips[1] + 0.0, 1.9, 0.055)                    # creel with a fish tail sticking out
+        pts = [c + v3(0, 0.035, 0)] + [k.surface(y, a, 0.020) for y, a in (
+            (chest[1] - 0.02, 1.2), (chest[1] + rc * 0.45, 0.5), (chest[1] + rc * 0.8, -0.7), (chest[1] + rc * 0.45, -2.2),
+            (chest[1] - 0.03, 2.9), (hips[1] + 0.05, 2.3))] + [c + v3(-0.02, 0.035, -0.02)]
+        k.tube(pts, 0.0065, lin("5E3A1E"), "chest", n=5, weights=lambda v: trunk_weights(k, v))
         k.tube([c + v3(0, y, 0) for y in (-0.06, -0.05, 0.035)], (0.035, 0.052, 0.062), lin("A8773E"), "hips", n=12, cap=True)
         for y in (-0.04, -0.015, 0.01, 0.036):
             ring(k, c + v3(0, y, 0), (1, 0, 0), (0, 0, 1), 0.054 + (y + 0.04) * 0.12, 0.0035, lin("7A5028"), "hips", 14)
@@ -551,6 +555,10 @@ def dress(name, s, k, b, info):
         k.ball(knot, (0.018, 0.016, 0.016), red, "head")
         for side in (-1, 1):
             leaf(k, knot, (side * 0.8, -0.5, -0.5), 0.065, 0.022, red, "head")
+        for i in range(5):
+            size = 0.011 + 0.004 * (i % 3)
+            at = bone(f"bit{i}")
+            k.ball(at, (size,) * 3, lin("BFE2F5"), f"bit{i}", "glints", seg=(5, 8))
         # the sheet hangs between the two hands and follows each
         rows, cols = (9, 13) if not k.lod else (6, 9)
         xl, xr = grip["L"][0], grip["R"][0]
@@ -638,19 +646,19 @@ def shell(k, info):
     for i, a in enumerate(np.linspace(0, TAU, 22, endpoint=False)):     # the rim
         p = c + v3(np.cos(a) * radii[0] * 1.00, -0.070 + 0.014 * np.sin(a * 2), np.sin(a) * radii[2] * 1.00)
         if p[2] < c[2] + 0.11:
-            k.ball(p, (0.034, 0.018, 0.032), lin("9A7442" if i % 2 else "87632F"), "chest", seg=(6, 9))
+            k.ball(p, (0.034, 0.018, 0.032), lin("9A7442" if i % 2 else "87632F"), "chest", seg=(4, 8))
     rng = np.random.default_rng(5)
-    for i in range(46 if not k.lod else 18):                           # tufts of moss
+    for i in range(30 if not k.lod else 14):                           # tufts of moss
         a, t = rng.uniform(0, TAU), rng.uniform(0.0, 0.75)
         p = c + v3(np.sin(t) * np.cos(a), np.cos(t), np.sin(t) * np.sin(a)) * radii * 1.035
-        k.ball(p, (0.020, 0.010, 0.020), lin("6E9C3C") * rng.uniform(0.75, 1.25), "chest", seg=(4, 7))
+        k.ball(p, (0.020, 0.010, 0.020), lin("6E9C3C") * rng.uniform(0.75, 1.25), "chest", seg=(3, 6))
     for i, (x, z) in enumerate(((-0.10, 0.02), (0.11, -0.03), (-0.04, -0.11), (0.05, 0.07), (-0.13, -0.07), (0.13, 0.06))):
         y = np.sqrt(max(1 - (x / radii[0]) ** 2 - (z / radii[2]) ** 2, 0.02)) * radii[1]
         p = c + v3(x, y + 0.008, z)
         k.tube([p, p + v3(0, 0.030, 0)], 0.004, lin("4E7A30"), "chest", n=4)
         petal = lin(("F3A7B8", "FBF1C8", "B9A2EC")[i % 3])
         for a in np.arange(5) * TAU / 5:
-            k.ball(p + v3(np.cos(a) * 0.015, 0.034, np.sin(a) * 0.015), (0.013, 0.006, 0.013), petal, "chest", seg=(4, 7))
+            k.ball(p + v3(np.cos(a) * 0.015, 0.034, np.sin(a) * 0.015), (0.013, 0.006, 0.013), petal, "chest", seg=(3, 6))
         k.ball(p + v3(0, 0.038, 0), (0.008, 0.007, 0.008), lin("F4C02A"), "chest", seg=(4, 6))
 
 
@@ -671,6 +679,8 @@ def build(name, lod):
     base = colour(v, n) * (1.0 if s["fur"] is None else 0.93)
     k.add(v, f, base * occlusion(b, v, n)[:, None], weights=b.weights(v, soft))
     dress(name, s, k, b, info)
+    if not lod:                             # the far level collapses the whole body: no holes in it
+        k.drop_hidden(soft)
     head, r = info["head"], info["r"]
 
     def strands(count, length, width, stand, where, colours, comb=(0, -0.45, -1.0), jitter=0.17):
@@ -811,7 +821,7 @@ def work(name, clip, p, info):
                  lean=-0.03, head=(-0.10 + 0.20 * pulse, -0.45 * pulse))
     elif key == ("sillage", "work"):        # holds the rod out over the water, one little tug
         tug = np.exp(-((p - 0.7) / 0.05) ** 2)
-        d.update(R=v3(-0.075, -0.03 + 0.05 * tug, 0.215), L=("tool", -0.09), tool=(1.05 - 0.34 * tug + 0.02 * s, 0, 0),
+        d.update(R=v3(-0.075, -0.03 + 0.05 * tug, 0.215), L=("tool", -0.115), tool=(1.05 - 0.34 * tug + 0.02 * s, 0, 0),
                  head=(0.30 - 0.10 * tug, 0.06 * s), lean=0.07, line=0.05 * np.sin(2 * TAU * p) - 0.3 * tug)
     elif key == ("sillage", "tend"):        # casts again
         swing = float(np.interp(p, (0, 0.3, 0.48, 0.65, 1), (1.05, -0.55, 1.35, 1.1, 1.05)))
@@ -822,7 +832,7 @@ def work(name, clip, p, info):
         d.update(R=v3(-0.11 + 0.03 * up, -0.02 + 0.22 * up, 0.13 + 0.03 * up), L=v3(0.17, -0.02 + 0.07 * up, 0.12),
                  tool=(0.36 * up, 0.0, -0.06), head=(-0.55 * up, -0.1), lean=-0.07 * up)
     elif key == ("falot", "tend"):          # lifts the lantern to look at its flame
-        d.update(R=v3(-0.15, -0.03, 0.09), L=v3(0.085, 0.07 + 0.13 * pulse, 0.16), tool=(0.06, 0, -0.10),
+        d.update(R=v3(-0.15, -0.03, 0.09), L=v3(0.155 + 0.035 * pulse, 0.00 + 0.09 * pulse, 0.13), tool=(0.06, 0, -0.10),
                  head=(0.18 - 0.22 * pulse, 0.45 * pulse), lean=0.05)
     elif key == ("mousse", "work"):         # pours over the seedlings, water running from the rose
         pour = smooth(np.sin(np.pi * p) * 2.4 - 0.7)
@@ -834,7 +844,7 @@ def work(name, clip, p, info):
                  crouch=0.040 * pulse, lean=0.30 * pulse, head=(0.20 * pulse, 0.15 * pulse))
     elif key == ("pli", "work"):            # slips a letter into the box
         put = smooth(np.sin(np.pi * p) * 2 - 0.6)
-        d.update(L=v3(0.045 - 0.02 * put, 0.01 + 0.11 * put, 0.14 + 0.09 * put), R=v3(-0.14, -0.06, 0.07),
+        d.update(L=v3(0.100 - 0.04 * put, -0.03 + 0.09 * put, 0.14 + 0.09 * put), R=v3(-0.14, -0.06, 0.07),
                  tool=(0.0, 0, 0), ltool=(0.55 * put, -0.15, 0), lean=0.14 * put, head=(0.02, 0.25 * put))
     elif key == ("pli", "tend"):            # searches the satchel, then reads the address
         look = smooth((p - 0.45) * 6) * smooth((1 - p) * 6)
@@ -851,10 +861,11 @@ def work(name, clip, p, info):
         lift = smooth(out * 1.3)
         d.update(R=v3(-0.125, -0.065 + 0.14 * lift, 0.17), L=v3(0.125, -0.065 + 0.14 * lift, 0.17),
                  crouch=0.070 * (1 - lift), lean=0.28 - 0.24 * lift, head=(0.2 * (1 - lift), 0))
+        d["suds"] = 1.0
     elif key == ("clapotis", "tend"):       # shakes it out and holds it high to hang it
         up = smooth(np.sin(np.pi * p) * 1.7 - 0.2)
         shake = 0.022 * np.sin(8 * TAU * p) * smooth(1 - abs(p - 0.2) * 6)
-        d.update(R=v3(-0.150, 0.03 + 0.15 * up + shake, 0.135), L=v3(0.150, 0.03 + 0.15 * up - shake, 0.135),
+        d.update(R=v3(-0.158, -0.01 + 0.12 * up + shake, 0.180), L=v3(0.158, -0.01 + 0.12 * up - shake, 0.180),
                  lean=-0.08 * up, head=(-0.25 * up, 0.15 * s))
     elif key == ("farine", "work"):         # heaves the sack down and up again, flour puffing
         down = smooth(np.sin(np.pi * p) * 1.8 - 0.4)
@@ -905,6 +916,14 @@ def loose(name, d, info, grip):
             return [d["to_world"](v3(0, 0.0, 0.0))] * 3
         low = d["to_world"](v3(0, -0.02, 0.07))
         return [low + v3((i - 1) * (0.05 + 0.08 * f), -0.05 + 0.07 * np.sin(np.pi * f), 0.02 * f) for i in range(3)]
+    if name == "clapotis":
+        if "suds" not in d:
+            return [hips + v3(0, 0.02, 0)] * 5
+        out = []
+        for i in range(5):                                     # soap bubbles rising from the wet sheet
+            f = (d["phase"] * 2 + i / 5) % 1.0
+            out.append(v3((i - 2) * 0.055 + 0.015 * np.sin(TAU * (f + i * 0.3)), 0.03 + 0.20 * f, 0.22 + 0.03 * np.cos(TAU * f + i)))
+        return out
     if name == "brosse":
         if "sweep" not in d:
             return [hips + v3(0, 0.03 * i - 0.04, 0) for i in range(4)]

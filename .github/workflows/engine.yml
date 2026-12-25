@@ -80,7 +80,6 @@ jobs:
         with:
           path: |
             art/village/.cache
-            art/characters/build/cache
           key: sources-v1-${{ github.run_id }}
           restore-keys: sources-v1-
 
@@ -106,7 +105,7 @@ jobs:
           mkdir -p app/Generated
           $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
           date
-          for part in hero fetch humans animals; do
+          for part in hero residents animals; do
             $v/python art/characters/$part.py | tail -3
           done
           $v/python scripts/cook_characters.py
@@ -119,7 +118,6 @@ jobs:
         with:
           path: |
             art/village/.cache
-            art/characters/build/cache
           key: sources-v1-${{ github.run_id }}
 
       - name: Keep the cooked village and characters

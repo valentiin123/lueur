@@ -24,6 +24,22 @@ const LOD_FADE: f32 = 0.25;
 /// keeps the colours and the shape, and they are small on screen by then.
 const OTHER_FAR: f32 = 8.0;
 const OTHER_NEAR: f32 = 7.0;
+/// Inhabitants lose strands with distance, one by one: all of them up to
+/// `FUR_FULL` metres, a quarter from `OTHER_NEAR` on, which is exactly what the
+/// far level holds (same strands, same order: `art/characters/outfit.py`).
+const FUR_FULL: f32 = 3.0;
+/// Indices of one strand (three triangles).
+const STRAND: u32 = 9;
+/// Flag of a fur part, as cooked by `scripts/cook_characters.py`.
+const FUR: u32 = 4;
+
+/// Indices to draw of a fur part of the near level, `distance` from the eye.
+fn fur_indices(count: u32, distance: f32) -> u32 {
+    let strands = count / STRAND;
+    let gone = ((distance - FUR_FULL) / (OTHER_NEAR - FUR_FULL)).clamp(0.0, 1.0);
+    let kept = (strands as f32 * (1.0 - 0.75 * gone)) as u32;
+    kept.clamp(strands / 4, strands) * STRAND
+}
 /// Room the hero takes when it walks into an inhabitant.
 const HERO_RADIUS: f32 = 0.2;
 
@@ -624,8 +640,8 @@ impl Cast {
             }
             // Level of detail, for the models that have two.
             let mut levels = [(0, 1.0f32), (0, 0.0)];
+            let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
             if model.lods.len() > 1 {
-                let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
                 let (far, near) = if model.role == Role::Hero { (LOD_FAR, LOD_NEAR) } else { (OTHER_FAR, OTHER_NEAR) };
                 let wanted = if d > far { 1 } else if d < near { 0 } else { actor.lod };
                 if !actor.posed {
@@ -649,10 +665,15 @@ impl Cast {
                 for p in &model.lods[level] {
                     let [x, y, z] = model.low;
                     let [a, b, c] = model.size;
+                    let index_count = if level == 0 && p.flags & FUR != 0 && model.role == Role::Resident {
+                        fur_indices(p.index_count, d)
+                    } else {
+                        p.index_count
+                    };
                     self.draws.push(CastDraw {
                         vertex_offset: p.vertex_offset,
                         index_offset: p.index_offset,
-                        index_count: p.index_count,
+                        index_count,
                         texture: p.texture,
                         flags: p.flags,
                         palette: actor.first as u32,
@@ -683,5 +704,24 @@ impl Cast {
 
     pub fn animator(&self, index: usize) -> &Animator {
         &self.actors[index].animator
+    }
+}
+
+#[cfg(test)]
+mod fur_tests {
+    use super::{STRAND, fur_indices};
+
+    #[test]
+    fn fur_thins_smoothly_down_to_the_far_level() {
+        let full = 2300 * STRAND;
+        assert_eq!(fur_indices(full, 1.0), full);
+        assert_eq!(fur_indices(full, 7.0), 2300 / 4 * STRAND);
+        assert_eq!(fur_indices(full, 20.0), 2300 / 4 * STRAND);
+        let mut last = full;
+        for i in 0..800 {
+            let n = fur_indices(full, i as f32 * 0.01);
+            assert!(n <= last && last - n <= 6 * STRAND && n % STRAND == 0);
+            last = n;
+        }
     }
 }

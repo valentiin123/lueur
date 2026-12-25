@@ -1026,13 +1026,7 @@ def modules():
                                       ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
                                       ("stall_potion", 8, ("#8a78b8", "#f0dff0"), "potion")):
 
-        def build(lod, a=(seed, colours, kind), who={"fruit": "mimo_seller", "veg": "mimo_baker", "potion": "mimo_cap"}[kind]):
-            # the keeper stands on a step behind the counter and is part of the stall: no extra draw
-            p = kit.stall(*a, lod=lod)
-            p.o.box((0.62, 0.36, 0.34), (-0.12, 0.18, -0.34), PLANK, linear(kit.WOOD) * 0.85, 0.015 if lod == 0 else 0)
-            p.stamp(folk.mimo(*folk.MIMOS[who], lod=lod), (-0.12, 0.36, -0.34), 0.12, 1.3)
-            return p
-        add(name, build, sight=45)
+        add(name, lambda lod, a=(seed, colours, kind): kit.stall(*a, lod=lod), sight=45)
     add("lamp", lambda lod: kit.lamp_post(random.Random(3), lod), shadow=False, sight=45)
     add("well", lambda lod: kit.well(5, lod=lod), sight=45)
     add("bench", single(lambda p, lod: kit.bench(p, random.Random(1), (0, 0, 0), 0, lod)), shadow=False, sight=32)
