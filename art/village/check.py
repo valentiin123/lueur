@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 
 import build
 import floors
+import surfaces
 import lodcolour
 from mesh import MOSS
 from render import read_glb
@@ -286,6 +287,11 @@ def main():
             len(place_["interiors"]), sum(len(e.get("levels", ())) > 1 for e in place_["interiors"]), stuck or "none"))
         if "--floors" in sys.argv:
             return 1 if stuck else 0
+    if "--surfaces" in sys.argv or ("--colour" not in sys.argv and "--floors" not in sys.argv):
+        plain = surfaces.check(json.loads((OUT / "placement.json").read_text()))
+        print("surfaces: plain or unmapped:", plain or "none")
+        if "--surfaces" in sys.argv:
+            return 1 if plain else 0
     colours = colour_levels(json.loads((OUT / "placement.json").read_text()))
     if "--colour" in sys.argv:
         return 1 if colours else 0
@@ -296,7 +302,7 @@ def main():
     blocked = walkable(place)
     if blocked:
         print("walk: blocked", blocked)
-    bad = len(blocked) + len(lifted) + len(colours) + len(stuck)
+    bad = len(blocked) + len(lifted) + len(colours) + len(stuck) + len(plain)
     for far in (False, True):
         found, total = floating(place, far)
         solid = [f for f in found if not f["leaf"]]

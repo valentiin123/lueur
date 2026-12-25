@@ -86,3 +86,4 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Règle permanente**  : ne jamais interrompre la recherche d'optimisations et d'améliorations de la logique des calculs. Quand un agent d'optimisation termine, en relancer un.
 - **Ressources** : optimiser RAM, CPU, GPU et aussi la taille de l'application, sans rien réduire en qualité.
 - **Eau et reflets** (très important) : eau et rendus associés très poussés. Le héros qui va dans l'eau est mouillé (poils), sèche doucement avec une durée cohérente avec le jeu, laisse des traces d'eau de plus en plus petites, l'eau coule sur lui de façon physiquement cohérente.
+- **Surfaces trop lisses**  : des bâtiments manquent encore de texture et sont trop lisses pour paraître réalistes […] ; il faut au minimum une texture, sans aspect trop modélisé ; même construits et peints, ils gardent toujours de très légères imperfections. Vaut pour toutes les surfaces.
