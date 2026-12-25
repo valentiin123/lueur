@@ -1159,6 +1159,10 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         // The sun only glints where it reaches; looked up for glinting pixels only.
         float glint = pow(saturate(dot(r, sun)), 60.0);
         if (glint > 0.004 && in.indoor < 0.5) { color += float3(2.6, 1.6, 0.9) * glint * shadow_at(in.world, n, u, near, far); }
+        // Old glass is never even: grain of the paint layer (12), by world position
+        // (`art/village/render.py`). One sample, on pane pixels only.
+        float g = albedo.sample(aniso, float2(in.world.x + in.world.z, in.world.y) / 0.7, 12).r;
+        color *= clamp(1.0 + (g / 0.49 - 1.0) * 1.3, 0.75, 1.25);
     } else if (layer > 50.0) {       // lanterns, jars
         bool flame = tint.r > 0.2 && tint.r > tint.b * 1.2;
         color = flame ? tint * 3.4 + float3(0.55, 0.26, 0.06) : tint * 0.3;

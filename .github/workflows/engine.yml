@@ -112,6 +112,15 @@ jobs:
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
             --manifest-path core/Cargo.toml the_cooked_village -- --nocapture | tee -a build/out/village.txt
 
+      - name: Cook the characters
+        run: |
+          build/venv/bin/pip install -q scikit-image fast-simplification
+          for part in hero fetch humans animals; do
+            build/venv/bin/python art/characters/$part.py | tail -3
+          done
+          build/venv/bin/python scripts/cook_characters.py | tee build/out/characters.txt
+          build/venv/bin/python scripts/check_characters.py art/characters/build | tee -a build/out/characters.txt
+
       - name: Shaders and engine (macOS host)
         run: |
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
