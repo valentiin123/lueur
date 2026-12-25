@@ -1,3 +1,20 @@
+# Passation 0.15.0
+
+## Fait
+- Transitions au loin : voir `transitions.md`. Progressives, mais l'objectif de 1,5 % par pas n'est pas atteint (3,1 % village, 2,1 % champs ; 0.14 : 5,9 et 4,6 %).
+- Plantes : disposition de la 0.13 (figée, `planting.json`). Atlas des feuillages identique à la 0.13 sur les 17 couches. Cause : l'ordre du tri `np.argsort` sur des tailles égales dépend du processeur du runner ; numpy est bridé à AVX2 dans le workflow.
+- `unfloat.py` écarté comme cause : feuillage du village à 193 177 triangles en 0.13 comme en 0.15.
+- Pieds (`core/src/gait.rs`) : pied d'appui fixe dans le monde. Test sur le squelette réel : marche 100 %, course 25 % ; 0.14 : 0 %.
+
+## Reste
+- Pas 3 (village) et 7 (champs) du test de marche.
+- À 4,2 m/s avec des jambes de 13 cm, la course est faite de bonds : ralentir le héros est à décider par Valentin.
+- Test du squelette réel : ligne droite à plat seulement (virage, pente, arrêt : test de `gait.rs` ; mur : non testé).
+- Relecture par un autre agent (règle 4) : non faite.
+
+## À prouver sur iPhone 13
+Aspect des transitions en mouvement, pieds, chauffe, 60 i/s, coût des 3 vues d'imposteur et du sommet de sol à 32 octets.
+
 # Passation 0.14.0
 
 Livrée : `noolum-0.14.0-702e27d-unsigned.ipa` (Drive `04-builds/`, 116 065 376 octets), run 51765469120 vert (11 tests, simulateurs iPhone et iPad). Rien n'est essayé sur appareil. Panneau, bilan et « Fermer » tiennent à l'écran au simulateur ; le défilement n'y est pas exercé.
