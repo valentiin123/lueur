@@ -10,7 +10,9 @@ use crate::world::noise::smoothstep;
 /// Metres per step of a stored byte.
 const UNIT: f32 = 0.02;
 /// Radius of the ball swept from the walker to the camera (near plane: 0.17 m).
-pub const BALL: f32 = 0.3;
+pub const BALL: f32 = 0.25;
+/// Closer than this to geometry the near plane cuts into it.
+const HARD: f32 = 0.1;
 
 pub struct Field {
     size: [usize; 3],
@@ -96,14 +98,18 @@ impl Site {
             }
             return d.min(longest);
         };
-        let ball = (field.at(from) - 0.02).clamp(0.12, BALL);
-        let mut d = 0.0;
+        // Near a wall the walker's own point is already closer than the ball:
+        // what counts then is coming closer still, not running along it.
+        let start = field.at(from);
+        let ball = (start - 0.04).clamp(HARD, BALL);
+        let (mut d, mut last) = (0.0, start);
         while d < longest {
-            let free = field.at(at(d)) - ball;
-            if free < 0.0 && d > 0.0 {
+            let free = field.at(at(d));
+            if free < ball && d > 0.0 && free <= last + 0.005 {
                 return (d - 0.04).max(0.0);
             }
-            d += free.max(0.04);
+            last = free;
+            d += (free - ball).max(0.04);
         }
         longest
     }

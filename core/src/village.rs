@@ -980,7 +980,7 @@ fn triangles_of(data: &[u8]) -> Vec<Vec<[V3; 3]>> {
 #[cfg(test)]
 impl Site {
     /// World triangles of everything solid: what the test robot looks at.
-    pub fn solid_triangles(&self, data: &[u8]) -> Vec<[V3; 3]> {
+    pub fn solid_triangles(&self, data: &[u8]) -> Vec<([V3; 3], u32)> {
         let meshes = triangles_of(data);
         let skip: Vec<usize> = self.rooms.iter().flat_map(|r| [r.door, r.backs]).collect();
         let mut out = Vec::new();
@@ -992,10 +992,17 @@ impl Site {
                 continue;
             }
             for t in &meshes[model.mesh[0] as usize] {
-                out.push(t.map(|v| std::array::from_fn(|k| crate::math::dot([i.rows[k][0], i.rows[k][1], i.rows[k][2]], v) + i.rows[k][3])));
+                out.push((t.map(|v| std::array::from_fn(|k| crate::math::dot([i.rows[k][0], i.rows[k][1], i.rows[k][2]], v) + i.rows[k][3])), n as u32));
             }
         }
         out
+    }
+
+    /// Size of an instance and its centre in village space, for reports.
+    pub fn describe(&self, n: u32) -> String {
+        let i = &self.instances[n as usize];
+        let size: V3 = std::array::from_fn(|k| i.high[k] - i.low[k]);
+        format!("#{n} size {size:.1?} at {:.1?}", [(i.low[0] + i.high[0]) * 0.5 - ORIGIN.0, i.low[1] - LEVEL, (i.low[2] + i.high[2]) * 0.5 - ORIGIN.1])
     }
 
     pub fn room_centres(&self) -> Vec<(f32, f32)> {

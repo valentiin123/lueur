@@ -12,6 +12,7 @@ const DT: f32 = 1.0 / 60.0;
 
 /// The solid triangles of the village, binned in half metre cubes.
 struct Oracle {
+    ids: Vec<u32>,
     tris: Vec<[V3; 3]>,
     bins: HashMap<[i32; 3], Vec<u32>>,
 }
@@ -21,7 +22,8 @@ fn bin(p: V3) -> [i32; 3] {
 }
 
 impl Oracle {
-    fn new(tris: Vec<[V3; 3]>) -> Self {
+    fn new(all: Vec<([V3; 3], u32)>) -> Self {
+        let (tris, ids): (Vec<_>, Vec<_>) = all.into_iter().unzip();
         let mut bins: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
         for (n, t) in tris.iter().enumerate() {
             let lo = bin(std::array::from_fn(|k| t[0][k].min(t[1][k]).min(t[2][k])));
@@ -34,7 +36,7 @@ impl Oracle {
                 }
             }
         }
-        Self { tris, bins }
+        Self { ids, tris, bins }
     }
 
     /// Whether any triangle comes within `r` of `p`.
@@ -51,6 +53,11 @@ impl Oracle {
 
     /// Whether the segment crosses a triangle.
     fn crosses(&self, a: V3, b: V3) -> bool {
+        self.hits(a, b).is_some()
+    }
+
+    /// The instance the segment goes through.
+    fn hits(&self, a: V3, b: V3) -> Option<u32> {
         let d = sub(b, a);
         let steps = (dot(d, d).sqrt() / (BIN * 0.5)).ceil().max(1.0) as usize;
         let mut last = [i32::MAX; 3];
@@ -60,11 +67,11 @@ impl Oracle {
                 continue;
             }
             last = c;
-            if self.bins.get(&c).is_some_and(|l| l.iter().any(|&n| hit(a, d, &self.tris[n as usize]))) {
-                return true;
+            if let Some(&n) = self.bins.get(&c).and_then(|l| l.iter().find(|&&n| hit(a, d, &self.tris[n as usize]))) {
+                return Some(self.ids[n as usize]);
             }
         }
-        false
+        None
     }
 }
 
@@ -130,13 +137,17 @@ struct Tally {
     stuck: usize,
     trapped: usize,
     through_wall: usize,
+    through_wall_jumping: usize,
     fell: usize,
     views: usize,
     eye_in_geometry: usize,
     hero_hidden: usize,
     under_ground: usize,
     short_arm: usize,
+    short_arm_indoors: usize,
     turn_jumps: usize,
+    /// Backwards by more than 0.5 m in one frame: never allowed.
+    leaps_out: usize,
     turn_frames: usize,
     walk_jumps: usize,
     walk_frames: usize,
@@ -161,8 +172,11 @@ fn robot_walks_the_cooked_village() {
     let mut t = Tally::default();
     let speed = 4.2;
 
+    // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
+    let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);
+
     // Reachable ground, by walking, running and jumping in eight directions.
-    let key = |p: &Player| ((p.x / CELL).round() as i32, (p.z / CELL).round() as i32, (p.height / 0.8).round() as i32);
+    let key = |p: &Player| ((p.x / cell).round() as i32, (p.z / cell).round() as i32, (p.height / 0.8).round() as i32);
     let start = Player::new(&w);
     let mut ids = HashMap::from([(key(&start), 0usize)]);
     let mut at = vec![(start.x, start.z, start.height)];
@@ -171,8 +185,13 @@ fn robot_walks_the_cooked_village() {
     let mut p = start;
     let rooms = site.room_centres();
     let mut entered = vec![false; rooms.len()];
+    let mut crossed = HashMap::new();
+    let clock = std::time::Instant::now();
     while let Some(n) = queue.pop_front() {
         let (x, z, y) = at[n];
+        if n % 2000 == 0 {
+            eprintln!("BFS {n}/{} {:.0?}", at.len(), clock.elapsed());
+        }
         let mut moved = 0.0_f32;
         for k in 0..8 {
             let yaw = k as f32 * std::f32::consts::FRAC_PI_4;
@@ -185,8 +204,13 @@ fn robot_walks_the_cooked_village() {
                 p.jump(jumping && f < 20);
                 p.step(&w, DT, [0.0, 1.0], [0.0; 2], fast);
                 let to = [p.x, p.height + 0.55, p.z];
-                if oracle.crosses(from, to) {
-                    t.through_wall += 1;
+                if let Some(i) = oracle.hits(from, to) {
+                    if jumping {
+                        t.through_wall_jumping += 1;
+                    } else {
+                        t.through_wall += 1;
+                        *crossed.entry(i).or_insert(0u32) += 1;
+                    }
                 }
                 if p.height < site.surface(p.x, p.z).unwrap_or(0.0) - 0.6 {
                     t.fell += 1;
@@ -233,6 +257,14 @@ fn robot_walks_the_cooked_village() {
         }
     }
     t.trapped = home.iter().filter(|&&h| !h).count();
+    for (n, c) in at.iter().enumerate().filter(|c| !home[c.0]).take(6) {
+        println!("ROBOT trapped {n} at {:.2} {:.2} y {:.2}", c.0 - village::ORIGIN.0, c.1 - village::ORIGIN.1, c.2 - village::LEVEL);
+    }
+    let mut crossed: Vec<_> = crossed.into_iter().collect();
+    crossed.sort_by_key(|c| std::cmp::Reverse(c.1));
+    for (i, n) in crossed.iter().take(12) {
+        println!("ROBOT crossed {n} x {}", site.describe(*i));
+    }
 
     // The camera all around, on a one metre lattice of the reached cells.
     let mut lattice = HashMap::new();
@@ -241,11 +273,14 @@ fn robot_walks_the_cooked_village() {
     }
     let mut spots: Vec<_> = lattice.into_iter().collect();
     spots.sort_by_key(|s| s.0);
-    for &(_, (x, z, y)) in &spots {
+    for (spot, &(_, (x, z, y))) in spots.iter().enumerate() {
+        if spot % 500 == 0 {
+            eprintln!("CAM {spot}/{} {:.0?}", spots.len(), clock.elapsed());
+        }
         for pitch in [-0.6, -0.14, 0.25] {
             p.restore(&w, x, y, z, 0.0);
             p.pitch = pitch;
-            let mut last = None;
+            let (mut last, mut before_arm) = (None, None::<f32>);
             // One whole turn at 3 rad/s: what the thumb does.
             for f in 0..126 {
                 p.jump(false);
@@ -253,6 +288,10 @@ fn robot_walks_the_cooked_village() {
                 let view = p.view(&w);
                 let h = head(&p);
                 let arm = length(sub(view.eye, h));
+                if before_arm.is_some_and(|b| f > 5 && arm - b > 0.5) {
+                    t.leaps_out += 1;
+                }
+                before_arm = Some(arm);
                 if let Some(before) = last {
                     t.turn_frames += 1;
                     if f > 5 && length(sub(view.eye, before)) > 0.6 {
@@ -265,6 +304,7 @@ fn robot_walks_the_cooked_village() {
                     t.eye_in_geometry += usize::from(oracle.near(view.eye, 0.12));
                     t.hero_hidden += usize::from(oracle.crosses(h, view.eye));
                     t.short_arm += usize::from(arm < 0.8);
+                    t.short_arm_indoors += usize::from(arm < 0.8 && site.indoors(p.x, p.z) > 0.5);
                     t.under_ground += usize::from(view.eye[1] < site.surface(view.eye[0], view.eye[2]).unwrap_or(0.0) + 0.1);
                 }
             }
@@ -283,6 +323,7 @@ fn robot_walks_the_cooked_village() {
                     if length(sub(sub(eye, before), sub(h, was))) > 0.5 {
                         t.walk_jumps += 1;
                     }
+                    t.leaps_out += usize::from(length(sub(eye, h)) - length(sub(before, was)) > 0.5);
                 }
                 last = Some((eye, h));
             }

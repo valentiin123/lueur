@@ -54,6 +54,8 @@ struct Camera {
     /// Smoothed height followed.
     anchor: f32,
     focus: V3,
+    /// How far the focus may sit from the head: cut at once, let out slowly.
+    reach: f32,
     eye: V3,
     dir: V3,
 }
@@ -176,6 +178,7 @@ impl Player {
         let parts = (long / 0.08).ceil();
         let (dx, dz) = (dx / parts, dz / parts);
         for _ in 0..parts as u32 {
+            let (ox, oz) = (self.x, self.z);
             let (nx, nz) = match village::site() {
                 Some(v) => v.walk(self.x, self.z, self.height, dx, dz),
                 None => (self.x + dx, self.z + dz),
@@ -189,7 +192,23 @@ impl Player {
             } else if dry(self.x, nz) {
                 self.z = nz;
             }
+            // In the air, what juts out above the street (sills, eaves, signs)
+            // stops the body too: it is only known to the field.
+            if !self.grounded && self.juts_into(self.x, self.height, self.z, ox, oz) {
+                (self.x, self.z) = (ox, oz);
+            }
         }
+    }
+
+    /// Whether going from `(ox, oz)` pushes the body or head into geometry.
+    fn juts_into(&self, x: f32, feet: f32, z: f32, ox: f32, oz: f32) -> bool {
+        village::site().is_some_and(|v| {
+            [0.5, 0.8].iter().any(|&up| {
+                let room = |x: f32, z: f32| v.clearance([x, feet + up, z]).unwrap_or(9.0);
+                let new = room(x, z);
+                new < 0.14 && new < room(ox, oz) - 0.005
+            })
+        })
     }
 
     fn fall(&mut self, world: &World, dt: f32) {
@@ -221,6 +240,11 @@ impl Player {
         if self.rise > 0.0 && height + village::walk::HEIGHT > ceiling {
             height = (ceiling - village::walk::HEIGHT).max(self.height);
             self.rise = 0.0;
+        }
+        // The head stops under what juts out too.
+        let head = |h: f32| village::site().and_then(|v| v.clearance([self.x, h + village::walk::HEIGHT, self.z])).unwrap_or(9.0);
+        if self.rise > 0.0 && head(height) < 0.14 && head(height) < head(self.height) {
+            (height, self.rise) = (self.height, 0.0);
         }
         if self.rise <= 0.0 && height <= support {
             (height, self.rise, self.grounded) = (support, 0.0, true);
@@ -269,7 +293,9 @@ impl Player {
         c.focus = head;
         if far > 1e-4 {
             let unit = scale(to, 1.0 / far);
-            c.focus = add(head, scale(unit, site.map_or(far, |v| v.sweep(head, unit, far))));
+            let clear = site.map_or(far, |v| v.sweep(head, unit, far));
+            c.reach = if settle || clear < c.reach { clear } else { c.reach + (clear - c.reach) * ease(dt, 0.35) };
+            c.focus = add(head, scale(unit, c.reach));
         }
         let free = |yaw: f32, pitch: f32| {
             let back = scale(direction(yaw, pitch), -1.0);
@@ -309,7 +335,12 @@ impl Player {
         if settle {
             (c.arm, c.clear_for) = (free, 0.0);
         } else if free < c.arm - 1e-3 {
-            (c.arm, c.clear_for) = (free, 0.0);
+            // In fast, but at once where the eye would be in or behind a wall.
+            let eased = free + (c.arm - free) * (-dt / 0.03).exp2();
+            let seen = site.map_or(eased, |v| v.sweep(c.focus, back, eased));
+            let there = add(c.focus, scale(back, eased));
+            let cut = seen < eased - 0.01 || site.and_then(|v| v.clearance(there)).is_some_and(|f| f < 0.15);
+            (c.arm, c.clear_for) = (if cut { free } else { eased }, 0.0);
         } else {
             c.clear_for += dt;
             if c.clear_for > 0.2 {
@@ -319,8 +350,11 @@ impl Player {
         c.eye = add(c.focus, scale(back, c.arm));
         // Never under the land, which the field only knows inside the village.
         let low = world.height(c.eye[0], c.eye[2]).max(0.0) + 0.35;
-        if site.is_none_or(|v| v.outside(c.eye[0], c.eye[2]) > 0.0) {
-            c.eye[1] = c.eye[1].max(low);
+        match site.and_then(|v| v.surface(c.eye[0], c.eye[2])) {
+            // Under the street; higher up than the focus is another storey.
+            Some(ground) if ground < c.focus[1] => c.eye[1] = c.eye[1].max(ground + 0.2),
+            Some(_) => {}
+            None => c.eye[1] = c.eye[1].max(low),
         }
     }
 
