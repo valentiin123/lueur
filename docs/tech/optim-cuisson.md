@@ -103,6 +103,10 @@ avec le parent), pas du nombre de processus (maillages : 1,8 Go à 4). Runner `u
 lue le 25/12) : 4 CPU et 16 Go en dépôt public, 2 CPU et 8 Go en privé. Sous une limite de 7 Go,
 `unfloat.py` seul descend à 4,2 Go (82 s au lieu de 63 s).
 
+Construction complète vérifiée sous 7 Go et 2 CPU : pic 5,1 Go, 1 109 s (4 CPU sans limite : 955 s,
+7,7 Go), mêmes 382 fichiers au SHA-256 près (maillages, `placement.json`, `lightmap.png`), empreinte
+enregistrée. Runner x86_64 non mesuré.
+
 ## Réunion avec la 0.14.0
 
 La 0.14 contient déjà 1fe843f, sans `village_woods.py`. `git merge perf/cuisson-relue` sur fa354e0 se
