@@ -231,35 +231,7 @@ impl Player {
             } else if dry(self.x, nz) {
                 self.z = nz;
             }
-            // What juts out at body height (sills, eaves, parts of a building
-            // its boxes leave out) is only known to the field: slide along it.
-            (self.x, self.z) = self.keep_out(ox, oz);
         }
-    }
-
-    /// The move from `(ox, oz)` to here, without pushing body or head into
-    /// geometry: the part towards it is taken out.
-    fn keep_out(&self, ox: f32, oz: f32) -> (f32, f32) {
-        let (x, z, feet) = (self.x, self.z, self.height);
-        let Some(v) = village::site() else { return (x, z) };
-        // Rooms and doorways have exact boxes; the field would narrow them.
-        if v.at_home(x, z) {
-            return (x, z);
-        }
-        let room = |x: f32, z: f32, up: f32| v.clearance([x, feet + up, z]).unwrap_or(9.0);
-        let juts = |x: f32, z: f32| {
-            [0.5, 0.8].into_iter().find(|&up| {
-                let new = room(x, z, up);
-                new < 0.14 && new < room(ox, oz, up) - 0.005
-            })
-        };
-        let Some(up) = juts(x, z) else { return (x, z) };
-        let n = [room(ox + 0.1, oz, up) - room(ox - 0.1, oz, up), room(ox, oz + 0.1, up) - room(ox, oz - 0.1, up)];
-        let l = n[0].hypot(n[1]).max(1e-5);
-        let d = [x - ox, z - oz];
-        let into = ((d[0] * n[0] + d[1] * n[1]) / l).min(0.0);
-        let (tx, tz) = (ox + d[0] - into * n[0] / l, oz + d[1] - into * n[1] / l);
-        if juts(tx, tz).is_none() && v.free(tx, tz, feet) { (tx, tz) } else { (ox, oz) }
     }
 
     fn fall(&mut self, world: &World, dt: f32) {
@@ -292,9 +264,8 @@ impl Player {
             height = (ceiling - village::walk::HEIGHT).max(self.height);
             self.rise = 0.0;
         }
-        // The head stops under what juts out too.
-        let head = |h: f32| village::site().and_then(|v| v.clearance([self.x, h + village::walk::HEIGHT, self.z])).unwrap_or(9.0);
-        if self.rise > 0.0 && head(height) < 0.14 && head(height) < head(self.height) {
+        // The head and body stop under what juts out too.
+        if self.rise > 0.0 && village::site().is_some_and(|v| v.in_solid(self.x, height, self.z)) {
             (height, self.rise) = (self.height, 0.0);
         }
         if self.rise <= 0.0 && height <= support {

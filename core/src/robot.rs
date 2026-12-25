@@ -165,7 +165,8 @@ fn head(p: &Player) -> V3 {
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-    let data = std::fs::read(path).unwrap();
+    let file = std::fs::read(path).unwrap();
+    let data = crate::pack::load(&file).unwrap();
     assert!(village::install(&data));
     let site = village::site().unwrap();
     let w = World { seed: 7 };
@@ -180,6 +181,7 @@ fn robot_walks_the_cooked_village() {
     // without searching.
     let cache = std::env::var("ROBOT_SPOTS").ok();
     let cached = cache.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let mut moves = Vec::new();
     let spots: Vec<(f32, f32, f32)> = match cached {
         Some(text) => text.lines().map(|l| {
             let v: Vec<f32> = l.split(' ').map(|v| v.parse().unwrap()).collect();
@@ -270,6 +272,38 @@ fn robot_walks_the_cooked_village() {
             }
         }
     }
+    // A cell with no way back by the moves sampled is tried again with every
+    // move from every place, jumps included.
+    for n in 0..at.len() {
+        if home[n] {
+            continue;
+        }
+        let (x, z, y) = at[n];
+        p.restore(&w, x, y, z, 0.0);
+        let mut seen = std::collections::HashSet::from([key(&p)]);
+        let mut todo = VecDeque::from([at[n]]);
+        'out: while let Some((x, z, y)) = todo.pop_front() {
+            for k in 0..16 {
+                let jumping = k >= 8;
+                p.restore(&w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_4);
+                for f in 0..if jumping { 40 } else { 24 } {
+                    p.jump(jumping && f < 20);
+                    p.step(&w, DT, [0.0, 1.0], [0.0; 2], speed);
+                }
+                for _ in 0..30 {
+                    p.jump(false);
+                    p.step(&w, DT, [0.0; 2], [0.0; 2], speed);
+                }
+                if site.outside(p.x, p.z) > 0.0 || ids.get(&key(&p)).is_some_and(|&m| home[m]) {
+                    home[n] = true;
+                    break 'out;
+                }
+                if seen.len() < 1500 && seen.insert(key(&p)) {
+                    todo.push_back((p.x, p.z, p.height));
+                }
+            }
+        }
+    }
     t.trapped = home.iter().filter(|&&h| !h).count();
     for (n, c) in at.iter().enumerate().filter(|c| !home[c.0]).take(6) {
         println!("ROBOT trapped {n} at {:.2} {:.2} y {:.2}", c.0 - village::ORIGIN.0, c.1 - village::ORIGIN.1, c.2 - village::LEVEL);
@@ -289,6 +323,11 @@ fn robot_walks_the_cooked_village() {
     found.sort_by_key(|s| s.0);
     let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
     println!("ROBOT moves {t:?}");
+    for (name, v) in [("stuck", t.stuck), ("trapped", t.trapped), ("fell", t.fell), ("through wall", t.through_wall), ("through wall jumping", t.through_wall_jumping), ("rooms not entered", t.rooms - t.rooms_entered)] {
+        if v > 0 {
+            moves.push(format!("moves {name}: {v} > 0"));
+        }
+    }
     if let Some(f) = &cache {
         std::fs::write(f, found.iter().map(|s| format!("{} {} {}\n", s.0, s.1, s.2)).collect::<String>()).unwrap();
     }
@@ -326,7 +365,7 @@ fn robot_walks_the_cooked_village() {
     cost(&w, &spots);
     // No measure worse than the camera of `main` at the same places, and none
     // of the faults this one is built to exclude.
-    let mut worse = Vec::new();
+    let mut worse = moves;
     for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
         let (main, ours) = (table[0][z].values(), table[1][z].values());
         for (i, name) in NAMES.iter().enumerate() {
@@ -340,7 +379,7 @@ fn robot_walks_the_cooked_village() {
             }
         }
     }
-    assert!(worse.is_empty(), "ROBOT camera {worse:#?}");
+    assert!(worse.is_empty(), "ROBOT {worse:#?}");
 }
 
 /// Camera faults of one camera in one kind of place.

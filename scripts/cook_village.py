@@ -298,6 +298,35 @@ def field(solid, models, instances, skip):
     return struct.pack("<3I4f", *size, cell, *low) + data.tobytes()
 
 
+def voxels(solid, models, instances, skip):
+    """Where the built geometry is, one bit per cell of 0.1 x 0.2 x 0.1 m: the
+    middle of the walker never enters one (`core/src/walk.rs`). Same things left
+    out as the camera field."""
+    cell, low, size = np.array([0.1, 0.2, 0.1]), np.array([-32.0, -1.0, -32.0]), np.array([640, 48, 640])
+    occupied = np.zeros(size[::-1], bool)
+    for n, (record, x, y, z, yaw, scale, _) in enumerate(instances):
+        mesh, flags = struct.unpack_from("<i", models[record])[0], struct.unpack_from("<I", models[record], 28)[0]
+        if n in skip or flags & 2 or mesh not in solid:
+            continue
+        c, s = math.cos(yaw) * scale, math.sin(yaw) * scale
+        t = solid[mesh] @ np.array([[c, 0, -s], [0, scale, 0], [s, 0, c]]) + (x, y, z)
+        span = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)
+        if max(span[0], span[2]) < 0.35 or (flags == 0 and span[1] > 0.5 and max(span[0], span[2]) < 0.9):
+            continue
+        edge = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).max(1)
+        steps = np.clip(np.ceil(edge / 0.06), 1, 600).astype(int)
+        for k in np.unique(steps):
+            u = np.array([(i, j, k - i - j) for i in range(k + 1) for j in range(k + 1 - i)]) / k
+            group = t[steps == k]
+            for part in range(0, len(group), max(1, 200000 // len(u))):
+                points = np.einsum("pc,tcd->tpd", u, group[part:part + max(1, 200000 // len(u))]).reshape(-1, 3)
+                at = np.floor((points - low) / cell).astype(int)
+                at = at[((at >= 0) & (at < size)).all(1)]
+                occupied[at[:, 2], at[:, 1], at[:, 0]] = True
+    bits = np.packbits(occupied.ravel(), bitorder="little")
+    return struct.pack("<3I5f", *size, cell[0], cell[1], *low) + bits.tobytes()
+
+
 def storeys(interiors):
     """`levels` and `stairs` of the interiors (civilisation.md, 3.7) as records
     of 8 floats: kind, x, z, hx, hz, yaw, two heights. Kinds: 0 floor (top,
@@ -554,6 +583,8 @@ def main():
         (b"GRID", grids(p, water_points, water_tris), 1),
         (b"LEVL", *storeys(p.get("interiors", []))),
         (b"DIST", field(cooker.solid, models, instances,
+                        {index[r[k]["module"], r[k]["instance"]] for r in p.get("interiors", []) for k in ("door", "backs")}), 1),
+        (b"SOLV", voxels(cooker.solid, models, instances,
                         {index[r[k]["module"], r[k]["instance"]] for r in p.get("interiors", []) for k in ("door", "backs")}), 1),
         (b"SMOK", b"".join(struct.pack("<3f", *s) for s in p["smoke"]), len(p["smoke"])),
         (b"TALB", texture(tool, layers("albedo.png"), 6, True, preset), 16),

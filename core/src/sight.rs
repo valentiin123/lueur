@@ -57,7 +57,53 @@ impl Field {
     }
 }
 
+/// One bit per cell where the built geometry is (`SOLV` section): `u32` nx,
+/// ny, nz, `f32` width, height of a cell, x, y, z of the low corner.
+pub struct Voxels {
+    size: [usize; 3],
+    cell: V3,
+    low: V3,
+    bits: Vec<u8>,
+}
+
+impl Voxels {
+    pub(super) fn parse(r: &Reader) -> Option<Self> {
+        let (o, s, _) = r.section(b"SOLV")?;
+        let size = [r.u(o)? as usize, r.u(o + 4)? as usize, r.u(o + 8)? as usize];
+        let [w, h, x, y, z] = r.floats(o + 12)?;
+        let bytes = size[0].checked_mul(size[1])?.checked_mul(size[2])?.div_ceil(8);
+        (w > 0.0 && h > 0.0 && 32 + bytes <= s).then(|| Self {
+            size,
+            cell: [w, h, w],
+            low: [x + ORIGIN.0, y + LEVEL, z + ORIGIN.1],
+            bits: r.0[o + 32..o + 32 + bytes].to_vec(),
+        })
+    }
+
+    fn at(&self, p: V3) -> bool {
+        let mut i = [0usize; 3];
+        for k in 0..3 {
+            let v = (p[k] - self.low[k]) / self.cell[k];
+            if v < 0.0 || v >= self.size[k] as f32 {
+                return false;
+            }
+            i[k] = v as usize;
+        }
+        let n = (i[2] * self.size[1] + i[1]) * self.size[0] + i[0];
+        self.bits[n / 8] >> (n % 8) & 1 != 0
+    }
+}
+
+/// Heights above the feet that the middle of the walker keeps out of geometry.
+const BODY: [f32; 3] = [0.4, 0.55, 0.75];
+
 impl Site {
+    /// Whether the middle of a walker standing there would be in geometry.
+    pub fn in_solid(&self, x: f32, feet: f32, z: f32) -> bool {
+        // Rooms, stairs and doorways have exact shapes; a voxel would shut them.
+        !self.at_home(x, z) && self.voxels.as_ref().is_some_and(|v| BODY.iter().any(|&up| v.at([x, feet + up, z])))
+    }
+
     /// Room left around `p`: `None` when the village file has no field.
     pub fn clearance(&self, p: V3) -> Option<f32> {
         self.field.as_ref().map(|f| f.at(p))

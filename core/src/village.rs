@@ -297,6 +297,7 @@ pub struct Site {
     storeys: Vec<Block>,
     volumes: Vec<Block>,
     field: Option<sight::Field>,
+    voxels: Option<sight::Voxels>,
     /// Per instance: thin or leafy, seen through when it hides the walker.
     thin: Vec<bool>,
     pub half: f32,
@@ -575,6 +576,7 @@ impl Site {
             storeys,
             volumes,
             field: sight::Field::parse(&r),
+            voxels: sight::Voxels::parse(&r),
             thin,
             half: meta[0],
             terrace: [meta[1], meta[2], meta[3], meta[4], meta[5]],
@@ -1535,7 +1537,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cooked_village_reaches_every_room_and_lets_back() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let s = Site::parse(&crate::pack::load(&std::fs::read(path).unwrap()).unwrap()).unwrap();
         let mut missed = Vec::new();
         let mut shut = Vec::new();
         for room in &s.rooms {

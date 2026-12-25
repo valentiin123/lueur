@@ -9,8 +9,9 @@ pub const STEP: f32 = 0.3;
 /// The same on built floors and stairs: enough to get onto the side of the first
 /// steps, where a flight starts against a wall with no room in front of it.
 pub const INNER_STEP: f32 = 0.25;
-/// Highest drop walked off: beyond it an edge holds like a railing.
-const DROP: f32 = 0.35;
+/// Highest drop walked off: beyond it an edge holds like a railing. Never more
+/// than what can be walked up again, so that no walk is one way.
+const DROP: f32 = INNER_STEP - 0.01;
 /// Height of the walker, from its feet.
 pub const HEIGHT: f32 = 0.9;
 
@@ -88,7 +89,7 @@ impl Site {
             return true;
         }
         let wet = self.flag(x, z) & 2 != 0 && !self.on_bridge(x, z);
-        !wet && self.surface(x, z).is_none_or(|g| g <= feet + STEP)
+        !wet && !self.in_solid(x, feet, z) && self.surface(x, z).is_none_or(|g| g <= feet + STEP)
             // A floor or a flight at body height: its edge, its side.
             && !self.tops(x, z).any(|t| t > feet + INNER_STEP && t < feet + HEIGHT)
             && !self.circles.iter().any(|&[cx, cz, r]| feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 && (x - cx).hypot(z - cz) < r + PLAYER_RADIUS - 0.004)
