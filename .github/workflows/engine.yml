@@ -52,6 +52,8 @@ jobs:
 
       - name: Build and cook the photoscanned kit (CC0, SHA-256 checked)
         if: steps.pack.outputs.cache-hit != 'true'
+        env:
+          NPY_DISABLE_CPU_FEATURES: X86_V4 # same sort order on every runner
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
@@ -181,6 +183,8 @@ jobs:
           mkdir -p build/out
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
             --manifest-path core/Cargo.toml the_cooked_village -- --nocapture | tee build/out/village.txt
+          NOOLUME_CHARACTERS="$PWD/app/Generated/characters.nchr" cargo "+$RUST_VERSION" test --release \
+            --manifest-path core/Cargo.toml --lib supporting_foot -- --nocapture | tee build/out/feet.txt
 
       - name: Shaders and engine (macOS host)
         run: |

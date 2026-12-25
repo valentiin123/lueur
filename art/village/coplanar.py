@@ -33,7 +33,10 @@ def _candidates(c):
         cell[:, axis] = first[tri, axis] + k % span[tri, axis]
         k = k // span[tri, axis]
     order = np.lexsort(cell.T)
-    cell, tri = cell[order], flat[tri[order]]
+    cell, tri = cell[order], tri[order]
+    # bit a: this is the triangle's first cell along axis a
+    lead = ((cell == first[tri]) @ np.array([1, 2, 4])).astype(np.uint8)
+    tri = flat[tri]
     starts = np.flatnonzero(np.r_[True, np.any(cell[1:] != cell[:-1], axis=1), True])
     found, batch, held = [none], [], 0
 
@@ -62,7 +65,9 @@ def _candidates(c):
         step = max(1, 1_000_000 // len(x))
         for at in range(0, len(cells), step):
             base = cells[at:at + step, None]
-            batch.append(np.stack([tri[base + x].ravel(), tri[base + y].ravel()]))
+            a, b = (base + x).ravel(), (base + y).ravel()
+            once = (lead[a] | lead[b]) == 7  # a pair is tested in its first shared cell only
+            batch.append(np.stack([tri[a[once]], tri[b[once]]]))
             held += batch[-1].shape[1]
             if held > 1_000_000:
                 test()

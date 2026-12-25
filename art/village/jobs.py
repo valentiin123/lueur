@@ -63,7 +63,7 @@ def _run(item):
 
 
 def _start(parent):
-    os.environ["LP_NUM_THREADS"] = "1"  # one OpenGL thread per process, the pixels are the same
+    os.environ["LP_NUM_THREADS"] = "0"  # OpenGL draws on the calling thread, the pixels are the same
     # a killed build leaves no worker behind to write into the next one's out/
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
     if os.getppid() != parent:
