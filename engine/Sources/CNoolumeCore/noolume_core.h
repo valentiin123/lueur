@@ -1,5 +1,6 @@
 // C ABI of core/ffi. Keep in sync with core/ffi/src/lib.rs.
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
