@@ -183,8 +183,8 @@ fn robot_walks_the_cooked_village() {
     let mut back: Vec<Vec<usize>> = vec![Vec::new()];
     let mut queue = VecDeque::from([0usize]);
     let mut p = start;
-    let rooms = site.room_centres();
-    let mut entered = vec![false; rooms.len()];
+    let rooms = site.volume_count();
+    let mut entered = vec![false; rooms];
     let mut crossed = HashMap::new();
     let clock = std::time::Instant::now();
     while let Some(n) = queue.pop_front() {
@@ -225,8 +225,8 @@ fn robot_walks_the_cooked_village() {
             if site.outside(p.x, p.z) > 0.0 {
                 continue;
             }
-            for (i, r) in rooms.iter().enumerate() {
-                entered[i] |= (p.x - r.0).hypot(p.z - r.1) < 0.9;
+            for (i, e) in entered.iter_mut().enumerate() {
+                *e |= site.in_volume(i, p.x, p.height, p.z);
             }
             let next = *ids.entry(key(&p)).or_insert_with(|| {
                 at.push((p.x, p.z, p.height));
@@ -242,7 +242,10 @@ fn robot_walks_the_cooked_village() {
         assert!(at.len() < 200_000);
     }
     t.cells = at.len();
-    t.rooms = rooms.len();
+    t.rooms = rooms;
+    for (i, _) in entered.iter().enumerate().filter(|e| !e.1) {
+        println!("ROBOT room not reached: {}", site.volume_name(i));
+    }
     t.rooms_entered = entered.iter().filter(|&&e| e).count();
     // Cells from which the walker never gets back to the start.
     let mut home = vec![false; at.len()];
