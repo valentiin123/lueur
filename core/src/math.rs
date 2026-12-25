@@ -125,6 +125,14 @@ impl Frustum {
         self.distances(c).iter().fold(true, |all, &d| all & (d > -r))
     }
 
+    /// 0 when the sphere is outside, 1 once its centre is inside, continuous
+    /// in between: for what is counted, not for what is drawn.
+    #[inline]
+    pub fn coverage(&self, c: V3, r: f32) -> f32 {
+        let nearest = self.distances(c).iter().fold(f32::MAX, |m, &d| m.min(d));
+        ((nearest + r) / r).clamp(0.0, 1.0)
+    }
+
     /// `boxed` for a box turned by an affine transform (three rows), tighter
     /// than the upright box around it; `pad` in metres.
     #[inline]

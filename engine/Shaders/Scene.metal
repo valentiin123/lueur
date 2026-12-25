@@ -862,6 +862,24 @@ fragment Surface plant_solid_fragment(PlantOut in [[stage_in]], constant Uniform
     return plant_surface(in, u, near, far, noise, sky, volume, area, false);
 }
 
+// Casters that hand over to another mesh: the dither is on the texels of the
+// shadow map, and its filter blends the two.
+struct FadeShadowOut {
+    float4 position [[position]];
+    float fade [[flat]];
+};
+
+vertex FadeShadowOut plant_shadow_fade_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                              const device Vertex *v [[buffer(0)]],
+                                              constant float4x4 &light [[buffer(1)]],
+                                              const device Prop *props [[buffer(2)]]) {
+    return { light * float4(place(props[instance], float3(v[id].position)), 1), props[instance].info.z };
+}
+
+fragment void plant_shadow_fade_fragment(FadeShadowOut in [[stage_in]]) {
+    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
+}
+
 vertex float4 plant_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                   const device Vertex *v [[buffer(0)]],
                                   constant float4x4 &light [[buffer(1)]],
@@ -1599,17 +1617,26 @@ struct ScanShadowOut {
     float4 position [[position]];
     float2 uv;
     uint layer [[flat]];
+    float fade [[flat]];
 };
 
 vertex ScanShadowOut nature_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                           const device VillageVertex *v [[buffer(0)]],
                                           constant float4x4 &light [[buffer(1)]], const device Prop *props [[buffer(2)]],
                                           constant MeshBox &box [[buffer(4)]]) {
-    return { light * float4(place(props[instance], unpack(v[id], box)), 1), float2(v[id].uv), v[id].extra[0] };
+    return { light * float4(place(props[instance], unpack(v[id], box)), 1), float2(v[id].uv), v[id].extra[0], props[instance].info.z };
 }
 
 fragment void nature_shadow_fragment(ScanShadowOut in [[stage_in]], texture2d_array<float> albedo [[texture(10)]]) {
     if (albedo.sample(tiled, in.uv, in.layer).a < 0.45) { discard_fragment(); }
+}
+
+fragment void nature_shadow_fade_fragment(ScanShadowOut in [[stage_in]]) {
+    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
+}
+
+fragment void nature_leaf_shadow_fade_fragment(ScanShadowOut in [[stage_in]], texture2d_array<float> albedo [[texture(10)]]) {
+    if (faded(in.fade, in.position.xy) || albedo.sample(tiled, in.uv, in.layer).a < 0.45) { discard_fragment(); }
 }
 
 // Far trees: one quad showing the nearest of 8 x 8 views of the upper half
