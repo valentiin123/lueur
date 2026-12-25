@@ -6,7 +6,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let library = Library::parse(&lueur_core::pack::load(&std::fs::read(&a[0]).expect("read")).expect("pack")).expect("library");
     let model = library.models.iter().find(|m| m.name == a[1]).expect("model");
-    let anim = [Anim::Idle, Anim::Walk, Anim::Run, Anim::Jump, Anim::Sit, Anim::Talk, Anim::Wave, Anim::Peck]
+    let anim = [Anim::Idle, Anim::Walk, Anim::Run, Anim::Jump, Anim::Sit, Anim::Work, Anim::Tend, Anim::Peck]
         .into_iter()
         .find(|&x| model.clip(x).is_some_and(|c| c.name == a[2]))
         .expect("clip");

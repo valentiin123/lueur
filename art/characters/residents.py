@@ -205,7 +205,7 @@ class Kit:
     """Collects primitives; `bone` names the single bone a solid follows."""
 
     def __init__(self, b, lod):
-        self.b, self.lod, self.parts = b, lod, {}
+        self.b, self.lod, self.parts, self.covered = b, lod, {}, []
 
     def add(self, v, f, colour, bone=None, weights=None, group="skin", uv=None, normal=None):
         if weights is None:
@@ -245,11 +245,15 @@ class Kit:
             for j in range(cols - 1):
                 p = i * cols + j
                 f += [(p, p + 1, p + cols), (p + 1, p + cols + 1, p + cols)]
-        self.add(grid.reshape(-1, 3), np.array(f), colour, bone, weights, group)
+        v, f = grid.reshape(-1, 3), np.array(f)
+        n = gltf.vertex_normals(np.asarray(v, float), f)
+        self.add(v, f, colour, bone, weights, group, normal=n)
+        self.add(v - n * 0.0015, f[:, ::-1], colour, bone, weights, group, normal=-n)
 
     def drape(self, y0, y1, a0, a1, colour, soft, gap=0.009, centre=(0, 0)):
         """Cloth lying on the body: rays towards the vertical axis find the surface."""
-        rows, cols = (6, 12) if not self.lod else (3, 6)
+        rows, cols = (6, 12) if not self.lod else (4, 8)
+        self.covered.append((y0, y1, a0, a1, centre))
         ys, ang = np.linspace(y0, y1, rows), np.linspace(a0, a1, cols)
         t = np.linspace(0.34, 0.005, 140)
         gap = gap + (0.007 if self.lod else 0.0)
@@ -261,7 +265,7 @@ class Kit:
                 probe = o + t[:, None] * d
                 k = np.argmax(self.b.sdf(probe) < 0)
                 grid[i, j] = o + d * ((t[k] if k else 0.05) + gap)
-        self.sheet(grid, colour, weights=self.b.weights(grid.reshape(-1, 3), soft))
+        self.sheet(grid, colour, weights=self.b.weights(grid.reshape(-1, 3), soft))      # front first: normals outwards
 
     def prims(self):
         mats = {"skin": dict(rough=0.85), "fur": dict(rough=0.8, double=True), "eyes": dict(rough=0.08),
@@ -348,7 +352,7 @@ def dress(name, s, k, b, info):
         h = hand["R"]
         tip = h + v3(0, 0.62, 0)
         k.tube([h - v3(0, 0.12, 0), h + v3(0, 0.30, 0), tip], (0.010, 0.007, 0.003), wood, "hand.R")
-        k.tube([tip, tip + v3(0, -0.02, 0.30), tip + v3(0, -0.10, 0.56)], 0.0016, cream, "hand.R", n=3)
+        k.tube([tip, tip + v3(0, -0.02, 0.30), tip + v3(0, -0.10, 0.56)], 0.0028, cream, "hand.R", n=3)
         k.ball(tip + v3(0, -0.10, 0.56), (0.012, 0.018, 0.012), lin("D9483B"), "hand.R")
     if name == "falot":
         for side, S in ((1, "L"), (-1, "R")):
@@ -401,7 +405,7 @@ def dress(name, s, k, b, info):
             p = c + v3(np.sin(a) * np.cos(t) * 0.225, np.sin(t) * 0.215, -np.cos(a) * np.cos(t) * 0.175)
             if p[1] > c[1] + 0.06:
                 k.ball(p + v3(0, 0.022, 0), (0.016, 0.009, 0.016), lin(("F3A7B8", "FBF1C8", "B9A2EC")[i % 3]), "chest")
-                k.tube([p, p + v3(0, 0.022, 0)], 0.003, lin("5E8A3A"), "chest", n=3)
+                k.tube([p, p + v3(0, 0.022, 0)], 0.006, lin("5E8A3A"), "chest", n=4)
         k.ball(head + v3(0, r * 0.82, -0.01), (r * 1.25, r * 0.13, r * 1.25), lin("D8B466"), "head")
         k.ball(head + v3(0, r * 1.02, -0.01), (r * 0.66, r * 0.36, r * 0.66), lin("D8B466"), "head")
         h = hand["R"]                                                       # the watering can hangs from its handle
@@ -419,8 +423,10 @@ def dress(name, s, k, b, info):
         bag = hips + v3(rb + 0.035, 0.035, -0.01)
         k.ball(bag, (0.042, 0.070, 0.085), lin("8A5A30"), "hips")
         k.ball(bag + v3(0.008, 0.038, 0), (0.042, 0.036, 0.088), lin("A06C3C"), "hips")
-        k.tube([bag + v3(-0.01, 0.06, 0.03), v3(0.035, chest[1] + 0.01, rc + 0.025), v3(-rc * 0.75, chest[1] + rc * 0.62, 0.02)],
-               0.009, lin("6E4524"), "chest")
+        strap = [bag + v3(-0.01, 0.06, 0.03), v3(0.035, chest[1] + 0.01, rc + 0.028), v3(-rc * 0.62, chest[1] + rc * 0.66, 0.045),
+                 v3(-rc * 0.78, chest[1] + rc * 0.74, -0.02), v3(-rc * 0.35, chest[1] + 0.02, -rc - 0.022),
+                 bag + v3(-0.01, 0.06, -0.04)]
+        k.tube(strap, 0.009, lin("6E4524"), "chest")
         h = hand["L"]
         k.sheet(np.array([[h + v3(u, w, 0.022) for u in (-0.048, 0.048)] for w in (-0.01, 0.055)]), cream, "hand.L")
         k.ball(h + v3(0, 0.02, 0.025), (0.010, 0.010, 0.004), lin("C0453A"), "hand.L")
@@ -447,9 +453,9 @@ def dress(name, s, k, b, info):
         k.ball(head + v3(0, r * 0.92, -0.05), (r * 0.62, r * 0.36, r * 0.55), lin("E8705F"), "head")
         k.ball(head + v3(0, r * 0.86, -0.12), (0.032, 0.022, 0.045), lin("E8705F"), "head")
         h = hand["R"]                                                                   # a sheet to wash
-        g = np.array([[h + v3(u * (0.055 + 0.03 * t) + 0.006 * np.sin(9 * t), -0.12 * t + 0.015, 0.03 * t + 0.012 * np.sin(5 * u + 3 * t))
+        g = np.array([[h + v3(u * (0.055 + 0.03 * t) + 0.006 * np.sin(9 * t), -0.09 * t + 0.015, 0.035 + 0.02 * t + 0.012 * np.sin(5 * u + 3 * t))
                        for u in np.linspace(-1, 1, 7)] for t in np.linspace(0, 1, 6)])
-        stripe = np.where((np.indices((6, 7))[1] % 3 == 0)[..., None], lin("6F9FC8"), cream)
+        stripe = np.where((np.indices((6, 7))[1] % 2 == 0)[..., None], lin("3F77B8"), cream)
         k.sheet(g, stripe.reshape(-1, 3), "hand.R")
     if name == "tictac":
         base = head + v3(0, -0.012, r * 0.98)
@@ -506,6 +512,9 @@ def build(name, lod):
         keep = p[:, 1] > bare
         keep &= np.min([np.linalg.norm(p - e, axis=1) for e in eyes], axis=0) > s["eye"] * 2.1
         keep &= np.linalg.norm(p - info["muzzle"], axis=1) > 0.035
+        for y0, y1, a0, a1, (cx, cz) in k.covered:                        # no tufts through the clothes
+            a = np.arctan2(p[:, 0] - cx, p[:, 2] - cz)
+            keep &= ~((p[:, 1] > y0 - 0.008) & (p[:, 1] < y1 + 0.004) & (a > a0) & (a < a1))
         if name == "brosse":
             keep &= (nr[:, 2] > 0.25) | (p[:, 1] < info["hips"][1])
         return keep
@@ -639,7 +648,7 @@ def work(name, clip, p):
         d.update(L=v3(-0.05, 0.10 + 0.08 * put, 0.09 + 0.11 * put), R=v3(0, 0.01, 0), tool=(0.0, 0), lean=0.10 * put,
                  head=(0.1, 0.1 * put))
     elif key == ("pli", "tend"):            # searches the satchel, ears busy
-        d.update(L=v3(-0.02, 0.07, 0.10), R=v3(-0.07 + 0.02 * np.sin(3 * TAU * p), 0.02, -0.02 + 0.03 * np.cos(3 * TAU * p)),
+        d.update(L=v3(-0.02, 0.12, 0.13), R=v3(-0.07 + 0.02 * np.sin(3 * TAU * p), 0.02, -0.02 + 0.03 * np.cos(3 * TAU * p)),
                  lean=0.10, head=(0.32, -0.30 + 0.05 * s))
     elif key == ("brosse", "work"):         # sweeps from right to left
         d.update(R=v3(0.04 + 0.075 * s, 0.085, 0.09 + 0.02 * c), L=v3(-0.11 + 0.055 * s, 0.14, 0.08),
@@ -676,8 +685,8 @@ def animate(name, s, b):
     carried = {"falot": (v3(-0.01, 0.05, 0.08), (0.0, 0)), "brioche": (v3(0, 0.05, 0.05), (0.35, 0)),
                "sillage": (v3(0, 0.10, 0.09), (-0.45, 0)), "brosse": (v3(0, 0.09, 0.07), (0.25, 0)),
                "mousse": (v3(0, 0.02, 0.03), (0.0, 0)), "farine": (v3(0.09, 0.09, 0.13), (0, 0)),
-               "clapotis": (v3(0.02, 0.07, 0.09), (0, 0)), "tictac": (v3(0, 0.05, 0.05), (0.5, 0)),
-               "pli": (v3(0, 0.0, 0.0), (0, 0))}[name]
+               "clapotis": (v3(0.02, 0.10, 0.11), (0, 0)), "tictac": (v3(0, 0.05, 0.05), (0.5, 0)),
+               "pli": (v3(0, 0.0, 0.0), (0, 0))}[name]      # its letter hand is set below
     out = {}
     for clip, seconds in (("idle", 4.0), ("walk", period), ("work", 3.0), ("tend", 4.0)):
         t, q = keys(seconds, 30, len(b.names))
@@ -697,6 +706,8 @@ def animate(name, s, b):
                 d["R"], d["tool"] = hand.copy(), tool
                 if name == "farine":
                     d["L"] = v3(-0.03, 0.09, 0.13)
+                if name == "pli":                                   # the letter held in front, to be seen
+                    d["L"] = v3(-0.02, 0.09, 0.12)
                 if clip == "idle":
                     d["head"] = (0.04 * breath, 0.35 * np.sin(TAU * p) ** 3)
             if clip == "walk":
