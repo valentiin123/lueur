@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/nature.nnat
-          key: nature-v1-${{ hashFiles('art/nature/*.py', 'art/nature/assets.lock.json', 'scripts/cook_nature.py') }}
+          key: nature-v1-${{ hashFiles('art/nature/*.py', 'art/nature/assets.lock.json', 'scripts/cook_nature.py', 'scripts/cook_village.py', 'scripts/pack_assets.py') }}
 
       - name: Build and cook the photoscanned kit (CC0, SHA-256 checked)
         if: steps.pack.outputs.cache-hit != 'true'
