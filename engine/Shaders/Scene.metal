@@ -769,11 +769,12 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     return o;
 }
 
-fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
-                                texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
-                                texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    if (faded(in.fade, in.position.xy)) { discard_fragment(); }
+// `cut`: a literal in both callers, so the solid variant compiles without any
+// discard and keeps hidden surface removal.
+static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
+                                    texture2d<float> noise, texture2d<float> sky, texture3d<float> volume,
+                                    float4 area, bool cut) {
+    if (cut && faded(in.fade, in.position.xy)) { discard_fragment(); }
     float3 n = normalize(float3(in.normal));
     float3 albedo = float3(in.color);
     float3 q = in.rest;
@@ -797,7 +798,7 @@ fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [
         float leaf = noise.sample(tiled, (q.xz + q.y * 0.71) / 2.1).b * 0.6
             + noise.sample(tiled, (q.zy + q.x * 0.53) / 0.9).b * 0.4;
         // Holes belong to the surface: nothing here depends on the eye.
-        if (leaf > 0.66) { discard_fragment(); }
+        if (cut && leaf > 0.66) { discard_fragment(); }
         albedo *= 0.55 + leaf * 0.9;
         n = normalize(n + (float3(leaf, noise.sample(tiled, q.xy / 1.3).g, 1.0 - leaf) - 0.5) * 1.1);
     }
@@ -819,6 +820,21 @@ fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [
     s.color = finish(color, in.world, u, sky);
     s.motion = motion_of(in.current, in.previous);
     return s;
+}
+
+fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
+                                texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
+    return plant_surface(in, u, near, far, noise, sky, volume, area, true);
+}
+
+// Whole instances of meshes without holes (Renderer.swift, drawPlants).
+fragment Surface plant_solid_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                      depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                      texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
+                                      texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
+    return plant_surface(in, u, near, far, noise, sky, volume, area, false);
 }
 
 vertex float4 plant_shadow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],

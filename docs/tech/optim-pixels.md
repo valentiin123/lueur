@@ -48,13 +48,44 @@ Aucune lecture à dérivées implicites n'entre dans une branche : `level(...)` 
 
 Ce sont de petits gains. Aucun ne suffit à changer la chauffe de façon perceptible à lui seul.
 
+## Relecture des points A à C (perf/pixels-2, règle 4)
+Les quatre sont confirmés par lecture du code : aucun changement.
+- A : `shadow_at` rend [0 ; 1], `cloud_shade` est fini et lit à `level(0)` ; sauter le produit quand l'ombre vaut 0 ne change rien.
+- A' : la condition est l'expression même de `wrap` dans `light_in` ; `lit` n'a pas d'autre usage dans `ground_fragment`.
+- B : `noise.g` ≤ 1 donc `skyline` ≤ 0,150 ; au-dessus de 0,196 le `smoothstep` vaut 1. Écart possible : un arrondi. À `r.xz = 0` (normalisation indéfinie) la branche n'est pas prise.
+- C : dedans, `lit = 0` et `gi.a = 0`, et `gi` n'est lu que par les termes sautés. `indirect` et `sky_at` lisent à un niveau explicite.
+- Vue d'intérieur : elle existe déjà. `testSameAsBaselineShaders` parcourt tout `Renderer.views`, et `inn`, `bakery`, `mill` placent le héros dans les pièces 6, 0 et 16 du village cuit.
+
+## D. Plantes procédurales opaques sans `discard` (écrit avant le code)
+
+Règle Apple, WWDC20 10602 (lue le 25/12, [C]) : dessiner d'abord l'opaque, ensuite les fragments avec `discard`, enfin le transparent ; l'élimination des pixels cachés (HSR) de l'opaque ne dépend pas de l'ordre, un `discard` l'oblige à traiter les pixels qu'il couvre.
+
+`plant_fragment` jette un pixel dans deux cas seulement : fondu (`fade` < 1, par instance, `[[flat]]`, `dither` < 1) et trou de feuillage (`fray` > 0,5, attribut de sommet valant 0 ou 1).
+
+Algorithme. Un dessin (espèce, niveau) prend `plant_solid_fragment` (même code, sans `discard`) si son maillage n'a aucun sommet à `fray` et si toutes ses instances ont `fade` ≥ 1. Sinon `plant_fragment`.
+- Maillage : un balayage des sommets au chargement (44 maillages), un booléen.
+- Instances : le planificateur compare `info[2]` en remplissant les listes (bit 2 de `lod`, déjà utilisé pour la nature scannée). O(instances procédurales), seulement quand les listes sont refaites ; aucune allocation.
+- Par image : au plus un changement de pipeline par dessin (≤ 44, en pratique quelques-uns).
+
+Ordre : **inchangé**. Mêmes dessins, mêmes instances, même ordre ; seul le pipeline change. Le test de profondeur (`.greater`) départage donc les égalités comme avant.
+
+Image : pour un dessin classé solide, aucun `discard` n'était pris auparavant ; même sommet, mêmes calculs. Écart possible : arrondi entre deux compilations.
+
+Écarté : trier l'opaque avant les `discard` (change quel fragment gagne à profondeur égale) ; découper le grand arbre en tronc et feuillage (maillage à réindexer).
+
+Compté (`cargo test count_solid -- --ignored --nocapture`, 8 caps depuis le seul point des tests du planificateur, palier 2, kits d'essai, listes principales cumulées) avec la nature scannée : 39 dessins et 808 240 triangles procéduraux deviennent solides, 40 dessins et 384 208 triangles restent en fondu, aucun maillage troué. Sans nature scannée : 84 / 1,54 M solides, 94 / 2,88 M troués, 76 / 0,60 M en fondu. Ce sont des triangles soumis, pas des pixels.
+
+Gain : **non établi en millisecondes**. Le mécanisme l'est ; la part d'écran couverte par ces plantes (fleurs, roseaux, grand arbre) n'est pas mesurée, et l'ordre conservé laisse des dessins en fondu intercalés, ce qu'Apple déconseille. À mesurer sur iPhone : « scène pixels » avant et après.
+
+Non compilé : Swift et Metal. D n'a pas encore été relu par un autre agent.
+
 ## Reporté (plus gros ou non strictement identique)
-1. **Plantes opaques dans un pipeline sans `discard`** (`audit-perf.md` §3) : à trier entre instances en fondu / feuillage découpé et le reste (`Renderer.swift`, `planner.rs`). Probablement le plus gros gain restant côté pixels, non chiffré.
+1. **Regrouper tout l'opaque avant les `discard`** (plantes solides, puis fondus) : demande de prouver qu'aucune égalité de profondeur ne change de gagnant.
 2. **`u.detail.w` (matières scannées) en constante de fonction** : supprimerait la branche morte du sol et du village. Demande du Swift.
 3. **Prairie du sol si poids ≥ 0,98** : 4 lectures, mais demande des gradients explicites (LOD pas garanti au bit près).
 
 ## Prouver l'image identique
-`testSameAsBaselineShaders` (engine.yml) : shaders de la base de fusion contre ceux de la branche, même GPU, même Swift, avec MSAA et chemin temporel. Attendu : écarts au niveau de l'arrondi ; comparer aux chiffres de `optim-gpu.md`. Les vues du test n'incluent pas forcément un intérieur : en ajouter une pour C, sinon le dire. Sur iPhone : capture « scène pixels » avant et après, même lieu, même état thermique.
+`testSameAsBaselineShaders` (engine.yml) : shaders de la base de fusion contre ceux de la branche, même GPU, même Swift, avec MSAA et chemin temporel. Attendu : écarts au niveau de l'arrondi ; comparer aux chiffres de `optim-gpu.md`. Les vues `inn`, `bakery` et `mill` sont des intérieurs. La bibliothèque de base n'a pas `plant_solid_fragment` : le moteur y prend `plant_fragment`, le test compare donc aussi D. Sur iPhone : capture « scène pixels » avant et après, même lieu, même état thermique.
 
-## Réunion avec release/0.12
-Seuls `engine/Shaders/Scene.metal` et ce fichier changent. `git merge perf/pixels` depuis release/0.12 ; en cas de conflit, les retouches sont locales : la fonction `sun_through` après `shadow_at`, ses appels, le bloc `skyline` de `water_fragment`, `bumped`/`lit` de `ground_fragment`, la fin de `village_surface`. Tout nouvel appel `shadow_at(...) * cloud_shade(...)` peut passer par `sun_through`.
+## Réunion avec release/0.12 et perf/memoire-relue
+`git merge perf/pixels-2`. Touchés : `Scene.metal` (`sun_through` et ses appels, eau, fin de `village_surface`, `plant_surface` / `plant_fragment` / `plant_solid_fragment`), `Renderer.swift` (`Pipelines.plantSolid`, `drawPlants`, l'appel de la passe de scène), `Caches.swift` (`Plants.Mesh.holes`), `planner.rs` (bit 2 de `lod` et deux tests). En cas de conflit : garder `plants.mesh(d.species, d.lod & 3)` partout, et un changement de pipeline par dessin là où était `setRenderPipelineState(set.plant)`.
