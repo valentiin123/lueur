@@ -16,6 +16,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var lastRefresh: CFTimeInterval = 0
     private var gpuMs: Float = 0
     private var probe = CpuProbe()
+    private var audio: Audio?
+    private var soundOn = UserDefaults.standard.object(forKey: "sound") as? Bool ?? true
     /// For the next interval of the probe.
     private var events = CpuProbe.Events()
     private var panelMs = 0.0
@@ -33,16 +35,6 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private let marker = Journal.shared.folder.appendingPathComponent("image-en-cours.txt")
     private let fallback = Journal.shared.folder.appendingPathComponent("temporel-echec.txt")
 
-    private var stickTouch: UITouch?
-    private var lookTouch: UITouch?
-    private var stickOrigin = CGPoint.zero
-    private var stick = SIMD2<Float>(0, 0)
-    private var look = SIMD2<Float>(0, 0)
-    /// Jump: a right finger that has not moved (12 pt), held, or a short tap.
-    private var lookOrigin = CGPoint.zero
-    private var lookStart: CFTimeInterval = 0
-    private var lookMoved = false
-    private var tapUntil: CFTimeInterval = 0
 
     private var metalView: MTKView { view as! MTKView }
 
@@ -164,6 +156,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         disarm()
         // Nothing is drawn nor measured in the background.
         metalView.isPaused = true
+        audio?.pause()
         // A pause is not a slow frame, and a run that was left is not valid.
         lastDraw = 0
         releaseTouches()
@@ -180,6 +173,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     @objc private func resumed() {
         lastDraw = 0
         metalView.isPaused = false
+        audio?.resume()
     }
 
     @objc private func screenshot() {
@@ -215,6 +209,10 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             noolume_run(renderer.game, action == .trial ? 0 : action == .modes ? 1 : 2)
             UIApplication.shared.isIdleTimerDisabled = true
             panel.showProgress(renderer.text(1))
+        case .sound:
+            soundOn.toggle()
+            audio?.setEnabled(soundOn)
+            UserDefaults.standard.set(soundOn, forKey: "sound")
         case .close: break
         }
         refresh(force: true)
@@ -222,51 +220,23 @@ final class GameViewController: UIViewController, MTKViewDelegate {
 
     // MARK: touches
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { send(touches, 0) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { send(touches, 1) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { send(touches, 2) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { send(touches, 3) }
+
+    /// The rules (stick, camera, jump) are in the core, where they are tested.
+    private func send(_ touches: Set<UITouch>, _ phase: UInt32) {
+        guard let renderer else { return }
         for touch in touches {
             let point = touch.location(in: view)
-            if point.x < view.bounds.width * 0.45 {
-                if stickTouch == nil { (stickTouch, stickOrigin) = (touch, point) }
-            } else if lookTouch == nil {
-                lookTouch = touch
-                (lookOrigin, lookStart, lookMoved) = (point, CACurrentMediaTime(), false)
-            }
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
-            let point = touch.location(in: view)
-            if touch === stickTouch {
-                stick = SIMD2(Float(point.x - stickOrigin.x), Float(stickOrigin.y - point.y)) / 55
-                let length = (stick.x * stick.x + stick.y * stick.y).squareRoot()
-                if length > 1 { stick /= length }
-            } else if touch === lookTouch {
-                let before = touch.previousLocation(in: view)
-                if hypot(point.x - lookOrigin.x, point.y - lookOrigin.y) >= 12 { lookMoved = true }
-                let speed = renderer.map { noolume_look_speed($0.game) } ?? 1
-                look += SIMD2(Float(point.x - before.x), Float(before.y - point.y)) * 0.0055 * speed
-            }
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
-
-    private func lift(_ touches: Set<UITouch>) {
-        for touch in touches {
-            if touch === stickTouch { (stickTouch, stick) = (nil, .zero) }
-            if touch === lookTouch {
-                let now = CACurrentMediaTime()
-                if touch.phase == .ended && !lookMoved && now - lookStart <= 0.08 { tapUntil = now + 0.15 }
-                lookTouch = nil
-            }
+            noolume_touch(renderer.game, UInt64(UInt(bitPattern: ObjectIdentifier(touch).hashValue)), phase,
+                          Float(point.x), Float(point.y), Float(view.bounds.width), touch.timestamp)
         }
     }
 
     private func releaseTouches() {
-        (stickTouch, lookTouch, stick, look) = (nil, nil, .zero, .zero)
-        tapUntil = 0
+        if let renderer { noolume_touch_clear(renderer.game) }
     }
 
     // MARK: frames
@@ -290,10 +260,11 @@ final class GameViewController: UIViewController, MTKViewDelegate {
 
         var input = FrameInput()
         input.dt = elapsed
-        input.stick = stick
-        input.look = look
-        look = .zero
-        input.jump = now < tapUntil || (lookTouch != nil && !lookMoved && now - lookStart > 0.08)
+        // Same clock as `UITouch.timestamp`.
+        let fingers = noolume_touch_read(renderer.game, ProcessInfo.processInfo.systemUptime)
+        input.stick = SIMD2(fingers.stick.0, fingers.stick.1)
+        input.look = SIMD2(fingers.drag.0, fingers.drag.1) * 0.0055 * noolume_look_speed(renderer.game)
+        input.jump = fingers.jump != 0
         let state = ProcessInfo.processInfo.thermalState
         if state != thermal {
             thermal = state
@@ -301,7 +272,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             Journal.shared.log("chaleur : \(state.rawValue) à \(Int(now - firstDraw)) s")
         }
         input.thermal = UInt32(state.rawValue)
-        input.touched = stickTouch != nil || lookTouch != nil
+        input.touched = fingers.touched != 0
         // The very first frame waits for the whole world around the player.
         renderer.blocking = first
 
@@ -356,6 +327,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
         commands.present(drawable)
         commands.commit()
+        if let audio { audio.update(noolume_sound(renderer.game, elapsed), dt: elapsed) }
         // Both waits are left out: the GPU one (in `encode`) and the screen one.
         let busy = (CACurrentMediaTime() - started - waited) * 1000 - info.gpuWaitMs
         let cpu = Float(busy)
@@ -434,6 +406,23 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         onScreen = true
         cover.isHidden = true
         cover.image = nil
+        startAudio()
+    }
+
+    /// After the first picture and off the main thread: the start is not held up.
+    private func startAudio() {
+        let began = CACurrentMediaTime()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let made = Audio(files: .main)
+            let ms = (CACurrentMediaTime() - began) * 1000
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.audio = made
+                made?.setEnabled(self.soundOn)
+                if UIApplication.shared.applicationState == .active { made?.resume() }
+                Journal.shared.log(made == nil ? "son : aucun fichier dans l'application" : String(format: "son prêt en %.0f ms", ms))
+            }
+        }
     }
 
     private func finishRun(_ renderer: Renderer) {

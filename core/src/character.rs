@@ -244,6 +244,70 @@ pub fn library() -> Option<Arc<Library>> {
     LIBRARY.get().cloned()
 }
 
+/// The give of the hero's body: one damped spring on its height (Pompli v10:
+/// 4.3 Hz, damping 0.62, 45 % of the drawn squash, 0.88 to 1.09). It gathers as
+/// the jump leaves, stretches with the speed and settles on landing. The jump
+/// itself is never delayed.
+#[derive(Clone, Copy, Debug)]
+pub struct Squash {
+    pub height: f32,
+    speed: f32,
+    airborne: bool,
+    /// Seconds left of the push off or of the landing, and its target.
+    hold: f32,
+    to: f32,
+    fall: f32,
+}
+
+impl Default for Squash {
+    fn default() -> Self {
+        Self { height: 1.0, speed: 0.0, airborne: false, hold: 0.0, to: 1.0, fall: 0.0 }
+    }
+}
+
+impl Squash {
+    /// `rise`: vertical speed of the body, m/s.
+    pub fn step(&mut self, dt: f32, airborne: bool, rise: f32) {
+        if airborne && !self.airborne && rise > 2.0 {
+            (self.hold, self.to) = (0.05, 0.885);
+        } else if !airborne && self.airborne {
+            let hit = (self.fall / 6.0).clamp(0.0, 1.0);
+            (self.hold, self.to) = (0.07, 1.0 - 0.1 * hit);
+        }
+        self.airborne = airborne;
+        self.fall = if airborne { (-rise).max(0.0) } else { 0.0 };
+        let fly = if airborne { 1.0 + (rise.abs() / 7.0).min(1.0) * 0.086 } else { 1.0 };
+        let omega = std::f32::consts::TAU * 4.3;
+        let parts = (dt * 240.0).ceil().clamp(1.0, 60.0);
+        let h = dt / parts;
+        for _ in 0..parts as u32 {
+            let target = if self.hold > 0.0 { self.to } else { fly };
+            self.hold -= h;
+            self.speed += (omega * omega * (target - self.height) - 2.0 * 0.62 * omega * self.speed) * h;
+            self.height = (self.height + self.speed * h).clamp(0.88, 1.09);
+        }
+    }
+
+    /// Squashes the matrices of every bone but the feet round `at`, keeping
+    /// about the same volume. The feet stay where the gait put them.
+    fn apply(&self, model: &Model, at: V3, out: &mut [f32]) {
+        let tall = self.height;
+        if (tall - 1.0).abs() < 1e-3 {
+            return;
+        }
+        let wide = tall.sqrt().recip();
+        for (b, bone) in model.bones.iter().enumerate() {
+            if bone.name.starts_with("foot.") {
+                continue;
+            }
+            for (r, (row, k)) in out[b * 12..b * 12 + 12].chunks_exact_mut(4).zip([wide, tall, wide]).enumerate() {
+                row[..3].iter_mut().for_each(|v| *v *= k);
+                row[3] = at[r] + (row[3] - at[r]) * k;
+            }
+        }
+    }
+}
+
 /// Which clips play, how much and where they are.
 #[derive(Clone, Copy)]
 pub struct Animator {
@@ -508,6 +572,7 @@ pub struct Cast {
     last: Option<V3>,
     speed: f32,
     gait: crate::gait::Gait,
+    squash: Squash,
 }
 
 /// Name of the model, offset from the village origin (x, z), heading.
@@ -541,6 +606,11 @@ fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
 }
 
 impl Cast {
+    /// Which of the hero's feet are on the ground.
+    pub fn planted(&self) -> [bool; 2] {
+        self.gait.planted
+    }
+
     /// `place` turns a wished (x, z) into where a character stands, feet height
     /// included. Without a village pass `None`: the hero is alone.
     pub fn new(library: Arc<Library>, mut place: Option<&mut dyn FnMut(&str, [f32; 2]) -> V3>) -> Self {
@@ -575,6 +645,7 @@ impl Cast {
             last: None,
             speed: 0.0,
             gait: Default::default(),
+            squash: Default::default(),
         }
     }
 
@@ -604,6 +675,11 @@ impl Cast {
             }
         }
         actor.at = hero.at;
+        if teleport {
+            self.squash = Squash::default();
+        } else if dt > 0.0 {
+            self.squash.step(dt, hero.airborne, (hero.at[1] - from) / dt);
+        }
         let running = actor.animator.weight(Anim::Run) > 0.5;
         let target = if hero.airborne {
             Anim::Jump
@@ -689,6 +765,9 @@ impl Cast {
             }
             let range = actor.first * 12..(actor.first + model.bones.len()) * 12;
             actor.animator.pose(model, actor.at, actor.yaw, actor.scale, &mut self.palette[range.clone()]);
+            if model.role == Role::Hero {
+                self.squash.apply(model, actor.at, &mut self.palette[range.clone()]);
+            }
             if !actor.posed {
                 // No previous pose to speak of: no motion.
                 self.palette.copy_within(range.clone(), half + range.start);
@@ -808,6 +887,37 @@ mod feet_tests {
         let (walk, run) = (still_share(&data, 0.4), still_share(&data, 4.2));
         println!("FEET still share: walk {walk} run {run}");
         assert!(walk > 0.8 && run > 0.2, "walk {walk} run {run}");
+    }
+}
+
+#[cfg(test)]
+mod squash_tests {
+    use super::Squash;
+
+    #[test]
+    fn the_body_gathers_stretches_lands_and_settles_without_wobbling() {
+        let mut s = Squash::default();
+        let (dt, mut rise, mut y) = (1.0 / 60.0, 6.9f32, 0.0f32);
+        let (mut low, mut high, mut landed) = (1.0f32, 1.0f32, None);
+        let mut heights = Vec::new();
+        for n in 0..120 {
+            let airborne = landed.is_none();
+            if airborne {
+                rise -= 21.5 * dt;
+                y += rise * dt;
+                if y <= 0.0 {
+                    landed = Some(n);
+                }
+            }
+            s.step(dt, landed.is_none(), if landed.is_none() { rise } else { 0.0 });
+            (low, high) = (low.min(s.height), high.max(s.height));
+            heights.push(s.height);
+        }
+        let landed = landed.expect("lands");
+        assert!(low >= 0.88 && low < 0.95 && high > 1.04 && high <= 1.09, "{low} {high}");
+        assert!(heights[landed..landed + 10].iter().any(|&h| h < 0.95), "{heights:?}");
+        // Back within half a percent in a third of a second, and stays.
+        assert!(heights[landed + 24..].iter().all(|&h| (h - 1.0).abs() < 0.008), "{:?}", &heights[landed..]);
     }
 }
 

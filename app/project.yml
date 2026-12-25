@@ -1,13 +1,15 @@
 # Source of the Xcode project (XcodeGen). The .xcodeproj is never committed.
 name: Noolume
 options:
+  # The sounds are not in git: an empty folder keeps the build going without them.
+  preGenCommand: mkdir -p Generated/audio
   bundleIdPrefix: com.valentiin
   deploymentTarget:
     iOS: "16.0"
 settings:
   base:
-    MARKETING_VERSION: "0.16.0"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "0.17.0"
+    CURRENT_PROJECT_VERSION: "17"
     SWIFT_VERSION: "5.0"
     ARCHS: arm64
 targets:
@@ -27,6 +29,10 @@ targets:
       - path: Generated/characters.nchr
         buildPhase: resources
       - path: ../game/assets/hero/pompli.npom
+      # Sounds: not in git (scripts/audio/, docs/tech/son.md).
+      - path: Generated/audio
+        type: folder
+        optional: true
         buildPhase: resources
     info:
       path: Generated/Info.plist
@@ -49,6 +55,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.valentiin.noolum
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # No symbol table in the shipped executable.
+        DEPLOYMENT_POSTPROCESSING: YES
+        STRIP_INSTALLED_PRODUCT: YES
+        # Symbols go to the dSYM, kept by the build (engine.yml).
+        DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+        STRIP_STYLE: all
+        STRIP_SWIFT_SYMBOLS: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../engine/Sources/CNoolumeCore
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../core/ffi/target/aarch64-apple-ios/release
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../core/ffi/target/aarch64-apple-ios-sim/release

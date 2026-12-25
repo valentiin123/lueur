@@ -142,12 +142,46 @@ type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 pub mod ground;
 mod prefetch;
 
-/// What culling a plant needs, computed once when its cell is made.
+/// What culling a plant needs, computed once when its cell is made: all that
+/// depends on neither the camera nor the tier. A plant that draws nothing is
+/// left without its `Prop` being read.
 #[derive(Clone, Copy)]
 struct Plant {
+    /// `x` and `z` are those of the instance.
     centre: V3,
     radius: f32,
     size: f32,
+    species: u16,
+    /// The plant it is for shadows: itself, or the one a scanned kit
+    /// replaces. `NONE` for the details.
+    old: u8,
+    /// Lowest tier that keeps it (flowers are thinned), and `ROCK`, `UNCAST`.
+    flags: u8,
+}
+
+const NONE: u8 = u8::MAX;
+const TIER: u8 = 3;
+const ROCK: u8 = 4;
+/// Flowers, reeds and pebbles cast no shadow.
+const UNCAST: u8 = 8;
+
+fn plant(species: &[SpeciesInfo], p: &Prop) -> Plant {
+    let (centre, radius, size) = sphere(species, p);
+    let s = p.info[0] as u32;
+    let old = if s < SPECIES { Some(s) } else { (p.info[3] >= 1.0).then(|| p.info[3] as u32 - 1) };
+    let mut flags = 0;
+    // Low tiers keep a share of the flowers, so that grass still has
+    // triangles left.
+    if (5..=8).contains(&s) {
+        flags = [0.2, 0.8, 1.0].iter().filter(|&&share| p.info[1] >= share).count() as u8;
+    }
+    if old == Some(meadow::ROCK) {
+        flags |= ROCK;
+    }
+    if old.is_some_and(|o| (5..=8).contains(&o) || o == 10 || (o == 4 && size < 0.4)) {
+        flags |= UNCAST;
+    }
+    Plant { centre, radius, size, species: s as u16, old: old.map_or(NONE, |o| o as u8), flags }
 }
 
 /// What a species asks of this frame, computed once instead of per plant.
@@ -158,6 +192,8 @@ struct Rule {
     soft: f32,
     /// Scanned kits: level cast in the near cascade, `Some(None)` when none.
     near_kit: Option<Option<u32>>,
+    /// Distance from which the species draws no level.
+    reach: f32,
 }
 
 /// Everything the plant lists depend on. Same key, same lists.
@@ -252,13 +288,7 @@ fn sphere(species: &[SpeciesInfo], p: &Prop) -> (V3, f32, f32) {
 
 fn bounded(species: &[SpeciesInfo], props: Vec<Prop>, used: u64) -> Cell {
     let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-    let plants: Vec<Plant> = props
-        .iter()
-        .map(|p| {
-            let (centre, radius, size) = sphere(species, p);
-            Plant { centre, radius, size }
-        })
-        .collect();
+    let plants: Vec<Plant> = props.iter().map(|p| plant(species, p)).collect();
     for &Plant { centre: c, radius: r, .. } in &plants {
         for k in 0..3 {
             (low[k], high[k]) = (low[k].min(c[k] - r), high[k].max(c[k] + r));
@@ -595,6 +625,11 @@ impl Planner {
         [None, None]
     }
 
+    /// Where `levels` stops giving anything: the widest end of a band.
+    fn reach((limits, count): ([f32; 4], usize)) -> f32 {
+        limits[..count].iter().enumerate().fold(0.0, |far, (i, &at)| far.max(if i + 1 == count { at } else { at * 1.1 }))
+    }
+
     fn cells(&mut self, world: &World, layer: u32, x: f32, z: f32, radius: f32) {
         let at = ([x.to_bits(), z.to_bits(), radius.to_bits()], self.epoch);
         let around = &mut self.around[layer as usize];
@@ -677,8 +712,10 @@ impl Planner {
         rules.clear();
         rules.extend((0..self.species.len() as u32).map(|s| {
             let kit = (s >= SPECIES).then(|| &self.kits[(s - SPECIES) as usize]);
+            let limits = self.limits(s, k, scan);
             Rule {
-                limits: self.limits(s, k, scan),
+                limits,
+                reach: Self::reach(limits),
                 // Scanned details leave over a wider band.
                 soft: if kit.is_some_and(|k| k.class >= nature::TUFT) { 0.7 } else { 0.85 },
                 // Scanned casters of the near cascade: their second level.
@@ -722,26 +759,36 @@ impl Planner {
                 if out {
                     continue;
                 }
+                // No shadow box reaches this cell: nothing in it casts, this frame.
+                let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
                 let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
-                for (p, plant) in cell.props.iter().zip(&cell.plants) {
-                    let s = p.info[0] as u32;
-                    // Low tiers keep a share of the flowers, so that grass
-                    // still has triangles left.
-                    if (5..=8).contains(&s) && p.info[1] >= [0.2, 0.8, 1.0][tier] {
+                for (index, plant) in cell.plants.iter().enumerate() {
+                    if (plant.flags & TIER) as usize > tier {
                         continue;
                     }
-                    let info = &self.species[s as usize];
+                    let s = u32::from(plant.species);
                     let rule = &rules[s as usize];
+                    let old = (plant.old != NONE).then(|| u32::from(plant.old));
+                    // No shadow at all: none reaches the cell, no caster mesh
+                    // of its own, or a kind that casts none.
+                    let uncast = shadowless || plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
+                    // Neither seen nor casting.
+                    if uncast && view == OUT {
+                        continue;
+                    }
                     let (radius, size) = (plant.radius, plant.size);
                     // `hypot`, without its library call.
-                    let (dx, dz) = (f64::from(p.rows[0][3] - eye[0]), f64::from(p.rows[2][3] - eye[2]));
+                    let (dx, dz) = (f64::from(plant.centre[0] - eye[0]), f64::from(plant.centre[2] - eye[2]));
                     let d = (dx * dx + dz * dz).sqrt() as f32;
+                    // Too far to draw a level and nothing to cast.
+                    if uncast && d >= rule.reach && old.is_none_or(|o| d >= rules[o as usize].reach) {
+                        continue;
+                    }
+                    let p = &cell.props[index];
+                    let info = &self.species[s as usize];
                     let slot = |s: u32, lod: u32| (s * flora::LODS + lod) as usize;
-                    // The plant it is for shadows: itself, or the one a scanned
-                    // kit replaces (none for the details).
                     let kit = s >= SPECIES;
-                    let old = if !kit { Some(s) } else { (p.info[3] >= 1.0).then(|| p.info[3] as u32 - 1) };
-                    let rock = old == Some(meadow::ROCK);
+                    let rock = plant.flags & ROCK != 0;
                     // A stone under a pixel and a half across cannot be seen:
                     // it thins out there instead of costing triangles.
                     let tiny = info.radius * size * 750.0;
@@ -778,11 +825,7 @@ impl Planner {
                             }
                         }
                     }
-                    if rule.near_kit == Some(None) && old.is_none() {
-                        continue;
-                    }
-                    // Flowers, reeds and pebbles cast no shadow.
-                    if old.is_some_and(|o| (5..=8).contains(&o) || o == 10 || (o == 4 && size < 0.4)) {
+                    if uncast {
                         continue;
                     }
                     // Both cascades hold every caster of their box, seen or
@@ -1327,6 +1370,59 @@ pub(super) mod tests {
         }
     }
 
+    /// Cells are sorted, and left without shadows, by their sphere alone.
+    #[test]
+    fn a_cell_sphere_holds_the_spheres_of_its_plants() {
+        let mut planner = Planner::new();
+        planner.set_kits(&kits());
+        for step in 0..12 {
+            plan(&mut planner, 2, step as f32 * 0.55);
+        }
+        let mut held = 0;
+        for (key, cell) in &planner.cells {
+            for p in &cell.plants {
+                let d = (0..3).map(|k| (p.centre[k] - cell.centre[k]).powi(2)).sum::<f32>().sqrt();
+                assert!(d + p.radius <= cell.radius + 0.001, "cell {key:?}: {d} + {} > {}", p.radius, cell.radius);
+                held += 1;
+            }
+        }
+        assert!(held > 1000, "{held}");
+    }
+
+    /// Small light boxes with their edges among the cells, a camera that turns
+    /// by large steps, a far cascade redrawn one frame in six.
+    #[test]
+    fn cells_without_shadows_leave_the_lists_unchanged() {
+        let (mut fast, mut slow) = (Planner::new(), Planner::new());
+        fast.set_kits(&kits());
+        slow.set_kits(&kits());
+        slow.every_cell = true;
+        let (mut a, mut b) = (Plan::default(), Plan::default());
+        let projection = perspective_reversed(1.0, 2.16, 0.15, 6000.0);
+        let ground = W.height(0.0, 0.0);
+        let sun = crate::game::sun();
+        let (mut near_listed, mut far_listed) = (0, 0);
+        for n in 0..120u32 {
+            let (yaw, x) = (n as f32 * 2.3, (n / 8) as f32 * 3.7);
+            let eye = [x, ground + 2.2, 0.0];
+            let vp = mul(&projection, &look_at(eye, [x + yaw.sin() * 10.0, ground + 1.2, -yaw.cos() * 10.0]));
+            let light = |half: f32| {
+                let at = [x + sun[0] * 400.0, ground + sun[1] * 400.0, sun[2] * 400.0];
+                mul(&orthographic(half, 1.0, 900.0), &look_at(at, [x, ground, 0.0]))
+            };
+            let half = 6.0 + (n % 11) as f32 * 4.0;
+            for (planner, plan) in [(&mut fast, &mut a), (&mut slow, &mut b)] {
+                planner.plan(&W, plan, 2, eye, &vp, &light(half), &light(half * 4.0), &light(half * 0.5), n % 6 == 0);
+            }
+            assert_eq!(format!("{:?}{:?}{:?}{:?}", a.instances, a.props, a.near_shadow, a.far_shadow),
+                format!("{:?}{:?}{:?}{:?}", b.instances, b.props, b.near_shadow, b.far_shadow), "frame {n}");
+            assert_eq!(a.shadow_triangles, b.shadow_triangles, "frame {n}");
+            near_listed += a.near_shadow.len();
+            far_listed += a.far_shadow.len();
+        }
+        assert!(near_listed > 0 && far_listed > 0, "{near_listed} {far_listed}");
+    }
+
     #[test]
     fn tiers_are_met_in_every_direction() {
         let mut p = Planner::new();
@@ -1517,6 +1613,22 @@ pub(super) mod tests {
                 }
             }
             println!("SOLID scanned={scanned} [draws, tris] solid/holes/dither {sum:?} by species {species:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_drawn_from_the_reach_on() {
+        let mut planner = Planner::new();
+        planner.set_kits(&kits());
+        for species in 0..planner.species.len() as u32 {
+            for (k, scan) in [(1.0, 1.0), (0.75, 0.6)] {
+                let limits = planner.limits(species, k, scan);
+                let reach = Planner::reach(limits);
+                for soft in [0.7, 0.85] {
+                    assert_eq!(Planner::levels(limits, reach, soft), [None, None], "species {species}");
+                    assert!(reach == 0.0 || Planner::levels(limits, reach * 0.999, soft) != [None, None], "species {species}");
+                }
+            }
         }
     }
 

@@ -716,6 +716,15 @@ public final class Renderer {
             withUnsafeBytes(of: f.uniforms.eye) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 3) }
             // The near cascade is drawn every frame: only its own ground.
             for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
+            // Every draw that never discards comes first. Depth only with a
+            // strict test: the map does not depend on the order.
+            var villageBound = false
+            if village != nil {
+                for d in built where d.flags & 3 == 0 {
+                    if !villageBound { e.setRenderPipelineState(villageShadow) }
+                    drawVillage(e, d, bound: &villageBound)
+                }
+            }
             e.setRenderPipelineState(plantShadow)
             for list in casters { drawPlants(e, list, faded: false) }
             e.setRenderPipelineState(fadeShadows.0)
@@ -737,13 +746,12 @@ public final class Renderer {
             }
             if let village {
                 e.setFragmentTexture(village.foliage, index: 6)
-                var leaf: Bool?
+                var leaves = false
+                // The plants and the scans rebound the vertex buffers.
                 var bound = false
-                for d in built where d.flags & 3 != 2 {
-                    if leaf != (d.flags & 3 == 1) {
-                        leaf = d.flags & 3 == 1
-                        e.setRenderPipelineState(d.flags & 3 == 1 ? villageLeafShadow : villageShadow)
-                    }
+                for d in built where d.flags & 3 == 1 {
+                    if !leaves { e.setRenderPipelineState(villageLeafShadow) }
+                    leaves = true
                     drawVillage(e, d, bound: &bound)
                 }
             }

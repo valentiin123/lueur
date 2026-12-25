@@ -221,6 +221,83 @@ fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, sp
     found
 }
 
+/// Whether walking alone leads from the ground floor of a house, at `(x, z,
+/// y)`, up to its floor at `goal`: cells of 8 cm, sixteen headings.
+fn climbs(w: &World, x: f32, z: f32, y: f32, goal: f32) -> bool {
+    let mut p = Player::new(w);
+    p.restore(w, x, y, z, 0.0);
+    let (x0, z0) = (p.x, p.z);
+    let key = |p: &Player| ((p.x / 0.08).round() as i32, (p.z / 0.08).round() as i32, (p.height / 0.12).round() as i32);
+    let mut seen = std::collections::HashSet::from([key(&p)]);
+    let mut queue = VecDeque::from([(p.x, p.z, p.height)]);
+    while let Some((x, z, y)) = queue.pop_front() {
+        if (y - goal).abs() < 0.06 {
+            return true;
+        }
+        for k in 0..16 {
+            p.restore(w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_8);
+            for _ in 0..10 {
+                p.jump(false);
+                p.step(w, DT, [0.0, 1.0], [0.0; 2], 1.6);
+            }
+            if (p.x - x0).hypot(p.z - z0) < 5.0 && seen.insert(key(&p)) {
+                queue.push_back((p.x, p.z, p.height));
+            }
+        }
+    }
+    false
+}
+
+/// The rooms the walker itself, on foot and without jumping, cannot get into
+/// from the way in: its own steps, in twelve headings from every place found.
+fn unreached(site: &village::Site, w: &World) -> Vec<usize> {
+    let mut base = Player::new(w);
+    base.restore(w, village::ORIGIN.0 + 0.2, village::LEVEL, village::ORIGIN.1 + 21.0, 0.0);
+    let key = |p: &Player| ((p.x / 0.14).round() as i32, (p.z / 0.14).round() as i32, (p.height / 0.15).round() as i32);
+    let mut seen = std::collections::HashSet::from([key(&base)]);
+    let mut queue = vec![(base.x, base.z, base.height)];
+    let mut got = vec![false; site.volume_count()];
+    let mut left = got.len();
+    while let Some((x, z, y)) = queue.pop() {
+        for (n, g) in got.iter_mut().enumerate() {
+            if !*g && site.in_volume(n, x, y, z) {
+                *g = true;
+                left -= 1;
+            }
+        }
+        if left == 0 || seen.len() > 600_000 {
+            break;
+        }
+        for k in 0..12 {
+            let mut p = base;
+            (p.x, p.z, p.height) = (x, z, y);
+            p.heading = k as f32 * std::f32::consts::TAU / 12.0;
+            p.yaw = p.heading;
+            let f = forward(p.heading);
+            p.velocity = [f[0] * 1.8, f[1] * 1.8];
+            for _ in 0..12 {
+                p.tick(w, 1.0 / 120.0, [0.0, 1.0], false, 1.8);
+            }
+            if p.grounded && site.outside(p.x, p.z) == 0.0 && seen.insert(key(&p)) {
+                queue.push((p.x, p.z, p.height));
+            }
+        }
+    }
+    println!("ROBOT reach cells {}", seen.len());
+    // The flood is coarse on narrow flights: an upper floor it missed is tried
+    // again from the floor below it, which the flood did reach.
+    let shut: Vec<usize> = (0..got.len()).filter(|&n| !got[n]).collect();
+    shut.into_iter()
+        .filter(|&n| {
+            let up = site.volume_floor(n);
+            !(0..got.len()).any(|m| {
+                let low = site.volume_floor(m);
+                got[m] && (low[0] - up[0]).hypot(low[1] - up[1]) < 0.3 && low[2] < up[2] - 0.5 && climbs(w, low[0], low[1], low[2], up[2])
+            })
+        })
+        .collect()
+}
+
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
@@ -241,6 +318,17 @@ fn robot_walks_the_cooked_village() {
     let oracle = Oracle::new(site.solid_triangles(&data));
     let mut t = Tally::default();
     let speed = 4.2;
+
+    // Every room must be joined to the way in by ground the walker may stand
+    // on: cells of 8 cm, steps up and down as walked. `ROBOT_REACH=1`: only this.
+    if std::env::var_os("ROBOT_REACH").is_some() {
+        let shut = unreached(site, &w);
+        for &i in &shut {
+            println!("ROBOT no way on foot to room {}", site.volume_name(i));
+        }
+        println!("ROBOT reach {} of {}", site.volume_count() - shut.len(), site.volume_count());
+        return;
+    }
 
     // A coarser grid to look for faults quickly (`ROBOT_CELL=0.5`).
     let cell: f32 = std::env::var("ROBOT_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(CELL);

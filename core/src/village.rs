@@ -109,6 +109,13 @@ pub struct Visible {
     unparted: bool,
 }
 
+impl Visible {
+    /// Whether door `i` is opening or open.
+    pub fn door_wanted(&self) -> impl Iterator<Item = bool> + '_ {
+        self.doors.iter().map(|d| d.wanted_open)
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct RoomState {
     open: f32,
@@ -247,19 +254,6 @@ impl Room {
         let p = self.inside.local(x, z);
         let m = (self.inside.half[0] - p[0].abs()).min(self.inside.half[1] - p[1].abs());
         smoothstep(-0.2, 0.45, m)
-    }
-}
-
-/// Pushes a circle out of an oriented box.
-fn push_out(b: &Block, x: &mut f32, z: &mut f32, radius: f32) {
-    let p = b.local(*x, *z);
-    let over = [b.half[0] + radius - p[0].abs(), b.half[1] + radius - p[1].abs()];
-    if over[0] > 0.0 && over[1] > 0.0 {
-        let mut push = [0.0; 2];
-        let k = usize::from(over[1] < over[0]);
-        push[k] = over[k] * p[k].signum();
-        *x += b.cos * push[0] + b.sin * push[1];
-        *z += -b.sin * push[0] + b.cos * push[1];
     }
 }
 
@@ -715,6 +709,42 @@ impl Site {
     /// The room under `(x, z)` and how far inside it is (0 to 1).
     fn room_at(&self, x: f32, z: f32) -> Option<(&Room, f32)> {
         self.rooms.iter().map(|r| (r, r.depth_in(x, z))).find(|r| r.1 > 0.0)
+    }
+
+    /// Room the point is well inside.
+    pub fn room_index(&self, x: f32, z: f32) -> Option<usize> {
+        self.rooms.iter().position(|r| r.depth_in(x, z) > 0.5)
+    }
+
+    /// Middle of the nearest room within 8 m, where its hearth is heard from.
+    pub fn hearth_near(&self, x: f32, z: f32) -> Option<V3> {
+        let far = |r: &Room| (r.inside.x - x).hypot(r.inside.z - z);
+        let room = self.rooms.iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|r| far(r) < 8.0)?;
+        let y = self.surface(room.inside.x, room.inside.z).unwrap_or(LEVEL);
+        Some([room.inside.x, y + 0.4, room.inside.z])
+    }
+
+    /// Where door `i` stands.
+    pub fn door_position(&self, i: usize) -> V3 {
+        let [x, z] = self.rooms[i].door_at;
+        [x, self.surface(x, z).unwrap_or(LEVEL) + 1.0, z]
+    }
+
+    /// Paved or trodden ground of the village (no grass grows there).
+    pub fn paved(&self, x: f32, z: f32) -> bool {
+        self.outside(x, z) <= 0.0 && self.flag(x, z) & 1 != 0
+    }
+
+    /// Water of the village.
+    pub fn watery(&self, x: f32, z: f32) -> bool {
+        self.outside(x, z) <= 0.0 && self.flag(x, z) & 2 != 0 && !self.on_bridge(x, z)
+    }
+
+    /// A floor of planks: the terrace and the bridge.
+    pub fn planks(&self, x: f32, z: f32) -> bool {
+        let (lx, lz) = (x - ORIGIN.0, z - ORIGIN.1);
+        let [x0, x1, z0, z1, _] = self.terrace;
+        self.on_bridge(x, z) || ((x0..x1).contains(&lx) && (z0..z1).contains(&lz))
     }
 
     /// In a room or in the way through a door.
@@ -1192,6 +1222,13 @@ impl Site {
         let v = &self.volumes[n];
         let p = v.local(x, z);
         p[0].abs() < v.half[0] && p[1].abs() < v.half[1] && feet > v.height[0] - 0.1 && feet < v.height[0] + 0.3
+    }
+
+    /// Middle of a room: x, z, floor.
+    #[cfg(test)]
+    pub(crate) fn volume_floor(&self, n: usize) -> [f32; 3] {
+        let v = &self.volumes[n];
+        [v.x, v.z, v.height[0]]
     }
 
     pub fn volume_name(&self, n: usize) -> String {

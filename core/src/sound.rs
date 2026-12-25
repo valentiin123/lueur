@@ -1,0 +1,287 @@
+//! What should be heard: the core decides, the app only plays. One small step
+//! per frame, no allocation. Events are edges (a foot landing, a door starting
+//! to open); levels are targets the app ramps to. The water search, the only
+//! part that samples the world, runs twice a second.
+
+use crate::math::V3;
+
+pub const MAX_EVENTS: usize = 6;
+
+pub mod kind {
+    pub const STEP: u32 = 1; // variant: surface
+    pub const SPLASH: u32 = 2;
+    pub const DOOR_OPEN: u32 = 3;
+    pub const DOOR_CLOSE: u32 = 4;
+    pub const VOICE: u32 = 5; // variant: 0 surprise, 1 content
+    pub const ANIMAL: u32 = 6; // variant: 0 owl, 1 frog, 2 bird
+}
+
+pub mod surface {
+    pub const GRASS: u32 = 0;
+    pub const STONE: u32 = 1;
+    pub const WOOD: u32 = 2;
+    pub const SAND: u32 = 3;
+    pub const WATER: u32 = 4;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Event {
+    pub kind: u32,
+    pub variant: u32,
+    pub at: [f32; 3],
+    pub gain: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Frame {
+    pub events: [Event; MAX_EVENTS],
+    pub event_count: u32,
+    /// bed, harmony, melody, pulse.
+    pub music: [f32; 4],
+    /// wind, stream, fire, crickets.
+    pub ambience: [f32; 4],
+    pub stream_at: [f32; 3],
+    pub fire_at: [f32; 3],
+    pub listener: [f32; 3],
+    pub listener_yaw: f32,
+}
+
+/// What the world says this frame.
+pub struct Scene<'a> {
+    pub at: V3,
+    pub yaw: f32,
+    pub eye: V3,
+    pub speed: f32,
+    pub planted: [bool; 2],
+    pub surface: u32,
+    pub indoors: f32,
+    /// Nearest hearth.
+    pub hearth: Option<V3>,
+    pub room: Option<usize>,
+    /// Doors wanted open, in a stable order, and where door `i` stands.
+    pub doors: &'a mut dyn Iterator<Item = bool>,
+    pub door_at: &'a dyn Fn(usize) -> V3,
+    pub water_at: &'a dyn Fn(f32, f32) -> bool,
+}
+
+const LOOP: f32 = 96.0;
+
+#[derive(Default)]
+pub struct Sound {
+    started: bool,
+    time: f32,
+    seed: u32,
+    planted: [bool; 2],
+    /// One bit per door.
+    doors: u64,
+    wet: bool,
+    still: f32,
+    next_animal: f32,
+    next_water: f32,
+    water: Option<V3>,
+    visited: u64,
+    /// 0 to 1, never goes down.
+    pub awake: f32,
+    /// Seconds left of the current music or silence stretch.
+    stretch: f32,
+    resting: bool,
+    /// Seconds into the current music stretch: the app starts its loops from
+    /// the top after a rest, so the turns are counted from there.
+    played: f32,
+    pulse: f32,
+}
+
+impl Sound {
+    fn random(&mut self) -> f32 {
+        let mut x = self.seed.max(1);
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.seed = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    pub fn step(&mut self, dt: f32, s: Scene) -> Frame {
+        let mut out = Frame { listener: s.eye, listener_yaw: s.yaw, ..Frame::default() };
+        let first = !self.started;
+        if first {
+            self.started = true;
+            self.seed = 0x9e37_79b9;
+            self.awake = 0.5;
+            self.stretch = 2.0 * LOOP;
+            self.next_animal = 8.0;
+        }
+        let dt = dt.clamp(0.0, 0.1);
+        self.time += dt;
+        let mut push = |kind, variant, at, gain| {
+            if (out.event_count as usize) < MAX_EVENTS {
+                out.events[out.event_count as usize] = Event { kind, variant, at, gain };
+                out.event_count += 1;
+            }
+        };
+
+        // Feet: one step each time a foot comes down while walking.
+        for i in 0..2 {
+            if !first && s.planted[i] && !self.planted[i] && s.speed > 0.15 {
+                let gain = (0.45 + s.speed * 0.15).min(1.0);
+                push(kind::STEP, s.surface, s.at, gain);
+            }
+        }
+        self.planted = s.planted;
+
+        let wet = s.surface == surface::WATER;
+        if wet && !self.wet && !first {
+            push(kind::SPLASH, 0, s.at, 0.9);
+            push(kind::VOICE, 0, s.at, 0.7);
+        }
+        self.wet = wet;
+
+        for (i, wanted) in s.doors.take(64).enumerate() {
+            if wanted != (self.doors >> i & 1 != 0) {
+                if !first {
+                    push(if wanted { kind::DOOR_OPEN } else { kind::DOOR_CLOSE }, 0, (s.door_at)(i), 0.8);
+                }
+                self.doors ^= 1 << i;
+            }
+        }
+
+        // A hum after a long pause, once.
+        let before = self.still;
+        self.still = if s.speed < 0.15 { self.still + dt } else { 0.0 };
+        if before < 9.0 && self.still >= 9.0 {
+            push(kind::VOICE, 1, s.at, 0.5);
+        }
+
+        if self.time >= self.next_animal {
+            self.next_animal = self.time + 7.0 + self.random() * 16.0;
+            let (angle, far) = (self.random() * std::f32::consts::TAU, 6.0 + self.random() * 14.0);
+            let near_water = self.water.is_some();
+            let pick = self.random();
+            let variant = if near_water && pick < 0.45 { 1 } else if pick < 0.7 { 2 } else { 0 };
+            let at = match (variant, self.water) {
+                (1, Some(w)) => w,
+                _ => [s.at[0] + angle.cos() * far, s.at[1] + 3.0, s.at[2] + angle.sin() * far],
+            };
+            push(kind::ANIMAL, variant, at, 0.5 * (1.0 - 0.85 * s.indoors));
+        }
+
+        if self.time >= self.next_water {
+            self.next_water = self.time + 0.5;
+            self.water = nearest_water(s.at, s.water_at);
+        }
+
+        // A new room visited wakes the place a little.
+        if let Some(room) = s.room.filter(|&r| r < 64) {
+            if self.visited & (1 << room) == 0 {
+                self.visited |= 1 << room;
+                self.awake = (self.awake + 0.05).min(1.0);
+                // A discovery ends a rest early.
+                if self.resting {
+                    self.stretch = self.stretch.min(2.0);
+                }
+            }
+        }
+
+        // Two to four minutes of music, then one to two of the world alone.
+        self.stretch -= dt;
+        if self.stretch <= 0.0 {
+            self.resting = !self.resting;
+            self.stretch = if self.resting { 60.0 + self.random() * 60.0 } else { LOOP * (1.0 + (self.random() * 2.0).floor()) };
+            self.played = 0.0;
+        }
+        // The pulse joins a long run and leaves slowly.
+        let run = if s.speed > 2.0 { 1.0 } else { -0.5 };
+        self.pulse = (self.pulse + run * dt / 3.0).clamp(0.0, 1.0);
+        if !self.resting {
+            // The motif opens the game, then steps back one loop in two.
+            let turn = (self.played / LOOP) as u32 % 2 == 0;
+            self.played += dt;
+            let melody = if turn { 1.0 } else if self.awake >= 0.65 { 0.35 } else { 0.0 };
+            out.music = [1.0, if self.awake >= 0.35 { 1.0 } else { 0.0 }, melody, if self.pulse > 0.66 { 0.8 } else { 0.0 }];
+        }
+
+        let outside = 1.0 - 0.8 * s.indoors;
+        out.ambience[0] = 0.7 * outside;
+        if let Some(w) = self.water {
+            out.stream_at = w;
+            out.ambience[1] = 0.9 * outside;
+        }
+        if let Some(h) = s.hearth {
+            out.fire_at = h;
+            out.ambience[2] = s.indoors;
+        }
+        out.ambience[3] = 0.55 * outside;
+        out
+    }
+}
+
+/// Rings outwards, 12 directions: at most 72 samples, twice a second.
+fn nearest_water(at: V3, water: &dyn Fn(f32, f32) -> bool) -> Option<V3> {
+    for r in [1.5f32, 3.0, 5.0, 8.0, 12.0, 18.0] {
+        for i in 0..12 {
+            let a = i as f32 * std::f32::consts::TAU / 12.0;
+            let (x, z) = (at[0] + a.cos() * r, at[2] + a.sin() * r);
+            if water(x, z) {
+                return Some([x, at[1], z]);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(s: &mut Sound, speed: f32, planted: [bool; 2], surface: u32, door: bool) -> Frame {
+        let mut doors = [door].into_iter();
+        let dry = |_: f32, _: f32| false;
+        s.step(1.0 / 60.0, Scene { at: [0.0; 3], yaw: 0.0, eye: [0.0; 3], speed, planted, surface, indoors: 0.0,
+            hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3], water_at: &dry })
+    }
+
+    fn kinds(f: &Frame) -> Vec<u32> {
+        f.events[..f.event_count as usize].iter().map(|e| e.kind).collect()
+    }
+
+    #[test]
+    fn edges_only() {
+        let mut s = Sound::default();
+        assert!(kinds(&step(&mut s, 1.0, [true, true], 0, false)).is_empty());
+        step(&mut s, 1.0, [false, true], 0, false);
+        let f = step(&mut s, 1.0, [true, true], surface::WOOD, true);
+        assert_eq!(kinds(&f), [kind::STEP, kind::DOOR_OPEN]);
+        assert_eq!(f.events[0].variant, surface::WOOD);
+        assert!(kinds(&step(&mut s, 1.0, [true, true], surface::WOOD, true)).is_empty());
+        assert_eq!(kinds(&step(&mut s, 1.0, [true, true], surface::WATER, true)), [kind::SPLASH, kind::VOICE]);
+    }
+
+    #[test]
+    fn music_rests_and_comes_back() {
+        let mut s = Sound::default();
+        let (mut silent, mut played) = (0, 0);
+        for _ in 0..60 * 600 {
+            let f = step(&mut s, 0.0, [true; 2], 0, false);
+            if f.music[0] > 0.0 { played += 1 } else { silent += 1 }
+        }
+        assert!(silent > 60 * 60 && played > 60 * 180);
+    }
+
+    #[test]
+    fn every_stretch_opens_with_the_motif() {
+        let mut s = Sound::default();
+        let (mut before, mut returns) = (true, 0);
+        for _ in 0..60 * 1800 {
+            let f = step(&mut s, 0.0, [true; 2], 0, false);
+            let music = f.music[0] > 0.0;
+            if music && !before {
+                assert_eq!(f.music[2], 1.0);
+                returns += 1;
+            }
+            before = music;
+        }
+        assert!(returns >= 3);
+    }
+}

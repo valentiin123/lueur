@@ -94,6 +94,35 @@ impl Voxels {
     }
 }
 
+/// Heights above the feet of the two rings of voxels the body keeps out of:
+/// a cell is 0.2 m tall, so nothing lower than a step (0.3 m) ever blocks.
+const RING: [f32; 2] = [0.5, 0.7];
+/// A voxel is larger than what it holds: its contact is this much closer.
+const VOXEL_SLACK: f32 = 0.04;
+
+impl Voxels {
+    /// Calls `each` with the lowest corner and the side of every occupied cell
+    /// that a disc of `radius` at `p` may meet.
+    fn around(&self, p: V3, radius: f32, mut each: impl FnMut(f32, f32, f32)) {
+        let side = self.cell[0];
+        let cell = |v: f32, k: usize| ((v - self.low[k]) / self.cell[k]).floor();
+        let y = cell(p[1], 1);
+        if y < 0.0 || y >= self.size[1] as f32 {
+            return;
+        }
+        let range = |v: f32, k: usize| (cell(v - radius, k).max(0.0) as usize, (cell(v + radius, k).max(-1.0) + 1.0) as usize);
+        let ((x0, x1), (z0, z1)) = (range(p[0], 0), range(p[2], 2));
+        for iz in z0..z1.min(self.size[2]) {
+            for ix in x0..x1.min(self.size[0]) {
+                let n = (iz * self.size[1] + y as usize) * self.size[0] + ix;
+                if self.bits[n / 8] >> (n % 8) & 1 != 0 {
+                    each(self.low[0] + ix as f32 * side, self.low[2] + iz as f32 * side, side);
+                }
+            }
+        }
+    }
+}
+
 /// Heights above the feet that the middle of the walker keeps out of geometry.
 const MIDDLE: f32 = 0.55;
 const BODY: [f32; 3] = [0.4, MIDDLE, 0.75];
@@ -103,6 +132,32 @@ impl Site {
     pub fn in_solid(&self, x: f32, feet: f32, z: f32) -> bool {
         // Rooms, stairs and doorways have exact shapes; a voxel would shut them.
         !self.at_home(x, z) && self.voxels.as_ref().is_some_and(|v| BODY.iter().any(|&up| v.at([x, feet + up, z])))
+    }
+
+    /// How far a body of `radius` at `(x, z)` must move to leave each voxel it
+    /// meets outdoors, the deepest one. Doors and rooms have exact shapes, so
+    /// their voxels (which would shut them) are left out.
+    pub fn voxel_contact(&self, x: f32, z: f32, feet: f32, radius: f32) -> Option<(f32, f32)> {
+        let v = self.voxels.as_ref()?;
+        let r = radius - VOXEL_SLACK;
+        let mut worst: Option<(f32, f32, f32)> = None;
+        for up in RING {
+            let low = v.low[1] + ((feet + up - v.low[1]) / v.cell[1]).floor() * v.cell[1];
+            v.around([x, feet + up, z], r, |x0, z0, side| {
+                // What is no higher than a step above its own ground (the
+                // next treads, the deck of the bridge) is walked onto.
+                if self.surface(x0 + side * 0.5, z0 + side * 0.5).is_some_and(|g| low < g + 0.25) {
+                    return;
+                }
+                let (dx, dz) = (x - x.clamp(x0, x0 + side), z - z.clamp(z0, z0 + side));
+                let d = dx.hypot(dz);
+                // The axis inside a cell is `in_solid`'s business.
+                if d > 1e-5 && d < r - 0.004 && worst.is_none_or(|w| r - d > w.0) && !self.at_home(x0 + side * 0.5, z0 + side * 0.5) {
+                    worst = Some((r - d, dx / d, dz / d));
+                }
+            });
+        }
+        worst.map(|(depth, nx, nz)| (nx * depth, nz * depth))
     }
 
     /// Whether a move takes the middle of the walker into geometry, at home

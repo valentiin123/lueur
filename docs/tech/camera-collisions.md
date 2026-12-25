@@ -37,6 +37,18 @@ Coût par pas, CPU : au repos, ou vue déjà ouverte, ou déjà gênée : rien. 
 3. `walk` : un héros à peine dans une forme en sort par le plus court (`pushed`) avant de chercher loin.
 4. Fentes (entre deux formes, où seul un saut fait entrer) : à l'atterrissage seulement, parcours des cases de 0,1 m libres (441 au plus, sans allocation). Si aucune ne mène à 1 m, le héros **marche** à 4 m/s vers la place ouverte la plus proche (0,9 m au plus), de préférence sans rien traverser. Jamais de téléportation.
 
+## Reste à faire : état final de fix/camera-4, 0.15 fusionnée (25/12)
+Mesuré sur le village reconstruit après la fusion (`7a5ec93`). **Ces nombres remplacent ceux de la section suivante**, mesurés avant la 0.15. Rien n'a été essayé sur iPhone.
+
+- **Traversées** : 18 à la marche, 35 en saut (plafonds du test 6 / 23, dépassés et non relevés). À la marche : 8 sur la pièce #2765 en (12,3 ; 15,6), 8 sur #2755 en (9,5 ; 3,6), 2 sur #2752 en (-4,0 ; 4,7). Objectif zéro non atteint.
+- **Blocages** : 0 immobile, 0 piégé, 0 chute, 33/33 pièces. L'exploration change fortement avec le moindre changement d'art : ce n'est pas une preuve qu'il n'existe aucune poche.
+- **Découpe** : 15 vues gênées (ouverte à moins de la moitié), toutes dehors ; objectif de 45 ou moins atteint. Ouverture et clignotement non jugés à l'œil, coût GPU non mesuré.
+- **Caméra** : plafonds encore dépassés (géométrie, héros masqué, bras court : dehors 9880 / 9156 / 37, pièces 3891 / 2417 / 3445, étage géométrie 1616).
+- **Tests** : 96 réussis, 1 échec (le robot, pour les plafonds ci-dessus), 1 ignoré ; les autres binaires de test passent.
+- **`check.py --all`** : réussi avant la fusion de la 0.15, **non relancé après**.
+- **Non compilé** : tout le Swift et le Metal, dont le bouton de saut (`GameViewController.swift`), la découpe (`Renderer.swift`, `Scene.metal`) et les fusions de ces fichiers. Aucune CI lancée.
+- **Non fait** : mezzanine de la grange ; refonte de la physique et du saut, reprise par un autre agent à partir de cette branche.
+
 ## Résultats de fix/camera-4 (25/12)
 Objectif zéro traversée **non atteint**. Le test robot **échoue encore** sur trois plafonds de caméra, laissés tels quels.
 

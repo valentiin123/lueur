@@ -7,6 +7,7 @@
 
 mod cast;
 mod pompli;
+mod sound;
 
 use std::ffi::{CStr, CString, c_char};
 
@@ -172,6 +173,8 @@ pub struct Handle {
     pompli: Option<Box<lueur_core::pompli::Pompli>>,
     /// How far the stick was pushed in the last frame.
     push: f32,
+    touches: lueur_core::touch::Touches,
+    sound: lueur_core::sound::Sound,
 }
 
 impl Handle {
@@ -190,7 +193,48 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, pompli: None, push: 0.0 }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, pompli: None, push: 0.0, touches: Default::default(), sound: Default::default() }))
+}
+
+#[repr(C)]
+pub struct TouchRead {
+    stick: [f32; 2],
+    drag: [f32; 2],
+    jump: u32,
+    touched: u32,
+}
+
+/// One finger: `phase` 0 began, 1 moved, 2 ended, else cancelled; points.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_touch(h: *mut Handle, id: u64, phase: u32, x: f32, y: f32, width: f32, time: f64) {
+    use lueur_core::touch::Phase;
+    let phase = match phase {
+        0 => Phase::Began,
+        1 => Phase::Moved,
+        2 => Phase::Ended,
+        _ => Phase::Cancelled,
+    };
+    unsafe { &mut *h }.touches.event(id, phase, [x, y], width, time);
+}
+
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_touch_clear(h: *mut Handle) {
+    unsafe { &mut *h }.touches.clear();
+}
+
+/// What the fingers ask of this frame.
+///
+/// # Safety
+/// `h` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_touch_read(h: *mut Handle, time: f64) -> TouchRead {
+    let r = unsafe { &mut *h }.touches.read(time);
+    TouchRead { stick: r.stick, drag: r.drag, jump: r.jump.into(), touched: r.touched.into() }
 }
 
 /// # Safety
