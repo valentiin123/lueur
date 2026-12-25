@@ -11,6 +11,6 @@
 | PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
 | Optimisation, vague 1 : plantes CPU (perf/plantes-cpu, ~0,1 ms), pixels (perf/pixels, pas de gain notable), taille (perf/taille, 2,4 Mo) | faits, non relus, hors 0.16 | relecture et suite lancées |
 | Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
-| Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
+| Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
 | Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
-| Autres services GPU gratuits comme Colab et Modal, et autres options de compilation (il a déjà GitHub Education ; Codemagic ne le tente pas) ; respecter les conditions d’usage | en cours | 2 agents de recherche |
+| Autres GPU gratuits et autres options de compilation | fait : docs/services/gpu2.md et build2.md ; aucune inscription | terminé |
