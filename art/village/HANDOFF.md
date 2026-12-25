@@ -16,6 +16,6 @@
 
 ## Reprendre
 - venv : `uv venv -p 3.12 $TMPDIR/v` + `numpy pillow scipy moderngl==5.12.0 glcontext meshoptimizer`.
-- `xvfb-run -a` pour `build.py` (30 à 45 min avec 4 CPU chargés : `hidden.py` rend en OpenGL) ; il lance `unfloat.py`.
+- `xvfb-run -a` pour `build.py` (environ 10 min sur 4 CPU, voir `docs/tech/optim-cuisson.md`) ; il lance `unfloat.py`. Rien changé depuis la dernière construction : 1 s (`stamp.py`, `VILLAGE_NOCACHE=1` pour forcer).
 - `check.py --floors|--coplanar|--colour|--surfaces` ; complet plus de 25 min.
 - **La CI (`engine.yml`, `ios.yml`) lance `fetch_assets.py`, donc `build.py` : elle doit installer `meshoptimizer`, fournir un écran OpenGL (difficile sur macOS) et a une limite de 45 à 60 min.**
