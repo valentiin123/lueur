@@ -5,7 +5,7 @@
 
 | Demande | État | Agent |
 |---|---|---|
-| 0.16.0 : transitions au loin, essais comparables, sol en fond | en cours | sa-0-2adc78c7 |
+| 0.16.0 : transitions au loin, essais comparables, sol en fond | livrée (bbc514c), non essayée sur iPhone ; au village le pire pas est à 2,78 % pour 1,5 % visé | terminé |
 | Caméra, étages, murs en fondu, traversées à zéro | en cours | sa-0-2e296d6f |
 | Pompli v9 | livrée et montrée ; couleur et réactions validées, élasticité refaite en v10 | terminé |
 | PNJ non humains, fortes améliorations | fait, non vu sur iPhone, pas encore réaliste (feat/habitants-2 4361bd5) ; relecture et optimisation en cours | sa-0-0598fe91 |
