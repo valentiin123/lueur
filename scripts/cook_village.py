@@ -314,7 +314,7 @@ def voxels(solid, models, instances, skip):
         if max(span[0], span[2]) < 0.35 or (flags == 0 and span[1] > 0.5 and max(span[0], span[2]) < 0.9):
             continue
         edge = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).max(1)
-        steps = np.clip(np.ceil(edge / 0.06), 1, 600).astype(int)
+        steps = np.clip(np.ceil(edge / 0.03), 1, 600).astype(int)
         for k in np.unique(steps):
             u = np.array([(i, j, k - i - j) for i in range(k + 1) for j in range(k + 1 - i)]) / k
             group = t[steps == k]
