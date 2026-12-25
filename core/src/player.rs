@@ -34,6 +34,9 @@ const CUT_IN: f32 = 0.15;
 const SEEN_WIDE: f32 = 0.25;
 const CUT_HOLD: f32 = 0.25;
 const CUT_OUT: f32 = 0.35;
+/// How far ahead (s) the motion is followed to open the view before it is
+/// blocked: up to a little more than the time to open.
+const AHEAD: [f32; 4] = [0.05, 0.1, 0.15, 0.2];
 /// Fastest the arm lengthens and shortens, and the eye moves around the head, m/s.
 const ARM_SPEED: f32 = 9.0;
 const SHORTEN: f32 = 15.0;
@@ -73,6 +76,8 @@ struct Camera {
     raise: f32,
     /// Smoothed share of indoors.
     inside: f32,
+    /// Head and heading of the last step: the motion the cut looks ahead with.
+    was: Option<(V3, f32)>,
     /// How far the view is cut open, 0 to 1, and the seconds it is still held.
     cut: f32,
     hold: f32,
@@ -444,15 +449,31 @@ impl Player {
             }
         }
         c.offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
-        let in_the_way = |room: f32, near: f32| {
-            free < c.arm - 0.02
-                || site.is_some_and(|v| {
-                    let to = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
-                    let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
-                    v.clearance(c.eye).is_some_and(|f| f < room) || crosses_near(v, head, scale(to, 1.0 / far), far, near)
-                })
+        // The eye close to geometry, or the line to it meeting some.
+        let gets_in = |head: V3, eye: V3, room: f32, near: f32| {
+            site.is_some_and(|v| {
+                let to = [eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]];
+                let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
+                v.clearance(eye).is_some_and(|f| f < room) || crosses_near(v, head, scale(to, 1.0 / far), far, near)
+            })
         };
-        let blocked = in_the_way(0.3, SEEN_NEAR);
+        let in_the_way = |room: f32, near: f32| free < c.arm - 0.02 || gets_in(head, c.eye, room, near);
+        let mut blocked = in_the_way(0.3, SEEN_NEAR);
+        // About to be: the same test where the motion leads, so that the view
+        // is open on arrival (`docs/tech/camera-collisions.md`).
+        if let (false, true, Some((was, yaw))) = (blocked, !settle && c.cut < 1.0, c.was) {
+            let v = scale([head[0] - was[0], head[1] - was[1], head[2] - was[2]], 1.0 / dt);
+            let turn = ((self.yaw - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) / dt;
+            if v[0].abs() + v[1].abs() + v[2].abs() > 0.1 || turn.abs() > 0.05 {
+                blocked = AHEAD.iter().any(|&t| {
+                    let next = add(head, scale(v, t));
+                    let (sin, cos) = (turn * t).sin_cos();
+                    let [x, y, z] = c.offset;
+                    gets_in(next, add(next, [x * cos - z * sin, y, x * sin + z * cos]), 0.3, SEEN_NEAR)
+                });
+            }
+        }
+        c.was = Some((head, self.yaw));
         // Hysteresis: once open, it takes more room to start closing.
         c.hold = if blocked || (c.cut > 0.0 && in_the_way(0.4, SEEN_WIDE)) { CUT_HOLD } else { (c.hold - dt).max(0.0) };
         c.cut = if settle {

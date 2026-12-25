@@ -590,6 +590,16 @@ fn others_in_the_way(site: &village::Site, head: V3, eye: V3) {
 
 /// Both cameras over the same frames: a whole turn at three heights of look,
 /// then a straight run in four directions with the camera left alone.
+/// `ROBOT_BLIND=1`: each view the walker is hindered in, and how far the cut is.
+fn diagnose(kind: &str, site: &village::Site, oracle: &Oracle, zone: usize, f: usize, p: &Player, head: V3, eye: V3) {
+    let open = p.cut().map_or(0.0, |c| c.1);
+    let (inside, hidden) = (oracle.near(eye, 0.12), oracle.crosses(head, eye));
+    if (inside || hidden) && open < 0.5 && std::env::var_os("ROBOT_BLIND").is_some() {
+        println!("BLIND {kind} zone {zone} f {f} open {open:.2} in {inside} hidden {hidden} at {:.2} {:.2} {:.2} yaw {:.2} pitch {:.2} room {:.2}",
+            p.x - village::ORIGIN.0, p.z - village::ORIGIN.1, p.height - village::LEVEL, p.yaw, p.pitch, site.clearance(eye).unwrap_or(9.0));
+    }
+}
+
 fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32, f32, f32), table: &mut Table) {
     let speed = 4.2;
     let mut p = Player::new(w);
@@ -626,6 +636,9 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 if f % 7 == 0 {
                     faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
                     if c == 1 {
+                        diagnose("turn", site, oracle, zone, f, &p, h, eye);
+                    }
+                    if c == 1 {
                         others_in_the_way(site, h, eye);
                     }
                 }
@@ -651,6 +664,9 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 last[c] = Some((eye, h));
                 if f % 10 == 9 {
                     faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    if c == 1 {
+                        diagnose("walk", site, oracle, zone, f, &p, h, eye);
+                    }
                     if c == 1 {
                         others_in_the_way(site, h, eye);
                     }

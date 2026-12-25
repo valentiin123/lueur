@@ -23,6 +23,14 @@ Coût par pas : O(1) en balayages (2, 4 en marchant). Écartés : bras collé, t
 Coût. CPU : au plus une marche de plus (quelques lectures du champ), seulement pendant qu'une vue ouverte n'est plus gênée. GPU : découpe inactive, une comparaison ; active, deux racines, trois lissages et un bruit par fragment de village, sans texture. Le test de profondeur anticipé reste perdu tant que la force est positive (donc un peu plus longtemps qu'avant). Non mesuré sur iPhone.
 Écartés : transparence par mélange (tri, profondeur), transparence par maison, bruit changeant à chaque image (scintille), disque à l'écran.
 
+## Découpe ouverte à l'avance (fix/camera-4)
+Écrit avant le code.
+1. À la fin de chaque pas, garder la tête et le cap. Leur différence au pas suivant donne la vitesse `v` du héros et la vitesse de rotation `ω` de la caméra (commande du pouce et rotations automatiques confondues).
+2. Si la vue n'est pas gênée maintenant, n'est pas déjà grande ouverte et que `v` ou `ω` n'est pas nulle : pour quelques horizons `τ` jusqu'à un peu plus que la durée d'ouverture, poser la tête en `tête + vτ`, tourner le bras de `ωτ` autour d'elle, et appliquer le même test de gêne (œil près de la géométrie, axe tête-œil). Au premier qui gêne, la vue s'ouvre comme si elle l'était : même rampe (0,15 s), même tenue (0,25 s), donc ni saut ni clignotement.
+3. Après un saut de lieu (aucune vitesse connue) : règle inchangée, à revoir selon la mesure.
+Coût par pas, CPU : au repos, ou vue déjà ouverte, ou déjà gênée : rien. Sinon au plus `K` marches dans le champ de distance (K = nombre d'horizons), sans allocation. GPU : rien de plus par fragment ; la découpe est active plus souvent (test de profondeur anticipé perdu plus longtemps), non mesuré sur iPhone.
+Écartés : avancer une copie du joueur de N pas (N fois le coût du pas complet) ; raccourcir la rampe (ouverture brutale) ; élargir la marge (essayé : 709 → 541 seulement, découpe ouverte pour rien).
+
 ## Résultats de fix/camera-3 (25/12)
 Objectif zéro **non atteint** : 9 traversées à la marche, 44 en saut, 1 immobile, 33/33 pièces (inchangé, `walk.rs` est celui de fix/camera-2). Essais, exploration complète (marche / saut / immobile / pièges / pièces) :
 
