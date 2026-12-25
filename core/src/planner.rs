@@ -138,6 +138,8 @@ impl Hasher for Fx {
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 
+mod prefetch;
+
 /// What culling a plant needs, computed once when its cell is made.
 #[derive(Clone, Copy)]
 struct Plant {
@@ -214,6 +216,59 @@ struct Cell {
     used: u64,
     centre: V3,
     radius: f32,
+}
+
+/// The plants of one cell. Depends on its arguments and the installed village
+/// only: the same on every thread.
+#[allow(clippy::too_many_arguments)]
+fn props(world: &World, species: &[SpeciesInfo], kits: &[Kit], pools: &[Vec<u32>; nature::CLASSES], scanned: bool, layer: u32, i: i32, j: i32) -> Vec<Prop> {
+    if layer == DETAIL_LAYER {
+        return nature::details(world, kits, pools, SPECIES, i, j, |x, z| spot(world, x, z));
+    }
+    let mut props = meadow::props(world, layer, i, j);
+    if scanned {
+        for p in &mut props {
+            let old = p.info[0] as u32;
+            if let Some(kit) = nature::substitute(pools, old, p.rows[0][3], p.rows[2][3]) {
+                let new = SPECIES + kit;
+                *p = scaled(*p, fit(species, old, new));
+                // Kept for the far shadow, drawn with the cheap old mesh.
+                (p.info[0], p.info[3]) = (new as f32, (old + 1) as f32);
+            }
+        }
+    }
+    props
+}
+
+/// Sphere of one plant, and its scale.
+fn sphere(species: &[SpeciesInfo], p: &Prop) -> (V3, f32, f32) {
+    let info = &species[p.info[0] as usize];
+    let size = (p.rows[0][0].powi(2) + p.rows[1][0].powi(2) + p.rows[2][0].powi(2)).sqrt();
+    let centre = [p.rows[0][3], p.rows[1][3] + info.height * size * 0.5, p.rows[2][3]];
+    (centre, (info.height * 0.5).hypot(info.radius) * size * 1.1, size)
+}
+
+fn bounded(species: &[SpeciesInfo], props: Vec<Prop>, used: u64) -> Cell {
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+    let plants: Vec<Plant> = props
+        .iter()
+        .map(|p| {
+            let (centre, radius, size) = sphere(species, p);
+            Plant { centre, radius, size }
+        })
+        .collect();
+    for &Plant { centre: c, radius: r, .. } in &plants {
+        for k in 0..3 {
+            (low[k], high[k]) = (low[k].min(c[k] - r), high[k].max(c[k] + r));
+        }
+    }
+    let (centre, radius) = if props.is_empty() {
+        ([0.0; 3], 0.0)
+    } else {
+        let half: V3 = std::array::from_fn(|k| (high[k] - low[k]) * 0.5);
+        (std::array::from_fn(|k| low[k] + half[k]), half.iter().map(|h| h * h).sum::<f32>().sqrt() + 0.01)
+    };
+    Cell { props, plants, used, centre, radius }
 }
 
 fn generate(keys: &[(f32, i32, i32)], one: impl Fn(i32, i32) -> Vec<Prop> + Sync) -> Cells {
@@ -309,6 +364,7 @@ fn spot(world: &World, x: f32, z: f32) -> Option<nature::Spot> {
     Some(nature::Spot { height, forest, village: inside.is_some(), path: on_path })
 }
 
+#[derive(Clone)]
 struct SpeciesInfo {
     triangles: [u32; 4],
     vertices: [u32; 4],
@@ -362,6 +418,10 @@ pub struct Planner {
     fresh_share: bool,
     /// Prop cells built by the last plan.
     pub built: u32,
+    /// Makes the cells around the loaded ones on its own thread.
+    ahead: prefetch::Ahead,
+    /// Cells the frame had to make itself while moving, since the start.
+    pub late: u32,
 }
 
 /// Blades per square metre wanted at `distance` before the budget applies.
@@ -404,7 +464,7 @@ impl Planner {
             every_cell: false,
             #[cfg(test)]
             every_caster: false,
-            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false }
+            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false, ahead: Default::default(), late: 0 }
     }
 
     /// Registers the scanned kits and draws them from the next plan on.
@@ -426,6 +486,7 @@ impl Planner {
         self.pools = nature::pools(kits);
         self.set_nature(!kits.is_empty());
         self.cells.clear();
+        self.ahead.forget();
         self.epoch += 1;
     }
 
@@ -435,6 +496,7 @@ impl Planner {
         if on != self.nature {
             self.nature = on;
             self.cells.clear();
+            self.ahead.forget();
             self.epoch += 1;
             self.reload();
         }
@@ -448,6 +510,7 @@ impl Planner {
     pub fn reload(&mut self) {
         self.complete = true;
         self.fresh_share = true;
+        self.ahead.jump();
     }
 
     pub fn record_sown(&mut self, cx: i32, cz: i32, level: u32, count: u32) {
@@ -548,65 +611,38 @@ impl Planner {
         if !self.complete {
             missing.truncate(CELLS_PER_FRAME);
         }
-        let (species, kits, pools, scanned) = (&self.species, &self.kits, &self.pools, self.nature);
-        let made = generate(&missing, |i, j| {
-            if layer == DETAIL_LAYER {
-                return nature::details(world, kits, pools, SPECIES, i, j, |x, z| spot(world, x, z));
+        let (species, kits, pools, scanned) = (&self.species[..], &self.kits[..], &self.pools, self.nature);
+        let one = |i, j| props(world, species, kits, pools, scanned, layer, i, j);
+        let complete = missing.is_empty();
+        if self.complete {
+            // Start and teleport: all of it now, shared between threads.
+            for (key, props) in generate(&missing, one) {
+                keys.push(key);
+                let cell = bounded(&self.species, props, self.frame);
+                self.cells.insert((layer, key.0, key.1), cell);
+                self.epoch += 1;
             }
-            let mut props = meadow::props(world, layer, i, j);
-            if scanned {
-                for p in &mut props {
-                    let old = p.info[0] as u32;
-                    if let Some(kit) = nature::substitute(pools, old, p.rows[0][3], p.rows[2][3]) {
-                        let new = SPECIES + kit;
-                        *p = scaled(*p, fit(species, old, new));
-                        // Kept for the far shadow, drawn with the cheap old mesh.
-                        (p.info[0], p.info[3]) = (new as f32, (old + 1) as f32);
+        } else {
+            // Moving: the cell the thread made ahead, else the same one made
+            // here. Same cells, same frame, same order either way.
+            for &(_, i, j) in &missing {
+                keys.push((i, j));
+                let cell = match self.ahead.take(world.seed, (layer, i, j)) {
+                    Some(mut cell) => {
+                        cell.used = self.frame;
+                        cell
                     }
-                }
+                    None => {
+                        self.late += 1;
+                        bounded(&self.species, one(i, j), self.frame)
+                    }
+                };
+                self.cells.insert((layer, i, j), cell);
+                self.epoch += 1;
             }
-            props
-        });
-        let complete = made.is_empty();
-        for (key, props) in made {
-            keys.push(key);
-            let cell = self.bounded(props);
-            self.cells.insert((layer, key.0, key.1), cell);
-            self.epoch += 1;
         }
         // The list is kept only once nothing is missing from it.
         self.around[layer as usize] = Around { at: complete.then_some(at), keys };
-    }
-
-    /// Sphere of one plant, and its scale.
-    fn sphere(&self, p: &Prop) -> (V3, f32, f32) {
-        let info = &self.species[p.info[0] as usize];
-        let size = (p.rows[0][0].powi(2) + p.rows[1][0].powi(2) + p.rows[2][0].powi(2)).sqrt();
-        let centre = [p.rows[0][3], p.rows[1][3] + info.height * size * 0.5, p.rows[2][3]];
-        (centre, (info.height * 0.5).hypot(info.radius) * size * 1.1, size)
-    }
-
-    fn bounded(&self, props: Vec<Prop>) -> Cell {
-        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-        let plants: Vec<Plant> = props
-            .iter()
-            .map(|p| {
-                let (centre, radius, size) = self.sphere(p);
-                Plant { centre, radius, size }
-            })
-            .collect();
-        for &Plant { centre: c, radius: r, .. } in &plants {
-            for k in 0..3 {
-                (low[k], high[k]) = (low[k].min(c[k] - r), high[k].max(c[k] + r));
-            }
-        }
-        let (centre, radius) = if props.is_empty() {
-            ([0.0; 3], 0.0)
-        } else {
-            let half: V3 = std::array::from_fn(|k| (high[k] - low[k]) * 0.5);
-            (std::array::from_fn(|k| low[k] + half[k]), half.iter().map(|h| h * h).sum::<f32>().sqrt() + 0.01)
-        };
-        Cell { props, plants, used: self.frame, centre, radius }
     }
 
     /// Culls every loaded plant into the lists of the view and of both
@@ -896,6 +932,10 @@ impl Planner {
         self.built = (self.cells.len().saturating_sub(before)) as u32;
         let fresh = self.complete;
         self.complete = false;
+        // Not on the frame that loads everything: the start stays as quick.
+        if !fresh {
+            self.prefetch(world, eye, k);
+        }
 
         let mut bits = [0; 53];
         for (to, from) in bits.iter_mut().zip(eye.iter().chain(view_projection).chain(near_light).chain(inner)) {
@@ -1056,7 +1096,7 @@ impl Planner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::math::{look_at, mul, orthographic, perspective_reversed};
 
@@ -1353,7 +1393,7 @@ mod tests {
     }
 
     /// One kit per class with the triangle counts of the real ones.
-    fn kits() -> Vec<Kit> {
+    pub(super) fn kits() -> Vec<Kit> {
         let row = |class, meshes, impostor, triangles: [u32; 3], distances: [f32; 2], far, height, radius| Kit {
             class, meshes, impostor, triangles, vertices: triangles.map(|t| t * 17 / 10), distances, far, height, radius };
         use crate::world::nature::*;

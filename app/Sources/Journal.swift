@@ -53,6 +53,15 @@ final class Journal {
         }.joined(separator: " · ")
     }
 
+    /// Same, on the journal queue: for files nobody reads back at once.
+    func writeLater(_ text: String, to name: String) {
+        queue.async { self.write(text, to: name) }
+    }
+
+    /// Returns once everything queued is on disk: called before the app leaves,
+    /// since a suspended app can be killed with its queue still pending.
+    func flush() { queue.sync {} }
+
     func write(_ text: String, to name: String) {
         try? text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
     }
