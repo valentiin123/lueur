@@ -14,3 +14,6 @@
 | Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
 | Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
 | Autres GPU gratuits et autres options de compilation | fait : docs/services/gpu2.md et build2.md ; aucune inscription | terminé |
+| Intégrer Pompli v10 (validé) dans le jeu | à lancer | |
+| Saut au toucher à droite, avec animation ; physique et collisions refaites | à lancer | |
+| Autres services avec GPU (3D et autres) ; analyse seulement | à lancer | |
