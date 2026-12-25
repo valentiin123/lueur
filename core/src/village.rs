@@ -107,7 +107,8 @@ struct RoomState {
     open: f32,
     shown: f32,
     wanted_open: bool,
-    wanted_shown: bool,
+    /// Share of the room forced by its door, in time; the rest is distance.
+    held: f32,
 }
 
 /// A level hand-over or appearance runs in time, so that standing still never
@@ -861,13 +862,14 @@ impl Site {
             state.wanted_open = inside || near < if state.wanted_open { 3.8 } else { 3.2 };
             let box_ = &self.instances[room.room];
             let far = distance_to(eye, box_.low, box_.high);
-            // The art side asks for 6 m: nearer, the fake room behind the
-            // windows gives way; farther, it costs nothing and reads the same.
-            // The camera trails well behind: a door that opens, or is still ajar,
-            // always has its room.
-            state.wanted_shown = inside || state.wanted_open || state.open > 0.0 || far < if state.wanted_shown { 7.0 } else { 6.0 };
+            // The furnished room takes over from the fake one behind the
+            // windows as the eye comes, from 7.5 to 6 m. A door that opens, or
+            // is still ajar, brings it in by itself: the camera trails well behind.
+            let share = if inside { 0.0 } else { ((7.5 - far) / 1.5).clamp(0.0, 1.0) };
+            let door = inside || state.wanted_open || state.open > 0.0;
             let go = |v: f32, wanted: bool, s: f32| if at_once { f32::from(u8::from(wanted)) } else if wanted { (v + s).min(1.0) } else { (v - s).max(0.0) };
-            state.shown = go(state.shown, state.wanted_shown, step);
+            state.held = go(if door { state.held.max(share) } else { state.held }, door, step);
+            state.shown = state.held.max(share);
             // The leaf stays shut until the room has faded in behind it.
             state.open = go(state.open, state.wanted_open && state.shown >= 1.0, step * 0.55);
             [room.room, room.door, room.backs].iter().for_each(|&i| special[i] = true);
