@@ -138,3 +138,24 @@ tri par paquets de N clés, puis 2 × 8 tris de U clés. Mémoire des points : d
 
 Écarté : moins de points ou grille plus grosse (résultat différent) ; mise à jour incrémentale entre
 passes (les pièces d'un module ne sont pas celles de la scène, preuve d'identité fragile).
+
+## Deuxième passe : écriture des maillages (analyse avant code)
+
+Profil par fonction (20 maillages les plus lourds) : `hidden.seen` fait environ 85 % du temps CPU,
+`coplanar.clip` environ 10 %. Par vue (intérieur, 118 000 triangles, 480 vues) : environ 41 ms CPU de
+rendu llvmpipe (dont 9 ms de sommets), lecture 0,2 ms, `hit[px] = True` 8 ms (590 000 écritures) pour
+27 000 suites de pixels identiques seulement.
+
+Algorithme (mêmes pixels, mêmes résultats) :
+
+1. Marquer un seul pixel par suite de pixels égaux : même ensemble d'indices. O(pixels) comparaisons,
+   puis O(suites) écritures.
+2. Processus fils avec `LP_NUM_THREADS=0` : llvmpipe rastérise dans le fil appelant, sans passage de
+   relais à un second fil que l'appelant attend. Même code de rastérisation.
+3. `coplanar._candidates` : une paire de triangles partageant plusieurs cases était testée dans chacune.
+   Ne la tester que dans leur première case commune (sur chaque axe, la case est la première de l'un des
+   deux). La liste finale était déjà dédoublonnée.
+
+Écarté (mesuré) : ne soumettre que les triangles du champ (11 % gardés, mêmes pixels, mais 10 ms de test
++ 35 ms de dessin contre 41 ms : le remplissage domine). Écarté (changerait ou pourrait changer les
+pixels) : moins de vues, image plus petite, plusieurs vues par image, tri des triangles, rendu GPU.
