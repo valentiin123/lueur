@@ -1,4 +1,3 @@
-// NOT COMPILED: written on Linux, never built by Xcode (docs/tech/personnages.md).
 import Foundation
 import Metal
 import CNoolumeCore
@@ -21,7 +20,9 @@ final class Characters {
     private var frame = NoolumeCastFrame()
 
     init?(device: MTLDevice, library: MTLLibrary, url: URL, sampleCounts: [Int], inFlight: Int) throws {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        // Shaders of older builds (tests) have no characters.
+        guard FileManager.default.fileExists(atPath: url.path),
+              library.makeFunction(name: "character_vertex") != nil else { return nil }
         let data = try Data(contentsOf: url, options: .alwaysMapped)
         var assets = NoolumeCastAssets()
         let read = data.withUnsafeBytes {
