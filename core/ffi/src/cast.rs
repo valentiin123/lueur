@@ -96,6 +96,8 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
         ground: ground(player.x, player.z),
     };
     let indoors = |x: f32, z: f32| village::site().map_or(0.0, |v| v.indoors(x, z));
+    // Pompli is drawn in his place: the stand-in leaves the stage.
+    cast.hide_hero = h.pompli.is_some();
     cast.update(dt.clamp(0.0, 0.1), &hero, eye, &matrix, &indoors);
     CastFrame {
         palette: cast.palette.as_ptr(),

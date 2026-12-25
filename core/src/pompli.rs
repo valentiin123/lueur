@@ -398,6 +398,8 @@ pub struct Uniform {
     pub light: [f32; 4],
     /// Light centre offset, size, height of the ground, widening of the strands.
     pub halo: [f32; 4],
+    /// Presence (dithered away close to the eye), indoors, height over the ground.
+    pub extra: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -409,6 +411,8 @@ pub struct Input {
     pub ground: f32,
     /// The stick asks to move.
     pub pushing: bool,
+    /// 1 under a roof.
+    pub indoor: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -724,6 +728,8 @@ impl Pompli {
         let (sin, cos) = self.yaw.sin_cos();
         let distance = (0..3).map(|c| (eye[c] - input.at[c]).powi(2)).sum::<f32>().sqrt();
         let (count, widen) = level(distance, strands);
+        let lift = [0.0, 0.25 * SCALE, 0.0];
+        let middle = (0..3).map(|c| (eye[c] - input.at[c] - lift[c]).powi(2)).sum::<f32>().sqrt();
         let mut arms = [[[0.0; 4]; 3]; 2];
         for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
             let a = 1 + 3 * k;
@@ -761,6 +767,8 @@ impl Pompli {
             mouth: [a as f32, b as f32, share, pose[MOUTH_SIZE]],
             light: [pose[TINT], pose[TINT + 1], pose[TINT + 2], pose[LIGHT]],
             halo: [pose[LIGHT_DZ], pose[LIGHT_SIZE], input.ground, widen],
+            // Gone at 0.45 m from the eye to his middle, whole from 0.9 m.
+            extra: [smooth((middle - 0.45) / 0.45), input.indoor, (input.at[1] - input.ground).max(0.0), strands as f32],
         };
         self.previous = if teleport { next } else { self.uniform };
         self.uniform = next;

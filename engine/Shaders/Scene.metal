@@ -2164,3 +2164,373 @@ vertex BlobOut blob_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
 fragment float4 blob_fragment(BlobOut in [[stage_in]]) {
     return float4(0, 0, 0, 0.55 * (1.0 - smoothstep(0.25, 1.0, length(in.at))));
 }
+
+// ---------------------------------------------------------------- Pompli
+// The validated hero (docs/tech/pompli-moteur.md). No skeleton: the rig of
+// art/blender/pompli_v10_anim.py is a function of the rest position, evaluated
+// here for the skin, the strands and the face. Model frame: Z up, face on -Y.
+struct PompliPose {
+    float4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra;
+};
+struct PompliRig {
+    float4 eyes[8], mouth, drop, bulge, arms[8];    // eyes: (centre, ew) (right, eh) look up, per eye
+};
+struct PompliSkin { packed_float3 position; packed_char4 normal; packed_uchar4 color; packed_uchar4 info; };
+struct PompliStrand {
+    packed_short3 root; ushort part; packed_short3 mid; packed_short3 tip; packed_char2 normal;
+    uchar phase; uchar radius; packed_uchar4 color; packed_uchar4 info;
+};
+struct PompliFace { packed_float3 position; packed_char4 normal; packed_uchar4 info; uint morph; };
+struct PompliOut {
+    float4 position [[position]];
+    float3 current, previous, world;
+    half3 normal, albedo, glow;
+    half gloss;
+};
+
+// Squash and stretch at constant volume, lean, feet, roll, hop.
+static float3 pompli_deform(float3 x, constant PompliPose &p, constant PompliRig &g) {
+    float height = g.bulge.z, sq = p.shape.x;
+    float top = saturate(x.z / height);
+    top *= top;
+    float low = smoothstep(0.0, 1.0, (0.145 - x.z) / 0.135);
+    float left = low * smoothstep(0.0, 1.0, (-x.x + 0.012) / 0.065);
+    float right = low * smoothstep(0.0, 1.0, (x.x + 0.012) / 0.065);
+    float k = g.bulge.w * (1.0 - sq);
+    float wide = (1.0 + k * (sin(M_PI_F * saturate(x.z / height)) - g.bulge.x)) / sqrt(sq * (1.0 + k * k * g.bulge.y));
+    float3 y = x * float3(wide, wide, sq);
+    y.xy += p.shape.yz * top;
+    y.z -= dot(p.shape.yz, p.shape.yz) * top / (2.0 * height);
+    y += p.feet[0].xyz * left + p.feet[1].xyz * right;
+    y.x += p.body.y * (right - left);
+    float c = cos(p.shape.w), s = sin(p.shape.w);
+    y.xz = float2(c * y.x + s * y.z, -s * y.x + c * y.z);
+    y.z = max(y.z + p.body.x, 0.0012);
+    return y;
+}
+
+static float3 pompli_turn(float3 v, constant PompliPose &p) {
+    return float3(p.turn.y * v.x - p.turn.x * v.y, v.z, -p.turn.x * v.x - p.turn.y * v.y);
+}
+static float3 pompli_world(float3 model, constant PompliPose &p) {
+    return p.root.xyz + pompli_turn(model, p) * p.root.w;
+}
+static float3x3 pompli_arm(constant PompliPose &p, uint arm) {
+    return float3x3(p.arms[3 * arm].xyz, p.arms[3 * arm + 1].xyz, p.arms[3 * arm + 2].xyz);
+}
+
+// Light from inside (v9), per vertex: what the coat emits towards the eye.
+static float3 pompli_glow(float3 at, float3 n, float3 world, constant PompliPose &p, constant PompliRig &g,
+                          constant Uniforms &u) {
+    float3 centre = pompli_deform(float3(0.0, 0.0, 0.232), p, g) + float3(0.0, 0.0, p.halo.x);
+    float3 rel = at - centre;
+    float3 to = normalize(u.eye.xyz - world);
+    float3 v = float3(p.turn.y * to.x - p.turn.x * to.z, -p.turn.x * to.x - p.turn.y * to.z, to.y);
+    float3 squeeze = float3(1.0, 1.0, 1.0 / 1.45);
+    float3 re = rel * squeeze, ve = normalize(v * squeeze);
+    float b = length(re - ve * dot(re, ve)), d = length(rel), size = p.halo.y;
+    float core = exp(-pow(b / (0.170 * size), 2.0)), fall = exp(-pow(d / (0.27 * size), 2.0));
+    float rim = pow(saturate(1.0 - abs(dot(n, v))), 2.2) * exp(-pow(d / 0.25, 4.0));
+    float e = (0.13 + 0.44 * core + 0.20 * fall + 0.70 * rim) * 1.13 * 1.08 * p.light.w;
+    float3 tint = mix(float3(1.0, 0.80, 0.62), p.light.rgb, core);
+    tint = mix(tint, float3(1.0, 0.66, 0.34), saturate(2.0 * rim));
+    tint = mix(tint, float3(1.0, 0.90, 0.66), 0.22 * exp(-pow(b / 0.150, 2.0)));
+    return tint * e;
+}
+
+static PompliOut pompli_out(float3 world, float3 before, constant Uniforms &u) {
+    PompliOut o;
+    o.world = world;
+    o.position = u.viewProjection * float4(world, 1);
+    o.current = (u.current * float4(world, 1)).xyw;
+    o.previous = (u.previous * float4(before, 1)).xyw;
+    o.gloss = 0.0;
+    return o;
+}
+
+#define POMPLI_INPUTS constant Uniforms &u [[buffer(1)]], constant PompliPose *p [[buffer(10)]], \
+    constant PompliRig &g [[buffer(11)]]
+
+// p[0] is this frame, p[1] the previous one.
+vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSkin *v [[buffer(0)]], POMPLI_INPUTS) {
+    PompliSkin in = v[id];
+    float3 x = float3(in.position);
+    float3 n = float3(char4(in.normal).xyz) / 127.0;
+    uchar4 info = uchar4(in.info);
+    float3 at, before, turned;
+    float gain = 1.0;
+    if (info.x == 0) {
+        at = pompli_deform(x, p[0], g);
+        before = pompli_deform(x, p[1], g);
+        float k = g.bulge.w * (1.0 - p[0].shape.x);
+        float wide = (1.0 + k * (sin(M_PI_F * saturate(x.z / g.bulge.z)) - g.bulge.x));
+        turned = normalize(n / float3(wide, wide, p[0].shape.x));
+        float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
+        turned.xz = float2(c * turned.x + s * turned.z, -s * turned.x + c * turned.z);
+        gain = 1.0 - 0.30 * float(info.y) / 255.0;
+    } else {
+        uint arm = info.x - 1;
+        float3 shoulder = g.arms[4 * arm].xyz;
+        at = pompli_arm(p[0], arm) * x + pompli_deform(shoulder, p[0], g);
+        before = pompli_arm(p[1], arm) * x + pompli_deform(shoulder, p[1], g);
+        turned = pompli_arm(p[0], arm) * n;
+        gain = 1.45;
+    }
+    float3 world = pompli_world(at, p[0]);
+    PompliOut o = pompli_out(world, pompli_world(before, p[1]), u);
+    float4 c = float4(uchar4(in.color)) / 255.0;
+    float3 albedo = mix(c.rgb * c.rgb, float3(1.0, 0.238, 0.402), saturate(0.55 * p[0].look.w * c.a * float(info.x == 0)));
+    o.normal = half3(pompli_turn(turned, p[0]));
+    o.albedo = half3(albedo);
+    o.glow = half3(albedo * pompli_glow(at, turned, world, p[0], g, u) * gain);
+    return o;
+}
+
+// One instance per strand: a curved ribbon of five corners facing the camera.
+vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance_id]],
+                                      const device PompliStrand *v [[buffer(0)]], POMPLI_INPUTS) {
+    PompliStrand in = v[iid];
+    float3 root = float3(short3(in.root)) * (0.6 / 32767.0);
+    float3 mid = float3(short3(in.mid)) * (0.15 / 32767.0);
+    float3 tip = float3(short3(in.tip)) * (0.15 / 32767.0);
+    float2 oct = float2(char2(in.normal)) / 127.0;
+    float3 n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+    if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0.0); }
+    n = normalize(n);
+
+    float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
+    float3 base, before;
+    if (in.part == 0) {
+        base = pompli_deform(root, p[0], g);
+        before = pompli_deform(root, p[1], g);
+        float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
+        n.z /= p[0].shape.x;
+        n = normalize(float3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z));
+        float3x3 roll = float3x3(float3(c, 0, -s), float3(0, 1, 0), float3(s, 0, c));
+        float3 stretch = float3(1.0, 1.0, p[0].shape.x);
+        mid = roll * (mid * stretch);
+        tip = roll * (tip * stretch);
+    } else {
+        uint arm = in.part - 1;
+        float3x3 m = pompli_arm(p[0], arm);
+        float3 shoulder = g.arms[4 * arm].xyz;
+        base = m * root + pompli_deform(shoulder, p[0], g);
+        before = pompli_arm(p[1], arm) * root + pompli_deform(shoulder, p[1], g);
+        mid = m * mid;
+        tip = m * tip;
+        n = m * n;
+    }
+    // Lag of the tips and wind; the roots do not move.
+    float long_ = length(mid) + length(tip - mid);
+    float lag = float(in.phase) * (2.0 * M_PI_F / 256.0);
+    float time = p[0].turn.z, wind = p[0].feet[1].w;
+    float3 off;
+    off.z = clamp(p[0].body.z * (1.0 + 0.25 * sin(lag)), -0.5 * long_, 0.5 * long_);
+    off.x = 0.15 * off.z * sin(lag) - p[0].body.w * long_;
+    off.y = -p[0].feet[0].w * long_;
+    float gust = 0.55 + 0.45 * sin(M_PI_F * time - dot(base, float3(26.0, 9.0, 11.0)) * 0.55);
+    off += float3(1.0, 0.25, 0.08) * (wind * gust * long_);
+    off.z += 0.3 * wind * sin(5.0 * M_PI_F * time + lag) * long_;
+
+    // Curve through root, middle and tip.
+    float3 along = mid * (4.0 * at_u * (1.0 - at_u)) + tip * (at_u * (2.0 * at_u - 1.0)) + off * pow(at_u, 1.6);
+    float3 tangent = mid * (4.0 - 8.0 * at_u) + tip * (4.0 * at_u - 1.0);
+    float3 at = base + along;
+    at.z = max(at.z, 0.0012);
+    float3 world = pompli_world(at, p[0]);
+    before = pompli_world(before + along, p[1]);
+
+    // Fewer and wider with the distance; the last ones of the prefix shrink to nothing.
+    float count = p[0].turn.w, total = p[0].extra.w;
+    float edge = min(0.12 * count, total - count) + 1.0;
+    float kept = saturate((count - float(iid)) / edge);
+    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept;
+    float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
+    float lateral = id == 4 ? 0.0 : ((id & 1) ? 1.0 : -1.0);
+    float3 offset = side * (radius * lateral * (1.0 - 0.9 * pow(at_u, 1.4)));
+    world += offset;
+    before += offset;
+
+    PompliOut o = pompli_out(world, before, u);
+    if (kept <= 0.0) { o.position = float4(0, 0, -1, 1); }
+    float4 c = float4(uchar4(in.color)) / 255.0;
+    uchar4 info = uchar4(in.info);
+    float dark = float(info.y) / 255.0;
+    float shade = mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)) / mix(dark, 1.0, 0.741);
+    float3 albedo = c.rgb * c.rgb * shade;
+    albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.62 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
+    // The normal of the skin lights the strand; a little of its own side rounds it.
+    float3 normal = pompli_turn(n, p[0]);
+    o.normal = half3(normalize(normal + side * (0.35 * lateral)));
+    o.albedo = half3(albedo);
+    float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
+    o.glow = half3(albedo * pompli_glow(base + along, n, world, p[0], g, u) * gain);
+    return o;
+}
+
+// Kinds: 0 eye, 1 glint, 2 lips, 3 tongue, 4 squeezed eye, 5 sweat, 6 star, 7 "Z", 8 glint of a drop.
+vertex PompliOut pompli_face_vertex(uint id [[vertex_id]], const device PompliFace *v [[buffer(0)]], POMPLI_INPUTS,
+                                    const device packed_float3 *shapes [[buffer(12)]],
+                                    constant uint &shape_size [[buffer(13)]]) {
+    PompliFace in = v[id];
+    float3 x = float3(in.position);
+    float3 n = float3(char4(in.normal).xyz) / 127.0;
+    uchar4 info = uchar4(in.info);
+    uint kind = info.x, index = info.y;
+    float3 at[2], normal = n;
+    bool shown = true;
+    for (int f = 0; f < 2; f++) {
+        constant PompliPose &q = p[f];
+        float3 y = x;
+        if (kind <= 1 || kind == 4) {
+            float4 centre = g.eyes[4 * index], right = g.eyes[4 * index + 1];
+            float3 look = g.eyes[4 * index + 2].xyz, up = g.eyes[4 * index + 3].xyz;
+            float side = index == 0 ? -1.0 : 1.0;
+            float3 c = pompli_deform(centre.xyz + right.xyz * q.look.x + up * q.look.y, q, g);
+            if (kind != 4) {
+                float e = clamp(x.x / centre.w, -1.0, 1.0);
+                y.z = x.z * (1.0 - 0.86 * q.face.x) + q.face.y * right.w * (0.55 - e * e) * q.face.x
+                    - q.face.z * side * x.x;
+                y *= q.face.w * (1.0 + side * q.look.z);
+            }
+            float3x3 m = float3x3(right.xyz, look, up);
+            at[f] = m * y + c;
+            if (f == 0) {
+                normal = m * n;
+                bool squeezed = q.props.w > 0.5;
+                shown = kind == 4 ? squeezed : !squeezed && !(kind == 1 && q.face.x > 0.45);
+            }
+        } else if (kind <= 3) {
+            uint a = uint(q.mouth.x) * shape_size + in.morph, b = uint(q.mouth.y) * shape_size + in.morph;
+            y = mix(float3(shapes[a]), float3(shapes[b]), q.mouth.z);
+            y = g.mouth.xyz + (y - g.mouth.xyz) * q.mouth.w;
+            at[f] = pompli_deform(y, q, g);
+        } else if (kind == 5 || kind == 8) {
+            const float off[3] = { 0.0, 0.5, 0.27 }, sizes[3] = { 1.15, 0.85, 0.7 }, angles[3] = { 48.0, 20.0, 72.0 };
+            float ph = fract(q.turn.z * 1.6 + off[index]);
+            float angle = angles[index] * (M_PI_F / 180.0);
+            float3 d = float3(cos(angle), 0.0, sin(angle));
+            float3 fly = d * (0.045 + 0.075 * ph) + float3(0.012, -0.02, 0.0);
+            float k = q.props.x * sizes[index] * min(1.0, 0.45 + 3.0 * ph) * (1.0 - 0.5 * max(ph - 0.7, 0.0) / 0.3);
+            float3 temple = pompli_deform(g.drop.xyz, q, g) + fly;
+            if (kind == 5) {
+                float tilt = atan2(-d.x, -d.z), c = cos(tilt), s = sin(tilt);
+                float3 w = x * float3(1.0, 1.0, 1.25) * k;
+                at[f] = float3(c * w.x + s * w.z, w.y, -s * w.x + c * w.z) + temple;
+            } else {
+                at[f] = x * k + temple + float3(-0.004, -0.0125, 0.004) * k;
+            }
+            if (f == 0) { shown = q.props.x >= 0.05; }
+        } else if (kind == 6) {
+            const float3 where[3] = { float3(-0.235, -0.10, 0.43), float3(0.245, -0.10, 0.47), float3(0.205, -0.12, 0.30) };
+            const float sizes[3] = { 2.0, 1.5, 1.1 };
+            float twinkle = 0.65 + 0.35 * sin(2.0 * M_PI_F * (1.6 * q.turn.z + float(index) / 3.0));
+            at[f] = x * (sizes[index] * twinkle * q.props.z) + where[index];
+            if (f == 0) { shown = q.props.z >= 0.05; }
+        } else {
+            float ph = fract(q.turn.z / 3.0 + float(index) / 3.0);
+            at[f] = x * ((0.012 + 0.024 * ph) * q.props.y / 0.02)
+                  + float3(0.15 + 0.09 * ph + 0.012 * sin(6.0 * ph), -0.10, 0.40 + 0.17 * ph);
+            if (f == 0) { shown = q.props.y >= 0.05; }
+        }
+    }
+    float3 world = pompli_world(at[0], p[0]);
+    PompliOut o = pompli_out(world, pompli_world(at[1], p[1]), u);
+    if (!shown) { o.position = float4(0, 0, -1, 1); }
+    // Linear albedo, gloss, own light.
+    const float3 albedos[9] = { float3(0.0037, 0.0024, 0.006), float3(0.0), float3(0.042, 0.0048, 0.013),
+        float3(0.871, 0.162, 0.262), float3(0.0037, 0.0024, 0.006), float3(0.275, 0.658, 1.0),
+        float3(0.0), float3(0.0), float3(0.0) };
+    const float3 emits[9] = { float3(0.0), float3(1.5), float3(0.0), float3(0.19, 0.036, 0.058), float3(0.0),
+        float3(0.033, 0.079, 0.12), float3(1.6, 1.31, 0.64), float3(1.1, 1.02, 0.88), float3(1.5) };
+    o.albedo = half3(albedos[kind]);
+    o.glow = half3(emits[kind]);
+    o.normal = half3(pompli_turn(normal, p[0]));
+    o.gloss = (kind == 0 || kind == 4 || kind == 5) ? 1.0h : 0.0h;
+    return o;
+}
+
+static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant PompliPose *p,
+                              depth2d<float> near, depth2d<float> far, texture2d<float> noise, float4 area,
+                              texture2d<float> sky, texture3d<float> volume) {
+    float3 n = normalize(float3(in.normal)), albedo = float3(in.albedo);
+    float3 color;
+    if (p->extra.y > 0.5) {
+        color = indoor_light(albedo * 0.5, n, 1.0, 0.6);
+    } else {
+        float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
+        float lit = turned > 0 ? sun_through(in.world, n, u, near, far, noise) * turned : 0.0;
+        // Half of the scene's light: white fur would burn, and hide its own.
+        float3 half_ = albedo * 0.5;
+        color = light_in(half_, n, lit, 1.0, indirect(in.world, n, volume, area), u)
+              + half_ * lamp_light(in.world, n, volume, area);
+    }
+    color += float3(in.glow);
+    if (in.gloss > 0.0h) {
+        float3 view = normalize(u.eye.xyz - in.world);
+        float mirror = 0.03 + 0.8 * pow(1.0 - saturate(dot(n, view)), 5.0);
+        color += sky_at(reflect(-view, n), sky, 2.0) * mirror;
+    }
+    Surface s;
+    s.color = finish(color, in.world, u, sky);
+    s.motion = motion_of(in.current, in.previous);
+    return s;
+}
+
+#define POMPLI_PIXEL PompliOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
+    constant PompliPose *p [[buffer(10)]], constant float4 &area [[buffer(5)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]]
+
+// No discard here: hidden surface removal stays on for the common case.
+fragment Surface pompli_fragment(POMPLI_PIXEL) {
+    return pompli_surface(in, u, p, near, far, noise, area, sky, volume);
+}
+
+// Close to the eye he is dithered away.
+fragment Surface pompli_fade_fragment(POMPLI_PIXEL) {
+    if (faded(p->extra.x, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    return pompli_surface(in, u, p, near, far, noise, area, sky, volume);
+}
+
+struct PompliQuad {
+    float4 position [[position]];
+    float2 at;
+    float4 color [[flat]];
+};
+
+// 0: halo behind him, 1: warm pool on the ground (both added); 2: contact shadow (multiplied).
+vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance_id]],
+                                     constant Uniforms &u [[buffer(1)]], constant PompliPose *p [[buffer(10)]]) {
+    float2 corner = float2(id & 1, id >> 1) * 2.0 - 1.0;
+    float height = p->extra.z, scale = p->root.w;
+    float near = saturate(1.0 - height / (0.9 * scale));
+    float3 ground = float3(p->root.x, p->halo.z, p->root.z);
+    float3 world;
+    PompliQuad o;
+    if (kind == 0) {
+        float3 middle = p->root.xyz + float3(0.0, 0.25 * scale, 0.0);
+        float3 away = normalize(middle - u.eye.xyz);
+        float3 right = normalize(cross(float3(0, 1, 0), away));
+        float3 up = cross(away, right);
+        world = middle + away * (0.25 * scale) + (right * corner.x + up * corner.y) * (0.55 * scale);
+        o.color = float4(float3(1.0, 0.62, 0.32) * (0.22 * p->light.w * p->extra.x), 0.55 / 0.245);
+    } else {
+        float radius = (kind == 1 ? 0.60 : 0.30 * (0.65 + 0.35 * near)) * scale;
+        world = ground + float3(corner.x, 0.0, corner.y) * radius + float3(0.0, kind == 1 ? 0.012 : 0.018, 0.0);
+        o.color = kind == 1 ? float4(float3(1.0, 0.62, 0.32) * (0.10 * p->light.w * near), 2.2)
+                            : float4(0.0, 0.0, 0.0, 0.55 * near * p->extra.x);
+    }
+    o.at = corner;
+    o.position = u.viewProjection * float4(world, 1);
+    return o;
+}
+
+fragment float4 pompli_light_fragment(PompliQuad in [[stage_in]]) {
+    float r = length(in.at) * in.color.w;
+    return float4(in.color.rgb * (exp(-r * r) * saturate(4.0 * (1.0 - length(in.at)))), 0.0);
+}
+
+fragment float4 pompli_shadow_fragment(PompliQuad in [[stage_in]]) {
+    return float4(0, 0, 0, in.color.a * (1.0 - smoothstep(0.25, 1.0, length(in.at))));
+}

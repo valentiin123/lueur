@@ -3,7 +3,7 @@ use lueur_core::pompli::{Input, Pompli, Reaction, gait, level};
 const DT: f32 = 1.0 / 60.0;
 
 fn input(at: [f32; 3]) -> Input {
-    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false }
+    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false, indoor: 0.0 }
 }
 
 /// Worst move of a bearing sole between two frames, and the frames measured.
@@ -124,4 +124,10 @@ fn cost() {
         p.update(DT, &input(at), [at[0], 1.0, at[2] - 3.0], 24_000);
     }
     println!("{:.1} us per frame", start.elapsed().as_secs_f64() * 1e6 / 20_000.0);
+}
+
+#[test]
+fn the_uniform_is_what_the_header_declares() {
+    // `NoolumePompli`: 19 float4.
+    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 19 * 16);
 }

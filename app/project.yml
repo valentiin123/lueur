@@ -26,6 +26,8 @@ targets:
         buildPhase: resources
       - path: Generated/characters.nchr
         buildPhase: resources
+      - path: ../game/assets/hero/pompli.npom
+        buildPhase: resources
     info:
       path: Generated/Info.plist
       properties:

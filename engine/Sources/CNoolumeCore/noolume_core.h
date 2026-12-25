@@ -152,3 +152,12 @@ typedef struct {
 // `data`: the header and models (decoded) of a file of `file_length` bytes.
 uint32_t noolume_load_characters(const uint8_t *data, size_t length, size_t file_length, NoolumeCastAssets *out);
 NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);
+
+// Pompli (core/ffi/src/pompli.rs): `PompliPose` of Scene.metal. All float4.
+typedef struct {
+    float root[4], turn[4], shape[4], body[4], feet[2][4], arms[2][3][4];
+    float face[4], look[4], props[4], mouth[4], light[4], halo[4], extra[4];
+} NoolumePompli;
+
+// Writes this frame's pose to out[0] and the previous one to out[1].
+void noolume_pompli(NoolumeGame *game, float dt, const float *eye, uint32_t strands, NoolumePompli *out);

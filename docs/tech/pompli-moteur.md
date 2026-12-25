@@ -14,7 +14,7 @@ Une mèche = 32 octets (racine, milieu, pointe, normale, couleur, rayon, phase).
 
 ## 2. Maillage et mouvement
 
-Pas de squelette : le rig de la v10 est une **fonction de la position au repos** (`pompli_v10_anim.deform`), évaluée dans le shader de sommets pour la peau, les mèches et le visage, avec une quinzaine de nombres par image (écrasement, penché, roulis, saut, pieds, bras). Bras : rotation rigide à l'épaule, mélangée près de la racine avec la position au repos fondue sur le corps (second poids). Visage : bouches en formes clés (13, deux actives au plus en pratique), yeux (clignement, courbe, inclinaison, taille) calculés au sommet.
+Pas de squelette : le rig de la v10 est une **fonction de la position au repos** (`pompli_v10_anim.deform`), évaluée dans le shader de sommets pour la peau, les mèches et le visage, avec une quinzaine de nombres par image (écrasement, penché, roulis, saut, pieds, bras). Bras : rotation rigide à l'épaule ; la racine est fondue sur le corps à la pose de repos seulement (`melt` à la cuisson), pas recalculée à chaque pose. Visage : bouches en formes clés (13, deux actives au plus en pratique), yeux (clignement, courbe, inclinaison, taille) calculés au sommet.
 
 CPU (`core/src/pompli.rs`) : courbes des clips portées en Rust, trois ressorts `ELASTIC` de la v10 (pas 1/480 s, soit 8 pas par image à 60 i/s, 9 canaux), pas, matrices des bras. Aucune allocation par image.
 
@@ -28,15 +28,40 @@ Les mèches sont mélangées au hasard à la cuisson. À la distance `r`, on des
 
 ## 4. Lumière intérieure et halo
 
-Formule v9 par sommet (2 `exp`, 1 `pow`), rien par pixel : le fragment ne fait que sortir la couleur interpolée et le brouillard. Halo : un quad additif derrière le corps, gaussienne par pixel, sans écriture de profondeur. Lueur au sol : un quad additif. Ombre de contact : un quad multiplicatif, qui rétrécit et pâlit avec la hauteur. **Aucun flou plein écran** (bloom écarté : passe par pixel sur tout l'écran pour un seul personnage).
+Formule v9 par sommet, rien par pixel pour elle. Le soleil, son ombre, le ciel et les lampes sont calculés par pixel visible, comme pour les autres personnages, sur la moitié de l'albédo (sinon le poil blanc sature). Halo : un quad additif derrière le corps, gaussienne par pixel, sans écriture de profondeur. Lueur au sol : un quad additif. Ombre de contact : un quad multiplicatif, qui rétrécit et pâlit avec la hauteur. **Aucun flou plein écran** (bloom écarté : passe par pixel sur tout l'écran pour un seul personnage).
 
-## 5. Coût par image (estimé, non mesuré sur iPhone)
+## 5. Coût par image (compté à la cuisson ; rien n'est mesuré sur iPhone)
 
-| poste | avant (héros provisoire) | après (Pompli, près) | Pompli à 6 m |
+| poste | avant (héros provisoire) | Pompli à 3,2 m ou moins | Pompli à 6 m |
 |---|---|---|---|
-| triangles | environ 30 000 | voir le tableau de la cuisson | moitié moins |
-| CPU | pose d'un squelette, quelques µs | ressorts et pas, quelques µs (test `pompli_cost`) | idem |
-| pixels | < 5 % de l'écran | idem, plus le halo (< 10 % de l'écran, 1 `exp`) | moins |
-| mémoire GPU | héros dans `characters.nchr` | environ 1,5 Mo | idem |
+| triangles | 48 182 (12 001 au-delà d'environ 3,7 m) | 78 823 | 41 932 |
+| sommets transformés | jusqu'à 74 000 | environ 123 000 (22 024 mèches × 5) | environ 62 000 |
+| CPU (VPS ARM) | pose d'un squelette | 1,7 µs | idem |
+| pixels | < 5 % de l'écran | idem, plus halo et lueur au sol | moins |
+| mémoire GPU | héros dans `characters.nchr` | + 0,98 Mo | idem |
+
+Pompli coûte donc **plus** que le provisoire, surtout au loin (42 000 contre 12 000 triangles). Le provisoire reste chargé (même fichier que les habitants) mais n'est plus posé ni dessiné. Premier levier après mesure : `r0` et le plancher de `level()`.
 
 Variantes écartées aussi : déformation en compute (une seule passe de géométrie) ; simulation par mèche (CPU et mémoire sans gain visible à cette taille) ; transparence pour les pointes (tri et surdessin).
+
+## 6. Vérifier
+
+```
+python3 scripts/cook_pompli.py
+cd core && cargo test --release --test pompli
+cargo run --release --example pompli_poses -- poses.bin
+xvfb-run -a python scripts/preview_pompli.py poses.bin vues attente --az=0
+```
+
+L'aperçu traduit en GLSL le code de sommets de `Scene.metal` (mêmes formules, même fichier cuit). La lumière de scène et la courbe de ton y sont approchées. **Swift et Metal : non compilés.**
+
+## 7. Écarts connus avec les rendus validés
+
+- Poil : 22 000 mèches plates au lieu de 95 000 ; plus rêche, sans ombrage entre mèches ni reflet de fibre ; bords en aiguilles.
+- Sous les pieds, le poil est court et la peau lisse se voit, avec quelques éclats au ras du sol.
+- Racine des bras : par moments posée sur le corps plutôt que fondue (bras très levés).
+- Pas de flou de halo (bloom) ; pas de velours dédié autour du visage (2 200 poils courts).
+- Marche et course : les appuis ne glissent pas, mais l'appui est court (jambes très courtes) et les deux pieds se lisent mal de face comme de côté.
+- Au repos, il réagit seul (curiosité, joie, gêne, rire, fierté, sommeil après 45 s) ; effort contre un mur, surprise après une grosse chute.
+- Peur et tristesse sont prêtes mais rien ne les déclenche encore.
+- Largeur avec les bras environ 0,75 m pour un rayon de collision de 0,28 m (`village.rs`) : les bras peuvent entrer dans un mur.
