@@ -9,7 +9,7 @@ from pompli_v6_shape import KEPT, march, normal, sdf, surface_nets  # noqa: F401
 V6 = KEPT[2]                                   # "3 Boule", the base Valentin picked
 EYE_FROM_TOP = V6["top"] - V6["eyez"]          # kept in absolute distance
 
-BODY = dict(V6, name="v7 oeuf", rx=0.212, ry=0.196, top=0.472, zc=0.218, nlow=2.5, pear=0.11,
+BODY = dict(V6, name="v7 oeuf", rx=0.203, ry=0.190, top=0.482, zc=0.220, nlow=2.5, pear=0.15,
             notchw=0.063, notchh=0.084, blend=0.050, eyex=0.061, eyew=0.0190, eyeh=0.0232)
 BODY["eyez"] = BODY["top"] - EYE_FROM_TOP
 
@@ -17,8 +17,8 @@ MOUTH_DZ = 0.041                               # mouth centre below the eye cent
 LIGHT_CENTRE = np.array((0.0, 0.0, 0.285))     # well above mid height (0.236)
 
 # ---------------------------------------------------------------- arms: one stick, one joint
-ARM = dict(z=0.213, out=36.0, fwd=15.0, r0=0.026, r1=0.0150, inset=0.008)
-LENGTHS = {"courts": 0.088, "moyens": 0.110, "longs": 0.132}
+ARM = dict(z=0.213, out=27.0, fwd=18.0, r0=0.022, r1=0.0135, inset=0.004)
+LENGTHS = {"courts": 0.086, "moyens": 0.102, "longs": 0.118}
 
 
 def unit(v):
