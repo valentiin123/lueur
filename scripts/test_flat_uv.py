@@ -22,4 +22,9 @@ room = np.full(4, flat_uv.INTERIOR)
 got = flat_uv.windows(metres, room, quad)
 assert np.allclose(got.min(0), 0) and np.allclose(got.max(0), 1)
 assert flat_uv.windows(zero, room, quad) is zero
+# A petal (one texel of the cut-out atlas, layer byte 0) keeps it in foliage.
+petal = np.tile([0.375, 0.625], (4, 1))
+got, t = flat_uv.cooked(position, petal, normal, tangent, plaster, quad, False)
+assert np.allclose(got, petal) and t is tangent
+assert np.ptp(flat_uv.cooked(position, petal, normal, tangent, plaster, quad, True)[0], axis=0).min() > 0.5
 print("ok")

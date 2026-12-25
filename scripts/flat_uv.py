@@ -32,6 +32,17 @@ def planar(position, uv, normal, tangent, layer, indices):
     return uv, tangent
 
 
+def cooked(position, uv, normal, tangent, layer, indices, opaque):
+    """uv and tangent to store. Only opaque meshes are touched: in foliage and
+    water the first `extra` byte is no layer, and the single texel uv of a petal
+    points into a cut-out atlas."""
+    if opaque:
+        uv, tangent = planar(position, uv, normal, tangent, layer, indices)
+    # Whole repeats carry no information: removing them keeps half floats sharp.
+    uv = uv - np.floor(uv.min(0))
+    return (windows(uv, layer, indices) if opaque else uv), tangent
+
+
 def windows(uv, layer, indices):
     """Far windows are one quad with uv in metres: brought to 0..1, so that the
     shader can draw the room behind it. Near rooms have no uv and keep none."""
