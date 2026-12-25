@@ -24,6 +24,8 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
+
+import flat_uv
 from PIL import Image
 
 from bake_light import bake, lamps
@@ -192,8 +194,8 @@ class Cooker:
         v = np.zeros(n, VERTEX)
         low, high = position.min(0), position.max(0)
         v["position"][:, :3] = np.round((position - low) / np.maximum(high - low, 1e-6) * 65535)
-        # Whole repeats carry no information: removing them keeps half floats sharp.
-        v["uv"] = uv - np.floor(uv.min(0))
+        layer = extra[:, 0].astype(int)
+        v["uv"], tangent = flat_uv.cooked(position, uv, normal, tangent, layer, indices, material == OPAQUE)
         v["normal"], v["tangent"] = unit_bytes(normal, 3), unit_bytes(tangent, 3)
         v["color"], v["extra"] = color, extra
         size = 2 if n <= 0xFFFF else 4

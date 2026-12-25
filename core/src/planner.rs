@@ -259,6 +259,15 @@ fn scaled(mut p: Prop, factor: f32) -> Prop {
     p
 }
 
+/// Sets the share of pixels of an instance. Small scanned things (`shrinks`)
+/// leave the view by shrinking into the ground over their last band instead:
+/// a dither there reads as something loading.
+fn leaving(p: Prop, share: f32, shrinks: bool) -> Prop {
+    let mut out = if shrinks && share > 0.0 && share < 1.0 { scaled(p, share) } else { p };
+    out.info[2] = if shrinks && share > 0.0 { 1.0 } else { share };
+    out
+}
+
 /// What may grow at (x, z) for the scanned details.
 fn spot(world: &World, x: f32, z: f32) -> Option<nature::Spot> {
     let village = village::site();
@@ -672,8 +681,7 @@ impl Planner {
                                 added_vertices += self.species[drawn_as as usize].vertices[level as usize] as f32;
                                 added_triangles += self.species[drawn_as as usize].triangles[level as usize] as f32;
                             }
-                            let mut drawn = *p;
-                            drawn.info[2] = share;
+                            let mut drawn = leaving(*p, share, rule.soft < 0.8 && lod as usize + 1 == rule.limits.1);
                             match old.filter(|_| rock && kit && lod == 3) {
                                 Some(old) => {
                                     let mut far = scaled(drawn, 1.0 / fit(&self.species, old, s));
@@ -1224,6 +1232,16 @@ mod tests {
             row(LITTER, 2, 0, [330, 55, 0], [8.0, 8.0], 28.0, 0.05, 0.5),
             row(SEEDLING, 2, 1, [2_500, 650, 0], [10.0, 30.0], 0.0, 0.5, 0.25),
         ]
+    }
+
+    #[test]
+    fn small_things_shrink_away_instead_of_dithering() {
+        let p = Prop { rows: [[2.0, 0.0, 0.0, 5.0], [0.0, 2.0, 0.0, 1.0], [0.0, 0.0, 2.0, 7.0]], info: [0.0; 4] };
+        let gone = leaving(p, 0.25, true);
+        assert_eq!((gone.rows[1], gone.info[2]), ([0.0, 0.5, 0.0, 1.0], 1.0));
+        // The hand-over between two levels and the trees keep their dither.
+        assert_eq!((leaving(p, -0.25, true).info[2], leaving(p, 0.25, false).info[2]), (-0.25, 0.25));
+        assert_eq!(leaving(p, 0.25, false).rows, p.rows);
     }
 
     #[test]

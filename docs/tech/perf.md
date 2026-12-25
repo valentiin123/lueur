@@ -183,3 +183,19 @@ Non retenu pour la 0.9.0, à décider sur la mesure par passe : cible HDR en `rg
 Prochaine capture demandée à Valentin : « Comparer paliers », puis la capture du bilan, qui donne le temps par passe avec le nombre d'images lues.
 
 Couleurs : courbes comparées sur quatre vues (run avant le pied adouci). « neutre » (défaut) monte le 1er centile de luminance de 11–19 à 31–39 et le 99e de 229–231 à 236–239 sur les vues extérieures ; AgX tombait à 205–208 avant le ×1,35. Aucun pixel écrêté. Le jugement se fait sur son écran (bouton « Courbe »). Chaîne sRGB/linéaire : textures d'albédo et écran en sRGB, calcul en linéaire `rgba16Float`, table de courbe suivie de l'encodage de la cible ; P3, True Tone et les intensités de lumière n'ont pas été audités à fond.
+
+## Capture de la 0.10.0 sur iPhone 13 (25/12, iOS 27.3, « Comparer paliers »)
+
+30 i/s à partir de 0 s (automatique : chaleur modérée et saccades). Il dit que l'app chauffe beaucoup plus.
+
+| Palier | i/s | images >20 % | pire ms | GPU ms | CPU ms | k triangles | chaleur |
+|---|---|---|---|---|---|---|---|
+| sobre | 30,0 | 100,0 | 33,6 | 25,0 | 8,4 | 1188 | nominal |
+| moyen | 35,8 | 67,2 | 47,9 | 24,5 | 8,4 | 1557 | nominal |
+| riche | 43,8 | 36,6 | 48,1 | 28,2 | 8,1 | 1853 | nominal |
+
+Pire au démarrage 129,0 ms à 0,8 s ; pire en jeu 216,9 ms à 122,5 s. Mémoire 666 Mo, 3D 1696×782. Démarrage : application 812, vue 840, bibliothèque 841, moteur 1222, monde 1856, image 2029 ms. Végétation : 226 k triangles, 1129 k sommets.
+Passes (ms) : MetalFX et attente 9,37 ; finale 1,87 ; scène sommets 9,47, pixels 4,88 ; ombre proche 2,44 + 1,49 (93 images sur 589) ; ombre lointaine 2,88 + 1,17 (99 sur 589).
+
+**À-coup de 217 ms : cause non établie.** Le bilan attribuait à une image longue le processeur et les cellules de l'image suivante : « 0 cell. » ne prouve donc rien. Corrigé en 0.11.0 ; le bilan donne aussi le temps processeur de l'image fautive. Petit (< 30 ms) : attente ou système ; grand : l'application.
+**Chauffe : aucun gain ajouté en 0.11.0** au-delà des optimisations `perf/cpu` et `perf/gpu` déjà dans main, non mesurées sur appareil.

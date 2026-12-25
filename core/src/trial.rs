@@ -51,10 +51,15 @@ pub struct Hitches {
     pub play: Hitch,
     pending: Vec<String>,
     logged: u32,
+    /// CPU time and cells of the frame before.
+    before: (f32, u32),
 }
 
 impl Hitches {
-    pub fn push(&mut self, h: Hitch) {
+    /// `frame_ms` is the time since the previous frame began, so it was spent
+    /// by the previous one: its CPU time and cells are the ones to report.
+    pub fn push(&mut self, mut h: Hitch) {
+        (h.cpu_ms, h.built, self.before) = (self.before.0, self.before.1, (h.cpu_ms, h.built));
         let worst = if h.at_s < STARTUP_S { &mut self.startup } else { &mut self.play };
         if h.frame_ms > worst.frame_ms {
             *worst = h;
@@ -71,7 +76,7 @@ impl Hitches {
     pub fn summary(&self) -> String {
         let line = |name: &str, h: &Hitch| {
             if h.frame_ms > 0.0 {
-                format!("pire {name} : {:.1} ms à {:.1} s ({} cell.)", h.frame_ms, h.at_s, h.built)
+                format!("pire {name} : {:.1} ms à {:.1} s (CPU {:.0} ms, {} cell.)", h.frame_ms, h.at_s, h.cpu_ms, h.built)
             } else {
                 format!("pire {name} : -")
             }
@@ -430,6 +435,15 @@ mod tests {
         assert_eq!(h.drain().len(), 2);
         assert!(h.drain().is_empty());
         assert!(h.summary().contains("40.0 ms à 42.0 s"));
+    }
+
+    #[test]
+    fn a_long_frame_is_blamed_on_the_one_that_took_the_time() {
+        let mut h = Hitches::default();
+        let frame = |frame_ms, cpu_ms, built| Hitch { at_s: 20.0, frame_ms, cpu_ms, built, ..Default::default() };
+        h.push(frame(16.7, 190.0, 7));
+        h.push(frame(216.9, 8.0, 0));
+        assert_eq!((h.play.cpu_ms, h.play.built), (190.0, 7));
     }
 
     #[test]
