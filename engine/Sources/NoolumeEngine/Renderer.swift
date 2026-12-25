@@ -514,9 +514,11 @@ public final class Renderer {
             e.setVertexBuffer(village.vertices, offset: mesh.vertexOffset, index: 0)
             e.setVertexBytes(mesh.box, length: 32, index: 4)
             e.setVertexBuffer(buffer, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
-            if inScene { load[2] += mesh.indexCount / 3 * Int(d.count) }
-            e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: mesh.type,
-                                    indexBuffer: village.indices, indexBufferOffset: mesh.indexOffset, instanceCount: Int(d.count))
+            if inScene { load[2] += Int(d.index_count) / 3 * Int(d.count) }
+            // The whole mesh, or the runs of its parts in view.
+            let start = mesh.indexOffset + Int(d.index_first) * (mesh.type == .uint16 ? 2 : 4)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: Int(d.index_count), indexType: mesh.type,
+                                    indexBuffer: village.indices, indexBufferOffset: start, instanceCount: Int(d.count))
         }
 
         let props = UnsafeBufferPointer(start: f.props, count: Int(f.prop_count))
@@ -651,6 +653,7 @@ public final class Renderer {
             if !grassCulls { grassVertices += count * (Int(draw.segments) * 2 + 1) }
             load[1] += count * (Int(draw.segments) * 2 - 1)
         }
+        if blades == 0 { grassVertices = 0 }
         if let grassPrepare, blades > 0 {
             if (bladeStates[slot]?.length ?? 0) < blades * bladeStateStride {
                 bladeStates[slot] = device.makeBuffer(length: blades * bladeStateStride * 5 / 4, options: .storageModePrivate)

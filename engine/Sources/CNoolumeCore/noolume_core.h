@@ -32,7 +32,7 @@ typedef struct { float position[3]; int8_t normal[4]; uint8_t cover[4]; } Noolum
 typedef struct { float position[3]; float normal[3]; uint8_t color[4]; uint8_t extra[4]; } NoolumeVertex;
 
 // flags: material (0 opaque, 1 foliage, 2 water) | fading << 2.
-typedef struct { uint32_t mesh, flags, first, count; } NoolumeVillageDraw;
+typedef struct { uint32_t mesh, flags, first, count, index_first, index_count; } NoolumeVillageDraw;
 
 typedef struct {
     NoolumeUniforms uniforms;

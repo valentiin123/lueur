@@ -89,7 +89,7 @@ impl Plan {
             props(d.first, d.count, &self.instances, &mut h);
         }
         for d in if far { &self.village.far_shadow } else { &self.village.shadow } {
-            [d.mesh, d.flags, d.count].iter().for_each(|&v| mix(&mut h, v));
+            [d.mesh, d.flags, d.count, d.index_first, d.index_count].iter().for_each(|&v| mix(&mut h, v));
             props(d.first, d.count, &self.village.instances, &mut h);
         }
         h
