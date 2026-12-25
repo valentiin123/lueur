@@ -4,7 +4,8 @@
 //! segment (u64 offset, u32 length, u32 stored length, u32 filter, u32 runs),
 //! then for each segment its runs (u32 offset, count, width) and a zstd frame.
 //! Segments follow one another and cover the decoded file: they are decoded in
-//! parallel, each straight into its own slice. O(bytes), once, at loading.
+//! parallel, each straight into its own slice (`unpack_into`) or into the
+//! destinations of the engine (`scatter`). O(bytes), once, at loading.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,7 +73,6 @@ pub fn unpack_into(data: &[u8], out: &mut [u8]) -> bool {
     if decoded_length(data) != Some(out.len()) {
         return false;
     }
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(segments.len());
     let mut rest = out;
     let mut jobs = Vec::with_capacity(segments.len());
     for s in segments {
@@ -82,18 +82,157 @@ pub fn unpack_into(data: &[u8], out: &mut [u8]) -> bool {
     }
     // Largest last, so that `pop` hands it out first.
     jobs.sort_by_key(|(s, _)| s.length);
+    parallel(jobs, |(segment, slice), context, scratch, _| decode(&segment, slice, context, scratch))
+}
+
+/// A part of the decoded file that the caller wants.
+pub struct Piece<'a> {
+    pub offset: usize,
+    pub length: usize,
+    /// Where to write it (`length` bytes); `None`: it is handed to the sink.
+    pub into: Option<&'a mut [u8]>,
+}
+
+enum Part<'a> {
+    Into(&'a mut [u8]),
+    /// A whole piece inside one segment.
+    Hand(usize),
+    /// Bytes `at..` of a piece that straddles segments.
+    Join { piece: usize, at: usize },
+}
+
+/// A piece being put together: its bytes so far and how many are missing.
+type Joined = Mutex<(Vec<u8>, usize)>;
+
+/// Decodes only the wanted pieces, on every core, without ever holding the
+/// whole decoded file: each segment is decoded once, straight into the
+/// destination when it lies in one. Pieces are sorted by offset and do not
+/// overlap. `sink(index, bytes)` is called from several threads, once for each
+/// piece without destination. A file that is not packed is read as it is.
+/// False on a damaged file or a wrong piece; destinations are then unspecified.
+pub fn scatter(data: &[u8], pieces: Vec<Piece>, sink: &(dyn Fn(usize, &[u8]) + Sync)) -> bool {
+    let packed = data.get(..4) == Some(b"NPK1");
+    let total = if packed { decoded_length(data) } else { Some(data.len()) };
+    let Some(total) = total else { return false };
+    let mut end = 0;
+    for p in &pieces {
+        let Some(next) = p.offset.checked_add(p.length) else { return false };
+        let overlaps = p.length > 0 && p.offset < end;
+        if overlaps || next > total || p.into.as_ref().is_some_and(|d| d.len() != p.length) {
+            return false;
+        }
+        end = end.max(next);
+    }
+    if !packed {
+        for (i, p) in pieces.into_iter().enumerate() {
+            let bytes = &data[p.offset..p.offset + p.length];
+            match p.into {
+                Some(to) => to.copy_from_slice(bytes),
+                None => sink(i, bytes),
+            }
+        }
+        return true;
+    }
+    let Some(segments) = segments(data) else { return false };
+    let mut parts: Vec<Vec<(usize, usize, Part)>> = segments.iter().map(|_| Vec::new()).collect();
+    let joined: Vec<Joined> = pieces.iter().map(|_| Mutex::new((Vec::new(), 0))).collect();
+    let (mut first, mut start) = (0, 0);
+    for (i, p) in pieces.into_iter().enumerate() {
+        if p.length == 0 {
+            if p.into.is_none() {
+                sink(i, &[]);
+            }
+            continue;
+        }
+        while start + segments[first].length <= p.offset {
+            start += segments[first].length;
+            first += 1;
+        }
+        let (mut k, mut from, mut done, mut into) = (first, start, 0, p.into);
+        while done < p.length {
+            let inside = p.offset + done - from;
+            let n = (segments[k].length - inside).min(p.length - done);
+            let part = match into.take() {
+                Some(to) => {
+                    let (head, tail) = to.split_at_mut(n);
+                    into = Some(tail);
+                    Part::Into(head)
+                }
+                None if n == p.length => Part::Hand(i),
+                None => Part::Join { piece: i, at: done },
+            };
+            if let (Part::Join { .. }, 0, Ok(mut j)) = (&part, done, joined[i].lock()) {
+                j.1 = p.length;
+            }
+            parts[k].push((inside, n, part));
+            done += n;
+            from += segments[k].length;
+            k += 1;
+        }
+    }
+    let mut jobs: Vec<_> = segments.into_iter().zip(parts).filter(|(_, p)| !p.is_empty()).collect();
+    // Largest last, so that `pop` hands it out first.
+    jobs.sort_by_key(|(s, _)| s.length);
+    parallel(jobs, |(segment, mut parts), context, scratch, whole| {
+        // The segment is one destination: decoded in place.
+        if parts.len() == 1
+            && parts[0].1 == segment.length
+            && let Part::Into(to) = &mut parts[0].2
+        {
+            return decode(&segment, to, context, scratch);
+        }
+        let bytes: &[u8] = if segment.filter == STORED {
+            (segment.frame.len() == segment.length).then_some(segment.frame)?
+        } else {
+            whole.resize(segment.length, 0);
+            decode(&segment, whole, context, scratch)?;
+            whole
+        };
+        for (inside, n, part) in parts {
+            let slice = &bytes[inside..inside + n];
+            match part {
+                Part::Into(to) => to.copy_from_slice(slice),
+                Part::Hand(i) => sink(i, slice),
+                Part::Join { piece, at } => {
+                    let complete = {
+                        let mut j = joined[piece].lock().ok()?;
+                        if j.0.is_empty() {
+                            let length = j.1;
+                            j.0.resize(length, 0);
+                        }
+                        j.0[at..at + n].copy_from_slice(slice);
+                        j.1 -= n;
+                        (j.1 == 0).then(|| std::mem::take(&mut j.0))
+                    };
+                    if let Some(all) = complete {
+                        sink(piece, &all);
+                    }
+                }
+            }
+        }
+        Some(())
+    })
+}
+
+/// Runs `run` on each job, one worker a core, with its zstd context and two
+/// buffers. False when one of them failed.
+fn parallel<J: Send>(
+    jobs: Vec<J>,
+    run: impl Fn(J, &mut zstd::bulk::Decompressor, &mut Vec<u8>, &mut Vec<u8>) -> Option<()> + Sync,
+) -> bool {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len());
     let jobs = Mutex::new(jobs);
     let good = AtomicBool::new(true);
     let work = || {
-        let mut scratch = Vec::new();
+        let (mut scratch, mut whole) = (Vec::new(), Vec::new());
         // One context a thread, not one a segment.
         let Ok(mut context) = zstd::bulk::Decompressor::new() else {
             good.store(false, Ordering::Relaxed);
             return;
         };
         loop {
-            let Some((segment, slice)) = jobs.lock().ok().and_then(|mut j| j.pop()) else { break };
-            if decode(&segment, slice, &mut context, &mut scratch).is_none() {
+            let Some(job) = jobs.lock().ok().and_then(|mut j| j.pop()) else { break };
+            if run(job, &mut context, &mut scratch, &mut whole).is_none() {
                 good.store(false, Ordering::Relaxed);
             }
         }
@@ -316,6 +455,58 @@ mod tests {
     }
 
     /// Every length around the blocks of sixteen, against the plain decoder.
+    /// Every cut of the sample into pieces gives the same bytes, whether they
+    /// are written or handed over, packed or not.
+    #[test]
+    fn scattered_pieces_are_the_decoded_bytes() {
+        for data in [PACKED, RAW] {
+            for (step, gap) in [(1, 0), (7, 3), (28, 0), (255, 1), (256, 0), (257, 0), (1000, 500), (RAW.len(), 0)] {
+                let mut out = vec![0; RAW.len()];
+                let mut pieces = Vec::new();
+                let (mut rest, mut at, mut taken) = (&mut out[..], 0, 0);
+                while at < RAW.len() {
+                    let length = step.min(RAW.len() - at);
+                    let (head, tail) = rest.split_at_mut(length);
+                    rest = tail;
+                    let into = (pieces.len() % 2 == 0).then_some(head);
+                    pieces.push(Piece { offset: at, length, into });
+                    taken += length;
+                    let skip = gap.min(RAW.len() - at - length);
+                    rest = &mut std::mem::take(&mut rest)[skip..];
+                    at += length + skip;
+                }
+                let spans: Vec<_> = pieces.iter().map(|p| (p.offset, p.length, p.into.is_none())).collect();
+                let handed = Mutex::new(Vec::new());
+                assert!(scatter(data, pieces, &|i, b| handed.lock().unwrap().push((i, b.to_vec()))));
+                let handed = handed.into_inner().unwrap();
+                assert_eq!(handed.len(), spans.iter().filter(|s| s.2).count());
+                for (i, bytes) in handed {
+                    assert_eq!(bytes, RAW[spans[i].0..][..spans[i].1], "step {step} piece {i}");
+                }
+                for &(at, length, handed) in &spans {
+                    if !handed {
+                        assert_eq!(out[at..at + length], RAW[at..at + length], "step {step} at {at}");
+                    }
+                }
+                assert!(taken > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_pieces_and_cut_files_are_refused() {
+        let none = |_: usize, _: &[u8]| {};
+        let piece = |offset, length| Piece { offset, length, into: None };
+        // An empty section may share its offset with the next one.
+        assert!(scatter(PACKED, vec![piece(10, 10), piece(10, 0), piece(20, 1)], &none));
+        assert!(!scatter(PACKED, vec![piece(0, RAW.len() + 1)], &none));
+        assert!(!scatter(PACKED, vec![piece(10, 10), piece(19, 1)], &none));
+        assert!(!scatter(PACKED, vec![piece(usize::MAX, 2)], &none));
+        for n in 4..PACKED.len() {
+            assert!(!scatter(&PACKED[..n], vec![piece(0, 1)], &none), "{n}");
+        }
+    }
+
     #[test]
     fn blocks_and_single_vertices_agree() {
         let mut seed = 1u32;

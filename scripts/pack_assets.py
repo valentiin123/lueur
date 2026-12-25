@@ -136,14 +136,39 @@ def index_segments(at, size, meshes, step):
         yield at, size, INDICES, []
 
 
+def cuts(raw):
+    """Offsets where a plain segment must end: around what the engine reads
+    before the rest (table or JSON header, texture headers) and around what it
+    writes elsewhere, so that no segment is decoded twice at loading."""
+    if raw[:4] == b"NNAT":
+        length = struct.unpack_from("<I", raw, 4)[0]
+        header = json.loads(raw[8:8 + length])
+        base = (8 + length + 15) // 16 * 16
+        at = {8 + length}
+        for span in header["textures"].values():
+            at |= {base + span["offset"], base + span["offset"] + 24, base + span["offset"] + span["size"]}
+        return at
+    count = struct.unpack_from("<I", raw, 8)[0]
+    at = {12 + 16 * count}
+    for i in range(count):
+        tag, offset, size, _ = struct.unpack_from("<4s3I", raw, 12 + 16 * i)
+        if tag in (b"TALB", b"TNRM", b"TFOL", b"TORM"):
+            at |= {offset, offset + 24, offset + size}
+    return at
+
+
 def pack(raw, step_plain=CHUNK // 4):
     """`raw` must already be in first-use order (`reorder`)."""
     (v_at, v_size), (i_at, i_size), meshes = layout(raw)
     segments = []  # (offset, length, filter, runs)
 
+    bounds = sorted(cuts(raw))
+
     def plain(start, end):
-        for a in range(start, end, step_plain):
-            segments.append((a, min(step_plain, end - a), PLAIN, []))
+        edges = [start, *(c for c in bounds if start < c < end), end]
+        for low, high in zip(edges, edges[1:]):
+            for a in range(low, high, step_plain):
+                segments.append((a, min(step_plain, high - a), PLAIN, []))
 
     done = 0
     for at, size, kind in sorted([(v_at, v_size, VERTICES), (i_at, i_size, INDICES)]):
@@ -236,15 +261,116 @@ def sample(folder):
     Path(folder, "pack.npk").write_bytes(pack(raw, 256))
 
 
+def layer_bytes(raw, at):
+    """(header, layers) of a texture array written by `cook_village.texture`."""
+    width, height, count, levels, block, _ = header = struct.unpack_from("<6I", raw, at)
+    size = sum((max(width >> l, 1) + block - 1) // block * ((max(height >> l, 1) + block - 1) // block) * 16
+               for l in range(levels))
+    return header, [raw[at + 24 + i * size:at + 24 + (i + 1) * size] for i in range(count)]
+
+
+def share_layers(raw):
+    """Removes repeated texture layers of a `.nnat`; same ASTC bytes for every
+    vertex. A layer equal to an earlier one in albedo, normal and orm goes, and
+    its vertices are renumbered; an orm layer repeated alone is kept once, and
+    `ormLayers` of the header gives the orm layer of each layer. Anything else
+    (or a file already done) is returned as it is."""
+    if raw[:4] != b"NNAT":
+        return raw
+    length = struct.unpack_from("<I", raw, 4)[0]
+    header = json.loads(raw[8:8 + length])
+    if "ormLayers" in header:
+        return raw
+    base = (8 + length + 15) // 16 * 16
+    blobs = {}
+    for name, span in [*header["textures"].items(), ("vertices", header["vertices"]), ("indices", header["indices"])]:
+        blobs[name] = raw[base + span["offset"]:base + span["offset"] + span["size"]]
+    vertices = bytearray(blobs["vertices"])
+    firsts = [m["vertex"] for m in header["meshes"]] + [len(vertices) // STRIDE]
+    header["ormLayers"] = {}
+    # The order of `ARRAYS` in cook_nature.py: `array` of a mesh.
+    for number, array in enumerate(["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]):
+        names = [f"{array}_{kind}" for kind in ("albedo", "normal", "orm")]
+        if not all(n in blobs for n in names):
+            continue
+        read = [layer_bytes(blobs[n], 0) for n in names]
+        layers = list(zip(*(r[1] for r in read)))
+        first = {}
+        same = [first.setdefault(layer, i) for i, layer in enumerate(layers)]
+        kept = sorted(first.values())
+        remap = np.array([kept.index(j) for j in same], "u1")
+        orm = {}
+        table = [orm.setdefault(layers[i][2], len(orm)) for i in kept]
+        for name, (head, _), body in zip(names, read, [[layers[i][0] for i in kept],
+                                                      [layers[i][1] for i in kept], list(orm)]):
+            blobs[name] = struct.pack("<6I", *head[:2], len(body), *head[3:]) + b"".join(body)
+        if table != list(range(len(table))):
+            header["ormLayers"][array] = table
+        if len(kept) < len(layers):
+            for i, mesh in enumerate(header["meshes"]):
+                if mesh["array"] == number:
+                    a = np.frombuffer(vertices, "u1", (firsts[i + 1] - firsts[i]) * STRIDE,
+                                      firsts[i] * STRIDE).reshape(-1, STRIDE)
+                    a[:, 24] = remap[a[:, 24]]
+    blobs["vertices"] = bytes(vertices)
+    blob = bytearray()
+
+    def put(data):
+        blob.extend(b"\0" * (-len(blob) % 16))
+        offset = len(blob)
+        blob.extend(data)
+        return {"offset": offset, "size": len(data)}
+
+    header["textures"] = {name: put(blobs[name]) for name in header["textures"]}
+    header["vertices"], header["indices"] = put(blobs["vertices"]), put(blobs["indices"])
+    text = json.dumps(header).encode()
+    start = 8 + len(text)
+    return struct.pack("<4sI", b"NNAT", len(text)) + text + b"\0" * (-start % 16) + bytes(blob)
+
+
+def check_layers(raw, shared):
+    """Raises unless every vertex of every mesh reads the same three layers."""
+    files = []
+    for data in (raw, shared):
+        length = struct.unpack_from("<I", data, 4)[0]
+        header = json.loads(data[8:8 + length])
+        base = (8 + length + 15) // 16 * 16
+        at = base + header["vertices"]["offset"]
+        v = np.frombuffer(data, "u1", header["vertices"]["size"], at).reshape(-1, STRIDE)
+        i = data[base + header["indices"]["offset"]:][:header["indices"]["size"]]
+        textures = {n: layer_bytes(data, base + s["offset"]) for n, s in header["textures"].items()}
+        files.append((header, v, i, textures))
+    (old, v0, i0, t0), (new, v1, i1, t1) = files
+    assert old["meshes"] == new["meshes"] and old["kits"] == new["kits"] and i0 == i1
+    others = [k for k in range(STRIDE) if k != 24]
+    assert np.array_equal(v0[:, others], v1[:, others])
+    arrays = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
+    for name in t0:
+        if not name.startswith(tuple(arrays)):
+            assert t0[name] == t1[name]
+    firsts = [m["vertex"] for m in old["meshes"]] + [len(v0)]
+    for i, mesh in enumerate(old["meshes"]):
+        array = arrays[mesh["array"]]
+        pairs = np.unique(np.stack([v0[firsts[i]:firsts[i + 1], 24], v1[firsts[i]:firsts[i + 1], 24]], 1), axis=0)
+        for a, b in pairs.tolist():
+            for kind in ("albedo", "normal", "orm"):
+                (h0, l0), (h1, l1) = t0[f"{array}_{kind}"], t1[f"{array}_{kind}"]
+                layer = new["ormLayers"].get(array, range(256))[b] if kind == "orm" else b
+                assert h0[:2] + h0[3:] == h1[:2] + h1[3:] and l0[a] == l1[layer], (array, kind, a, b)
+
+
 def pack_file(path):
     path = Path(path)
-    raw = unpack(path.read_bytes())
+    cooked = unpack(path.read_bytes())
+    raw = share_layers(cooked)
+    if raw is not cooked:
+        check_layers(cooked, raw)
     ordered = reorder(raw)
     check(raw, ordered)
     packed = pack(ordered)
     assert unpack(packed) == ordered
     path.write_bytes(packed)
-    print(f"{path.name}: {len(raw) / 1e6:.1f} -> {len(packed) / 1e6:.1f} MB (lossless, checked)", flush=True)
+    print(f"{path.name}: {len(cooked) / 1e6:.1f} -> {len(packed) / 1e6:.1f} MB (lossless, checked)", flush=True)
 
 
 if __name__ == "__main__":
