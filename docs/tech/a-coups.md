@@ -51,5 +51,26 @@ Envoyer le bilan **et** `journal.txt` (app Fichiers). Pour la ligne de l'à-coup
 - `lectures disque` ou `défauts` élevés : mémoire.
 - `hors draw` grand sans rien d'autre : système ou travail du fil principal hors image (les événements disent lequel).
 
+## Relecture (25/12, agent qui n'a pas écrit le code)
+
+Lu à la main : types, signatures, fils, allocations. Corrigé :
+- Un intervalle ≥ 1 s (le gel le plus grave) était journalisé sans détail et ses événements perdus : la ligne porte maintenant les parts de l'image précédente, les compteurs et les événements.
+- `currentDrawable` rendant `nil` (jusqu'à 1 s) sortait sans trace : ligne « image perdue » (100 au plus).
+- Passage en arrière-plan : `Journal.flush()` attend la file avant de rendre la main (CSV, bilan, journal). Attente courte sur le fil principal, vue en pause.
+- Panneau et bilan plus hauts que l'écran (paysage) : texte coupé, sans défilement. Ils défilent désormais.
+
+Vérifié sans changement : le CSV et le texte sont copiés en `String` avant l'envoi sur la file ; `Journal.write` ne lit que `folder` (constant). Les compteurs par image ne sont que des types valeur, sans allocation. `task_info` et l'horloge du processus sont deux appels système dont le coût sur iPhone est **non mesuré** (compris dans « total draw »).
+
+## Compiler et vérifier les branches en attente, dans l'ordre
+
+`perf/a-coups-relue` contient déjà `perf/cellules-relue`, `perf/cpu-swift-relue`, `perf/a-coups`, `main` (d08111a) et `release/0.13` (7f27563) : une seule compilation les couvre.
+
+1. Attendre la 0.13.0, puis dans `perf/a-coups-relue` : `git fetch && git merge origin/main origin/release/0.13`.
+2. Cœur : `cargo test --release` dans `core/` (90 réussis, 1 ignoré au 25/12).
+3. Swift et MSL : workflow `engine.yml` (lancement manuel) sur la branche : `swift build --build-tests`, `swift test`, `xcodegen`, `xcodebuild`. Les fichiers d'`app/` ne sont compilés que par la dernière étape.
+4. Image et validation Metal : étapes 2 et 3 d'`optim-swift.md`, « Compiler et vérifier » (herbe et sol préparés hors fil : marcher et se téléporter, voir `optim-cellules.md`).
+5. iPhone 13 : ouvrir le panneau et le bilan (défilement, bouton « Fermer » visible, un toucher hors panneau pilote toujours) ; lancer une mesure puis quitter l'app aussitôt, vérifier `mesure-*.csv` et `bilan-*.txt` ; envoyer `journal.txt`.
+6. Réunir dans `main`, puis seulement ensuite `fix/camera-collisions` (conflit à résoudre dans `Renderer.swift`), et relancer 2 à 5.
+
 ## État
-Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent). Aucun test exécutable ici pour ces changements : ils sont tous dans `app/` et dans trois champs de `FrameInfo`. Relecture par un autre agent (règle 4) : à faire.
+Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent). Contrôle syntaxique tree-sitter sur `app/Sources`, `Renderer.swift` et `Caches.swift` : aucune erreur (ni types ni accès vérifiés par cet outil).
