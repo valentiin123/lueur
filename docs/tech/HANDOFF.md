@@ -1,5 +1,7 @@
 # Passation 0.17.0
 
+IPA `noolum-0.17.0-af78878-unsigned.ipa` (Drive `04-builds/`, 122 170 252 octets), run 51853902395 vert avec simulateurs (13 tests de rendu, 0 échec ; le robot, non bloquant, échoue). Ombres réordonnées de `perf/reunion-2` : pas comparées à l'image avec l'ancien ordre.
+
 Noolum, `com.valentiin.noolum`, 0.17.0 (17), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `fix/camera-4` (caméra, étages, fondu), `perf/reunion-2`, `feat/son-relu` et la refonte physique et saut (`physique-hero.md`).
 
 ## Fait
