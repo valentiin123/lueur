@@ -47,18 +47,28 @@ def palette(g, n, colours, jitter=0.14):
     return base[g.integers(0, len(base), n)] * g.uniform(1 - jitter, 1 + jitter, (n, 1))
 
 
-def blob(m, rng, centre, radii, count, size, colours=GREENS, sway=0.2, shade=True):
-    """A leafy volume: leaves on a lumpy ellipsoid, darker underneath."""
+def blob(m, rng, centre, radii, count, size, colours=GREENS, sway=0.2, shade=True, foot=None):
+    """A leafy volume: leaves through a lumpy ellipsoid, darker underneath. With
+    a `foot` on the ground, one leaf in ten becomes a twig that runs from it
+    into the crown (same triangles) and a few leaves are yellowing."""
     g = _rng(rng)
     d = norm(g.normal(size=(count, 3)))
-    r = np.asarray(radii, float) * g.uniform(0.62, 1.0, (count, 1))
+    r = np.asarray(radii, float) * g.uniform(0.45, 1.0, (count, 1))
     pos = np.asarray(centre, float) + d * r
     axis = norm(np.cross(d, g.normal(size=(count, 3))) + d * 0.35 - [0, 0.45, 0])
     col = palette(g, count, colours)
     if shade:
         col = col * (0.62 + 0.55 * (d[:, 1:2] * 0.5 + 0.5))
-    s = size * g.uniform(0.75, 1.25, count)
-    leaves(m, pos - axis * s[:, None] * 0.5, axis, d, s, s * 0.62, col, sway)
+    s = size * g.uniform(0.7, 1.3, count)
+    if foot is None:
+        leaves(m, pos - axis * s[:, None] * 0.5, axis, d, s, s * 0.62, col, sway)
+        return
+    col[g.random(count) < 0.06] = linear("#a8953f")
+    twig = np.arange(count) % 10 == 0
+    leaf = ~twig
+    leaves(m, (pos - axis * s[:, None] * 0.5)[leaf], axis[leaf], d[leaf], s[leaf], s[leaf] * 0.62, col[leaf], sway)
+    for q in pos[twig]:
+        stalk(m, np.asarray(foot, float) + (q - foot) * [0.08, 0.0, 0.08], q, 0.014, "#5c4b35")
 
 
 def lumps(m, rng, centre, radii, colour, rings=4, sides=8, rough=0.22):
@@ -82,19 +92,24 @@ def lumps(m, rng, centre, radii, colour, rings=4, sides=8, rough=0.22):
 
 
 def blades(m, rng, at, count, height, spread, colours=GREENS, sway=0.35, width=0.022):
-    """Curved grass blades, three triangles each."""
+    """Curved grass blades, three triangles each: dense at the heart, uneven
+    in width and direction, a few of them dry."""
     g = _rng(rng)
     a = g.uniform(0, math.tau, count)
-    r = np.sqrt(g.uniform(0, 1, count)) * spread
+    r = g.uniform(0, 1, count) ** 0.8 * spread * 0.85
     base = np.asarray(at, float) + np.stack([np.cos(a) * r, np.zeros(count) - 0.015, np.sin(a) * r], 1)
-    out = np.stack([np.cos(a), np.zeros(count), np.sin(a)], 1)
-    h = height * g.uniform(0.55, 1.2, count)
-    lean = g.uniform(0.15, 0.65, count)
-    side = norm(np.cross(out, [0, 1, 0])) * width * 0.5
-    mid = base + out * (h * lean * 0.3)[:, None] + [0, 1, 0] * (h * 0.65)[:, None]
-    tip = base + out * (h * lean)[:, None] + [0, 1, 0] * (h * (1.0 - lean * 0.35))[:, None]
-    pts = np.stack([base - side, base + side, mid + side * 0.7, mid - side * 0.7, tip], 1)
-    col = palette(g, count, colours)[:, None, :] * np.array([0.55, 0.55, 1.0, 1.0, 1.35])[None, :, None]
+    turn = a + g.normal(0, 0.7, count)
+    out = np.stack([np.cos(turn), np.zeros(count), np.sin(turn)], 1)
+    h = height * g.uniform(0.5, 1.2, count)
+    lean = g.uniform(0.08, 0.55, count)
+    side = norm(np.cross(out, [0, 1, 0])) * (width * 0.5 * g.uniform(0.6, 1.15, count))[:, None]
+    mid = base + out * (h * lean * 0.36)[:, None] + [0, 1, 0] * (h * 0.62)[:, None]
+    tip = base + out * (h * lean)[:, None] + [0, 1, 0] * (h * (1.0 - lean * 0.22))[:, None]
+    pts = np.stack([base - side, base + side, mid + side * 0.68, mid - side * 0.68, tip], 1)
+    col = palette(g, count, colours)
+    if count > 1:
+        col[g.random(count) < 0.1] = linear("#a89660")
+    col = col[:, None, :] * np.array([0.42, 0.42, 0.98, 0.98, 1.35])[None, :, None]
     idx = (np.array([(0, 1, 2), (0, 2, 3), (3, 2, 4)])[None] + np.arange(count)[:, None, None] * 5).reshape(-1, 3)
     nrm = norm(out * 0.35 + [0, 1, 0])
     m.add(pts.reshape(-1, 3), np.repeat(nrm[:, None], 5, 1).reshape(-1, 3), np.repeat(norm(side)[:, None], 5, 1).reshape(-1, 3),
@@ -106,9 +121,10 @@ def flower(m, rng, at, radius, colour=None, petals=5, stem=True, sway=0.3):
     at = np.asarray(at, float)
     col = linear(colour or rng.choice(PETALS))
     a = rng.uniform(0, math.tau) + np.arange(petals) * math.tau / petals
-    axis = np.stack([np.cos(a), np.full(petals, 0.25), np.sin(a)], 1)
-    leaves(m, np.tile(at, (petals, 1)), axis, np.tile([0, 1, 0], (petals, 1)), np.full(petals, radius),
-           np.full(petals, radius * 0.85), np.tile(col, (petals, 1)), sway, 0.1)
+    axis = np.stack([np.cos(a), 0.3 + 0.28 * np.sin(a * 2.3), np.sin(a)], 1)
+    long = radius * (1.0 + 0.18 * np.sin(a * 3.7))
+    leaves(m, np.tile(at, (petals, 1)), axis, np.tile([0, 1, 0], (petals, 1)), long,
+           long * 0.82, np.tile(col, (petals, 1)), sway, 0.1)
     heart = linear("#e8922e" if col[1] > 0.5 else "#ffd05a")
     a2 = np.arange(3) * math.tau / 3
     leaves(m, np.tile(at + [0, radius * 0.22, 0], (3, 1)), np.stack([np.cos(a2), np.zeros(3), np.sin(a2)], 1),
@@ -147,15 +163,16 @@ def fern(m, rng, at, size, fronds=7):
             t = i / 8
             p = at + out * size * t + [0, size * (1.6 * t - 1.35 * t * t), 0]
             if i % 2:
-                stalk(m, last, at + out * size * min(1.0, t + 0.125) + [0, size * (1.6 * min(1.0, t + 0.125) - 1.35 * min(1.0, t + 0.125) ** 2), 0], 0.012, "#5a8243")
-                last = at + out * size * min(1.0, t + 0.125) + [0, size * (1.6 * min(1.0, t + 0.125) - 1.35 * min(1.0, t + 0.125) ** 2), 0]
+                stalk(m, last, at + out * size * min(0.9, t + 0.125) + [0, size * (1.6 * min(0.9, t + 0.125) - 1.35 * min(0.9, t + 0.125) ** 2), 0], 0.012, "#5a8243")
+                last = at + out * size * min(0.9, t + 0.125) + [0, size * (1.6 * min(0.9, t + 0.125) - 1.35 * min(0.9, t + 0.125) ** 2), 0]
             for s in (-1, 1):
                 base.append(p)
                 axis.append(side * s + out * 0.7 + [0, 0.15, 0])
-                length.append(size * 0.3 * (1 - t * 0.7))
+                length.append(size * 0.36 * (1 - t * 0.68))
     n = len(base)
-    leaves(m, base, axis, np.tile([0, 1, 0], (n, 1)), length, np.array(length) * 0.42,
-           palette(g, n, ["#6a9b4d", "#83b05a"]), 0.25)
+    col = palette(g, n, ["#5f8f45", "#83b05a"])
+    col[:14] = palette(g, len(col[:14]), ["#a08c46", "#8d9a48"])  # the oldest frond turns
+    leaves(m, base, axis, np.tile([0, 1, 0], (n, 1)), length, np.array(length) * 0.5, col, 0.25)
 
 
 def broad_leaves(m, rng, at, size, count=7, colours=GREENS):
@@ -287,7 +304,7 @@ def reeds(m, rng, at, spread=0.16):
     for _ in range(3):
         q = at + [rng.uniform(-spread, spread), 0, rng.uniform(-spread, spread)]
         h = rng.uniform(0.45, 0.75)
-        blades(m, rng, q, 1, h, 0.001, ["#8a9a50"], 0.2, 0.012)
+        stalk(m, q - [0, 0.02, 0], q + [0, h * 0.95, 0], 0.016, "#8a9a50")
         a = np.arange(3) * math.tau / 3
         leaves(m, np.tile(q + [0, h * 0.82, 0], (3, 1)), np.tile([0, 1, 0], (3, 1)),
                np.stack([np.cos(a), np.zeros(3), np.sin(a)], 1), np.full(3, 0.13), np.full(3, 0.04),
@@ -301,13 +318,13 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
     lean = np.array([rng.uniform(-0.2, 0.2), 0, rng.uniform(-0.2, 0.2)])
     trunk = [at + [0, -0.15, 0], at + lean * 0.2 + [0, height * 0.22, 0], at + lean * 0.7 + [0, height * 0.42, 0],
              at + lean * 0.5 + [0, height * 0.62, 0]]
-    p.o.tube(trunk, [base * 1.5, base, base * 0.82, base * 0.55], BARK, linear("#b59a86"), 11 if lod == 0 else 5)
+    p.o.tube(trunk, [base * 1.5, base, base * 0.82, base * 0.55], BARK, linear("#978a7c"), 11 if lod == 0 else 5)
     for k in range(6 if lod == 0 else 0):
         a = k * math.tau / 6 + rng.uniform(-0.4, 0.4)
         d = np.array([math.cos(a), 0, math.sin(a)])
-        p.o.tube([at + [0, base * 2.2, 0] + d * base * 0.4, at + d * base * 1.7 + [0, base * 0.45, 0],
+        p.o.tube([at + [0, base * 1.5, 0] + d * base * 0.4, at + d * base * 1.7 + [0, base * 0.2, 0],
                   at + d * base * rng.uniform(2.2, 3.2) - [0, 0.09, 0]], [base * 0.62, base * 0.26, 0.01], BARK,
-                 linear("#a98f7c"), 6)
+                 linear("#8c7e6e"), 6)
         if k % 2:
             moss_cushion(p.o, rng, at + d * base * 2.0 + [0, 0.02, 0], 0.2, 0.2, 0.06)
     crown = at + lean + [0, height * 0.77, 0]
@@ -318,19 +335,19 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
         clumps.append((end, radius * rng.uniform(0.36, 0.52)))
         if lod == 0:
             mid = (trunk[2] + end) / 2 + [0, radius * 0.2, 0]
-            p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.28, 0.015], BARK, linear("#a98f7c"), 6)
+            p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.28, 0.015], BARK, linear("#8c7e6e"), 6)
             for side in (-1, 1):  # twigs that carry the outer leaves
                 tip = end + [math.cos(a + side) * radius * 0.34, radius * rng.uniform(0.05, 0.3),
                              math.sin(a + side) * radius * 0.34]
                 p.o.tube([mid, (mid + tip) / 2 + [0, radius * 0.1, 0], tip], [base * 0.16, base * 0.09, 0.006], BARK,
-                         linear("#a98f7c"), 5)
+                         linear("#8c7e6e"), 5)
     # the leader that carries the middle of the crown
-    p.o.tube([trunk[-1], clumps[0][0]], [base * 0.55, base * 0.12], BARK, linear("#a98f7c"), 6)
+    p.o.tube([trunk[-1], clumps[0][0]], [base * 0.55, base * 0.12], BARK, linear("#8c7e6e"), 6)
     for centre, r in clumps:
         count = int(r * r * (540 if lod == 0 else 80))
         if colours:
             shade = blossom if blossom else colours[0]
-            lumps(p.o, rng, centre, (r * 0.46, r * 0.34, r * 0.46) if lod == 0 else (r * 0.62, r * 0.46, r * 0.62), linear(shade) * (0.7 if blossom else 0.8),
+            lumps(p.o, rng, centre, (r * 0.4, r * 0.3, r * 0.4) if lod == 0 else (r * 0.62, r * 0.46, r * 0.62), linear(colours[0]) * (0.45 if blossom else 0.7),
                   4 if lod == 0 else 3, 9 if lod == 0 else 6)
             blob(p.f, rng, centre, (r, r * 0.74, r), count, (0.125 if lod == 0 else 0.3) * min(1.2, 0.55 + radius * 0.3),
                  [shade, colours[0]] if blossom and lod else colours, 0.28)

@@ -85,7 +85,7 @@ def bush(p, rng, at, size, lod=0, blossom=False):
     at = np.asarray(at, float)
     centre = at + [0, size * 0.34, 0]
     flora.blob(p.f, rng, centre, (size * 0.55, size * 0.45, size * 0.55), int(size * size * (300 if lod == 0 else 45)) + 8,
-               min(0.12, size * 0.3) * (1 if lod == 0 else 2.4))
+               min(0.12, size * 0.3) * (1 if lod == 0 else 2.4), foot=at if lod == 0 else None)
     if blossom and lod == 0:
         col = rng.choice(flora.PETALS)
         for _ in range(int(size * 24)):

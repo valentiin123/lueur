@@ -344,8 +344,11 @@ fn flower(kind: u32) -> Mesh {
         for p in 0..petals {
             let t = p as f32 / petals as f32 * std::f32::consts::TAU;
             let lift = if kind % 4 == 3 { 0.75 } else { 0.18 };
-            let dir = norm([t.cos(), lift, t.sin()]);
-            m.leaf(head, dir, [-dir[0] * lift, 1.0, -dir[2] * lift], 0.062, 0.019, petal, 0.8, 1.0);
+            // Uneven petals, without drawing from `rng`.
+            let odd = (t * 2.3 + k as f32 * 1.7).sin();
+            let dir = norm([t.cos(), lift + 0.22 * odd, t.sin()]);
+            let len = 0.062 * (1.0 + 0.2 * (t * 3.7 + k as f32).sin());
+            m.leaf(head, dir, [-dir[0] * lift, 1.0, -dir[2] * lift], len, 0.019, petal, 0.8, 1.0);
         }
         let heart = if kind % 4 == 1 { [0.75, 0.45, 0.05] } else { [0.98, 0.72, 0.1] };
         m.lump(add(head, [0.0, 0.006, 0.0]), [0.017, 0.012, 0.017], 3, 5, 0.0, heart, 0.0, 0.8, 1);

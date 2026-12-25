@@ -116,27 +116,22 @@ def weather_layers(albedo, normal, orm):
     return [Image.fromarray(np.clip(np.rint(s), 0, 255).astype(np.uint8)) for s in sheets]
 
 
-def single_leaf():
-    """One white leaf with a midrib and side veins, stem at the bottom: the
-    shape of every modelled leaf and petal, tinted by vertex colour."""
-    from PIL import Image, ImageDraw
+def single_leaf(sprite):
+    """One photographed leaf (ambientCG, CC0), stem at the bottom, turned to grey:
+    the shape of every modelled leaf and petal, tinted by vertex colour. Real
+    veins and outline, nothing sticks out of the blade."""
+    import numpy as np
+    from PIL import Image
 
-    card = Image.new("RGBA", (TILE * 2, TILE * 2))
-    draw = ImageDraw.Draw(card)
-    right, left = [], []
-    for k in range(41):
-        t = k / 40
-        half = 430 * math.sin(math.pi * t ** 0.75) ** 0.8 * (1 - 0.25 * t)
-        y = 1000 - 980 * t
-        right.append((512 + half, y))
-        left.append((512 - half, y))
-    draw.polygon(right + left[::-1], fill=(232, 232, 232, 255))
-    draw.polygon(right + [(512, 20), (512, 1000)], fill=(252, 252, 252, 255))
-    draw.line([(512, 1022), (512, 90)], fill=(178, 178, 178, 255), width=30)
-    for y in (800, 610, 430, 270):
-        for s in (-1, 1):
-            draw.line([(512, y), (512 + s * 270, y - 170)], fill=(198, 198, 198, 255), width=18)
-    return card.resize((TILE, TILE), Image.LANCZOS)
+    leaf = sprite.crop(sprite.getbbox()).resize((TILE - 8, TILE - 4), Image.LANCZOS)
+    rgba = np.asarray(leaf, float)
+    lum, alpha = rgba[..., :3] @ [0.3, 0.59, 0.11], rgba[..., 3]
+    solid = alpha > 127
+    grey = 232 + (lum - lum[solid].mean()) / max(lum[solid].std(), 1) * 16
+    out = Image.fromarray(np.dstack([np.clip(grey, 150, 255)] * 3 + [alpha]).astype(np.uint8), "RGBA")
+    card = Image.new("RGBA", (TILE, TILE))
+    card.paste(out, (4, 2))
+    return card
 
 
 def texture_sheets():
@@ -355,7 +350,7 @@ def foliage_atlas():
         5: flowers(6, (252, 246, 232), (245, 184, 62), small),
         6: flowers(7, (250, 208, 76), (222, 122, 52), small),
         7: flowers(8, (182, 156, 232), (250, 224, 130), small),
-        8: single_leaf(),
+        8: single_leaf(birch[0]),
         9: Image.new("RGBA", (TILE, TILE), (255, 255, 255, 255)),  # solid: modelled leaves and petals
         10: hanging(birch, 9),
         11: cloth(None),
