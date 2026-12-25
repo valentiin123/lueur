@@ -759,6 +759,8 @@ impl Planner {
                 if out {
                     continue;
                 }
+                // No shadow box reaches this cell: nothing in it casts, this frame.
+                let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
                 let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
                 for (index, plant) in cell.plants.iter().enumerate() {
                     if (plant.flags & TIER) as usize > tier {
@@ -767,9 +769,13 @@ impl Planner {
                     let s = u32::from(plant.species);
                     let rule = &rules[s as usize];
                     let old = (plant.old != NONE).then(|| u32::from(plant.old));
-                    // No shadow at all: no caster mesh of its own, or a kind
-                    // that casts none.
-                    let uncast = plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
+                    // No shadow at all: none reaches the cell, no caster mesh
+                    // of its own, or a kind that casts none.
+                    let uncast = shadowless || plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
+                    // Neither seen nor casting.
+                    if uncast && view == OUT {
+                        continue;
+                    }
                     let (radius, size) = (plant.radius, plant.size);
                     // `hypot`, without its library call.
                     let (dx, dz) = (f64::from(plant.centre[0] - eye[0]), f64::from(plant.centre[2] - eye[2]));
@@ -1362,6 +1368,59 @@ pub(super) mod tests {
             assert_eq!(flat(&a), flat(&b), "yaw {yaw}");
             assert_eq!(a.shadow_triangles, b.shadow_triangles);
         }
+    }
+
+    /// Cells are sorted, and left without shadows, by their sphere alone.
+    #[test]
+    fn a_cell_sphere_holds_the_spheres_of_its_plants() {
+        let mut planner = Planner::new();
+        planner.set_kits(&kits());
+        for step in 0..12 {
+            plan(&mut planner, 2, step as f32 * 0.55);
+        }
+        let mut held = 0;
+        for (key, cell) in &planner.cells {
+            for p in &cell.plants {
+                let d = (0..3).map(|k| (p.centre[k] - cell.centre[k]).powi(2)).sum::<f32>().sqrt();
+                assert!(d + p.radius <= cell.radius + 0.001, "cell {key:?}: {d} + {} > {}", p.radius, cell.radius);
+                held += 1;
+            }
+        }
+        assert!(held > 1000, "{held}");
+    }
+
+    /// Small light boxes with their edges among the cells, a camera that turns
+    /// by large steps, a far cascade redrawn one frame in six.
+    #[test]
+    fn cells_without_shadows_leave_the_lists_unchanged() {
+        let (mut fast, mut slow) = (Planner::new(), Planner::new());
+        fast.set_kits(&kits());
+        slow.set_kits(&kits());
+        slow.every_cell = true;
+        let (mut a, mut b) = (Plan::default(), Plan::default());
+        let projection = perspective_reversed(1.0, 2.16, 0.15, 6000.0);
+        let ground = W.height(0.0, 0.0);
+        let sun = crate::game::sun();
+        let (mut near_listed, mut far_listed) = (0, 0);
+        for n in 0..120u32 {
+            let (yaw, x) = (n as f32 * 2.3, (n / 8) as f32 * 3.7);
+            let eye = [x, ground + 2.2, 0.0];
+            let vp = mul(&projection, &look_at(eye, [x + yaw.sin() * 10.0, ground + 1.2, -yaw.cos() * 10.0]));
+            let light = |half: f32| {
+                let at = [x + sun[0] * 400.0, ground + sun[1] * 400.0, sun[2] * 400.0];
+                mul(&orthographic(half, 1.0, 900.0), &look_at(at, [x, ground, 0.0]))
+            };
+            let half = 6.0 + (n % 11) as f32 * 4.0;
+            for (planner, plan) in [(&mut fast, &mut a), (&mut slow, &mut b)] {
+                planner.plan(&W, plan, 2, eye, &vp, &light(half), &light(half * 4.0), &light(half * 0.5), n % 6 == 0);
+            }
+            assert_eq!(format!("{:?}{:?}{:?}{:?}", a.instances, a.props, a.near_shadow, a.far_shadow),
+                format!("{:?}{:?}{:?}{:?}", b.instances, b.props, b.near_shadow, b.far_shadow), "frame {n}");
+            assert_eq!(a.shadow_triangles, b.shadow_triangles, "frame {n}");
+            near_listed += a.near_shadow.len();
+            far_listed += a.far_shadow.len();
+        }
+        assert!(near_listed > 0 && far_listed > 0, "{near_listed} {far_listed}");
     }
 
     #[test]
