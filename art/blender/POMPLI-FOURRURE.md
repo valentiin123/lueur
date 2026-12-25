@@ -146,3 +146,9 @@ Volume : `largeur(z) = (1 + k·(cloche(z) − m)) / √(sq·(1 + k²·var))`, `k
 - Semelles arrondies aux bords, moins « carrées » de trois quarts ; épaules un peu rapportées.
 - Effort, curiosité, fierté et sommeil sont les réactions les moins nettes.
 - Fine bande horizontale dans le ciel du décor de rendu.
+- Course : les deux pieds se confondent (pas alternés dans les paramètres, peu lisibles à l'image).
+- Variantes de bras 1 et 2 presque indiscernables à l'écran.
+- Aperçu : rose des joues nettement plus pâle que la référence.
+
+### Clips et coût
+16 clips et planches dans `pompli-v8/animations/` (marche : levée de pied portée à 70 mm, roulis 0,105). Modal : 1,29 $ (registre 4,08 → 5,37 $).

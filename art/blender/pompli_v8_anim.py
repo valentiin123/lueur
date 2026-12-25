@@ -217,8 +217,8 @@ def idle(t):
 def walk(t):
     w = 2 * PI * t / 0.9
     s, c = math.sin(w), math.cos(w)
-    return emotion("calme", t, foot_l=(-0.070 * c, 0.052 * max(s, 0)), foot_r=(0.070 * c, 0.052 * max(-s, 0)),
-                   roll=0.085 * s, hop=0.015 * abs(c), lean_y=-0.010, arm_l=(32, 6 - 34 * c, 0),
+    return emotion("calme", t, foot_l=(-0.070 * c, 0.070 * max(s, 0)), foot_r=(0.070 * c, 0.070 * max(-s, 0)),
+                   roll=0.105 * s, hop=0.015 * abs(c), lean_y=-0.010, arm_l=(32, 6 - 34 * c, 0),
                    arm_r=(32, 6 + 34 * c, 0), hair_side=0.06 * math.sin(w - 0.8))
 
 
@@ -359,8 +359,8 @@ def _clip(fn, seconds, loop=False, **kw):
 
 CLIPS = {
     "attente": _clip(idle, 3.0, True, az=18, key=0.6),
-    "marche": _clip(walk, 1.8, False, az=62, step=1, key=0.45, width=0.86),
-    "course": _clip(run, 1.0, False, az=62, step=1, key=0.3, width=0.90),
+    "marche": _clip(walk, 1.8, False, az=24, step=1, key=0.45, width=0.86),
+    "course": _clip(run, 1.0, False, az=40, step=1, key=0.3, width=0.90),
     "saut": _clip(jump, 2.4, False, az=30, width=1.04, z=0.36, step=1, key=1.0),
     "elastique": _clip(squash, 2.4, False, az=14, width=0.90, z=0.29, step=1, key=0.55),
     "joie": _clip(joy, 1.6, False, az=14, width=0.92, z=0.30, step=1, key=1.0),
