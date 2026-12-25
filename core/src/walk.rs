@@ -2,7 +2,7 @@
 //! taken when it is free, so the walker cannot end up inside a shape or shut in
 //! by two of them. No allocation; a step costs a few passes over some 300 boxes.
 
-use super::{Block, INDOOR_RADIUS, PLAYER_RADIUS, Site, push_out};
+use super::{Block, INDOOR_RADIUS, PLAYER_RADIUS, Site};
 
 /// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
@@ -14,6 +14,34 @@ pub const INNER_STEP: f32 = 0.25;
 const DROP: f32 = INNER_STEP - 0.01;
 /// Furthest a fall is nudged out of a shape it comes down on.
 const PUSH: f32 = 0.2;
+/// How far the body is from a box it touches, as the move that separates them.
+/// Corners are round, so a body that meets a door jamb is led into the door.
+fn contact(b: &Block, x: f32, z: f32, radius: f32) -> Option<(f32, f32)> {
+    let p = b.local(x, z);
+    let over = [(p[0].abs() - b.half[0]).max(0.0), (p[1].abs() - b.half[1]).max(0.0)];
+    let d = over[0].hypot(over[1]);
+    if d >= radius {
+        return None;
+    }
+    let mut push = [0.0; 2];
+    if d > 1e-5 {
+        let k = (radius - d) / d;
+        push = [over[0] * k * p[0].signum(), over[1] * k * p[1].signum()];
+    } else {
+        // The axis is inside: out by the nearest face.
+        let deep = [b.half[0] + radius - p[0].abs(), b.half[1] + radius - p[1].abs()];
+        let k = usize::from(deep[1] < deep[0]);
+        push[k] = deep[k] * p[k].signum();
+    }
+    Some((b.cos * push[0] + b.sin * push[1], -b.sin * push[0] + b.cos * push[1]))
+}
+
+/// Whether a body of `radius` at `(x, z)` overlaps `b`.
+fn touches(b: &Block, x: f32, z: f32, radius: f32) -> bool {
+    let p = b.local(x, z);
+    (p[0].abs() - b.half[0]).max(0.0).hypot((p[1].abs() - b.half[1]).max(0.0)) < radius - 0.004
+}
+
 /// Height of the walker, from its feet.
 pub const HEIGHT: f32 = 0.9;
 
@@ -100,7 +128,8 @@ impl Site {
             // A floor or a flight at body height: its edge, its side.
             && !self.tops(x, z).any(|t| t > feet + INNER_STEP && t < feet + HEIGHT)
             && !self.circles.iter().any(|&[cx, cz, r]| feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 && (x - cx).hypot(z - cz) < r + PLAYER_RADIUS - 0.004)
-            && !self.solids(x, z, feet).any(|(b, r)| overlaps(b, x, z, r))
+            && !self.solids(x, z, feet).any(|(b, r)| touches(b, x, z, r))
+            && (self.at_home(x, z) || self.voxel_contact(x, z, feet, PLAYER_RADIUS).is_none())
     }
 
     /// Free, and for someone on the ground, not off the edge of something high.
@@ -110,7 +139,8 @@ impl Site {
 
     /// `(x, z)` pushed out of the shapes it overlaps.
     fn pushed(&self, mut x: f32, mut z: f32, feet: f32) -> (f32, f32) {
-        for _ in 0..3 {
+        for _ in 0..4 {
+            let from = (x, z);
             for &[cx, cz, radius] in &self.circles {
                 if feet >= self.surface(cx, cz).unwrap_or(feet) + 1.5 {
                     continue;
@@ -122,7 +152,17 @@ impl Site {
                 }
             }
             for (b, r) in self.solids(x, z, feet) {
-                push_out(b, &mut x, &mut z, r);
+                if let Some((dx, dz)) = contact(b, x, z, r) {
+                    (x, z) = (x + dx, z + dz);
+                }
+            }
+            if !self.at_home(x, z)
+                && let Some((dx, dz)) = self.voxel_contact(x, z, feet, PLAYER_RADIUS)
+            {
+                (x, z) = (x + dx, z + dz);
+            }
+            if (x, z) == from {
+                break;
             }
         }
         (x, z)
@@ -147,7 +187,8 @@ impl Site {
         for (c, s) in TURNS {
             let (mx, mz) = ((dx * c - dz * s) * c, (dx * s + dz * c) * c);
             let (px, pz) = self.pushed(x + mx, z + mz, feet);
-            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && self.allowed(px, pz, feet, grounded)
+            // Never backwards: a corner does not throw the walker about.
+            if (px - x).hypot(pz - z) <= dx.hypot(dz) * 1.5 && (px - x) * dx + (pz - z) * dz >= 0.0 && self.allowed(px, pz, feet, grounded)
                 && (!self.enters((x, feet, z), (px, feet, pz)) || *shut.get_or_insert_with(|| self.shut_in(x, z, feet)))
             {
                 return (px, pz);
@@ -281,7 +322,7 @@ impl Site {
         };
         let open = |p: &(f32, f32)| self.free(p.0, p.1, feet) && !self.sealed(p.0, p.1, feet);
         // Without going into anything if there is such a way.
-        rings().find(|p| open(p) && self.clear((x, z), *p, feet)).or_else(|| rings().find(open)).unwrap_or((x, z))
+        rings().find(|p| open(p) && self.clear((x, z), *p, feet)).unwrap_or((x, z))
     }
 
     /// The closest free place, searched on growing rings: one reached without

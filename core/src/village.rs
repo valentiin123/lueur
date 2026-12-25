@@ -250,19 +250,6 @@ impl Room {
     }
 }
 
-/// Pushes a circle out of an oriented box.
-fn push_out(b: &Block, x: &mut f32, z: &mut f32, radius: f32) {
-    let p = b.local(*x, *z);
-    let over = [b.half[0] + radius - p[0].abs(), b.half[1] + radius - p[1].abs()];
-    if over[0] > 0.0 && over[1] > 0.0 {
-        let mut push = [0.0; 2];
-        let k = usize::from(over[1] < over[0]);
-        push[k] = over[k] * p[k].signum();
-        *x += b.cos * push[0] + b.sin * push[1];
-        *z += -b.sin * push[0] + b.cos * push[1];
-    }
-}
-
 static SITE: std::sync::OnceLock<Site> = std::sync::OnceLock::new();
 
 /// The village of this process, once installed.
