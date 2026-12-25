@@ -123,6 +123,20 @@ final class RenderTests: XCTestCase {
         XCTAssertLessThan(d.changed, 0.001)
     }
 
+    /// Whole plants go through a pipeline without discard: same picture.
+    func testSolidPlantsKeepThePicture() throws {
+        for (view, at) in Renderer.views.sorted(by: { $0.key < $1.key }) {
+            func picture(_ solid: Bool) throws -> Image {
+                let renderer = try makeRenderer("mode = msaa\nrender_scale = 1")
+                renderer.solidPlants = solid
+                return try renderer.still(width: 844, height: 390, at: at).0
+            }
+            let d = try picture(true).difference(from: picture(false))
+            XCTAssertLessThan(d.mean, 0.01, view)
+            XCTAssertLessThan(d.changed, 0.0005, view)
+        }
+    }
+
     /// A frame without a drawable never drew its shadows: the next one must.
     func testADroppedFrameDrawsItsShadowsAgain() throws {
         // Two identical runs: a drawn first frame in one, a dropped one in the other.

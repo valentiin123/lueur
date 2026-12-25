@@ -73,6 +73,13 @@ typedef struct {
 // is not packed), then the decoding itself, on every core (0 when damaged).
 size_t noolume_unpacked_length(const uint8_t *data, size_t length);
 uint32_t noolume_unpack(const uint8_t *data, size_t length, uint8_t *out, size_t capacity);
+// Only the wanted pieces of a cooked file, packed or not: written to `into`, or
+// handed to `sink` (from several threads) when `into` is NULL. Pieces sorted by
+// offset, not overlapping. 0 when the file is damaged or a piece is wrong.
+typedef struct { size_t offset; size_t length; uint8_t *into; } NoolumePiece;
+typedef void (*NoolumeSink)(void *context, size_t index, const uint8_t *bytes, size_t length);
+uint32_t noolume_unpack_pieces(const uint8_t *data, size_t length, const NoolumePiece *pieces, size_t count,
+                               NoolumeSink sink, void *context);
 // Before noolume_new. 0 when the cooked file cannot be read.
 uint32_t noolume_load_village(const uint8_t *data, size_t length);
 void noolume_village_anchor(float *xyz);
@@ -137,5 +144,6 @@ typedef struct {
     uint32_t texture_offsets[64];
 } NoolumeCastAssets;
 
-uint32_t noolume_load_characters(const uint8_t *data, size_t length, NoolumeCastAssets *out);
+// `data`: the header and models (decoded) of a file of `file_length` bytes.
+uint32_t noolume_load_characters(const uint8_t *data, size_t length, size_t file_length, NoolumeCastAssets *out);
 NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);
