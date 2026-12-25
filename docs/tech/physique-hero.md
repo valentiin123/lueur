@@ -23,3 +23,7 @@ Contact : environ 300 boîtes et cercles (test rapide) + au plus 2 × 81 bits de
 
 ## Écartés
 Moteur physique externe (poids, rien ne l'exige) ; collision contre les triangles à l'exécution (mémoire et temps) ; champ `DIST` pour les contacts (grille de 20 cm, sols compris) ; rayon plein de 0,41 m (portes fermées) ; rétrécir le héros (son aspect est validé) ; élan qui retarde le saut.
+
+## Mesures (village cuit de fix/camera-4, 0.15, Linux)
+Robot (`core/src/robot.rs`) : **12 traversées restantes** (8 à la marche, 4 en saut ; fix/camera-4 : 18 et 35), dans les maisons en (12,3 ; 15,6), (-4,0 ; 4,7) et (3,4 ; 5,2) ; 0 héros immobile, 0 piégé, 0 chute. Accès à pied, sans saut (`ROBOT_REACH=1`) : 33 pièces sur 33 ; l'exploration aléatoire en manque une (n° 24). L'objectif zéro traversée n'est **pas atteint** et les plafonds ne sont pas relevés : le test robot échoue encore (traversées, et plafonds de caméra hérités). En CI il est exécuté et rapporté sans bloquer.
+Le chemin d'essai du village contourne désormais le coin d'une maison : avec le corps entier, il y était gêné.
