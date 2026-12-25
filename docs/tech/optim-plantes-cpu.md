@@ -98,3 +98,16 @@ dessin, deux ombres, triangles ; instrumentation temporaire du banc, retirée). 
 - NEON par 4 : demande des tableaux séparés par cellule, réécriture de la boucle pour un test de distance déjà court.
 La micro-optimisation de cette boucle est à peu près épuisée ; un gain net demanderait de la répartir sur
 plusieurs fils, à juger sur iPhone (chaleur).
+
+## Relecture de perf/plantes-cpu2 (autre agent, 25/12), réunie dans perf/reunion-2
+
+Aucun défaut trouvé. `meets` rend faux sur une classe OUT : sauter la cellule n'ajoute aucune marge ni
+approximation. La seule marge est la sphère de la cellule. Rien n'est retenu d'une image à l'autre
+(caméra rapide) ; la cascade lointaine n'est écrite que les images où elle est refaite, et y compte.
+
+Identité refaite, base 61afcbc contre réunion (VPS, sans LTO, instrumentation temporaire) : 693 lignes
+d'empreintes des scènes et 8100 images en mouvement (instances, listes, ombres, triangles) identiques.
+
+Deux tests ajoutés (sphère de cellule ; petites boîtes, grands demi-tours, cascade en retard). Fautes
+injectées, toutes détectées : rayon de cellule à 90 % et 60 %, CUT pris pour OUT (vu seulement par le
+nouveau test), boîte lointaine ou proche oubliée, plante quittée dès que sa cellule n'est pas IN.
