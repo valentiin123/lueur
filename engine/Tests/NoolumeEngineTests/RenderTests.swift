@@ -185,6 +185,33 @@ final class RenderTests: XCTestCase {
     }
 
     /// The comparison must be able to fail: a camera turned a little is rejected.
+    /// The camera walks forward 25 cm at a time. Parallax changes a steady share
+    /// of the pixels from one picture to the next; a level, a mesh or a texture
+    /// that changes at once shows as a step far above its neighbours.
+    func testNothingPopsWhileWalking() throws {
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let renderer = try makeRenderer()
+        for (name, x, z, frames) in [("village", Float(-11.8), Float(66), 48), ("fields", Float(-6), Float(90), 32)] {
+            var last: Image?
+            var steps: [Double] = []
+            var pictures: [Image] = []
+            for n in 0..<frames {
+                let image = try renderer.still(width: 422, height: 195, at: (x, z - Float(n) * 0.25, 0, -0.08)).0
+                if let last { steps.append(image.difference(from: last).changed) }
+                last = image
+                pictures.append(image)
+            }
+            let median = steps.sorted()[steps.count / 2]
+            let worst = steps.indices.max { steps[$0] < steps[$1] }!
+            print("WALK \(name) median=\(median) worst=\(steps[worst]) at=\(worst) spike=\(steps[worst] - median)")
+            try pictures[worst].writePNG(to: out.appendingPathComponent("walk-\(name)-before.png"))
+            try pictures[worst + 1].writePNG(to: out.appendingPathComponent("walk-\(name)-after.png"))
+            // 3 % of the picture above the usual step: a house front or a crown
+            // of that size is what the eye catches (0.14 swapped them whole).
+            XCTAssertLessThan(steps[worst] - median, 0.03, "\(name), step \(worst)")
+        }
+    }
+
     func testComparisonCatchesAChange() throws {
         let renderer = try makeRenderer()
         let a = try renderer.still(width: 422, height: 195, at: (0, 0, -0.06, -0.11)).0
