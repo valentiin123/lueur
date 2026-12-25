@@ -453,7 +453,7 @@ fn robot_walks_the_cooked_village() {
     if std::env::var("ROBOT_MOVES").is_ok() {
         return;
     }
-    for (name, v, most) in [("stuck", t.stuck, 1), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 9), ("through wall jumping", t.through_wall_jumping, 44), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
+    for (name, v, most) in [("stuck", t.stuck, 0), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 6), ("through wall jumping", t.through_wall_jumping, 23), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
         if v > most {
             moves.push(format!("moves {name}: {v} > {most}"));
         }
@@ -521,7 +521,7 @@ fn robot_walks_the_cooked_village() {
     // Nor worse than what this branch reached (docs/tech/camera-collisions.md):
     // geometry, hidden, arm under 0.8 m, seen without the cut. These hold for
     // one cooked village; measure again when the art changes.
-    let reached = [[9704, 9150, 11, 709], [3913, 2241, 3281, 0], [2358, 941, 9527, 0]];
+    let reached = [[9704, 9150, 11, 26], [3660, 2200, 3095, 0], [1597, 421, 7600, 0]];
     for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
         for (most, i) in reached[z].into_iter().zip([1, 2, 4, 10]) {
             let v = table[1][z].values()[i];

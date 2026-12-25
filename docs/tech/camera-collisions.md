@@ -26,10 +26,33 @@ Coût. CPU : au plus une marche de plus (quelques lectures du champ), seulement 
 ## Découpe ouverte à l'avance (fix/camera-4)
 Écrit avant le code.
 1. À la fin de chaque pas, garder la tête et le cap. Leur différence au pas suivant donne la vitesse `v` du héros et la vitesse de rotation `ω` de la caméra (commande du pouce et rotations automatiques confondues).
-2. Si la vue n'est pas gênée maintenant, n'est pas déjà grande ouverte et que `v` ou `ω` n'est pas nulle : pour quelques horizons `τ` jusqu'à un peu plus que la durée d'ouverture, poser la tête en `tête + vτ`, tourner le bras de `ωτ` autour d'elle, et appliquer le même test de gêne (œil près de la géométrie, axe tête-œil). Au premier qui gêne, la vue s'ouvre comme si elle l'était : même rampe (0,15 s), même tenue (0,25 s), donc ni saut ni clignotement.
+2. Si la vue n'est pas gênée maintenant, n'est pas déjà grande ouverte (ou que sa tenue finit à ce pas, sinon elle retomberait une image avant de se rouvrir) et que `v` ou `ω` n'est pas nulle : pour quelques horizons `τ` jusqu'à un peu plus que la durée d'ouverture, poser la tête en `tête + vτ`, tourner le bras de `ωτ` autour d'elle, et appliquer le même test de gêne (œil près de la géométrie, axe tête-œil). Au premier qui gêne, la vue s'ouvre comme si elle l'était : même rampe (0,15 s), même tenue (0,25 s), donc ni saut ni clignotement.
 3. Après un saut de lieu (aucune vitesse connue) : règle inchangée, à revoir selon la mesure.
 Coût par pas, CPU : au repos, ou vue déjà ouverte, ou déjà gênée : rien. Sinon au plus `K` marches dans le champ de distance (K = nombre d'horizons), sans allocation. GPU : rien de plus par fragment ; la découpe est active plus souvent (test de profondeur anticipé perdu plus longtemps), non mesuré sur iPhone.
 Écartés : avancer une copie du joueur de N pas (N fois le coût du pas complet) ; raccourcir la rampe (ouverture brutale) ; élargir la marge (essayé : 709 → 541 seulement, découpe ouverte pour rien).
+
+## Traversées et fentes (fix/camera-4)
+1. Voxels échantillonnés à 3 cm au lieu de 6 (cuisson seule, même taille de fichier).
+2. `landing` : en descente, si l'arrivée entre dans la géométrie ou tombe de plus de 4 cm, chercher une arrivée libre 0,2 à 0,4 m plus loin (au plus 64 essais, seulement à ces pas-là).
+3. `walk` : un héros à peine dans une forme en sort par le plus court (`pushed`) avant de chercher loin.
+4. Fentes (entre deux formes, où seul un saut fait entrer) : à l'atterrissage seulement, parcours des cases de 0,1 m libres (441 au plus, sans allocation). Si aucune ne mène à 1 m, le héros **marche** à 4 m/s vers la place ouverte la plus proche (0,9 m au plus), de préférence sans rien traverser. Jamais de téléportation.
+
+## Résultats de fix/camera-4 (25/12)
+Objectif zéro traversée **non atteint**. Le test robot **échoue encore** sur trois plafonds de caméra, laissés tels quels.
+
+| Mesure | départ (fusion) | fix/camera-4 |
+|---|---|---|
+| Vues gênées, découpe ouverte à moins de la moitié | 699 | 26 (rez et étage : 0) |
+| Traversées marche / saut | 18 / 41 | 6 / 23 |
+| Héros immobile / pièces | 2 / 32 sur 33 | 0 / 33 sur 33 |
+| Vues dehors dans la géométrie / héros masqué / bras < 0,8 m (plafonds 9704 / 9150 / 11) | 10158 / 9239 / 95 | 9937 / 9286 / 52 |
+
+- Les 23 traversées en saut viennent toutes de la sortie de fente, quand aucune marche libre n'existe (repli). Sans repli : 4 / 4 mais 31 pièces sur 33.
+- Sans sortie de fente : 2 / 0 et 33 pièces sur l'ancien village, mais 30 pièces, 2 immobiles, 1 piège après la reconstruction (157 voxels changés par la guirlande). L'exploration est très sensible à l'art.
+- Restent à la marche : 4 sur la pièce #2097 en (8,3 ; -12,2), 2 sur #2742 en (-7,4 ; 2,9).
+- Grange : mezzanine non approfondie.
+- Test `turning_and_walking...` : cause prouvée (village installé en cours de test : échec aux images 1, 2, 5). Le robot tourne dans son propre processus.
+- Découpe à l'œil (ouverture, clignotement) et coût : non mesurés sur iPhone. Swift et Metal non compilés.
 
 ## Résultats de fix/camera-3 (25/12)
 Objectif zéro **non atteint** : 9 traversées à la marche, 44 en saut, 1 immobile, 33/33 pièces (inchangé, `walk.rs` est celui de fix/camera-2). Essais, exploration complète (marche / saut / immobile / pièges / pièces) :
@@ -76,7 +99,7 @@ Exploration complète après : 33/33 pièces, 0 immobile, 0 piégé, 0 chute ; t
 Diagnostic : `ROBOT_UPSTAIRS=1` (une ligne par lieu d'étage), `ROBOT_CLIMB="nom:x z y:hauteur|…"` (un escalier est-il montable).
 
 ## Critères et nombres
-Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 1 ; traversées > 9 à la marche, 44 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
+Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
 | Déplacement | Avant | Après |
 |---|---|---|

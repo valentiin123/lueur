@@ -235,6 +235,55 @@ impl Site {
         })
     }
 
+    /// Whether there is no walking 1 m away from here: a slot between shapes,
+    /// that only a jump leads into. Flood over 0.1 m cells, at most 441 of
+    /// them; in the open it ends after a few dozen.
+    fn sealed(&self, x: f32, z: f32, feet: f32) -> bool {
+        const R: i32 = 10;
+        const SIDE: usize = 2 * R as usize + 1;
+        let mut seen = [false; SIDE * SIDE];
+        let mut stack = [(0_i32, 0_i32); SIDE * SIDE];
+        let mut len = 1;
+        seen[SIDE * SIDE / 2] = true;
+        while len > 0 {
+            len -= 1;
+            let (i, j) = stack[len];
+            for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let (i, j) = (i + a, j + b);
+                if i.abs() >= R || j.abs() >= R {
+                    if self.free(x + i as f32 * 0.1, z + j as f32 * 0.1, feet) {
+                        return false;
+                    }
+                    continue;
+                }
+                let at = (j + R) as usize * SIDE + (i + R) as usize;
+                if !seen[at] && self.free(x + i as f32 * 0.1, z + j as f32 * 0.1, feet) {
+                    seen[at] = true;
+                    stack[len] = (i, j);
+                    len += 1;
+                }
+            }
+        }
+        true
+    }
+
+    /// Where someone who just landed stands: there, or, out of a slot with no
+    /// way out, the closest open place.
+    pub fn out_of_slot(&self, x: f32, z: f32, feet: f32) -> (f32, f32) {
+        if !self.sealed(x, z, feet) {
+            return (x, z);
+        }
+        let rings = || {
+            (2..10).flat_map(|ring| (0..16).map(move |k| {
+                let (r, (s, c)) = (ring as f32 * 0.1, (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos());
+                (x + r * c, z + r * s)
+            }))
+        };
+        let open = |p: &(f32, f32)| self.free(p.0, p.1, feet) && !self.sealed(p.0, p.1, feet);
+        // Without going into anything if there is such a way.
+        rings().find(|p| open(p) && self.clear((x, z), *p, feet)).or_else(|| rings().find(open)).unwrap_or((x, z))
+    }
+
     /// The closest free place, searched on growing rings: one reached without
     /// going through anything if there is one.
     pub fn nearest_free(&self, x: f32, z: f32, feet: f32) -> (f32, f32) {

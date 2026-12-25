@@ -8,6 +8,8 @@ use crate::world::terrain::{WATER_LEVEL, World};
 /// Lowest ground the player walks on: it wades half a metre deep, no more.
 pub const WADE: f32 = -0.5;
 
+/// Speed (m/s) of the slide out of a slot.
+const SLIDE: f32 = 4.0;
 const RADIANS: f32 = std::f32::consts::PI / 180.0;
 /// Simulation step: longer frames are cut into these.
 const TICK: f32 = 1.0 / 60.0;
@@ -62,6 +64,8 @@ pub struct Player {
     since_look: f32,
     straight: f32,
     camera: Camera,
+    /// Where the walker is sliding to, out of a slot they jumped into.
+    way_out: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -138,6 +142,7 @@ impl Player {
             heading: yaw,
             since_look: 0.0,
             straight: 0.0,
+            way_out: None,
             camera: Camera::default(),
         };
         p.place(world, x, z, yaw, pitch);
@@ -211,6 +216,19 @@ impl Player {
         for (v, g) in self.velocity.iter_mut().zip(gap) {
             *v += g * share;
         }
+        if let Some((x, z)) = self.way_out {
+            // Over a few frames, never in one jump.
+            let (dx, dz) = (x - self.x, z - self.z);
+            let share = (SLIDE * dt / dx.hypot(dz).max(1e-6)).min(1.0);
+            (self.x, self.z) = (self.x + dx * share, self.z + dz * share);
+            // Walked, not slid: the feet follow the speed.
+            self.velocity = if share < 1.0 { [dx * share / dt, dz * share / dt] } else { [0.0; 2] };
+            if share == 1.0 {
+                self.way_out = None;
+            }
+            self.follow(world, dt, stick, speed);
+            return;
+        }
         let (ox, oz) = (self.x, self.z);
         let before = (self.x, self.height, self.z);
         self.walk(world, self.velocity[0] * dt, self.velocity[1] * dt);
@@ -218,8 +236,13 @@ impl Player {
         if dt > 1e-4 {
             self.velocity = [(self.x - ox) / dt, (self.z - oz) / dt];
         }
+        let airborne = !self.grounded;
         self.fall(world, dt);
         self.keep_out(before);
+        if let (true, true, Some(v)) = (airborne, self.grounded, village::site()) {
+            let to = v.out_of_slot(self.x, self.z, self.height);
+            self.way_out = (to != (self.x, self.z)).then_some(to);
+        }
         self.follow(world, dt, stick, speed);
     }
 
@@ -461,7 +484,7 @@ impl Player {
         let mut blocked = in_the_way(0.3, SEEN_NEAR);
         // About to be: the same test where the motion leads, so that the view
         // is open on arrival (`docs/tech/camera-collisions.md`).
-        if let (false, true, Some((was, yaw))) = (blocked, !settle && c.cut < 1.0, c.was) {
+        if let (false, true, Some((was, yaw))) = (blocked, !settle && (c.cut < 1.0 || c.hold <= dt), c.was) {
             let v = scale([head[0] - was[0], head[1] - was[1], head[2] - was[2]], 1.0 / dt);
             let turn = ((self.yaw - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) / dt;
             if v[0].abs() + v[1].abs() + v[2].abs() > 0.1 || turn.abs() > 0.05 {
@@ -503,6 +526,7 @@ impl Player {
         (self.x, self.z) = village::site().map_or((x, z), |v| v.nearest_free(x, z, y));
         (self.yaw, self.heading, self.pitch) = (yaw, yaw, pitch);
         (self.velocity, self.rise, self.grounded) = ([0.0; 2], 0.0, true);
+        self.way_out = None;
         self.height = support(world, self.x, self.z, y);
         (self.since_look, self.straight, self.buffer, self.coyote) = (0.0, 0.0, 0.0, COYOTE);
         let inside = village::site().map_or(0.0, |v| v.indoors(self.x, self.z));
