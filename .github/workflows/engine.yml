@@ -64,22 +64,69 @@ jobs:
 
       # Cooked here rather than on macOS: art/village/hidden.py draws with OpenGL,
       # and this leaves the macOS job less to do.
+      - name: Restore the cooked village and characters
+        id: village
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            app/Generated/village.nvil
+            app/Generated/characters.nchr
+          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'core/src/character.rs') }}
+
+      # A source host can be out of reach of one runner: what was fetched is kept.
+      - name: Restore the downloaded sources
+        if: steps.village.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            art/village/.cache
+            art/characters/build/cache
+          key: sources-v1-${{ github.run_id }}
+          restore-keys: sources-v1-
+
       - name: Cook the village and the characters
+        if: steps.village.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
           python3 -m venv build/venv-village
           v=build/venv-village/bin
           $v/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext scikit-image fast-simplification
+          date
           xvfb-run -a $v/python art/village/fetch_assets.py | tail -25
+          date
           (cd scripts && ../$v/python test_flat_uv.py)
-          mkdir -p app/Generated build/packs
+          mkdir -p app/Generated
           $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
+          date
           for part in hero fetch humans animals; do
             $v/python art/characters/$part.py | tail -3
           done
           $v/python scripts/cook_characters.py
           $v/python scripts/check_characters.py art/characters/build | tail -15
+          date
+
+      - name: Keep the downloaded sources
+        if: always() && steps.village.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            art/village/.cache
+            art/characters/build/cache
+          key: sources-v1-${{ github.run_id }}
+
+      - name: Keep the cooked village and characters
+        if: steps.village.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            app/Generated/village.nvil
+            app/Generated/characters.nchr
+          key: ${{ steps.village.outputs.cache-primary-key }}
+
+      - name: Gather the packs
+        run: |
+          mkdir -p build/packs
           cp build/nature.nnat app/Generated/village.nvil app/Generated/characters.nchr build/packs/
           ls -l build/packs
 
