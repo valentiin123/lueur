@@ -23,3 +23,4 @@ Le concept, les noms et les exigences vivent dans `docs/` (les précisions daté
 - Commits petits, limités à ses chemins : `git add <chemins> && git commit -m ... -- <chemins>`, puis `git push`. Le clone `~/lueur` est partagé entre agents : ne toucher qu'à ses fichiers ; `git pull --rebase` seulement si le push est refusé. Jamais `git stash`, jamais de force push.
 
 - Suivi des demandes : lire `SUIVI.md`. Chaque vague d'agents comprend des agents dédiés à l'optimisation (règle de Valentin).
+- **Périmètre (règle de Valentin) :** faire ce qu’il demande, rien à côté, agents compris. Pas d’alerte ni de recherche sur ce qu’il n’a pas demandé (son serveur et sa facturation sont gérés par lui). Ses demandes permanentes sur le jeu (optimisation continue) restent valables. Recopier cette règle dans chaque consigne d’agent.

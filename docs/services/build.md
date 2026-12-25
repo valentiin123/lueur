@@ -80,9 +80,7 @@ Aucun Mac connu dans le dépôt (`docs/tech/moteur-metal.md` parle d'un Mac « l
 | Colab CPU (déjà en place) | dynamique, 12 h max [V] | ~2 vCPU / 12 Go [?] : pas plus rapide | non | nul ; en gratuit, l'usage hors notebook est non prioritaire et peut être coupé [V] | nulle | https://research.google.com/colaboratory/faq.html |
 | Azure for Students | 100 $ sur 12 mois [V] | VM au choix (ex. 8 cœurs, quotas [?]) | non [V] | crédit épuisé = arrêt [?] ; éteindre (désallouer) la VM | moyen (SSH) | https://azure.microsoft.com/en-us/free/students |
 | Cloud Shell | 50 h/semaine [V] | petite [?] | non [?] | nul | peu utile | https://cloud.google.com/shell/docs/quotas-limits |
-| Oracle Always Free | **2 OCPU / 12 Go** au total [V] | ARM | oui à l'inscription [?] | instances inactives reprises [V] | n'apporte rien de plus au VPS | https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm |
 
-À vérifier : le VPS actuel est chez Oracle (noyau) avec 4 cœurs ARM ; si le compte est en Always Free, la limite officielle est désormais 2 OCPU : contrôler la facturation dans la console [?].
 
 ## 4. Classement et recommandation
 1. Demander GitHub Education (Pro) puis réduire les minutes : simulateur sur demande, cache cargo, mode IPA seule. Le dépôt peut rester privé pour environ 24 runs de test ou 58 IPA par mois (estimation).

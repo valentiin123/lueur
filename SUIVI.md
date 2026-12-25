@@ -13,3 +13,4 @@
 | Bilan demande par demande (docs/bilan-demandes.md) ; manquent surtout apprentissage, son, vrai jeu, identité | bilan fait ; son et apprentissage lancés | |
 | Pompli v10 : élasticité modérée partout, pas d'aspect gélatine ; couleur et réactions v9 gardées ; **la montrer à Valentin** | en cours | sa-0-9b95026b |
 | Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
+| Autres services GPU gratuits comme Colab et Modal, et autres options de compilation (il a déjà GitHub Education ; Codemagic ne le tente pas) ; respecter les conditions d’usage | en cours | 2 agents de recherche |
