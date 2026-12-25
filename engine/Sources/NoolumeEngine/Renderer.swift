@@ -518,7 +518,7 @@ public final class Renderer {
                 e.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 e.setVertexBuffer(instances, offset: Int(d.first) * MemoryLayout<NoolumeProp>.stride, index: 2)
                 if inScene { load[3] += mesh.count / 3 * Int(d.count) }
-                e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: .uint32,
+                e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: mesh.type,
                                         indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: Int(d.count))
             }
         }
@@ -596,7 +596,10 @@ public final class Renderer {
             for list in casters { drawPlants(e, list) }
             if let scanned {
                 e.setRenderPipelineState(natureShadow)
+                // Closed meshes: the face towards the sun is always the nearest.
+                cull(e, true)
                 for list in casters { drawScanned(e, list, foliage: false, faded: nil, textured: false) }
+                cull(e, false)
                 e.setRenderPipelineState(natureLeafShadow)
                 for list in casters { drawScanned(e, list, foliage: true, faded: nil, textured: true) }
             }
