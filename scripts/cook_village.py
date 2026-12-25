@@ -29,6 +29,7 @@ import flat_uv
 from PIL import Image
 
 from bake_light import bake, lamps
+from pack_assets import pack_file
 
 ASTCENC = "5.7.1"
 # 28 bytes: position as fractions of the mesh box, uv as half floats.
@@ -509,9 +510,11 @@ def main():
         body += data
     result.parent.mkdir(parents=True, exist_ok=True)
     result.write_bytes(struct.pack("<4s2I", b"NVIL", 1, len(sections)) + table + body)
+    raw_size = result.stat().st_size
+    pack_file(result)
     print("village v%d: %d models, %d instances, %d clusters, %d meshes, %d vertices, %.1f MB"
           % (p["version"], len(models), len(instances), len(clusters), len(cooker.meshes), cooker.vertex_count,
-             result.stat().st_size / 1e6))
+             raw_size / 1e6))
     for tag, data, count in sections:
         print("  %s %8.2f MB  %d" % (tag.decode(), len(data) / 1e6, count))
 

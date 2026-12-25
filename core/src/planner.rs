@@ -608,12 +608,14 @@ impl Planner {
         }));
         let (mut triangles, mut near_triangles, mut scanned) = (0, 0, 0);
         let [mut main, mut near, mut far] = std::mem::take(&mut self.lists);
-        for list in [&mut main, &mut near, &mut far] {
+        // In view, scanned meshes mid hand-over are kept apart from the whole
+        // ones, which are then drawn without any test per pixel: two lists a
+        // bucket. Each list is resized once to its own length, so that it keeps
+        // its memory from one frame to the next.
+        main.resize_with(buckets * 2, Vec::new);
+        for list in [&mut near, &mut far] {
             list.resize_with(buckets, Vec::new);
         }
-        // In view, scanned meshes mid hand-over are kept apart from the whole
-        // ones, which are then drawn without any test per pixel.
-        main.resize_with(buckets * 2, Vec::new);
         let mut far_only = 0;
         // What the scanned kit adds in view over the plants it replaces.
         let (mut added_vertices, mut added_triangles) = (0.0f32, 0.0f32);

@@ -209,7 +209,7 @@ pub fn site() -> Option<&'static Site> {
 /// Puts the cooked village into the world, for the life of the process. Call
 /// it before the game is created. False when the file cannot be read.
 pub fn install(data: &[u8]) -> bool {
-    match Site::parse(data) {
+    match crate::pack::load(data).and_then(|d| Site::parse(&d)) {
         Some(s) => {
             let _ = SITE.set(s);
             true
@@ -1162,7 +1162,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cooked_village_loses_nothing_visible_to_the_box_test() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let data = std::fs::read(path).unwrap();
+        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
         let s = Site::parse(&data).unwrap();
         let meshes = triangles_of(&data);
         // Wind at its strongest setting (3) moves a vertex by less than this.
@@ -1243,7 +1243,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cooked_village_can_be_walked() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let s = Site::parse(&crate::pack::load(&std::fs::read(path).unwrap()).unwrap()).unwrap();
         for lean in [false, true] {
             let mut out = Visible { step: 1.0, ..Default::default() };
             let mut costs: [Vec<u32>; 4] = Default::default();
@@ -1280,7 +1280,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cooked_village_can_be_entered() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let s = Site::parse(&crate::pack::load(&std::fs::read(path).unwrap()).unwrap()).unwrap();
         assert!(!s.rooms.is_empty());
         for (n, room) in s.rooms.iter().enumerate() {
             let (cx, cz) = (room.inside.x, room.inside.z);
@@ -1307,7 +1307,7 @@ pub(crate) mod tests {
     #[test]
     fn a_door_never_opens_on_an_empty_house() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let s = Site::parse(&crate::pack::load(&std::fs::read(path).unwrap()).unwrap()).unwrap();
         for (n, room) in s.rooms.iter().enumerate() {
             let p = room.inside.local(room.door_at[0], room.door_at[1]);
             let out = if p[0].abs() - room.inside.half[0] > p[1].abs() - room.inside.half[1] { [p[0].signum(), 0.0] } else { [0.0, p[1].signum()] };

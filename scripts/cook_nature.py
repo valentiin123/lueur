@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 
 from cook_village import VERTEX, astcenc, read_glb, texture, unit_bytes
+from pack_assets import pack_file
 
 ARRAYS = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
 MAPS = {"albedo": (6, True), "normal": (5, False), "orm": (6, False)}
@@ -129,6 +130,7 @@ def main():
     result.write_bytes(struct.pack("<4sI", b"NNAT", len(header)) + header + b"\0" * (-start % 16) + blob)
     print(f"{result}: {result.stat().st_size / 1e6:.1f} MB, {len(kits)} kits, {len(meshes)} meshes, "
           f"{len(impostors)} impostors")
+    pack_file(result)
 
 
 if __name__ == "__main__":
