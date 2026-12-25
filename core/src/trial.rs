@@ -195,6 +195,11 @@ pub struct Run {
     /// Warm-up at the start of each slice (comparison) or only once (trial).
     pub warmup_s: f32,
     pub warmup_every_slice: bool,
+    /// Comparison: the variants run forth then back (a b c c b a), so a steady
+    /// warming weighs the same on each. One bucket per variant.
+    mirrored: bool,
+    /// Thermal state of the first frame and hottest one, warm-ups included.
+    pub heat: Option<(u32, u32)>,
     buckets: Vec<Bucket>,
     elapsed: f32,
     fps: u32,
@@ -210,17 +215,27 @@ impl Run {
         self
     }
 
+    /// Cadence held by a comparison: sets what counts as a slow frame.
+    pub fn hold(&mut self, fps: u32) {
+        self.fps = fps;
+        let limit = if fps <= 30 { 40.0 } else { 0.0 };
+        self.buckets.iter_mut().for_each(|b| b.limit_ms = limit);
+    }
+
     /// Ten one-minute slices after 10 s.
     pub fn trial() -> Self {
         Self::new((1..=10).map(|m| format!("min {m:<2}")).collect(), 60.0, 10.0, false)
     }
-    /// One slice per label, each with its own warm-up.
+    /// Two slices per label (forth and back), each with its own warm-up: 30 s
+    /// measured per label, as before.
     pub fn comparison(labels: &[&str]) -> Self {
-        Self::new(labels.iter().map(|l| l.to_string()).collect(), 30.0, 8.0, true)
+        let mut run = Self::new(labels.iter().map(|l| l.to_string()).collect(), 15.0, 8.0, true);
+        run.mirrored = true;
+        run
     }
     fn new(labels: Vec<String>, slice_s: f32, warmup_s: f32, warmup_every_slice: bool) -> Self {
         let buckets = vec![Bucket::default(); labels.len()];
-        Self { labels, slice_s, warmup_s, warmup_every_slice, buckets, elapsed: 0.0, fps: 60 }
+        Self { labels, slice_s, warmup_s, warmup_every_slice, mirrored: false, heat: None, buckets, elapsed: 0.0, fps: 60 }
     }
 
     /// Slice being run and seconds spent in it, warm-up included.
@@ -237,8 +252,14 @@ impl Run {
         }
     }
 
+    /// Label run during a time slice.
+    pub fn variant(&self, slice: usize) -> usize {
+        let n = self.labels.len();
+        if self.mirrored && slice >= n { (2 * n).saturating_sub(slice + 1) } else { slice.min(n - 1) }
+    }
+
     pub fn duration(&self) -> f32 {
-        let n = self.labels.len() as f32;
+        let n = self.labels.len() as f32 * if self.mirrored { 2.0 } else { 1.0 };
         if self.warmup_every_slice { n * (self.slice_s + self.warmup_s) } else { self.warmup_s + n * self.slice_s }
     }
 
@@ -257,8 +278,11 @@ impl Run {
         let (i, t) = self.position();
         let warm = if self.warmup_every_slice { t < self.warmup_s } else { self.elapsed < self.warmup_s };
         self.elapsed += s.frame_ms / 1000.0;
-        if !warm && i < self.buckets.len() {
-            self.buckets[i].push(s);
+        let (first, max) = self.heat.unwrap_or((s.thermal, s.thermal));
+        self.heat = Some((first, max.max(s.thermal)));
+        let variant = self.variant(i);
+        if !warm {
+            self.buckets[variant].push(s);
         }
     }
 
@@ -419,7 +443,9 @@ mod tests {
     fn comparison_has_one_row_per_mode() {
         let r = run(Run::comparison(&["a", "b", "c"]), sample(16.667, 8.0, 0));
         assert_eq!(r.report("c").lines().count(), 5);
-        assert!((r.duration() - 114.0).abs() < 0.1);
+        assert!((r.duration() - 138.0).abs() < 0.1);
+        assert_eq!((0..6).map(|i| r.variant(i)).collect::<Vec<_>>(), [0, 1, 2, 2, 1, 0]);
+        assert!(r.csv().lines().skip(1).all(|l| l.rsplit(',').next().and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n.abs_diff(1800) <= 3)));
         assert_eq!(r.csv().lines().count(), 4);
     }
 
