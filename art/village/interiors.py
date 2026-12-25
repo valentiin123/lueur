@@ -16,6 +16,7 @@ import homes
 import houses
 import kit
 import realism
+import support
 import upstairs
 from kit import Piece
 from mesh import (BARK, BRICK, CLAY, FLAG, FLAT, GLOW, LINEN, METAL, PLANK, PLASTER, RUBBLE, SOIL, STONE, THATCH,
@@ -33,11 +34,12 @@ class Room:
         self.hx, self.hz = w / 2 - WALL, d / 2 - WALL
         self.height = spec["volumes"][0].get("ground", houses.GROUND)
         self.door = built.door
-        self.upper_holes = getattr(built, "upper", [])
         others = houses.footprints(spec)[1:]
         # openings that lead outside (not into another wing)
         self.holes = [h for h in built.holes
                       if not any(abs(h[0] - ox) < ow / 2 and abs(h[1] - oz) < od / 2 for ox, oz, ow, od, _ in others)]
+        self.upper_holes = [h for h in getattr(built, "upper", [])
+                            if not any(abs(h[0] - ox) < ow / 2 and abs(h[1] - oz) < od / 2 for ox, oz, ow, od, _ in others)]
         self.p = Piece()
         self.blocks = []
         self.stair = None
@@ -500,12 +502,12 @@ def mill(room, rng):
             rot=math.atan2(-(back + 0.34 - sz), ux - sx))
     room.block(0.45, back + 0.3, 0.55, 0.28)
     # stacked sacks, the beam scale, scoop, ladder to the loft, broom, mice
-    for i, (x, z, y) in enumerate(((hx - 0.2, -0.05, 0), (hx - 0.2, 0.28, 0), (hx - 0.21, 0.6, 0), (hx - 0.21, 0.12, 0.3),
-                                   (hx - 0.22, 0.44, 0.3), (hx - 0.23, 0.29, 0.58))):
+    for i, (x, z, y) in enumerate(((hx - 0.2, -0.6, 0), (hx - 0.2, -0.27, 0), (hx - 0.21, 0.05, 0), (hx - 0.21, -0.43, 0.3),
+                                   (hx - 0.22, -0.11, 0.3), (hx - 0.23, -0.26, 0.58))):
         p.o.ball((x, FLOOR + 0.16 + y, z), (0.19, 0.17, 0.15), LINEN, kit.tint("#cdb88c", rng), 9, 14)
         p.o.lathe([(0.05, 0), (0.025, 0.035), (0.045, 0.075), (0.001, 0.07)], (x - 0.13, FLOOR + 0.27 + y, z), LINEN,
                   linear("#c4ac7e"), 10, rot=rot_z(0.7))
-    room.block(hx - 0.22, 0.28, 0.23, 0.5)
+    room.block(hx - 0.22, -0.27, 0.23, 0.5)
     px = hx - 0.6
     p.o.tube([(px, FLOOR, -0.55), (px, 0.95, -0.55)], 0.025, PLANK, linear(kit.BEAM), 10)
     p.o.tube([(px - 0.28, 0.94, -0.55), (px + 0.28, 0.9, -0.55)], 0.014, METAL, linear(kit.IRON), 8)
@@ -587,4 +589,7 @@ def build(name, spec, house, k=0):
         upstairs.steps(room.p, rng, got)
         jetty = spec["volumes"][0].get("jetty", 0.14)
         room.upper = upstairs.room_upstairs(room, got, name, k, room.upper_holes, jetty)
+    gone = support.drop_unsupported(room.p.o, FLOOR)
+    if gone:
+        print("interior %s %d: %d unsupported triangles left out" % (name, k, gone))
     return room

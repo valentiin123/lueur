@@ -58,6 +58,11 @@ INSIDE = {
         ("tisserand", "h_thatch_b"), ("menuisier", "h_thatch_b:1"), ("horloger", "h_tall"), ("dortoir", "h_long"),
         ("cuisine", "h_ell"), ("berger", "h_stone"))},
     "seuil": ("h_bakery", (1.2, 1.05, 3.0), (0.75, 0.55, 0.0), "day"),
+    "grange": ("h_barn", None, None, "day"),
+    "tour": ("h_tower", None, None, "day"),
+    # upstairs, from a front corner of the storey
+    "etage_auberge": ("h_inn", (1.5, 2.85, 1.2), (-1.0, 1.9, -0.8), "dusk"),
+    "etage_fleurs": ("h_flower", (1.15, 2.6, 1.0), (-0.6, 1.7, -0.6), "day"),
 }
 # sun direction, sun colour, sky light, ground bounce, sky top, horizon, night amount
 HOURS = {
@@ -435,7 +440,7 @@ class Scene:
             c, q = math.cos(room["room"]["yaw"]), math.sin(room["room"]["yaw"])
             dx, dz = eye[0] - cx, eye[2] - cz
             w, h, d = room["room"]["size"]
-            within = abs(c * dx - q * dz) < w / 2 and abs(q * dx + c * dz) < d / 2 and abs(eye[1] - cy) < h
+            within = abs(c * dx - q * dz) < w / 2 and abs(q * dx + c * dz) < d / 2 and abs(eye[1] - cy) < h + 1.6  # upstairs included
             near = any(math.dist(eye, o["center"]) < room["draw_distance"]  # seen through: from its outer side only
                        and (eye[0] - o["center"][0]) * math.sin(o["yaw"]) + (eye[2] - o["center"][2]) * math.cos(o["yaw"]) > -0.2
                        and in_view(view_proj, o["center"], max(o["width"], o["height"]))
