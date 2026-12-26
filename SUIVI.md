@@ -15,7 +15,7 @@
 | Pompli v10 : élasticité modérée partout | livrée (art/pompli-v10), montrée à Valentin, attend son avis | terminé |
 | Recherche services gratuits et étudiants | faite, dans docs/services/ ; inscriptions à faire par Valentin ; réduction des minutes CI lancée | terminé |
 | Autres GPU gratuits et autres options de compilation | fait : docs/services/gpu2.md et build2.md ; aucune inscription | terminé |
-| Intégrer Pompli v10 (validé) dans le jeu | en cours (feat/pompli) | sa-1-2973ad28 |
+| Intégrer Pompli v10 (validé) dans le jeu | livré en 0.18.0, non essayé sur iPhone | terminé |
 | Saut au toucher à droite, avec animation ; physique et collisions refaites | livrée en 0.17.0 (af78878), non essayée sur iPhone ; 12 traversées restantes au robot pour 0 visé | terminé |
 | Autres services avec GPU (3D et autres) ; analyse seulement | en cours | sa-4-02219a49 |
 | Changements au loin restants (village, pointillé MSAA) | en cours (fix/lointain-2) | sa-2-a8682e6d |
@@ -24,7 +24,7 @@
 | Apprentissage, 1re tranche (feat/apprentissage) : cœur codé, pas branché au jeu | attend les décisions et éléments de Valentin | terminé |
 | Optimisations réunies et relues (perf/reunion-2 7f75727) | proposées à la 0.17 | sa-0-4f9980b8 |
 | 0.17.0 : saut, physique, caméra, étages, son | livrée (af78878), non essayée sur iPhone ; 12 traversées restantes | terminé |
-| 0.18.0 : Pompli v10 dans le jeu, au loin, herbe, physique, Pompli allégé | pas livrée au premier passage, agent relancé | sa-0-9f69016b |
-| Physique : traversées et largeur de Pompli | faite (fix/physique-2), 0 traversée au robot, à intégrer en 0.18 | sa-0-9f69016b |
-| Optimisation : coût de Pompli | faite (perf/pompli 07ef23a), à relire et intégrer en 0.18 | sa-0-9f69016b |
+| 0.18.0 : Pompli v10 dans le jeu, au loin, herbe, physique, Pompli allégé | livrée : `04-builds/noolum-0.18.0-9774818-unsigned.ipa`, run 51895862079 (simulateurs, 13 tests, 0 échec) ; non essayée sur iPhone | terminé |
+| Physique : traversées et largeur de Pompli | intégrée en 0.18.0, resserrement branché sur Pompli (8 % au plus) | terminé |
+| Optimisation : coût de Pompli | relue et intégrée en 0.18.0 ; gain non mesuré sur iPhone | terminé |
 | Portes à 0,92 m (fix/portes 78346e7) et 2 régressions du robot | faites, caméra en hausse sur certaines mesures ; relecture en cours, hors 0.18 | sa-0-50fd7ea5 |

@@ -1,6 +1,6 @@
 # Passation 0.18.0
 
-Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `feat/pompli`, `fix/lointain-2`, `perf/herbe`, `fix/physique-2`, `perf/pompli`. IPA et run : voir `SUIVI.md`.
+Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `feat/pompli`, `fix/lointain-2`, `perf/herbe`, `fix/physique-2`, `perf/pompli`. IPA `noolum-0.18.0-9774818-unsigned.ipa` (Drive `04-builds/`, 122 451 761 octets, taille vérifiée par rclone), run 51895862079 vert avec simulateurs (13 tests, 0 échec).
 
 ## Fait
 - Pompli v10 remplace le héros provisoire, saut compris. Ombre et lueur sur le sol sous ses pieds, étages compris.
@@ -15,6 +15,7 @@ Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est 
 - Marche et course : pas peu visibles de dos.
 
 ## Non atteint ou non prouvé
+- Relecture (règle 4) non faite sur les correctifs écrits pendant l'intégration (resserrement et pas en virage, lumière, shaders) ni sur `cook_pompli.py`.
 - Marche au village : pire pas 2,57 % pour 1,5 % visé ; champs 1,08 % (0,16 : 0,92 %).
 - Pointillé à l'arrêt (`village2`) : 3,5 % des pixels (0,16 : 1,72 %), plus de surface en fondu avec la bande longue.
 - Niveaux de loin de Pompli : 1,4 % de ses pixels à 4,6 m. Vérifié à l'aperçu en reculant de 1 cm par image : mêmes écarts avec et sans, aucun saut. Pas vérifié en Metal.
