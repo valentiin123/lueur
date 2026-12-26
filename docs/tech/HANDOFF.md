@@ -1,3 +1,20 @@
+# Passation 0.19.0
+
+Noolum 0.19.0 (19). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/portes-relue`.
+
+## Fait
+- Neuf habitants non humains à leurs routines (`docs/design/habitants.md`), routines recuites sur le village aux portes élargies. Ils poussent doucement le héros (`Site::walk`, glisse le long des murs).
+- Lumière de Pompli progressive au seuil des portes (`pompli-moteur.md`).
+- Portes élargies ; escaliers réels à la cuisson : 0,66 m dans `h_potion`, `h_flower` (ses deux foyers, dont « h_flower_1 »), `h_tower` ; 0,86 m `h_narrow` ; 0,90 m ailleurs. Le héros (0,82 m) reste plus large que les trois premiers.
+- Moteur : un fichier de personnages sans texture ne demande plus une liste vide au cœur (`Cooked.decode`).
+- Visibilité du dépôt : uniquement par `~/.hermes/scripts/lueur_public.py <minutes>`.
+
+## Non relu par un second agent (règle 4)
+Résolution des fusions, poussée par `walk`, mélange de lumière au seuil, `Cooked.decode`, ligne d'escalier dans `build.py`.
+
+## Non prouvé
+Tout sur iPhone 13 : habitants (aspect, mouvement, chauffe, cadence), relais tramés, seuil des portes, escaliers. Plafonds caméra du robot toujours dépassés, aucun relevé.
+
 # Passation 0.18.0
 
 Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `feat/pompli`, `fix/lointain-2`, `perf/herbe`, `fix/physique-2`, `perf/pompli`. IPA `noolum-0.18.0-9774818-unsigned.ipa` (Drive `04-builds/`, 122 451 761 octets, taille vérifiée par rclone), run 51895862079 vert avec simulateurs (13 tests, 0 échec).
