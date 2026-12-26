@@ -31,5 +31,7 @@
 | Rapprocher le Pompli du jeu du v10 validé | 4 passes, fourrure en nuage non atteinte (feat/pompli-fourrure-2 86d38f3), options chiffrées en attente du choix de Valentin ; crâne brûlé et halo demandés à la 0.19 | sa-0-4bbfad6c |
 | Relecture et optimisation des correctifs de la 0.18 | faite (perf/018-relue 8bc9021), prise par la 0.19 | terminé |
 | 0.19.0 : habitants dans le jeu, portes, lumière au seuil, halo, teinte | livrée (1d1804f), non essayée sur iPhone ; plafonds caméra dépassés | terminé |
-| Optimisation : travail par sommet (perf/sommets-5) | faite, à relire | sa-0-bab0bfa3 |
-| Caméra : repasser sous les plafonds du robot | en cours (fix/camera-5) | sa-1-571fa2c9 |
+| Optimisation : travail par sommet (perf/019-relue 2fac665) | relue, aucun défaut ; prise par la 0.20 | sa-0-b802eb1f |
+| Caméra : repasser sous les plafonds du robot (fix/camera-5 6206ad4) | plafonds tenus, 32 pièces sur 33 au hasard ; relecture dans la 0.20 | sa-0-b802eb1f |
+| 0.20.0 : caméra, dessin des formes | en cours | sa-0-b802eb1f |
+| Optimisation : démarrage et mémoire (perf/demarrage) | en cours | sa-1-db49ceaa |
