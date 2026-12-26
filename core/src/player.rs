@@ -499,7 +499,8 @@ impl Player {
         };
         // Up quickly but not in one go: a terrace edge is no jump.
         let raise = (floor - c.eye[1]).max(0.0);
-        c.raise = if settle { raise } else { raise.min(c.raise + 1.5) };
+        // Down no faster than it climbs: stopping short of an edge is no drop.
+        c.raise = if settle { raise } else { raise.clamp((c.raise - CLIMB * dt).max(0.0), c.raise + 1.5) };
         c.eye[1] += c.raise;
         // Indoors, out of the wall or the ceiling the arm left it in.
         let out = site.filter(|_| c.inside > 0.0).map_or([0.0; 3], |v| {
