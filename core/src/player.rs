@@ -52,6 +52,10 @@ const CLIMB_AHEAD: [f32; 6] = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
 const EYE_ROOM: f32 = 0.2;
 const NUDGE: f32 = 0.3;
 const NUDGE_SPEED: f32 = 1.5;
+/// Half-life of the first smoothing of where the nudge aims.
+const NUDGE_AIM: f32 = 0.02;
+/// A step of the eye this short is a still picture.
+const STILL: f32 = 0.008;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -98,6 +102,10 @@ struct Camera {
     ahead: [f32; 2],
     /// Smoothed offset of the eye out of walls and ceilings.
     nudge: V3,
+    /// Where the nudge aims, smoothed once already.
+    aim: V3,
+    /// The last step of the eye about the walker's head.
+    step: V3,
     /// Smoothed height followed.
     anchor: f32,
     focus: V3,
@@ -507,11 +515,22 @@ impl Player {
             let out = eased_out(v, c.eye, head);
             scale(out, c.inside)
         });
+        let held = c.nudge;
         for k in 0..3 {
             let most = NUDGE_SPEED * dt;
-            c.nudge[k] = if settle { out[k] } else { c.nudge[k] + ((out[k] - c.nudge[k]) * ease(dt, 0.06)).clamp(-most, most) };
+            c.aim[k] = if settle { out[k] } else { c.aim[k] + (out[k] - c.aim[k]) * ease(dt, NUDGE_AIM) };
+            c.nudge[k] = if settle { out[k] } else { c.nudge[k] + ((c.aim[k] - c.nudge[k]) * ease(dt, 0.06)).clamp(-most, most) };
         }
         c.eye = add(c.eye, c.nudge);
+        // Indoors the nudge does not let the eye turn back on its last step.
+        if !settle && c.inside > 0.01 {
+            let moved: V3 = std::array::from_fn(|k| c.eye[k] - head[k] - c.offset[k]);
+            let own: V3 = std::array::from_fn(|k| c.nudge[k] - held[k]);
+            let kept = not_back(c.step, moved, own, NUDGE_SPEED * dt);
+            let fix: V3 = std::array::from_fn(|k| kept[k] - own[k]);
+            c.nudge = add(c.nudge, fix);
+            c.eye = add(c.eye, fix);
+        }
         // Whatever moved it, the eye never crosses the picture in one step.
         let from = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
         let step = [from[0] - c.offset[0], from[1] - c.offset[1], from[2] - c.offset[2]];
@@ -526,7 +545,10 @@ impl Player {
                 c.eye[1] = c.eye[1].max(g + 0.11);
             }
         }
-        c.offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
+        let offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
+        let step: V3 = std::array::from_fn(|k| offset[k] - c.offset[k]);
+        c.step = if settle { [0.0; 3] } else { remembered(c.step, step) };
+        c.offset = offset;
         // The eye close to geometry, or the line to it meeting some.
         let gets_in = |head: V3, eye: V3, room: f32, near: f32| {
             site.is_some_and(|v| {
@@ -590,6 +612,28 @@ impl Player {
         let c = &self.camera;
         View { eye: c.eye, target: add(c.eye, scale(c.dir, 5.2)) }
     }
+}
+
+/// What `not_back` compares the next step with: `step`, or the direction of
+/// `last` when the eye has just stopped, so that it does not go back after one
+/// still picture either. Held that once: 2 mm is under `STILL`.
+fn remembered(last: V3, step: V3) -> V3 {
+    let length = |v: V3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if length(step) <= STILL && length(last) > STILL { scale(last, 0.002 / length(last)) } else { step }
+}
+
+/// The nudge's step `own`, changed so that the eye's step `moved` does not go
+/// back on the one before, `last`; no longer than `most` once changed.
+fn not_back(last: V3, moved: V3, own: V3, most: f32) -> V3 {
+    let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (back, long) = (-dot(moved, last), dot(last, last));
+    // Under 1 mm the last step has no direction to speak of.
+    if back <= 0.0 || long <= 1e-6 {
+        return own;
+    }
+    let want = add(own, scale(last, back / long));
+    let far = dot(want, want).sqrt();
+    if far > most { scale(want, most / far) } else { want }
 }
 
 /// How far to move `eye` so that nothing is closer than `EYE_ROOM`, along the
@@ -755,6 +799,29 @@ mod tests {
             p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
         }
         assert!(p.feet()[1] < -0.3, "{:?}", p.feet());
+    }
+
+    #[test]
+    fn the_last_step_is_remembered_over_one_still_picture() {
+        let held = super::remembered([0.02, 0.0, 0.0], [0.001, 0.0, 0.0]);
+        assert!((held[0] - 0.002).abs() < 1e-6, "{held:?}");
+        // Only once, and never over a step that moves.
+        assert_eq!(super::remembered(held, [0.0; 3]), [0.0; 3]);
+        assert_eq!(super::remembered([0.02, 0.0, 0.0], [-0.01, 0.0, 0.0]), [-0.01, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_nudge_does_not_turn_the_eye_back() {
+        let last = [0.02, 0.0, 0.0];
+        // The arm holds still and the nudge pulls back: the pull is taken out.
+        let own = [-0.02, 0.01, 0.0];
+        assert_eq!(super::not_back(last, own, own, 0.025), [0.0, 0.01, 0.0]);
+        // Going on, or coming from a still eye: left alone.
+        assert_eq!(super::not_back(last, last, own, 0.025), own);
+        assert_eq!(super::not_back([0.0; 3], own, own, 0.025), own);
+        // Against a long step back of the arm, only as fast as the nudge goes.
+        let kept = super::not_back(last, [-0.2, 0.0, 0.0], [0.0; 3], 0.025);
+        assert!((kept[0] - 0.025).abs() < 1e-6 && kept[1] == 0.0);
     }
 
     #[test]

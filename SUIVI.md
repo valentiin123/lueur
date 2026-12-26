@@ -34,6 +34,7 @@
 | Optimisation : travail par sommet (perf/019-relue 2fac665) | relue, aucun défaut ; prise par la 0.20 | sa-0-b802eb1f |
 | Caméra : repasser sous les plafonds du robot (fix/camera-5 6206ad4) | plafonds tenus, 32 pièces sur 33 au hasard ; relecture dans la 0.20 | sa-0-b802eb1f |
 | 0.20.0 : caméra, dessin des formes | livrée (c25254c), non essayée sur iPhone ; léger tremblement de caméra à corriger | terminé |
-| Optimisation : démarrage et mémoire (perf/demarrage-relue 94a5129) | relue ; prise par la 0.21 ; la suite demande des mesures iPhone | sa-0-7ec8bda2 |
-| Caméra : léger tremblement (fix/camera-6) | corrigé au robot ; relecture et livraison dans la 0.21 | sa-0-7ec8bda2 |
+| Optimisation : démarrage et mémoire (perf/demarrage-relue 94a5129) | livrée en 0.21.0 ; la suite demande des mesures iPhone | terminé |
+| Caméra : léger tremblement (fix/camera-6) | relue, complétée et livrée en 0.21.0 ; non jugé à l'œil sur iPhone | terminé |
+| 0.21.0 : tremblement de caméra, démarrage | livrée (ee642c6), non essayée sur iPhone | terminé |
 | Optimisation : calcul par pixel du shader de scène (perf/pixels-scene) | en cours | sa-1-5211410a |

@@ -153,6 +153,42 @@ Code relu, aucune correction. Refait sur le VPS (même village cuit 0.19) : les 
 
 Saut de vue en pièce, mesuré image par image (186 278 images, sonde temporaire non commitée), avant → après : direction au plus 3,4° → 3,4° ; déplacement de l'œil par rapport à la tête au plus 0,35 → 0,35 m (la limite `EYE_SPEED`) ; images au-delà de 0,25 m 1 416 → 1 174. Allers-retours de plus de 1 cm : 566 → 943 (plus de 3 cm : 341 → 490 ; plus de 10 cm : 29 → 29), au plus 3 d'affilée (avant : 2). Pas de tremblement soutenu ; non jugé à l'œil sur iPhone.
 
+## Tremblement de l'œil dedans (fix/camera-6)
+
+Aller-retour : deux pas de suite de l'œil, par rapport à la tête, qui se contredisent (produit scalaire négatif), tous deux de plus de 1 cm. Compté par le robot (`Shake`), pièces et étages, village cuit 0.19, mêmes 4 284 lieux.
+
+### Attribution (chaque ajout de la 0.20 coupé seul, > 1 cm pièces + étages)
+| Coupé | rien | dégagement de l'œil | sol en avance | descente lente | minimum de porte |
+|---|---|---|---|---|---|
+| Allers-retours | 977 | **600** | 977 | 977 | 1 026 |
+
+La 0.19.0 en a 627. La cause est le dégagement de l'œil : sa correction, jusqu'à 2,5 cm par image, contredit le mouvement du bras puis le laisse reprendre. Le couper remet la caméra dans la géométrie (2 603 → 3 873, plafond 3 660) : il reste.
+
+### Algorithme (retenu après essais, écrit avant le code final)
+1. La cible du dégagement est lissée une première fois (demi-vie 0,02 s) avant le lissage existant (0,06 s) : une cible qui change d'un coup ne donne plus un à-coup.
+2. Dedans, si le pas net de l'œil revient sur le pas précédent (`pas · avant < 0`), le dégagement retire cette composante, sans dépasser sa vitesse (1,5 m/s, soit 2,5 cm par image). Il absorbe donc aussi un petit recul venu du bras. Un vrai demi-tour passe à l'image suivante : le pas précédent n'a alors plus de composante qui s'y oppose.
+
+Coût par pas : une vingtaine d'opérations, aucune lecture du champ, aucune allocation, 24 octets d'état (cible lissée, dernier pas). Dehors et GPU : rien.
+
+Écartés : lissage seul plus long (demi-vie 0,15 s : 757, géométrie 3 044) ; jeu mécanique sur la cible (PLAY 6 cm : 820, bras court 3 319, au-dessus du plafond) ; gradient adouci seul (836 à 940) ; ne retirer que la part propre du dégagement (882).
+
+### Résultats (mêmes lieux ; pièces + étages, 186 032 images)
+| Mesure (plafond) | 0.19.0 | 0.20.0 | fix/camera-6 |
+|---|---|---|---|
+| Allers-retours > 1 cm (627) | 627 | 977 | 624 |
+| > 3 cm / > 10 cm | 362 / 35 | 503 / 29 | 366 / 28 |
+| Au plus d'affilée | 2 | 3 | 3 |
+| Retour après un pas immobile (> 1 cm de part et d'autre) | 73 | 89 | 125 |
+| Pièces : géométrie (3 660) | 3 880 | 2 603 | 2 704 |
+| Pièces : héros masqué (2 200) | 1 942 | 1 834 | 1 864 |
+| Pièces : bras court (3 095) | 3 107 | 2 890 | 2 906 |
+| Étage : géométrie (1 597) | 626 | 292 | 318 |
+
+Dehors inchangé aux arrondis près (bras court 4, saut 0). Traversées, immobile, piégé, chute : 0 ; le test robot échoue encore sur la seule pièce non atteinte au hasard (32 sur 33, comme avant). Contreparties : un peu plus de vues dans la géométrie qu'en 0.20.0 (+101), et plus de retours séparés par une image immobile. Les comptes diffèrent un peu de la sonde de la 0.20.0 (566 → 943), non commitée. Non jugé à l'œil, non essayé sur iPhone, pas de relecture par un second agent.
+
+### Relecture et correction (0.21)
+Relu par un second agent ; nombres refaits : 624, 366, géométrie 2 704 confirmés. Le retrait du recul ne regardait que le dernier pas : après une image immobile, le retour passait (89 → 125). Jugement : un aller-retour isolé de 1 à 3 cm avec une pause se voit peu (environ 0,07 % des images), mais il est corrigé car peu coûteux : la direction du dernier pas est retenue pendant une image immobile (pas ≤ 8 mm), une seule fois. Aucun état en plus, quelques opérations par pas. Essayés (mêmes lieux ; > 1 cm / retours après pause) : 5 mm 627 / 92, 7 mm 627 / 76, 8 mm 626 / 65, 10 mm 628 / 53 (au-dessus du plafond). Plafond ajouté au robot : 73 retours après pause (0.19.0). Limite : une partie des retours est seulement retardée (2 à 3 images immobiles : 539 → 585 avec > 1 cm, sonde temporaire ; au plus 3 images : 998 → 981). Non jugé à l'œil, non essayé sur iPhone.
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
