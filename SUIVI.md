@@ -43,8 +43,8 @@
 | 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone | terminé |
 | Optimisation : triangles du village (6766d42) | rien de gardé, pas de gain notable | terminé |
 | Vrai jeu : première tranche « les lueurs du soir » (feat/jeu be733c8) | codée ; relecture et livraison dans la 0.23 ; 4 choix à valider par Valentin | sa-0-00014521 |
-| Pompli mouillé | 3 essais dans le moteur non convaincants (feat/mouille-2 bcae374) ; image de référence Blender à faire valider par Valentin avant tout code | en cours |
+| Pompli mouillé | brouillon de référence Blender (art/pompli-mouille 38e0072), 2e version en cours ; rien dans le moteur avant validation de Valentin | sa-0-c5ec6d0e |
 | Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
 | **GitHub a désactivé le dépôt (26/12)** : plus de push, de CI ni de passage en public tant que GitHub n’a pas répondu à Valentin ; la 0.23.0 attend (release/0.23, local) | bloqué | Valentin |
-| Optimisation : plants() sur plusieurs fils (perf/plantes-fils) | en cours |  |
+| Optimisation : plants() sur plusieurs fils (795e66e) | rejeté (chaleur) ; gain sur 1 fil à vérifier (perf/plantes-un) | sa-0-9adba2f9 |
