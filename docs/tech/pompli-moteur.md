@@ -165,3 +165,24 @@ Alpha-to-coverage écarté : avec MetalFX temporel (iPhone 13) la scène n'a qu'
 | C. deux couches | A, puis les `n/k` premières mèches **redessinées** en touffes translucides : ruban plus long et plus large, 2 à 3 fibres tracées par l'alpha (`fract` en travers), « par-dessus » prémultiplié, test de profondeur sans écriture, sans tri (teintes voisines) ; contre-jour ajouté au bord | +3 `n/k` triangles, +5 `n/k` sommets ; fragments mélangés : à mesurer ; 0 octet (même tampon) ; O(n) sommets, rien sur le CPU |
 
 Jugées sur images par l'aperçu GLSL (pas le Metal). Risque propre à C : sans vecteur de mouvement, MetalFX peut traîner sur les touffes (non mesurable ici).
+
+### Résultat (aperçu GLSL, pas le Metal ; rien n'est mesuré sur iPhone ; Metal et Swift non compilés)
+
+Retenu : C. Longueurs, mèches groupées et bouclées, teintes par touffe à la cuisson ; voile = la moitié du préfixe redessinée après ciel et eau. B écartée (visage enfoui, 1,9 M fragments à 1000 px). A seule : aiguilles.
+
+| face, au repos | passe 2 | après |
+|---|---|---|
+| triangles de près | ~78 000 | ~111 000 (+33 036) |
+| triangles à 4,6 m (calculé) | ~45 000 | ~65 600 (+20 600) |
+| pixels couverts, 4,6 m, 1170 px | 29 151 | 29 539, plus 40 640 fragments mélangés |
+| idem 2,2 m | 131 638 | 133 774, plus 223 363 fragments mélangés |
+
+Chaque fragment du voile repasse tout l'éclairage (`pompli_surface`, ombre comprise) : environ 2,4 fois (4,6 m) à 2,7 fois (2,2 m) plus de pixels ombrés pour le héros. **Sur un téléphone qui chauffe, c'est cher pour le gain obtenu.** Premier levier si on le garde : éclairer le voile au sommet.
+
+Jugement à l'image (un rendu à la fois, sans référence) : nuage 5/10 pour la référence, 4 pour la 0.18.0, 4,5 après. L'objectif n'est **pas atteint** : toujours feutré ou paille, liseré de lumière faible, dessous des pieds lisse.
+
+Ce qu'il faudrait : un essai à 81 830 mèches (245 490 triangles de poil, fichier 2,9 Mo) reste feutré, donc la densité seule ne suffit pas. Pistes **non essayées, coût non mesuré** : ombre des mèches entre elles, lumière transmise vue du soleil, mèches plus fines avec plusieurs échantillons (absents avec MetalFX temporel).
+
+Relevé à la relecture : le halo de la passe 2 était dessiné avant le ciel, qui le recouvrait ; il passe après (`Renderer.swift`). Le code de cette section n'a pas été relu par un tiers.
+
+`check_pompli_lod.py` (sans le voile) : niveau continu à 4,6 m, 1,43 % des pixels à plus de 4/255 ; à 6 m, 1,49 %.
