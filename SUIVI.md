@@ -43,6 +43,6 @@
 | 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone | terminé |
 | Optimisation : triangles du village (6766d42) | rien de gardé, pas de gain notable | terminé |
 | Vrai jeu : première tranche « les lueurs du soir » (feat/jeu be733c8) | codée ; relecture et livraison dans la 0.23 ; 4 choix à valider par Valentin | sa-0-00014521 |
-| Pompli mouillé (feat/mouille bd3fe74) | aperçu peu convaincant (paille), 2e passe en cours | sa-1-65c79ec9 |
+| Pompli mouillé | 2e passe (feat/mouille d1d2ad7) pas convaincante, hors 0.23 ; 3e essai avec mèches préparées à la cuisson (feat/mouille-2) | sa-0-a9faa64d |
 | Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
