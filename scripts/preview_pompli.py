@@ -133,23 +133,87 @@ void main() {
     v_gloss = (kind == 0 || kind == 4 || kind == 5) ? 1.0 : 0.0;
 }"""
 
-# Approximation of the engine's dusk light and neutral tone curve.
+# The engine's light (sun, open-sky ambient, part of the albedo) and tone curve,
+# without shadows, fog or MetalFX. "crepuscule" is made up: the game has one sun.
+NEW = "premultiplied" in MSL
+LIGHTS = {"jour": (1.0, 1.0), "crepuscule": (0.22, 0.45)}
 PIXEL = """#version 330
 in vec3 v_world, v_normal, v_albedo, v_glow;
 in float v_gloss;
 struct Uniforms { mat4 viewProjection; vec4 eye; };
 uniform Uniforms u;
+uniform float sun_share = 1.0, sky_share = 1.0, part = 0.28;
 out vec4 color;
 void main() {
-    vec3 n = normalize(v_normal), sun = normalize(vec3(-0.5, 0.45, 0.75)), half_ = v_albedo * 0.5;
+    vec3 n = normalize(v_normal), sun = normalize(vec3(-0.74, 0.15, 0.40));
     float wrap = clamp((dot(n, sun) + 0.12) / 1.12, 0.0, 1.0);
-    vec3 c = half_ * (vec3(2.90, 1.80, 1.08) * wrap * 0.35 + vec3(0.11, 0.105, 0.13) * (0.8 + 0.2 * n.y) * 2.0) + v_glow;
+    vec3 ambient = vec3(0.23, 0.32, 0.66) * (0.62 + 0.55 * n.y) * 0.8 + vec3(0.106, 0.103, 0.07) * (1.0 - 0.35 * n.y) * 1.15 + 0.03;
+    vec3 c = v_albedo * part * (vec3(2.90, 1.80, 1.08) * wrap * sun_share + ambient * sky_share) + v_glow;
     if (v_gloss > 0.0) {
         vec3 view = normalize(u.eye.xyz - v_world);
-        c += vec3(0.25, 0.22, 0.35) * (0.03 + 0.8 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0));
+        c += vec3(0.25, 0.3, 0.45) * sky_share * (0.03 + 0.8 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0));
     }
     color = vec4(c, 1.0);
 }"""
+
+
+def scene(vp, eye, size, q, light):
+    """Sky, ground and the quads of `pompli_quad_vertex`, behind the hero."""
+    day = light == "jour"
+    inv = np.linalg.inv(vp)
+    x = (np.arange(size) + 0.5) / size * 2 - 1
+    xx, yy = np.meshgrid(x, -x)
+    far = np.stack((xx, yy, 0 * xx + 0.5, 0 * xx + 1), -1) @ inv.T
+    ray = far[..., :3] / far[..., 3:] - eye
+    ray /= np.linalg.norm(ray, axis=-1, keepdims=True)
+    sky = np.array((0.42, 0.58, 0.85) if day else (0.035, 0.045, 0.10))
+    horizon = np.array((0.80, 0.78, 0.72) if day else (0.16, 0.09, 0.09))
+    img = sky + (horizon - sky) * np.clip(1 - ray[..., 1:2] * 5, 0, 1)
+    scale = q[0, 3]
+
+    def on_plane(point, normal):
+        d = ray @ normal
+        t = ((point - eye) @ normal) / np.where(np.abs(d) < 1e-6, 1e-6, d)
+        return t, eye + ray * t[..., None]
+
+    floor, at = on_plane(np.zeros(3), np.array((0.0, 1.0, 0.0)))
+    ground = floor > 0
+    img[ground] = (0.16, 0.19, 0.08) if day else (0.025, 0.03, 0.022)
+    lum = q[16, 3]
+    warm = np.array((1.0, 0.62, 0.32))
+
+    def disc(centre, radius):
+        return np.where(ground, np.linalg.norm(at[..., [0, 2]] - centre, axis=-1) / radius, 9.0)
+
+    def shade(centre, radius, alpha):
+        r = np.clip((disc(centre, radius) - 0.25) / 0.75, 0, 1)
+        return 1 - alpha * (1 - r * r * (3 - 2 * r))[..., None]
+
+    def gauss(r, width):
+        return (np.exp(-(r * width) ** 2) * np.clip(4 * (1 - r), 0, 1))[..., None]
+
+    img = img + gauss(disc(np.zeros(2), 0.60 * scale), 2.2) * warm * 0.10 * lum
+    img *= shade(np.zeros(2), 0.30 * scale, 0.44 if NEW else 0.55)
+    if NEW:
+        for i in range(2):
+            foot, turn = q[4 + i, :3], q[1]
+            model = np.array((0.085 * (2 * i - 1) + foot[0], foot[1]))
+            place = scale * np.array((turn[1] * model[0] - turn[0] * model[1], -turn[0] * model[0] - turn[1] * model[1]))
+            lift = min(max(foot[2] / 0.08, 0.0), 1.0)
+            img *= shade(place, 0.11 * scale * (1 + 0.3 * lift), 0.55 * (1 - 0.7 * lift))
+    middle = np.array((0.0, 0.25 * scale, 0.0))
+    away = (middle - eye) / np.linalg.norm(middle - eye)
+    right = np.cross((0, 1, 0), away); right /= np.linalg.norm(right)
+    up = np.cross(away, right)
+    centre = middle + away * 0.25 * scale
+    t, hit = on_plane(centre, away)
+    r = np.hypot((hit - centre) @ right, (hit - centre) @ up) / (0.55 * scale)
+    g = gauss(r, 2.5 if NEW else 0.55 / 0.245) * ((~ground) | (t < floor))[..., None]
+    if NEW:                      # premultiplied "over", as `pompli_light_fragment`
+        up_ = np.clip(hit[..., 1:2] / 0.30, 0, 1)
+        a = np.clip(g * 0.75 * min(lum, 1.1), 0, 0.8) * up_ * up_ * (3 - 2 * up_)
+        return img * (1 - a) + np.array((1.45, 0.86, 0.34)) / 1.15 * a      # written after exposure
+    return img + g * warm * 0.22 * lum
 
 
 def neutral(c):
@@ -260,6 +324,7 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     opt = dict(a[2:].split("=") for a in sys.argv[1:] if a.startswith("--"))
     size, dist, az = int(opt.get("size", 700)), float(opt.get("dist", 2.6)), float(opt.get("az", 18))
+    light, stats = opt.get("light", "jour"), {}
     poses = Path(args[0]).read_bytes()
     shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 80, i + 16).copy()
              for i in range(0, len(poses), 336)}
@@ -273,7 +338,8 @@ def main():
     for name in (args[2].split(",") if len(args) > 2 else shots):
         q = shots[name].reshape(20, 4)
         vp, eye = camera(dist, az, 8)
-        count = int(opt.get("strands", len(strands)))
+        # core `level`: what the game draws at this distance.
+        count = int(opt.get("strands", len(strands) * min(max((3.2 / dist) ** 1.3, 0.12), 1.0)))
         q[1, 3] = count
         q[17, 3] = 1.0
         q[18] = (1.0, 0.0, q[18, 2], len(strands))
@@ -281,9 +347,12 @@ def main():
             q[17, 3] = math.sqrt(len(strands) / count)
         msaa.use()
         ctx.enable(moderngl.DEPTH_TEST)
-        msaa.clear(0.035, 0.04, 0.075, 1.0)
+        msaa.clear(0.0, 0.0, 0.0, 0.0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
+            for k, v in zip(("sun_share", "sky_share", "part"), (*LIGHTS[light], 0.28 if NEW else 0.34)):
+                if k in prog:
+                    prog[k].value = v
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
         far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
         q[19] = (far * far * (3 - 2 * far), 127, 0, 0)
@@ -304,18 +373,12 @@ def main():
                 instanced=True)
         h.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=count)
         ctx.copy_framebuffer(fbo, msaa)
-        img = np.frombuffer(target.read(), "f4").reshape(size, size, 4)[::-1, :, :3]
-        # Halo, as `pompli_quad_vertex`: a soft warm disc behind him, only where he is not.
-        yy, xx = np.mgrid[0:size, 0:size]
-        t = 0.55 / dist
-        mid = vp @ np.array((0, 0.375, 0, 1))
-        cx, cy = (mid[0] / mid[3] + 1) / 2 * size, (1 - mid[1] / mid[3]) / 2 * size
-        rad = np.hypot(xx - cx, yy - cy) / (0.825 / dist / t * size / 2)
-        sky = np.all(np.abs(img - (0.035, 0.04, 0.075)) < 0.002, -1)[..., None]
-        halo = np.exp(-(rad * 0.55 / 0.245) ** 2) * np.clip(4 * (1 - rad), 0, 1)
-        img = img + sky * halo[..., None] * np.array((1.0, 0.62, 0.32)) * 0.22 * q[16, 3]
-        Image.fromarray((neutral(img) * 255).astype(np.uint8)).save(out / f"{name}.png")
-        print(name, end=" ")
+        raw = np.frombuffer(target.read(), "f4").reshape(size, size, 4)[::-1]
+        cover = raw[..., 3:]
+        img = raw[..., :3] + scene(vp, eye, size, q, light) * (1 - cover)
+        stats[name] = float(cover.sum())
+        Image.fromarray((neutral(img * 1.15) * 255).astype(np.uint8)).save(out / f"{name}.png")
+        print(f"{name} {stats[name]:.0f}px", end=" ")
 
 
 if __name__ == "__main__":

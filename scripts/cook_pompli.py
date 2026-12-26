@@ -104,6 +104,24 @@ def melted_local(X, origin, M0):
     return (sh.melt(world, origin, M0[:, 2]) - origin) @ M0
 
 
+def arch_shade(P, N):
+    """Darkening of the inner sides and roof of the arch: what tells the two legs apart."""
+    inward = np.clip(0.6 * -np.sign(P[:, 0]) * N[:, 0] - N[:, 2], 0, 1)
+    roof = inward * (1 - v10.ramp(0.045, 0.085, np.abs(P[:, 0])))
+    groove = 1 - v10.ramp(0.008, 0.038, np.abs(P[:, 0]))         # down the middle, front and back
+    return np.maximum(roof, 0.8 * groove) * (1 - v10.ramp(0.07, 0.135, P[:, 2]))
+
+
+def arm_shade(P):
+    """How much of the resting arms' shade a point of the body takes."""
+    out = np.zeros(len(P))
+    for side in (-1, 1):
+        a, d = sh.shoulder(side), sh.rest_axis(side)
+        u = np.clip((P - a) @ d, 0.045, 0.140)
+        out = np.maximum(out, 1 - v10.ramp(0.030, 0.085, np.linalg.norm(P - (a + d * u[:, None]), axis=1)))
+    return out
+
+
 # ---------------------------------------------------------------- skin
 def skin():
     V, Q = sh.surface_nets(S, 0.0145)
@@ -116,13 +134,9 @@ def skin():
     V[:, 2] = np.maximum(V[:, 2], 0.0015)
     T = triangles(Q)
 
-    shade = np.zeros(len(V))
-    for side in (-1, 1):
-        a, d = sh.shoulder(side), sh.rest_axis(side)
-        u = np.clip((V - a) @ d, 0.045, 0.140)
-        shade = np.maximum(shade, 1 - v10.ramp(0.022, 0.066, np.linalg.norm(V - (a + d * u[:, None]), axis=1)))
-    col = v10.gradient(V[:, 2]) * 0.945 * v10.eye_shade(V)[:, None] * (1 - 0.26 * shade)[:, None]
+    shade = arm_shade(V)
     N = sh.normal(V, S)
+    col = v10.gradient(V[:, 2]) * 0.945 * v10.eye_shade(V)[:, None] * ((1 - 0.55 * shade) * (1 - 0.62 * arch_shade(V, N)))[:, None]
     body = records(SKIN, len(V), position=V, normal=snorm8(np.c_[N, 0 * V[:, 0]]),
                    color=unorm8(np.c_[np.sqrt(np.clip(col, 0, 1)), v10.blush(V)]),
                    info=np.c_[0 * V[:, 0], unorm8(v10.face_weight(V, N)), 0 * V[:, 0], 0 * V[:, 0]])
@@ -132,7 +146,8 @@ def skin():
         X, F = sh.arm_mesh(0.140, side, (1.0, 1.0), lon=16)
         Fa = triangles(F)
         nrm = sh.unit(X - np.stack((0 * X[:, 0], 0 * X[:, 0], np.clip(X[:, 2], 0.01, 0.11)), 1))
-        col = v10.gradient((X @ M0.T + origin)[:, 2]) * 0.945
+        # The underside of the arm is in its own shade: it stands out from the body.
+        col = v10.gradient((X @ M0.T + origin)[:, 2]) * 0.945 * (1 - 0.22 * np.clip(-(nrm @ M0.T)[:, 2], 0, 1))[:, None]
         local = melted_local(X, origin, M0)
         verts.append(records(SKIN, len(X), position=local, normal=snorm8(np.c_[nrm, 0 * X[:, 0]]),
                              color=unorm8(np.c_[np.sqrt(np.clip(col, 0, 1)), 0 * X[:, 0]]),
@@ -301,14 +316,14 @@ def strands():
     R[keep] *= 4.0
     idx = np.r_[np.nonzero(coat)[0], keep]
     # The reference darkens each strand by the shade of the resting arms.
-    shade = np.zeros(len(idx))
-    for side in (-1, 1):
-        a, d = sh.shoulder(side), sh.rest_axis(side)
-        u = np.clip((P[idx, 0] - a) @ d, 0.045, 0.140)
-        shade = np.maximum(shade, 1 - v10.ramp(0.022, 0.066, np.linalg.norm(P[idx, 0] - (a + d * u[:, None]), axis=1)))
+    shade = arm_shade(P[idx, 0])
     C = C[idx].copy()
-    C[:, :, :3] *= (1 - 0.24 * shade)[:, None, None]
-    out = [strand_records(P[idx], C, R[idx], B[idx], 0, sh.normal(P[idx, 0], S))]
+    Q = P[idx].copy()
+    N = sh.normal(Q[:, 0], S)
+    C[:, :, :3] *= ((1 - 0.52 * shade) * (1 - 0.58 * arch_shade(Q[:, 0], N)))[:, None, None]
+    # Short coat near the ground: long strands there blurred the outline of the legs.
+    Q = Q[:, :1] + (Q - Q[:, :1]) * (0.6 + 0.4 * v10.ramp(0.015, 0.09, Q[:, 0, 2]))[:, None, None]
+    out = [strand_records(Q, C, R[idx], B[idx], 0, N)]
     for k, (side, origin, _, M0) in enumerate(arm_frames()):
         P, C, R = v10.arm_fur(0.140, side, (1.0, 1.0), rng, M0, origin)
         pick = rng.permutation(len(P))[:N_ARM // 2]

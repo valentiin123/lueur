@@ -12,7 +12,7 @@ pub const SCALE: f32 = 1.5;
 const DT: f32 = 1.0 / 480.0;
 const SQUASH: f32 = 0.45;
 const SQ: (f32, f32) = (0.88, 1.09);
-const REST: f32 = 30.0;
+const REST: f32 = 37.0;
 const FWD: f32 = 14.0;
 /// Feet at rest, model metres aside; the furthest a foot goes forward or back.
 const HOME: f32 = 0.085;
@@ -624,7 +624,7 @@ impl Pompli {
                 foot.anchor = None;
                 let s = (p - duty) / (1.0 - duty);
                 let goal = local(ahead);
-                let lift = 0.070 + 0.035 * run_share;
+                let lift = 0.095 + 0.035 * run_share;
                 let u = smooth(s);
                 foot.offset = [
                     foot.lifted_from[0] + (goal[0] - foot.lifted_from[0]) * u,

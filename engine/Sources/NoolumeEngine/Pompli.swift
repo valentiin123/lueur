@@ -69,7 +69,7 @@ final class Pompli {
     }
 
     private static func make(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> States {
-        enum Blend { case opaque, add, multiply }
+        enum Blend { case opaque, over, multiply }
         func state(_ vertex: String, _ fragment: String, _ blend: Blend = .opaque) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
@@ -81,8 +81,8 @@ final class Pompli {
             if blend != .opaque {
                 let c = d.colorAttachments[0]!
                 c.isBlendingEnabled = true
-                c.sourceRGBBlendFactor = blend == .add ? .one : .zero
-                c.destinationRGBBlendFactor = blend == .add ? .one : .oneMinusSourceAlpha
+                c.sourceRGBBlendFactor = blend == .over ? .one : .zero
+                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
                 c.sourceAlphaBlendFactor = .zero
                 c.destinationAlphaBlendFactor = .one
                 d.colorAttachments[1].writeMask = []
@@ -96,7 +96,7 @@ final class Pompli {
             skinFade: state("pompli_skin_vertex", "pompli_fade_fragment"),
             strandFade: state("pompli_strand_vertex", "pompli_fade_fragment"),
             faceFade: state("pompli_face_vertex", "pompli_fade_fragment"),
-            light: state("pompli_quad_vertex", "pompli_light_fragment", .add),
+            light: state("pompli_quad_vertex", "pompli_light_fragment", .over),
             shadow: state("pompli_quad_vertex", "pompli_shadow_fragment", .multiply))
     }
 
@@ -181,7 +181,7 @@ final class Pompli {
         e.setDepthStencilState(depth)
         bind(e)
         e.setRenderPipelineState(set.shadow)
-        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1, baseInstance: 2)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 3, baseInstance: 2)
         e.setRenderPipelineState(set.light)
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
     }
