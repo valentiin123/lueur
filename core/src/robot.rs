@@ -321,6 +321,32 @@ fn robot_walks_the_cooked_village() {
 
     // Every room must be joined to the way in by ground the walker may stand
     // on: cells of 8 cm, steps up and down as walked. `ROBOT_REACH=1`: only this.
+    if std::env::var_os("ROBOT_FLOOD").is_some() {
+        let key = |p: (f32, f32, f32)| ((p.0 / 0.07).round() as i32, (p.1 / 0.07).round() as i32, (p.2 / 0.15).round() as i32);
+        let start = (village::ORIGIN.0 + 0.2, village::ORIGIN.1 + 21.0, village::LEVEL);
+        let start = (start.0, start.1, site.support(start.0, start.1, start.2, start.2));
+        let mut seen = std::collections::HashSet::from([key(start)]);
+        let mut queue = vec![start];
+        let mut got = vec![false; site.volume_count()];
+        while let Some((x, z, y)) = queue.pop() {
+            for (n, g) in got.iter_mut().enumerate() {
+                *g |= site.in_volume(n, x, y, z);
+            }
+            for k in 0..8 {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let (nx, nz) = site.walk(x, z, y, c * 0.08, s * 0.08);
+                let next = (nx, nz, site.support(nx, nz, y, y));
+                if site.outside(nx, nz) == 0.0 && seen.insert(key(next)) {
+                    queue.push(next);
+                }
+            }
+        }
+        for n in (0..got.len()).filter(|&n| !got[n]) {
+            println!("FLOOD shut {}", site.volume_name(n));
+        }
+        println!("FLOOD {} of {} cells {}", got.iter().filter(|g| **g).count(), got.len(), seen.len());
+        return;
+    }
     if std::env::var_os("ROBOT_REACH").is_some() {
         let shut = unreached(site, &w);
         for &i in &shut {

@@ -2,7 +2,7 @@
 //! taken when it is free, so the walker cannot end up inside a shape or shut in
 //! by two of them. No allocation; a step costs a few passes over some 300 boxes.
 
-use super::{Block, INDOOR_RADIUS, PLAYER_RADIUS, Site};
+use super::{Block, DOOR_REACH, INDOOR_RADIUS, PLAYER_RADIUS, STOREY_RADIUS, Site, WALL_RADIUS};
 
 /// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
@@ -79,6 +79,9 @@ fn overlaps(b: &Block, x: f32, z: f32, radius: f32) -> bool {
 impl Site {
     /// Every upright shape near `(x, z)` at this height, with the radius to keep.
     fn solids(&self, x: f32, z: f32, feet: f32) -> impl Iterator<Item = (&Block, f32)> {
+        // In the way through a door everything is kept at the narrow radius.
+        let door = self.rooms.iter().any(|r| (x - r.door_at[0]).hypot(z - r.door_at[1]) < DOOR_REACH);
+        let (wall, storey) = if door { (INDOOR_RADIUS, INDOOR_RADIUS) } else { (WALL_RADIUS, STOREY_RADIUS) };
         let rooms = self
             .rooms
             .iter()
@@ -86,11 +89,12 @@ impl Site {
             // Walls hold until the storey above takes over, halfway up a flight too.
             .flat_map(move |r| {
                 let walls = r.walls.iter().filter(move |b| b.height[0] < feet + HEIGHT && b.height[1] > feet - 0.05);
-                walls.chain(r.furniture.iter().filter(move |b| level(b, feet)))
-            })
-            .map(|b| (b, INDOOR_RADIUS));
-        // Upper storeys: walls and railings of whoever has their feet in them.
-        let storeys = self.storeys.iter().filter(move |b| feet >= b.height[0] && feet < b.height[1]).map(|b| (b, INDOOR_RADIUS));
+                let furniture = r.furniture.iter().filter(move |b| level(b, feet));
+                walls.map(move |b| (b, wall)).chain(furniture.map(|b| (b, INDOOR_RADIUS)))
+            });
+        // Upper storeys: walls and railings of whoever has their feet in them, or
+        // a step below: a rail beside the last treads is met before, not inside.
+        let storeys = self.storeys.iter().filter(move |b| feet >= b.height[0] - INNER_STEP && feet < b.height[1]).map(move |b| (b, storey));
         let lintels = self.lintels.iter().filter(move |b| level(b, feet)).map(|b| (b, INDOOR_RADIUS));
         self.boxes.iter().filter(move |b| level(b, feet)).map(|b| (b, PLAYER_RADIUS)).chain(rooms).chain(storeys).chain(lintels)
     }
@@ -134,7 +138,16 @@ impl Site {
 
     /// Free, and for someone on the ground, not off the edge of something high.
     fn allowed(&self, x: f32, z: f32, feet: f32, grounded: bool) -> bool {
-        self.free(x, z, feet) && (!grounded || self.outside(x, z) > 0.0 || self.support(x, z, feet, feet) >= feet - DROP)
+        if !self.free(x, z, feet) {
+            return false;
+        }
+        if !grounded || self.outside(x, z) > 0.0 {
+            return true;
+        }
+        // Free at the height stepped to as well: a rail that starts just above
+        // the last stair is never stepped into (and then pushed through).
+        let to = self.support(x, z, feet, feet);
+        to >= feet - DROP && (to == feet || self.free(x, z, to))
     }
 
     /// `(x, z)` pushed out of the shapes it overlaps.

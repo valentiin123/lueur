@@ -27,3 +27,13 @@ Moteur physique externe (poids, rien ne l'exige) ; collision contre les triangle
 ## Mesures (village cuit de fix/camera-4, 0.15, Linux)
 Robot (`core/src/robot.rs`) : **12 traversées restantes** (8 à la marche, 4 en saut ; fix/camera-4 : 18 et 35), dans les maisons en (12,3 ; 15,6), (-4,0 ; 4,7) et (3,4 ; 5,2) ; 0 héros immobile, 0 piégé, 0 chute. Accès à pied, sans saut (`ROBOT_REACH=1`) : 33 pièces sur 33 ; l'exploration aléatoire en manque une (n° 24). L'objectif zéro traversée n'est **pas atteint** et les plafonds ne sont pas relevés : le test robot échoue encore (traversées, et plafonds de caméra hérités). En CI il est exécuté et rapporté sans bloquer.
 Le chemin d'essai du village contourne désormais le coin d'une maison : avec le corps entier, il y était gêné.
+
+# Physique 2 : traversées et corps dans les murs (fix/physique-2)
+
+Écrit avant le code définitif.
+
+- **Rayon par nature d'obstacle** au lieu de deux rayons : rue et murs des pièces au plus près de la demi-largeur, étages et garde-corps plus étroits, meubles et passage de porte (moins de 0,6 m de la porte) serrés. Valeurs choisies par inondation de tout le village avec `walk` (`ROBOT_FLOOD=1`) : les plus grandes qui gardent 33 pièces sur 33.
+- **Corps qui se resserre** : là où la place réelle est moindre que la demi-largeur, l'image du héros est rétrécie en largeur (jamais le joueur arrêté). Place = distance de l'axe à la forme la plus proche, au plus une passe sur les formes par image affichée.
+- **Traversées** : géométrie mince (lisses, chants de plancher) absente des boîtes et des voxels ; à corriger par la forme en cause, mesurée au robot.
+- Coût : même nombre d'opérations par pas ; le resserrement ajoute une passe (environ 300 formes) par image. Aucune allocation.
+- Écartés : un seul rayon de 0,41 m (pièces fermées : 27 sur 33 à 0,41/0,34), grille fine cuite des triangles au chargement (démarrage et mémoire), écriture dans art/.

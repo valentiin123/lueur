@@ -13,7 +13,7 @@ use crate::world::noise::{lerp, smoothstep};
 pub const ORIGIN: (f32, f32) = (-12.0, 28.0);
 /// Height of village y = 0 in the world.
 pub const LEVEL: f32 = 3.2;
-const PLAYER_RADIUS: f32 = 0.28;
+const PLAYER_RADIUS: f32 = 0.36;
 
 /// One draw: a run of the indices of a mesh, `flags` = material | fading << 2.
 #[repr(C)]
@@ -224,8 +224,13 @@ impl Block {
     }
 }
 
-/// Radius against the walls of a room: its doors are only 0.72 m wide.
-const INDOOR_RADIUS: f32 = 0.2;
+/// Radii by kind of obstacle, each the largest that keeps every room open
+/// (`ROBOT_FLOOD`). The narrow one is for furniture and the way through a door,
+/// only 0.72 m wide.
+const WALL_RADIUS: f32 = 0.34;
+const STOREY_RADIUS: f32 = 0.26;
+const INDOOR_RADIUS: f32 = 0.23;
+const DOOR_REACH: f32 = 0.6;
 const DOOR_HEIGHT: f32 = 1.18;
 /// The camera widens nothing but shortens to this inside a room.
 pub const ROOM_BOOM: f32 = 2.1;
