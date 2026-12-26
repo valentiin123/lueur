@@ -427,6 +427,22 @@ const TUCKED: f32 = 0.77;
 const TUCK_OUT: f32 = 4.0;
 /// The body itself is never drawn narrower than this.
 const NARROWEST: f32 = 0.92;
+/// The last `Site::fit` of `HALF`. It depends on nothing but where he is and
+/// where he faces, in a village that does not change: standing costs nothing.
+#[derive(Default)]
+pub struct Room(Option<([u32; 4], [f32; 3])>);
+
+impl Room {
+    /// `Input::room` for `[x, z, feet, heading]`; `fit` only when one changed.
+    pub fn around(&mut self, at: [f32; 4], fit: impl FnOnce([f32; 4]) -> [f32; 3]) -> [f32; 3] {
+        let key = at.map(f32::to_bits);
+        match self.0 {
+            Some((was, room)) if was == key => room,
+            _ => self.0.insert((key, fit(at))).1,
+        }
+    }
+}
+
 /// Seconds to follow the room: first order, so nothing overshoots or wobbles.
 const ROOM_EASE: f32 = 0.12;
 
@@ -466,6 +482,7 @@ pub struct Pompli {
     blink: (f32, f32),
     /// `Input::room`, eased.
     room: [f32; 3],
+    pub around: Room,
     pub uniform: Uniform,
     pub previous: Uniform,
 }
@@ -499,6 +516,7 @@ impl Default for Pompli {
             seed: 0x9e37_79b9,
             blink: (1.5, 1.0),
             room: [0.0, 0.0, 1.0],
+            around: Room::default(),
             uniform: Uniform::default(),
             previous: Uniform::default(),
         }

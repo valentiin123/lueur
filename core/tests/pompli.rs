@@ -259,3 +259,24 @@ fn sharp_turns_do_not_drag_a_bearing_foot() {
     }
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+#[test]
+fn the_room_is_looked_at_only_when_he_moves_or_turns() {
+    let mut room = lueur_core::pompli::Room::default();
+    let mut calls = 0;
+    let mut ask = |at: [f32; 4]| {
+        room.around(at, |at| {
+            calls += 1;
+            [at[0] + at[1], at[2], at[3]]
+        })
+    };
+    let mut at = [1.0, 2.0, 3.0, 4.0];
+    assert_eq!(ask(at), [3.0, 3.0, 4.0]);
+    assert_eq!(ask(at), [3.0, 3.0, 4.0]);
+    for k in 0..4 {
+        at[k] += 0.5;
+        ask(at);
+        assert_eq!(ask(at), [at[0] + at[1], at[2], at[3]]);
+    }
+    assert_eq!(calls, 5);
+}

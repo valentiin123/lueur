@@ -28,7 +28,7 @@ Les mèches sont mélangées au hasard à la cuisson. À la distance `r`, on des
 
 ## 4. Lumière intérieure et halo
 
-Formule v9 par sommet, rien par pixel pour elle. Le soleil, son ombre, le ciel et les lampes sont calculés par pixel visible, comme pour les autres personnages, sur la moitié de l'albédo (sinon le poil blanc sature). Halo : un quad additif derrière le corps, gaussienne par pixel, sans écriture de profondeur. Lueur au sol : un quad additif. Ombre de contact : un quad multiplicatif, qui rétrécit et pâlit avec la hauteur. **Aucun flou plein écran** (bloom écarté : passe par pixel sur tout l'écran pour un seul personnage).
+Formule v9 par sommet, rien par pixel pour elle. Le soleil, son ombre, le ciel et les lampes sont calculés par pixel visible, comme pour les autres personnages, sur 34 % de l'albédo (sinon le poil blanc sature) ; la lumière intérieure est à 72 % au jour. Halo : un quad additif derrière le corps, gaussienne par pixel, sans écriture de profondeur. Lueur au sol : un quad additif. Ombre de contact : un quad multiplicatif, qui rétrécit et pâlit avec la hauteur. **Aucun flou plein écran** (bloom écarté : passe par pixel sur tout l'écran pour un seul personnage).
 
 ## 5. Coût par image (compté à la cuisson ; rien n'est mesuré sur iPhone)
 

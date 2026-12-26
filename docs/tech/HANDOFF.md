@@ -16,6 +16,7 @@ Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est 
 
 ## Non atteint ou non prouvé
 - Relecture (règle 4) non faite sur les correctifs écrits pendant l'intégration (resserrement et pas en virage, lumière, shaders) ni sur `cook_pompli.py`.
+- Faite depuis (perf/018-relue, Linux ; Swift et Metal non compilés) : pied d'appui qui glissait corps resserré (corrigé), `Site::fit` moins cher (`physique-hero.md`). Reste : un demi-tour instantané tire encore un pied de moins de 3 cm.
 - Marche au village : pire pas 2,57 % pour 1,5 % visé ; champs 1,08 % (0,16 : 0,92 %).
 - Pointillé à l'arrêt (`village2`) : 3,5 % des pixels (0,16 : 1,72 %), plus de surface en fondu avec la bande longue.
 - Niveaux de loin de Pompli : 1,4 % de ses pixels à 4,6 m. Vérifié à l'aperçu en reculant de 1 cm par image : mêmes écarts avec et sans, aucun saut. Pas vérifié en Metal.
