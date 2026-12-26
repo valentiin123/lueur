@@ -72,3 +72,27 @@ Portes courantes 0,92 m (avant 0,72), escaliers 0,90 m là où ils tiennent (0,6
 Essayés : 0,23 au passage (31 pièces, 1 immobile, 2 traversées) ; 0,36/0,30 (31 pièces, 71 piégés) ; étages 0,30 et meubles 0,26 (2 immobiles, 71 piégés).
 
 Le robot complet échoue encore sur la caméra (plafonds non relevés) : bras court dehors 24 (main 18, plafond 11), saut en tournant dehors 1 (0), pièces : géométrie 3950 (main 3902, plafond 3660), héros caché 2049 (main 2039). Les lieux visités changent avec le village : les nombres ne sont pas à lieux égaux. Swift et Metal non compilés, rien mesuré sur iPhone.
+
+## Relecture (fix/portes-relue, 26/12)
+
+Caméra aux mêmes 4238 lieux (ceux de `fix/physique-2`), physique-2 → fix/portes → relue :
+
+| Mesure | physique-2 | portes | relue |
+|---|---|---|---|
+| Dehors : bras court (plafond 11) | 13 | 16 | 16 |
+| Saut en tournant | 0 | 0 | 0 |
+| Pièces : géométrie (plafond 3660) | 3674 | 3779 | 3748 |
+| Pièces : héros caché | 1796 | 1834 | 1823 |
+| Pièces : bras court | 3033 | 3112 | 3156 |
+| Étage : géométrie / caché / aveugle | 466 / 93 / 2 | 375 / 41 / 2 | 424 / 55 / 2 |
+
+Les plafonds restent dépassés (non relevés). La hausse au rez vient de l'art (escaliers, meubles) ; ramener le linteau caméra à 0,45 m ne change aucun nombre.
+
+Mouvement (exploration) : 0 traversée, coincé, piégé, chute ; 31 / 33 pièces vues (31 aussi pour physique-2, autres lieux). Accès à pied (`ROBOT_REACH=1`) : 33 / 33.
+
+Végétation : 52 modules hors maisons aux mêmes places, grille d'herbe et grappes égales, 54 fichiers de feuillage de modèles identiques à l'octet, géométrie du feuillage du sol identique. Seule `cluster_1_2` diffère (grappe qui contient le feuillage de la boulangerie, dont l'escalier a bougé).
+
+Meubles sans place : 28 (physique-2), 37 (portes), 32 (relue) : h_potion mimo, 2 étagères ; h_flower mimo, 3 plantes, étagère, tonneau, panier ; h_flower_1 mimo, chevalet, établi, étagère, coffre, plante ; h_thatch_a étagère ; h_narrow mimo, tonneau ; h_narrow_1 mimo, étagère ; h_long coffre, table ; h_stone mimo, lit, 2 paniers, table, tonneau, coffre ; h_tower mimo, tonneau. L'excès sur 28 vient de l'escalier de 0,90 m dans h_stone (+3) et h_narrow (+1).
+
+Escaliers gardés à 0,66 m : 0,90 m n'entre nulle part dans h_potion, h_flower, h_tower. Au maximum possible : h_potion (0,88) fait traverser le plancher de l'étage (5 traversées) et perd l'âtre ; h_flower (0,86) perd un lit à l'étage ; h_tower (0,86) charge la caméra de la pièce (+79 géométrie, +82 bras court par rapport à physique-2).
+

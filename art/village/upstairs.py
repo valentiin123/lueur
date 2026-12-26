@@ -15,9 +15,12 @@ from kit import Piece
 from mesh import THATCH, linear, rot_y, rot_z
 
 PLANK = kit.PLANK
-# stair widths, widest first: 0.88 and 0.86 m are the most that fit in h_potion,
-# h_flower and h_tower (0.90 m fits nowhere there); all let the hero (0.82 m) up
-WIDTHS = (0.90, 0.88, 0.86, 0.66)
+# stair widths, widest first: 0.90 m lets the hero (0.82 m) up, 0.86 where it
+# leaves more furniture, 0.66 m is what the smallest houses can hold
+WIDTHS = (0.90, 0.86, 0.66)
+# 0.90 m fits nowhere in these; 0.86 to 0.88 m fits, but sends the hero through
+# the floor above (h_potion), loses a bed (h_flower) or crowds the camera (h_tower)
+NARROW = ("h_potion", "h_flower", "h_tower")
 WIDE = WIDTHS[0]
 CLEAR = WIDE + 0.03
 TAN = math.tan(math.radians(39))

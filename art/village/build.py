@@ -957,7 +957,7 @@ def furnished(name):
             if name not in upstairs.PLANS:
                 yield None
                 return
-            for wide in upstairs.WIDTHS:
+            for wide in upstairs.WIDTHS[-1:] if name in upstairs.NARROW else upstairs.WIDTHS:
                 upstairs.widen(wide)
                 yield from upstairs.candidates(name, door, hx, hz, top)
 
