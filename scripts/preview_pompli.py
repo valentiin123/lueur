@@ -102,18 +102,18 @@ void main() {
     float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
     vec3 base, before;
 """ + glsl(strand[strand.index("if (in.part == 0)"):strand.index("before = pompli_world(before + along")]).replace(
-    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace("float(in.phase)", "a_bytes.y") + """
-""" + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
+    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace("float(in.phase)", "a_bytes.y").replace("(int(in.phase) & 7u) == 0u", "(int(a_bytes.y) & 7) == 0") + """
+""" + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace("(in.part == 0 ?", "(int(a_bytes.x) == 0 ?").replace(
     "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
 """ + emit("world") + """
     if (kept <= 0.0) gl_Position = vec4(0, 0, -2, 1);
     vec4 c = a_color / 255.0;
     ivec4 info = ivec4(a_info);
-""" + glsl(strand[strand.index("float dark ="):strand.index("o.normal =")]).replace("float(info.y)", "float(info.y)") + """
-    v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = albedo; v_gloss = 0.0;
-    float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
-    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain;
-}"""
+""" + glsl(strand[strand.index("float dark ="):strand.index("o.glow =")]).replace("o.normal =", "v_normal =").replace(
+    "o.albedo =", "v_albedo =").replace("half3(", "vec3(").replace("o.glow", "v_glow") + """
+    v_gloss = 0.0;
+""" + ("    v_glow = shine;\n}" if "shine" in strand else
+       "    v_glow = vec3(albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain);\n}") + ""
 
 face = block("vertex PompliOut pompli_face_vertex")
 FACE = HEAD + """in vec3 a_position, a_normal, a_to, a_to_normal, a_shape_a, a_shape_b; in vec4 a_info;
@@ -137,27 +137,37 @@ void main() {
 # without shadows, fog or MetalFX. "crepuscule" is made up: the game has one sun.
 NEW = "premultiplied" in MSL
 LIGHTS = {"jour": (1.0, 1.0), "crepuscule": (0.22, 0.45)}
+IVORY = glsl(block("static float3 pompli_ivory")) if "pompli_ivory" in MSL else (
+    "vec3 pompli_ivory(vec3 l, vec3 a, float s) { return l; }")
+PART = float(re.search(r"float3 half_ = albedo \* ([0-9.]+);", MSL)[1])
+HALO = np.array([float(v) for v in re.search(r"return float4\(float3\(([^)]*)\) \* a, a\)", MSL)[1].split(",")]
+                if NEW else (0, 0, 0))
+day_halo = re.search(r"o\.color = float4\(mix\(([0-9.]+),", MSL)
+STRENGTH = float(day_halo[1]) if day_halo else 0.75
 PIXEL = """#version 330
 in vec3 v_world, v_normal, v_albedo, v_glow;
 in float v_gloss;
 struct Uniforms { mat4 viewProjection; vec4 eye; };
 uniform Uniforms u;
-uniform float sun_share = 1.0, sky_share = 1.0, part = 0.28;
+uniform float sun_share = 1.0, sky_share = 1.0;
 out vec4 color;
+""" + IVORY + """
 void main() {
     vec3 n = normalize(v_normal), sun = normalize(vec3(-0.74, 0.15, 0.40));
     float wrap = clamp((dot(n, sun) + 0.12) / 1.12, 0.0, 1.0);
     vec3 ambient = vec3(0.23, 0.32, 0.66) * (0.62 + 0.55 * n.y) * 0.8 + vec3(0.106, 0.103, 0.07) * (1.0 - 0.35 * n.y) * 1.15 + 0.03;
-    vec3 c = v_albedo * part * (vec3(2.90, 1.80, 1.08) * wrap * sun_share + ambient * sky_share) + v_glow;
+    vec3 base = v_albedo * PART_;
+    vec3 c = pompli_ivory(base * (vec3(2.90, 1.80, 1.08) * wrap * sun_share + ambient * sky_share), base * sky_share,
+                          clamp(dot(n, sun), 0.0, 1.0) * sun_share) + v_glow;
     if (v_gloss > 0.0) {
         vec3 view = normalize(u.eye.xyz - v_world);
         c += vec3(0.25, 0.3, 0.45) * sky_share * (0.03 + 0.8 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0));
     }
     color = vec4(c, 1.0);
-}"""
+}""".replace("PART_", str(PART))
 
 
-def scene(vp, eye, size, q, light):
+def scene(vp, eye, size, q, light, backdrop=None):
     """Sky, ground and the quads of `pompli_quad_vertex`, behind the hero."""
     day = light == "jour"
     inv = np.linalg.inv(vp)
@@ -179,6 +189,9 @@ def scene(vp, eye, size, q, light):
     floor, at = on_plane(np.zeros(3), np.array((0.0, 1.0, 0.0)))
     ground = floor > 0
     img[ground] = (0.16, 0.19, 0.08) if day else (0.025, 0.03, 0.022)
+    if backdrop:                 # the reference's own studio backdrop, row by row (through the tone curve)
+        ref = np.asarray(Image.open(backdrop).convert("RGB").resize((size, size)), "f8")[:, 2:14].mean(1) / 255
+        img = np.repeat((((ref + 0.055) / 1.055) ** 2.4 + 0.04)[:, None, :] / 1.15, size, 1)
     lum = q[16, 3]
     warm = np.array((1.0, 0.62, 0.32))
 
@@ -211,8 +224,8 @@ def scene(vp, eye, size, q, light):
     g = gauss(r, 2.5 if NEW else 0.55 / 0.245) * ((~ground) | (t < floor))[..., None]
     if NEW:                      # premultiplied "over", as `pompli_light_fragment`
         up_ = np.clip(hit[..., 1:2] / 0.30, 0, 1)
-        a = np.clip(g * 0.75 * min(lum, 1.1), 0, 0.8) * up_ * up_ * (3 - 2 * up_)
-        return img * (1 - a) + np.array((1.45, 0.86, 0.34)) / 1.15 * a      # written after exposure
+        a = np.clip(g * STRENGTH * min(lum, 1.1), 0, 0.8) * up_ * up_ * (3 - 2 * up_)
+        return img * (1 - a) + HALO / 1.15 * a      # written after exposure
     return img + g * warm * 0.22 * lum
 
 
@@ -350,7 +363,7 @@ def main():
         msaa.clear(0.0, 0.0, 0.0, 0.0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
-            for k, v in zip(("sun_share", "sky_share", "part"), (*LIGHTS[light], 0.28 if NEW else 0.34)):
+            for k, v in zip(("sun_share", "sky_share"), LIGHTS[light]):
                 if k in prog:
                     prog[k].value = v
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
@@ -375,7 +388,8 @@ def main():
         ctx.copy_framebuffer(fbo, msaa)
         raw = np.frombuffer(target.read(), "f4").reshape(size, size, 4)[::-1]
         cover = raw[..., 3:]
-        img = raw[..., :3] + scene(vp, eye, size, q, light) * (1 - cover)
+        img = raw[..., :3] + scene(vp, eye, size, q, light, opt.get("fond")) * (1 - cover)
+        Image.fromarray((cover[..., 0] * 255).astype(np.uint8)).save(out / f"{name}-a.png")
         stats[name] = float(cover.sum())
         Image.fromarray((neutral(img * 1.15) * 255).astype(np.uint8)).save(out / f"{name}.png")
         print(f"{name} {stats[name]:.0f}px", end=" ")

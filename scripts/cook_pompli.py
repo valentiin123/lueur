@@ -117,9 +117,19 @@ def arm_shade(P):
     out = np.zeros(len(P))
     for side in (-1, 1):
         a, d = sh.shoulder(side), sh.rest_axis(side)
-        u = np.clip((P - a) @ d, 0.045, 0.140)
+        u = np.clip((P - a) @ d, 0.085, 0.140)          # nothing at the root: it melts into the body
         out = np.maximum(out, 1 - v10.ramp(0.030, 0.085, np.linalg.norm(P - (a + d * u[:, None]), axis=1)))
     return out
+
+
+def warm_shade(amount):
+    """A shade that stays ivory: red darkens least, blue most."""
+    return 1 - amount[:, None] * np.array((0.75, 1.0, 1.25))
+
+
+def root_fusion(world, origin, axis):
+    """0 at the shoulder (body tint and normal), 1 along the free arm."""
+    return v10.ramp(0.025, 0.095, (world - origin) @ axis)
 
 
 # ---------------------------------------------------------------- skin
@@ -136,7 +146,7 @@ def skin():
 
     shade = arm_shade(V)
     N = sh.normal(V, S)
-    col = v10.gradient(V[:, 2]) * 0.945 * v10.eye_shade(V)[:, None] * ((1 - 0.55 * shade) * (1 - 0.62 * arch_shade(V, N)))[:, None]
+    col = v10.gradient(V[:, 2]) * 0.945 * v10.eye_shade(V)[:, None] * warm_shade(0.46 * shade) * warm_shade(0.42 * arch_shade(V, N))
     body = records(SKIN, len(V), position=V, normal=snorm8(np.c_[N, 0 * V[:, 0]]),
                    color=unorm8(np.c_[np.sqrt(np.clip(col, 0, 1)), v10.blush(V)]),
                    info=np.c_[0 * V[:, 0], unorm8(v10.face_weight(V, N)), 0 * V[:, 0], 0 * V[:, 0]])
@@ -147,7 +157,10 @@ def skin():
         Fa = triangles(F)
         nrm = sh.unit(X - np.stack((0 * X[:, 0], 0 * X[:, 0], np.clip(X[:, 2], 0.01, 0.11)), 1))
         # The underside of the arm is in its own shade: it stands out from the body.
-        col = v10.gradient((X @ M0.T + origin)[:, 2]) * 0.945 * (1 - 0.22 * np.clip(-(nrm @ M0.T)[:, 2], 0, 1))[:, None]
+        W = melted_local(X, origin, M0) @ M0.T + origin
+        free = root_fusion(W, origin, M0[:, 2])
+        col = v10.gradient(W[:, 2]) * 0.945 * warm_shade(0.34 * free * np.clip(-(nrm @ M0.T)[:, 2], 0, 1))
+        nrm = sh.unit(sh.normal(W, S) @ M0 * (1 - free)[:, None] + nrm * free[:, None])
         local = melted_local(X, origin, M0)
         verts.append(records(SKIN, len(X), position=local, normal=snorm8(np.c_[nrm, 0 * X[:, 0]]),
                              color=unorm8(np.c_[np.sqrt(np.clip(col, 0, 1)), 0 * X[:, 0]]),
@@ -320,7 +333,12 @@ def strands():
     C = C[idx].copy()
     Q = P[idx].copy()
     N = sh.normal(Q[:, 0], S)
-    C[:, :, :3] *= ((1 - 0.52 * shade) * (1 - 0.58 * arch_shade(Q[:, 0], N)))[:, None, None]
+    # One ivory gradient for body and arms: less contrast from strand to strand.
+    coat_n = int(coat.sum())
+    even = v10.gradient(Q[:coat_n, 0, 2]) * 0.945 * v10.eye_shade(Q[:coat_n, 0])[:, None]
+    C[:coat_n, 3, :3] += 0.65 * (even - C[:coat_n, 3, :3])
+    body_alpha = C[:coat_n, 3, 3].mean()
+    C[:, :, :3] *= (warm_shade(0.44 * shade) * warm_shade(0.40 * arch_shade(Q[:, 0], N)))[:, None, :]
     # Short coat near the ground: long strands there blurred the outline of the legs.
     Q = Q[:, :1] + (Q - Q[:, :1]) * (0.6 + 0.4 * v10.ramp(0.015, 0.09, Q[:, 0, 2]))[:, None, None]
     out = [strand_records(Q, C, R[idx], B[idx], 0, N)]
@@ -331,6 +349,13 @@ def strands():
         nrm = sh.unit(P[:, 0] - np.stack((0 * P[:, 0, 0], 0 * P[:, 0, 0], np.clip(P[:, 0, 2], 0.01, 0.11)), 1))
         melted = melted_local(P[:, 0], origin, M0)
         P = P + (melted - P[:, 0])[:, None, :]
+        W = P[:, 0] @ M0.T + origin
+        free = root_fusion(W, origin, M0[:, 2])
+        nrm = sh.unit(sh.normal(W, S) @ M0 * (1 - free)[:, None] + nrm * free[:, None])
+        C = C.copy()
+        C[:, 3, :3] += 0.65 * (v10.gradient(W[:, 2]) * 0.945 - C[:, 3, :3])
+        C[:, 3, 3] = body_alpha
+        C[:, 3, :3] *= warm_shade(0.30 * free * np.clip(-(nrm @ M0.T)[:, 2], 0, 1))     # the underside reads the arm
         out.append(strand_records(P, C, R, np.zeros(len(P)), k + 1, nrm))
     out = np.concatenate(out)
     return out[rng.permutation(len(out))]                                  # any prefix is an even coat

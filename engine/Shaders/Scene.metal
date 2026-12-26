@@ -2233,13 +2233,20 @@ static float3 pompli_glow(float3 at, float3 n, float3 world, constant PompliPose
     float b = length(re - ve * dot(re, ve)), d = length(rel), size = p.halo.y;
     float core = exp(-pow(b / (0.170 * size), 2.0)), fall = exp(-pow(d / (0.27 * size), 2.0));
     float rim = pow(saturate(1.0 - abs(dot(n, v))), 2.2) * exp(-pow(d / 0.25, 4.0));
-    float e = (0.09 + 0.54 * core + 0.20 * fall + 0.74 * rim) * 1.25 * 1.08 * p.light.w;
+    float e = (0.09 + 0.54 * core + 0.20 * fall + 0.56 * rim) * 1.25 * 1.08 * p.light.w;
     // Full under a roof; by day the sky lights him too, and the sum burnt flat.
-    e *= mix(0.76, 1.0, saturate(p.extra.y));
-    float3 tint = mix(float3(1.0, 0.95, 0.82), p.light.rgb, core);
+    e *= mix(0.72, 1.0, saturate(p.extra.y));
+    float3 tint = mix(float3(1.0, 0.92, 0.75), p.light.rgb, 0.65 * core);
     tint = mix(tint, float3(1.0, 0.85, 0.58), saturate(2.0 * rim));
     tint = mix(tint, float3(1.0, 0.90, 0.66), 0.12 * exp(-pow(b / 0.150, 2.0)));
     return tint * e;
+}
+
+// Scene light on white fur, brought towards ivory at equal luminance (the blue sky greyed the
+// flanks and the back), plus a warm fill that is nil facing the sun, so nothing burns there.
+static float3 pompli_ivory(float3 lit, float3 albedo, float sunward) {
+    float y = dot(lit, float3(0.2126, 0.7152, 0.0722));
+    return mix(lit, y * float3(1.10, 0.99, 0.78), 0.75) + albedo * float3(0.34, 0.28, 0.19) * (1.0 - sunward);
 }
 
 static PompliOut pompli_out(float3 world, float3 before, constant Uniforms &u) {
@@ -2288,7 +2295,7 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
         at = pompli_arm(p[0], arm) * x + pompli_deform(shoulder, p[0], g);
         before = pompli_arm(p[1], arm) * x + pompli_deform(shoulder, p[1], g);
         turned = pompli_arm(p[0], arm) * n;
-        gain = 1.12;
+        gain = 1.0;
     }
     float3 world = pompli_world(at, p[0]);
     PompliOut o = pompli_out(world, pompli_world(before, p[1]), u);
@@ -2333,6 +2340,15 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
         tip = m * tip;
         n = m * n;
     }
+    // On the outline the tips lie back towards the skin: a soft cloud, not a brush, and no wider.
+    float contour = saturate(1.0 - abs(dot(pompli_turn(n, p[0]), normalize(u.eye.xyz - pompli_world(base, p[0])))));
+    contour *= contour;
+    mid -= n * (0.45 * contour * max(dot(mid, n), 0.0));
+    tip -= n * (0.55 * contour * max(dot(tip, n), 0.0));
+    // One strand in eight stays up, longer and finer: the loose wisps of the cloud.
+    float wisp = (uint(in.phase) & 7u) == 0u ? 1.0 : 0.0;
+    mid += n * (0.004 * contour * wisp);
+    tip += n * (0.012 * contour * wisp);
     // Lag of the tips and wind; the roots do not move.
     float long_ = length(mid) + length(tip - mid);
     float lag = float(in.phase) * (2.0 * M_PI_F / 256.0);
@@ -2358,10 +2374,11 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float edge = min(0.12 * count, total - count) + 1.0;
     float kept = saturate((count - float(iid)) / edge);
     // 1.3: at the following distance a strand is about a pixel; thinner reads as bristle.
-    float radius = float(in.radius) / 255.0 * 0.0029 * p[0].root.w * p[0].halo.w * kept;
+    float radius = float(in.radius) / 255.0 * 0.0026 * p[0].root.w * p[0].halo.w * kept
+                   * (1.0 - 0.45 * wisp) * (in.part == 0 ? 1.0 : 1.3);
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
     float lateral = id == 4 ? 0.0 : ((id & 1) ? 1.0 : -1.0);
-    float3 offset = side * (radius * lateral * (1.0 - 0.65 * pow(at_u, 1.4)));
+    float3 offset = side * (radius * lateral * (1.0 - 0.75 * pow(at_u, 1.4)));
     world += offset;
     before += offset;
 
@@ -2369,16 +2386,19 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     if (kept <= 0.0) { o.position = float4(0, 0, -1, 1); }
     float4 c = float4(uchar4(in.color)) / 255.0;
     uchar4 info = uchar4(in.info);
-    float dark = mix(float(info.y) / 255.0, 1.0, 0.5);
+    float dark = mix(float(info.y) / 255.0, 1.0, 0.75);
     float shade = mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)) / mix(dark, 1.0, 0.741);
     float3 albedo = c.rgb * c.rgb * shade;
-    albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.42 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
+    albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.56 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
     // The normal of the skin lights the strand; a little of its own side rounds it.
     float3 normal = pompli_turn(n, p[0]);
-    o.normal = half3(normalize(normal + side * (0.12 * lateral)));
+    o.normal = half3(normalize(normal + side * (0.05 * lateral)));
     o.albedo = half3(albedo);
-    float gain = (0.5 + c.a) * (0.80 + 0.55 * at_u) / 1.075;
-    o.glow = half3(albedo * pompli_glow(base + along, n, world, p[0], g, u) * gain);
+    float gain = (1.0 + 0.3 * (c.a - 0.5)) * (0.93 + 0.14 * at_u);
+    // Light through the coat: the tips on the outline carry it.
+    float3 shine = albedo * (pompli_glow(base + along, n, world, p[0], g, u) * gain
+                             + float3(1.0, 0.70, 0.40) * (0.20 * contour * at_u * p[0].light.w));
+    o.glow = half3(shine);
     return o;
 }
 
@@ -2482,9 +2502,10 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
         float lit = turned > 0 ? sun_through(in.world, n, u, near, far, noise) * turned : 0.0;
         // A third of the scene's light: with half, white fur burnt flat in
         // daylight (red at 250 top to bottom) and hid its own light.
-        float3 half_ = albedo * 0.28;
+        float3 half_ = albedo * 0.34;
         color = light_in(half_, n, lit, 1.0, indirect(in.world, n, volume, area), u)
               + half_ * lamp_light(in.world, n, volume, area);
+        color = pompli_ivory(color, half_, saturate(dot(n, u.sun.xyz)) * lit);
     }
     color += float3(in.glow);
     if (in.gloss > 0.0h) {
@@ -2537,7 +2558,7 @@ vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance
         float3 right = normalize(cross(float3(0, 1, 0), away));
         float3 up = cross(away, right);
         world = middle + away * (0.25 * scale) + (right * corner.x + up * corner.y) * (0.55 * scale);
-        o.color = float4(0.75 * min(p->light.w, 1.1) * p->extra.x, -1.0, 0.0, 2.5);
+        o.color = float4(mix(0.30, 0.75, saturate(p->extra.y)) * min(p->light.w, 1.1) * p->extra.x, -1.0, 0.0, 2.5);
     } else if (kind <= 2) {
         float radius = (kind == 1 ? 0.60 : 0.30 * (0.65 + 0.35 * near)) * scale;
         world = ground + float3(corner.x, 0.0, corner.y) * radius + float3(0.0, kind == 1 ? 0.012 : 0.018, 0.0);
@@ -2565,7 +2586,7 @@ fragment float4 pompli_light_fragment(PompliQuad in [[stage_in]]) {
         return float4(in.color.rgb * spread, 0.0);
     }
     float a = min(spread * in.color.r, 0.8) * smoothstep(0.0, 0.30, in.height);   // the halo: premultiplied
-    return float4(float3(1.45, 0.86, 0.34) * a, a);
+    return float4(float3(1.30, 1.00, 0.68) * a, a);
 }
 
 fragment float4 pompli_shadow_fragment(PompliQuad in [[stage_in]]) {
