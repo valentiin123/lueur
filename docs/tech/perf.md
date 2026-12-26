@@ -258,3 +258,47 @@ Coût : O(1) par image, aucune allocation de plus côté cœur. Écarté : impos
 
 ### Rejet précoce des brins (`grass_cull`)
 Avant : 7 lectures de texture (contact, 2 de stature, 4 de vent) puis `blade_out`. Le genou et la pointe restent à moins de `reach = h·1,68·√(1+0,5625·l²)·1,01` de la racine (h avant stature, 1,68 = 1,40 × 1,20, `l = bend + 0,95·vent`). Si la racine dépasse un plan de plus de `reach` + le plus grand rayon possible, les trois points sont dehors : `blade_out` aurait rejeté. Liste dessinée identique. Coût ajouté aux brins gardés : jusqu'à 6 plans (produit scalaire et longueur) et la transposée ; gain selon la part des brins hors champ, non mesurée. L'équivalence est relative à `blade_out`, avec la même matrice (gigue comprise) ; l'herbe n'a pas de passe d'ombre, et les positions de l'image précédente ne servent qu'au mouvement des brins gardés. `core/tests/grass_cull_bound.rs` relit les constantes du shader et échoue si la marge ne couvre plus le brin le plus haut et le plus couché (il ne lance pas le GPU). Image à confirmer par `testSameAsBaselineShaders`.
+
+## Capture de la 0.20.0 sur iPhone 13 (iOS 27.3) : modes, et coût de MetalFX temporel
+
+« Comparaison des modes », 30 s chacun, premier essai de la séance, chaleur nominale puis modérée (l'app écrit PRUDENCE : la chaleur a monté pendant l'essai).
+
+| mode | i/s | images >20 % | pire ms | GPU ms | CPU ms | k tri |
+|---|---|---|---|---|---|---|
+| temporel | 40,3 | 46,6 % | 47,9 | 31,2 | 5,8 | 1369 |
+| MSAA | 56,0 | 6,7 % | 48,0 | 21,7 | 5,6 | 1368 |
+| spatial | 47,7 | 24,7 % | 47,9 | 29,8 | 6,1 | 1369 |
+
+Par passe : MetalFX temporel 8,5 à 9,9 ms, spatial 5,3 ms ; « attente avant MetalFX » 0,02 à 0,05 ms. 3D 1696×782, écran 2532×1170. Mémoire 718 Mo, pic 731 (Metal 573). Les passes se recouvrent : ne pas les additionner. L'écart de GPU temporel − MSAA (9,5 ms) est du même ordre que la passe MetalFX ; cadences et fréquences du GPU peuvent différer, ce n'est pas une preuve.
+
+### Ce que fait le temporel (lu dans le code ; rien compilé, rien mesuré ici)
+
+Algorithme, par image : la scène est tirée à 1 échantillon avec décalage de Halton (18 positions à 0,67), écrit couleur, mouvement et profondeur ; MetalFX (boîte fermée d'Apple) combine ces entrées avec son historique et écrit 2,96 M pixels à partir de 1,32 M. Coût fixe par image, indépendant des triangles.
+
+| Réglage (`Targets.swift`) | État | Verdict |
+|---|---|---|
+| Couleur et sortie `rgba16Float` (environ 10,6 et 23,7 Mo) | HDR linéaire, courbe en passe finale | un format plus étroit change l'image |
+| Profondeur `depth32Float`, mouvement `rg16Float` (5,3 Mo chacun) | gardés (`.store`) en temporel seulement | nécessaires |
+| Usages des textures | ceux que le scaler demande, plus rendu et lecture | rien à retirer |
+| Masque réactif | non activé (défaut) | rien à économiser |
+| Exposition automatique | activée | la remplacer par `exposureTexture` change possiblement l'image ; gain inconnu : non fait |
+| Taille de sortie | taille de l'écran | la réduire baisse la résolution : écarté |
+| Résolution dynamique | non activée | rien à économiser |
+| `fence` | nil hors mesure (1 image sur 7 en a une, pour chronométrer) | pas d'attente notable |
+| Création du scaler | seulement si mode ou taille change | pas de coût par image (CPU MetalFX 0,11 ms) |
+| `requiresSynchronousInitialization` | défaut (faux) | ne concerne que les premiers instants après la création |
+
+Conclusion : **aucun changement de code**. Je n'ai trouvé aucun réglage qui réduise le coût de la passe à image identique ; les 8,5 à 9,9 ms sont le travail interne de MetalFX à cette taille. Gain : 0 ms.
+
+Documentation Apple lue (developer.apple.com/documentation/metalfx/, pages `mtlfxtemporalscalerdescriptor/isautoexposureenabled`, `…/requiressynchronousinitialization`, `mtlfxtemporalscalerbase/exposuretexture`, `…/reactivemasktexture`, `…/fence`, `…/outputtextureusage`) : elle ne chiffre aucun coût.
+
+### Comparer temporel et MSAA sur l'iPhone (le défaut reste temporel)
+
+Bouton « Mode » : temporel → MSAA → spatial. Même lieu, même heure de jeu, téléphone refroidi ; regarder en marchant puis à l'arrêt, et filmer l'écran si un défaut apparaît.
+
+Différences attendues d'après le code (à confirmer à l'œil) :
+- MSAA 4× puis agrandissement bilinéaire avec netteté 0,18 ; temporel : netteté 0,12.
+- Textures : le temporel a un biais de mip d'environ −1,1, le MSAA aucun. MSAA probablement plus flou (pavés, murs, bois au loin).
+- Fils fins, herbe, toits et feuilles au loin : MSAA peut scintiller davantage en mouvement.
+- Fondus de détail (arbres, objets qui changent de niveau, héros près de la caméra) : en MSAA la trame est fixe, donc des points peuvent se voir ; en temporel elle est moyennée.
+- Temporel : chercher des traînées derrière le héros, les créatures, l'eau, la fumée, et du tremblement sur les détails fins.
