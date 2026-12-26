@@ -1,3 +1,13 @@
+# Passation 0.21.0
+
+IPA `noolum-0.21.0-ee642c6-unsigned.ipa` (Drive `04-builds/`, 116 848 382 octets, taille vérifiée par rclone), run 51952287333 vert avec simulateurs (13 tests de rendu, 0 échec).
+
+Réunit `fix/camera-6` (relue et complétée, `camera-collisions.md`) et `perf/demarrage-relue` 94a5129 (`optim-demarrage.md`), dont le Swift compile et passe les 13 tests de rendu en CI (run 51947528334, sans simulateur). `com.valentiin.noolum`, 0.21.0 (21), ni signature ni profil.
+
+Ajout à la relecture : le dernier pas de l'œil est retenu pendant une image immobile. Robot complet (VPS, village 0.19), pièces et étages : allers-retours > 1 cm 626 (plafond 627), après une pause 65 (125 avant ; plafond ajouté 73), géométrie pièces 2 705 (3 660) ; 0 traversée, coincé, piégé, chute ; seul échec, 1 pièce sur 33 non atteinte par la marche au hasard (comme avant). Aucun plafond relevé. Une partie des retours est seulement retardée de 2 à 3 images.
+
+Non prouvé sur iPhone 13 : tremblement à l'œil, gain de démarrage, chargement en parallèle des habitants et de Pompli (mémoire, chauffe).
+
 # Passation 0.20.0
 
 IPA `noolum-0.20.0-c25254c-unsigned.ipa` (Drive `04-builds/`, 116 846 389 octets, taille vérifiée par rclone), run 51929840442 vert avec simulateurs (13 tests de rendu, 0 échec). `com.valentiin.noolum`, 0.20.0 (20), ni signature ni profil.
