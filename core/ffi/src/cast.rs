@@ -83,11 +83,12 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
     };
     // Walking into an inhabitant moves the hero aside, never into a wall.
     let player = &mut h.game.player;
-    let (x, z) = cast.push(player.x, player.foot_height(), player.z);
-    if (x, z) != (player.x, player.z)
-        && let Some((x, z)) = village::site().map_or(Some((x, z)), |v| v.resolve(x, z))
-    {
-        (player.x, player.z) = (x, z);
+    let feet = player.foot_height();
+    let (x, z) = cast.push(player.x, feet, player.z);
+    if (x, z) != (player.x, player.z) {
+        // A short move like any other: it slides along walls, never into one.
+        (player.x, player.z) =
+            village::site().map_or((x, z), |v| v.walk(player.x, player.z, feet, x - player.x, z - player.z));
     }
     let (player, world) = (&h.game.player, &h.game.world);
     let ground = |x: f32, z: f32| village::site().and_then(|v| v.surface(x, z)).unwrap_or_else(|| world.height(x, z));
@@ -100,7 +101,7 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
     let indoors = |x: f32, z: f32| village::site().map_or(0.0, |v| v.indoors(x, z));
     // Pompli is drawn in his place: the stand-in leaves the stage.
     cast.hide_hero = h.pompli.is_some();
-        cast.update(dt.clamp(0.0, 0.1), &hero, eye, &matrix, &ground, &indoors);
+    cast.update(dt.clamp(0.0, 0.1), &hero, eye, &matrix, &ground, &indoors);
     CastFrame {
         palette: cast.palette.as_ptr(),
         palette_floats: cast.palette.len() as u32,
