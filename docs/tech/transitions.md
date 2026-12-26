@@ -103,3 +103,6 @@ Tests du cœur : verts (99 passés, 1 ignoré). Pas de relecture par un autre ag
 - `testNothingPopsWhileWalking` : pire pas du village (avant 2,78 %), champs (0,92 %) ; si sous 1,5 %, baisser le seuil bloquant de 2,9 % ;
 - `testDitheredLevelsAtRest` (avant 0,40 % et 1,72 %) et les vues `stipple-*` à l'oeil, feuillages compris (alpha-to-coverage et masque se combinent : densité des feuilles dans la bande à comparer) ;
 - images de référence : les pixels des bandes changent, à refaire si l'écart n'est que là.
+
+## Essai en CI (run 51883177836) : partage des échantillons retiré
+Avec les deux changements, le pire pas du village monte à 3,45 % (0,16 : 2,78 %, seuil 2,9 %) et le pointillé de `village2` à 5,04 % des pixels (avant 1,72 %) ; champs 1,08 %. Probable (non isolé) : chaque passage d'un quart touche quatre fois plus de pixels, d'un quart de l'écart. Le partage (`sample_mask`) est retiré ; la bande 0,8 à 2,0 reste.

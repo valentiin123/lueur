@@ -22,16 +22,6 @@ struct Surface {
     float2 motion [[color(1)]];
 };
 
-// The target has samples (MSAA): for the edges of cut-outs and the hand-overs.
-constant bool coverage [[function_constant(0)]];
-
-// A surface that hands over between two levels of detail.
-struct Faded {
-    float4 color [[color(0)]];
-    float2 motion [[color(1)]];
-    uint mask [[sample_mask, function_constant(coverage)]];
-};
-
 constexpr sampler tiled(filter::linear, mip_filter::linear, address::repeat);
 constexpr sampler aniso(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
 constexpr sampler around(filter::linear, address::clamp_to_zero);
@@ -144,28 +134,6 @@ static bool cut_away(float3 world, float4 eye, float4 cut, float2 pixel) {
         cover = max(cover, line * (1.0 - smoothstep(far - 0.6, far - 0.35, along)));
     }
     return dither(pixel + float2(47.0, 17.0)) < cover * cut.w;
-}
-
-// The samples one level keeps. With samples, the two levels share each pixel's
-// four: a blend in place of dots, and a quarter of the difference per change.
-// Both get the same count and complementary masks. Without (temporal), the
-// whole pixel or nothing, as before.
-static inline uint kept(float fade, float2 pixel, float phase) {
-    if (!coverage) { return faded(fade, pixel, phase) ? 0u : 0xFu; }
-    uint n = uint(saturate(abs(fade)) * 4.0 + fract(dither(pixel) + phase));
-    uint low = (1u << n) - 1u;
-    uint mask = fade >= 0.0 ? low : 0xFu ^ low;
-    // Turned by pixel, not to follow the pattern of alpha-to-coverage.
-    uint turn = (uint(pixel.x) + 2u * uint(pixel.y)) & 3u;
-    return ((mask << turn) | (mask >> (4u - turn))) & 0xFu;
-}
-
-static inline Faded handed(Surface s, uint mask) {
-    Faded out;
-    out.color = s.color;
-    out.motion = s.motion;
-    if (coverage) { out.mask = mask; }
-    return out;
 }
 
 static float cell_random(float2 c) {
@@ -869,10 +837,12 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     return o;
 }
 
-// No discard here: the solid variant keeps hidden surface removal.
+// `cut`: a literal in both callers, so the solid variant compiles without any
+// discard and keeps hidden surface removal.
 static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                                     texture2d<float> noise, texture2d<float> sky, texture3d<float> volume,
                                     float4 area, bool cut) {
+    if (cut && faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 n = normalize(float3(in.normal));
     float3 albedo = float3(in.color);
     float3 q = in.rest;
@@ -920,13 +890,11 @@ static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<f
     return s;
 }
 
-fragment Faded plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                 texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                 texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
-    if (mask == 0) { discard_fragment(); }
-    return handed(plant_surface(in, u, near, far, noise, sky, volume, area, true), mask);
+    return plant_surface(in, u, near, far, noise, sky, volume, area, true);
 }
 
 // Whole instances of meshes without holes (Renderer.swift, drawPlants).
@@ -1457,7 +1425,7 @@ fragment Surface village_fragment(VillageOut in [[stage_in]], constant Uniforms 
                            g_albedo, g_normal, g_orm);
 }
 
-fragment Faded village_fade_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                        depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                        texture2d<float> noise [[texture(2)]],
                                        texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]],
@@ -1468,16 +1436,17 @@ fragment Faded village_fade_fragment(VillageOut in [[stage_in]], constant Unifor
                                   texture2d_array<float> g_albedo [[texture(13)]],
                                   texture2d_array<float> g_normal [[texture(14)]],
                                   texture2d_array<float> g_orm [[texture(15)]]) {
-    uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
-    if (mask == 0 || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
-    return handed(village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
-                           g_albedo, g_normal, g_orm), mask);
+    if (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
+    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
+                           g_albedo, g_normal, g_orm);
 }
 
 constexpr sampler leaves(filter::linear, mip_filter::linear, address::clamp_to_edge);
 
-// Leaves, flowers and cloth.
-fragment Faded village_leaf_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+// Leaves, flowers and cloth. `coverage`: the target has samples for the edges.
+constant bool coverage [[function_constant(0)]];
+
+fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                        depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                        texture2d<float> noise [[texture(2)]],
                                        texture2d_array<float> atlas [[texture(6)]],
@@ -1485,8 +1454,7 @@ fragment Faded village_leaf_fragment(VillageOut in [[stage_in]], constant Unifor
                                        texture3d<float> volume [[texture(9)]]) {
     float4 tex = atlas.sample(leaves, in.uv, 0);
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
-    if (alpha < (coverage ? 0.05 : 0.5) || mask == 0 || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);
@@ -1518,7 +1486,7 @@ fragment Faded village_leaf_fragment(VillageOut in [[stage_in]], constant Unifor
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
     s.motion = motion_of(in.current, in.previous);
-    return handed(s, mask);
+    return s;
 }
 
 struct ShadowOut {
@@ -1663,18 +1631,16 @@ fragment Surface nature_fragment(NATURE_INPUTS) {
     return nature_solid(NATURE_PASS);
 }
 
-fragment Faded nature_fade_fragment(NATURE_INPUTS) {
-    uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
-    if (mask == 0) { discard_fragment(); }
-    return handed(nature_solid(NATURE_PASS), mask);
+fragment Surface nature_fade_fragment(NATURE_INPUTS) {
+    if (faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    return nature_solid(NATURE_PASS);
 }
 
 // Leaf cards, grass and plants: light wraps and goes through.
-fragment Faded nature_leaf_fragment(NATURE_INPUTS) {
+fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float4 tex = albedo.sample(tiled, in.uv, in.layer, bias(u.detail.x));
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
-    if (alpha < (coverage ? 0.05 : 0.5) || mask == 0) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
@@ -1687,7 +1653,7 @@ fragment Faded nature_leaf_fragment(NATURE_INPUTS) {
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
     s.motion = motion_of(in.current, in.previous);
-    return handed(s, mask);
+    return s;
 }
 
 struct ScanShadowOut {
@@ -1778,7 +1744,7 @@ vertex ImpostorOut impostor_vertex(uint id [[vertex_id]], uint instance [[instan
     return o;
 }
 
-fragment Faded impostor_fragment(ImpostorOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                    texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                    texture2d_array<float> albedo [[texture(10)]],
@@ -1793,8 +1759,7 @@ fragment Faded impostor_fragment(ImpostorOut in [[stage_in]], constant Uniforms 
     float covered = w.x + w.y + w.z;
     float4 tex = float4((a0.rgb * w.x + a1.rgb * w.y + a2.rgb * w.z) / max(covered, 1e-4), covered);
     float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
-    uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
-    if (alpha < (coverage ? 0.05 : 0.5) || mask == 0) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     float3 m = (normals.sample(leaves, in.uv, in.layer, gradient2d(dx, dy)).xyz * w.x
                 + normals.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy)).xyz * w.y
                 + normals.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy)).xyz * w.z) / max(covered, 1e-4) * 2.0 - 1.0;
@@ -1811,7 +1776,7 @@ fragment Faded impostor_fragment(ImpostorOut in [[stage_in]], constant Uniforms 
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
     s.motion = motion_of(in.current, in.previous);
-    return handed(s, mask);
+    return s;
 }
 
 // ---------------------------------------------------------------- lamp glows

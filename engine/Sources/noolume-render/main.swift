@@ -56,7 +56,7 @@ do {
     let r = try renderer("mode = msaa\nrender_scale = 1\nfov = 30")
     let folder = out.appendingPathComponent("pompli")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    _ = try r.still(width: 422, height: 196, at: (-11, 33, 0.25, -0.2))
+    _ = try r.still(width: 422, height: 196, at: (-11, 33, 0.25, -0.42))
     func play(_ frames: Int, stick: SIMD2<Float> = .zero, look: Float = 0, jump: Int = 0,
               shots: [Int: String] = [:]) throws {
         for i in 1...frames {
