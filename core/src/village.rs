@@ -225,11 +225,12 @@ impl Block {
 }
 
 /// Radii by kind of obstacle, each the largest that keeps every room open
-/// (`ROBOT_FLOOD`). The narrow one is for furniture and the way through a door,
-/// only 0.72 m wide.
+/// (`ROBOT_FLOOD`). The narrow one is for furniture; the way through a door
+/// (0.92 m) has its own.
 const WALL_RADIUS: f32 = 0.34;
 const STOREY_RADIUS: f32 = 0.26;
 const INDOOR_RADIUS: f32 = 0.23;
+const DOOR_RADIUS: f32 = 0.34;
 const DOOR_REACH: f32 = 0.6;
 const DOOR_HEIGHT: f32 = 1.18;
 /// The camera widens nothing but shortens to this inside a room.

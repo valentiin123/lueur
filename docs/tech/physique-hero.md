@@ -53,3 +53,22 @@ Le chemin d'essai du village contourne désormais le coin d'une maison : avec le
 | Caméra, étage : aveugle (plafond 0) | non signalé | 2 |
 
 Rayons : rue 0,36 ; murs des pièces 0,34 ; étages 0,26 ; meubles et passage de porte 0,23. En CI, le mouvement (`ROBOT_MOVES=1`) est bloquant ; le robot complet reste un rapport. Portes de 0,72 m pour un corps de 0,82 m : l'image se resserre ; les élargir à 0,90 m au moins (art/, non fait) supprimerait ce resserrement. Coût de `fit` non mesuré sur iPhone ; pas de relecture par un second agent. Non branché sur le rendu de feat/pompli.
+
+# Portes élargies (fix/portes)
+
+Portes courantes 0,92 m (avant 0,72), escaliers 0,90 m là où ils tiennent (0,66 m gardé dans `h_potion`, `h_flower`, `h_flower_1`, `h_tower`), couloirs de meubles et linteaux élargis. Rayon au passage d'une porte : 0,34 (avant 0,23) ; rue 0,36, murs 0,34, étages 0,26, meubles 0,23 inchangés.
+
+| Mesure (village cuit, Linux) | avant | après |
+|---|---|---|
+| Portes traversées dans l'axe avec image resserrée (19) | 17 (à 0,88) | 0 |
+| Lieux à image resserrée (marche du robot) | 338 / 58505 | 285 / 58568 |
+| Dans les embrasures | 170 / 759 | 133 / 781 |
+| Pièces vues par la marche aléatoire | 31 / 33 | 32 / 33 |
+| Caméra à l'étage, aveugle | 2 | 0 |
+| Traversées, immobile, piégé, chute | 0 | 0 |
+| Accès à pied | 33 / 33 | 33 / 33 |
+| Meubles sans place à la cuisson | 28 | 37 |
+
+Essayés : 0,23 au passage (31 pièces, 1 immobile, 2 traversées) ; 0,36/0,30 (31 pièces, 71 piégés) ; étages 0,30 et meubles 0,26 (2 immobiles, 71 piégés).
+
+Le robot complet échoue encore sur la caméra (plafonds non relevés) : bras court dehors 24 (main 18, plafond 11), saut en tournant dehors 1 (0), pièces : géométrie 3950 (main 3902, plafond 3660), héros caché 2049 (main 2039). Les lieux visités changent avec le village : les nombres ne sont pas à lieux égaux. Swift et Metal non compilés, rien mesuré sur iPhone.
