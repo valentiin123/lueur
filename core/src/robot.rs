@@ -651,6 +651,10 @@ fn robot_walks_the_cooked_village() {
             println!("ROBOT {camera} {zone} {}", table[c][z].line());
         }
     }
+    for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
+        let f = &table[1][z];
+        println!("ROBOT shake {zone} frames {} >1cm {} >3cm {} >10cm {} run {} paused {}", f.frames, f.shakes[0], f.shakes[1], f.shakes[2], f.run, f.paused);
+    }
     cost(&w, &spots);
     // No measure worse than the camera of `main` at the same places, and none
     // of the faults this one is built to exclude.
@@ -680,13 +684,52 @@ fn robot_walks_the_cooked_village() {
             }
         }
     }
+    // The eye going back and forth indoors, no more than in 0.19.0.
+    let shakes = table[1][1].shakes[0] + table[1][2].shakes[0];
+    if shakes > 627 {
+        worse.push(format!("indoor eye back and forth over 1 cm: {shakes} > 627 reached"));
+    }
     println!("ROBOT ground in the way {} eye where the wild grows {}", GROUND.load(Ordering::Relaxed), WILD.load(Ordering::Relaxed));
     assert!(worse.is_empty(), "ROBOT {worse:#?}");
+}
+
+/// The eye going back and forth about the walker's head: two steps in a row
+/// that point against each other, both longer than 1, 3 and 10 cm.
+#[derive(Default, Clone, Copy)]
+struct Shake {
+    offset: Option<V3>,
+    step: Option<V3>,
+    run: usize,
+    before: Option<V3>,
+}
+
+impl Shake {
+    fn see(&mut self, offset: V3, faults: &mut Faults) {
+        let step = self.offset.replace(offset).map(|was| sub(offset, was));
+        if let (Some(a), Some(m), Some(b)) = (self.before, self.step, step) {
+            let back = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.0;
+            faults.paused += usize::from(back && length(m) <= 0.01 && length(a).min(length(b)) > 0.01);
+        }
+        self.before = self.step;
+        let (Some(a), Some(b)) = (std::mem::replace(&mut self.step, step), step) else { return };
+        let back = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.0;
+        let short = length(a).min(length(b));
+        faults.frames += 1;
+        for (n, most) in faults.shakes.iter_mut().zip([0.01, 0.03, 0.1]) {
+            *n += usize::from(back && short > most);
+        }
+        self.run = if back && short > 0.01 { self.run + 1 } else { 0 };
+        faults.run = faults.run.max(self.run);
+    }
 }
 
 /// Camera faults of one camera in one kind of place.
 #[derive(Default, Clone, Copy)]
 struct Faults {
+    paused: usize,
+    frames: usize,
+    shakes: [usize; 3],
+    run: usize,
     views: usize,
     in_geometry: usize,
     hidden: usize,
@@ -714,7 +757,11 @@ impl Faults {
     fn add(&mut self, o: &Self) {
         let v: [usize; 11] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
         let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind] = v;
-        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind };
+        let frames = self.frames + o.frames;
+        let shakes = std::array::from_fn(|i| self.shakes[i] + o.shakes[i]);
+        let run = self.run.max(o.run);
+        let paused = self.paused + o.paused;
+        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind, frames, shakes, run, paused };
     }
 
     fn line(&self) -> String {
@@ -775,6 +822,7 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
         p.pitch = pitch;
         let mut old = MainCamera::new(site, p.x, p.height, p.z, p.yaw, pitch);
         let mut last: [Option<(V3, f32)>; 2] = [None; 2];
+        let mut shake = [Shake::default(); 2];
         // One whole turn at 3 rad/s: what the thumb does.
         for f in 0..126 {
             p.jump(false);
@@ -782,6 +830,7 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
             let eyes = [old.step(site, w, DT, p.x, p.height, p.z, p.yaw, p.pitch), p.view(w).eye];
             let h = head(&p);
             for (c, &eye) in eyes.iter().enumerate() {
+                shake[c].see(sub(eye, h), &mut table[c][zone]);
                 let faults = &mut table[c][zone];
                 let arm = length(sub(eye, h));
                 if let Some((before, was)) = last[c] {
@@ -808,12 +857,14 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
         p.restore(w, x, y, z, k as f32 * std::f32::consts::FRAC_PI_2);
         let mut old = MainCamera::new(site, p.x, p.height, p.z, p.yaw, p.pitch);
         let mut last: [Option<(V3, V3)>; 2] = [None; 2];
+        let mut shake = [Shake::default(); 2];
         for f in 0..60 {
             p.jump(false);
             p.step(w, DT, [0.0, 1.0], [0.0; 2], speed);
             let eyes = [old.step(site, w, DT, p.x, p.height, p.z, p.yaw, p.pitch), p.view(w).eye];
             let h = head(&p);
             for (c, &eye) in eyes.iter().enumerate() {
+                shake[c].see(sub(eye, h), &mut table[c][zone]);
                 let faults = &mut table[c][zone];
                 if let Some((before, was)) = last[c] {
                     faults.walk_frames += 1;
