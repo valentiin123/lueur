@@ -176,6 +176,27 @@ fn around(at: V3, half: f32) -> M4 {
 const NEAR_WIDER: f32 = 1.25;
 const NEAR_MARGIN: f32 = 4.5;
 
+fn supported(mode: Mode, temporal: bool, spatial: bool) -> Mode {
+    match mode {
+        Mode::Temporal if !temporal => Mode::Msaa,
+        Mode::Spatial if !spatial => Mode::Msaa,
+        _ => mode,
+    }
+}
+
+fn render_size(output: u32, scale: f32) -> u32 {
+    (((output as f32 * scale) as u32) & !1).max(64)
+}
+
+/// What the first frame will ask of the renderer, known from the settings
+/// alone so the targets can be made while the world loads:
+/// mode, render width, render height, MSAA samples.
+pub fn first_targets(settings_text: &str, width: u32, height: u32, temporal: bool, spatial: bool) -> [u32; 4] {
+    let s = Settings::parse(settings_text).0;
+    let mode = supported(s.mode, temporal, spatial);
+    [mode as u32, render_size(width, s.render_scale), render_size(height, s.render_scale), s.msaa_samples]
+}
+
 impl Game {
     pub fn new(settings_text: &str) -> Self {
         let (settings, errors) = Settings::parse(settings_text);
@@ -343,15 +364,9 @@ impl Game {
             self.idle = if input.touched != 0 { 0.0 } else { self.idle + dt };
         }
         self.water.step(dt, Actor { at: self.player.feet(), yaw: self.player.yaw, speed: self.player.speed(), water: WATER_LEVEL });
-        if mode == Mode::Temporal && input.temporal_supported == 0 {
-            mode = Mode::Msaa;
-        }
-        if mode == Mode::Spatial && input.spatial_supported == 0 {
-            mode = Mode::Msaa;
-        }
+        mode = supported(mode, input.temporal_supported != 0, input.spatial_supported != 0);
         let render = self.settings.render_scale;
-        let size = |v: u32| (((v as f32 * render) as u32) & !1).max(64);
-        let (w, h) = (size(input.width), size(input.height));
+        let (w, h) = (render_size(input.width, render), render_size(input.height, render));
 
         let jitter = if mode == Mode::Temporal {
             let phases = ((8.0 / (render * render)).ceil() as u32).max(8);
@@ -611,6 +626,19 @@ mod tests {
             let dy = -(b[1] / b[3] - a[1] / a[3]) * 0.5 * u.screen[3];
             assert!((dx - u.screen[0]).abs() < 0.01 && (dy - u.screen[1]).abs() < 0.01, "{dx} {dy} {:?}", u.screen);
             assert_eq!((f.render_width, f.render_height), (1696, 782));
+        }
+    }
+
+    #[test]
+    fn first_targets_match_the_first_frame() {
+        for text in ["", "mode = spatial\nrender_scale = 0.5", "mode = msaa\nrender_scale = 1\nmsaa_samples = 2"] {
+            for supported in [0, 1] {
+                let mut game = Game::new(text);
+                let input = Input { dt: 1.0 / 60.0, width: 2532, height: 1170, temporal_supported: supported, spatial_supported: supported, ..Default::default() };
+                let f = game.frame(&input);
+                let want = first_targets(text, 2532, 1170, supported != 0, supported != 0);
+                assert_eq!(want, [f.mode as u32, f.render_width, f.render_height, f.msaa]);
+            }
         }
     }
 

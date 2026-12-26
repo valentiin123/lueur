@@ -1,6 +1,39 @@
 import Darwin
 import Foundation
 
+/// The last six frames, milliseconds after each was sent. Main thread only.
+struct FrameHistory {
+    private struct Frame {
+        var number = 0
+        var done: Double?, gpu = 0.0, shown: Double?
+    }
+    private var frames = [Frame](repeating: Frame(), count: 6)
+
+    mutating func sent(_ n: Int) { frames[n % frames.count] = Frame(number: n) }
+
+    mutating func done(_ n: Int, after ms: Double, gpu: Double) {
+        let k = n % frames.count
+        guard frames[k].number == n else { return }
+        (frames[k].done, frames[k].gpu) = (ms, gpu)
+    }
+
+    /// `ms` below zero: the drawable never reached the screen.
+    mutating func shown(_ n: Int, after ms: Double) {
+        let k = n % frames.count
+        if frames[k].number == n { frames[k].shown = ms }
+    }
+
+    /// Oldest first; "?" is a report that has not arrived.
+    var text: String {
+        let list = frames.filter { $0.number > 0 }.sorted { $0.number < $1.number }.map { f -> String in
+            let done = f.done.map { String(format: "%.0f (%.1f)", $0, f.gpu) } ?? "?"
+            let shown = f.shown.map { $0 < 0 ? "jamais" : String(format: "%.0f", $0) } ?? "?"
+            return done + "/" + shown
+        }
+        return "\n  images (fin GPU (durée)/affichage) : " + list.joined(separator: " · ")
+    }
+}
+
 /// Splits the CPU side of a frame and keeps the parts of the worst ones.
 /// Nothing is allocated while drawing.
 struct CpuProbe {
