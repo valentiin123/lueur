@@ -99,3 +99,21 @@ Non compilé : Swift et Metal. D n'a pas encore été relu par un autre agent.
 **Non fait : plantes pleines avant les fondus dans la scène.** Une égalité exacte de profondeur entre une plante pleine et une plante en fondu ou trouée dessinée avant elle changerait de gagnant. Je ne sais pas la prouver impossible (deux plantes qui se traversent), et forcer le départage demanderait un tri par recouvrement des sphères à chaque liste. Le gain réel est aussi plus petit que l'estimation de 0,3 à 1 ms : après D, tous les autres opaques (village, nature scannée, herbe, sol) précèdent déjà les fondus ; ne restent que les pixels de plantes en fondu recouverts par des plantes pleines.
 
 **Ombres, ordre de grandeur** (capture 0.14.0) : proche 0,44 à 0,53 ms et lointaine 0,50 à 0,54 ms **quand la passe tourne** (la lointaine au plus 1 image sur 6). La piste « 0,2 à 0,4 ms par image » est donc surestimée.
+
+## G. Nouvelle relecture des fragments de scène (branche perf/pixels-scene, 26/12) : rien de codé
+
+Capture 0.14.0 : scène pixels 4,5 à 7,5 ms. Lecture de `Scene.metal` seulement : **ni compilé ni mesuré**, les portées ci-dessous sont des jugements, pas des mesures.
+
+| Piste | Économie par pixel concerné | Pourquoi écartée |
+|---|---|---|
+| Sol scanné, poids de matière ≥ 0,98 : ne pas calculer la prairie (`share` vaut 1) | 4 lectures de bruit | dérivées implicites : la branche impose des gradients explicites, LOD non garanti au bit près (déjà reporté) |
+| `meadow_mix` (herbe et sol) : `dots` sans effet si `drifts.g` ≤ 0,62 | 1 lecture de bruit | même obstacle |
+| Sol scanné au-delà de 30 m : `grain` sans effet | 1 lecture de bruit | même obstacle |
+| Village, relief dos au soleil (`dot(bump, sun)` ≤ −0,12) : pas d'ombre | 5 comparaisons, 2 lectures | identique, mais limité aux faces que la normale géométrique ne rejette pas déjà : portée attendue très petite |
+| Écorce et pierre (translucidité nulle) dos au soleil : pas d'ombre | 5 comparaisons, 2 lectures | identique, portée attendue très petite (comme A', estimé < 0,1 ms) |
+| Personnages, Pompli : même test | 5 comparaisons, 2 lectures | ne reste que la tranche −0,2 < dot ≤ −0,12 |
+| Calculs par sommet (prairie, nuage, reflet du contre-jour) | plusieurs lectures ou `pow` | non linéaires en position : image différente |
+| `float` → `half` | ALU | change les arrondis, donc l'image |
+
+Rien trouvé d'exact qui se calcule une fois par image et pèse sur le coût.
+
