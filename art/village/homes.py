@@ -373,6 +373,8 @@ class Fitter:
         # [x0, x1, z0, z1] already taken; the first is the way in
         self.taken = [[dx - dw / 2 - 0.2, dx + dw / 2 + 0.2, room.hz - 0.85, room.hz],
                       [min(dx, 0) - 0.24, max(dx, 0) + 0.24, -0.12, room.hz - 0.8]]  # and on to the middle
+        # the same with slimmer ways, only for what finds no place otherwise
+        self.tight = [[dx - dw / 2 - 0.1, dx + dw / 2 + 0.1, room.hz - 0.85, room.hz], list(self.taken[1])]
 
     def windows(self, wall):
         """Spans along the wall (in its own left-right axis) that hold a window."""
@@ -390,7 +392,7 @@ class Fitter:
         pts = np.array([base + r @ [u + s * width / 2, 0, d] for s in (-1, 1) for d in (0, depth)])
         return [pts[:, 0].min(), pts[:, 0].max(), pts[:, 2].min(), pts[:, 2].max()]
 
-    def put(self, fn, width, depth, walls=("back", "left", "right"), tall=False, block=True):
+    def put(self, fn, width, depth, walls=("back", "left", "right"), tall=False, block=True, taken=None):
         """Sets a piece against the first wall that has room for it."""
         for wall in walls:
             half = self.hx if wall in ("back", "front") else self.hz
@@ -402,7 +404,7 @@ class Fitter:
                 if tall and any(u - width / 2 < b and u + width / 2 > a for a, b, _, _ in self.windows(wall)):
                     continue
                 x0, x1, z0, z1 = self.rect(wall, u, width, depth)
-                if any(x0 < t[1] - 0.01 and x1 > t[0] + 0.01 and z0 < t[3] - 0.01 and z1 > t[2] + 0.01 for t in self.taken):
+                if any(x0 < t[1] - 0.01 and x1 > t[0] + 0.01 and z0 < t[3] - 0.01 and z1 > t[2] + 0.01 for t in (self.taken if taken is None else taken)):
                     continue
                 q = Piece()
                 fn(q, self.room.rng)
@@ -410,11 +412,19 @@ class Fitter:
                 origin = r @ [u, 0, -(self.hz if wall in ("back", "front") else self.hx)]
                 self.room.p.stamp(q, (origin[0], 0, origin[2]), WALLS[wall])
                 self.taken.append([x0, x1, z0, z1])
+                self.tight.append([x0, x1, z0, z1])
                 if block:
                     self.room.block((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)
                 return True
-        self.room.missed.append(getattr(fn, "__qualname__", "?").split(".")[0])
         return False
+
+    def again(self, left):
+        """What found no place: the front wall too, then past the slimmer ways."""
+        for fn, width, depth, sides, tall in left:
+            if not any(self.put(fn, width, depth, (*sides, "front"), tall, taken=t) for t in (self.taken, self.tight)):
+                self.room.missed.append(getattr(fn, "__qualname__", "?").split(".")[0])
+            elif tall:
+                self.room.high.append(self.taken[-1])
 
     def hang(self, fn, width, y=1.02, walls=("back", "left", "right")):
         """Something flat on a free stretch of wall, above the furniture."""
@@ -439,23 +449,25 @@ class Fitter:
                 return True
         return False
 
-    def dweller(self, who, prefer=(0.0, -0.1), scale=0.95):
+    def dweller(self, who, prefer=(0.0, -0.1), scale=0.95, taken=None):
         """A Mimo on the free spot nearest `prefer`, looking at the door."""
         best = None
         for x in np.arange(-self.hx + 0.2, self.hx - 0.19, 0.05):
             for z in np.arange(-self.hz + 0.2, self.hz - 0.55, 0.05):
                 m = 0.3 if self.room.stair else 0.18  # a way must stay open past the dweller
-                if any(x + m > t[0] and x - m < t[1] and z + m > t[2] and z - m < t[3] for t in self.taken):
+                if any(x + m > t[0] and x - m < t[1] and z + m > t[2] and z - m < t[3] for t in (self.taken if taken is None else taken)):
                     continue
                 d = math.hypot(x - prefer[0], z - prefer[1])
                 if best is None or d < best[0]:
                     best = (d, float(x), float(z))
         if best is None:
-            self.room.missed.append("mimo")
-            return
+            return False
         _, x, z = best
         dx, dz = self.room.door[0], self.room.door[1]
         self.room.mimo(who, x, z, math.atan2(dx - x, dz - z) * 0.8, scale)
+        for t in (self.taken, self.tight):
+            t.append([x - 0.18, x + 0.18, z - 0.18, z + 0.18])
+        return True
         self.taken.append([x - 0.15, x + 0.15, z - 0.15, z + 0.15])
 
 
@@ -596,13 +608,22 @@ def furnish(room, rng, name, k):
     room.shell(rng, wall, floor)
     fit = Fitter(room)
     if room.stair:
+        foot = room.stair["foot"]
         fit.taken += [list(r) for r in room.stair["taken"]]
-        fit.taken += upstairs.corridor(room.stair["foot"][0], room.stair["foot"][2])
+        fit.taken += upstairs.corridor(foot[0], foot[2])
+        fit.tight += [list(r) for r in room.stair["taken"]]
+        fit.tight += upstairs.corridor(foot[0], foot[2], 0.25)
         room.high += [list(r) for r in room.stair["taken"]]
-    for fn, width, depth, sides, tall in pieces:
-        if fit.put(fn, width, depth, sides, tall) and tall:
+    left = []
+    for piece in pieces:
+        fn, width, depth, sides, tall = piece
+        if not fit.put(fn, width, depth, sides, tall):
+            left.append(piece)
+        elif tall:
             room.high.append(fit.taken[-1])
-    fit.dweller(who)
+    if not (fit.dweller(who) or fit.dweller(who, taken=fit.tight)):
+        room.missed.append("mimo")
+    fit.again(left)
     for decorate in walls:
         decorate(fit)
     if herbs:

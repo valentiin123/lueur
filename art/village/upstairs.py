@@ -15,9 +15,9 @@ from kit import Piece
 from mesh import THATCH, linear, rot_y, rot_z
 
 PLANK = kit.PLANK
-# stair widths, widest first: 0.90 m lets the hero (0.82 m) up, 0.66 m is what
-# the smallest houses can hold
-WIDTHS = (0.90, 0.66)
+# stair widths, widest first: 0.88 and 0.86 m are the most that fit in h_potion,
+# h_flower and h_tower (0.90 m fits nowhere there); all let the hero (0.82 m) up
+WIDTHS = (0.90, 0.88, 0.86, 0.66)
 WIDE = WIDTHS[0]
 CLEAR = WIDE + 0.03
 TAN = math.tan(math.radians(39))
@@ -329,11 +329,19 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     railing(p, got["rails"], 0.045)
     fit = homes.Fitter(up)
     fit.taken = [list(r) for r in got["holes"] + got["rails"] + [got["arrive"]]]
+    fit.tight = fit.taken + corridor(got["head"][0], got["head"][2], 0.25)
     fit.taken += corridor(got["head"][0], got["head"][2])
     up.high = [list(r) for r in got["holes"]]
-    for fn, width, depth, sides, tall in pieces:
-        if fit.put(fn, width, depth, sides, tall) and tall:
+    left = []
+    for piece in pieces:
+        fn, width, depth, sides, tall = piece
+        if not fit.put(fn, width, depth, sides, tall):
+            left.append(piece)
+        elif tall:
             up.high.append(fit.taken[-1])
+    fit.again(left)
+    if up.missed:
+        print("upstairs: no room for %s" % ", ".join(up.missed))
     for i in range(pictures):
         fit.hang(lambda q, r, at: homes.painting(q, r, at), 0.34, 0.92)
     up.rug(rng, 0.1, 0.1, min(0.5, hx * 0.45), min(0.34, hz * 0.35), [quilt, "#e8cfa0", quilt])
