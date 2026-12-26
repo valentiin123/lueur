@@ -40,5 +40,8 @@
 | Optimisation : calcul par pixel du shader de scène | rien de gardé, pas de gain prouvable (perf/pixels-scene ca7a934) | terminé |
 | Rapports iPhone 0.20.0 : coût de MetalFX temporel (perf/metalfx 85e1af2) | aucun gain à image identique ; choix temporel ou MSAA en attente de Valentin | terminé |
 | Rapports iPhone 0.20.0 : gel et démarrage (perf/gel ebabd2b) | cause du gel inconnue, mesure ajoutée ; cibles créées en parallèle, relues et corrigées dans la 0.22 | sa-0-3cb6db9c |
-| 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone ; gain au démarrage non mesuré | terminé |
-| Optimisation : triangles du village (perf/village-triangles) | en cours | sa-1-cc8af5d3 |
+| 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone | terminé |
+| Optimisation : triangles du village (6766d42) | rien de gardé, pas de gain notable | terminé |
+| Vrai jeu : première tranche, un but et des interactions sans menus (feat/jeu) | en cours | sa-0-ed72615e |
+| Pompli mouillé, traces et séchage (feat/mouille) | en cours | sa-1-65c79ec9 |
+| Optimisation : mémoire Metal (perf/memoire-metal) | en cours | sa-2-f6877b60 |
