@@ -42,6 +42,7 @@
 | Rapports iPhone 0.20.0 : gel et démarrage (perf/gel ebabd2b) | cause du gel inconnue, mesure ajoutée ; cibles créées en parallèle, relues et corrigées dans la 0.22 | sa-0-3cb6db9c |
 | 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone | terminé |
 | Optimisation : triangles du village (6766d42) | rien de gardé, pas de gain notable | terminé |
-| Vrai jeu : première tranche, un but et des interactions sans menus (feat/jeu) | en cours | sa-0-ed72615e |
-| Pompli mouillé, traces et séchage (feat/mouille) | en cours | sa-1-65c79ec9 |
-| Optimisation : mémoire Metal (perf/memoire-metal) | en cours | sa-2-f6877b60 |
+| Vrai jeu : première tranche « les lueurs du soir » (feat/jeu be733c8) | codée ; relecture et livraison dans la 0.23 ; 4 choix à valider par Valentin | sa-0-00014521 |
+| Pompli mouillé (feat/mouille bd3fe74) | aperçu peu convaincant (paille), 2e passe en cours | sa-1-65c79ec9 |
+| Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
+| Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
