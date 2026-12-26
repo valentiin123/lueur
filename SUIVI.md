@@ -27,7 +27,7 @@
 | 0.18.0 : Pompli v10 dans le jeu, au loin, herbe, physique, Pompli allégé | livrée (9774818), non essayée sur iPhone ; Pompli moins doux que le modèle validé | terminé |
 | Physique : traversées et largeur de Pompli | livrée en 0.18, 0 traversée au robot | terminé |
 | Optimisation : coût de Pompli | livrée en 0.18 | terminé |
-| Portes à 0,92 m (fix/portes 78346e7) et 2 régressions du robot | faites, caméra en hausse sur certaines mesures ; relecture en cours, hors 0.18 | sa-0-50fd7ea5 |
+| Portes à 0,92 m (fix/portes-relue e146a6b) | relues ; 0 faute de déplacement, caméra un peu moins bonne au rez ; proposées à la 0.19 | sa-0-4bbfad6c |
 | Rapprocher le Pompli du jeu du v10 validé | couleur rapprochée (37c1fe0), fourrure encore trop rase ; travail sur la matière en cours (feat/pompli-fourrure) | sa-0-9e193a8e |
 | Relecture et optimisation des correctifs de la 0.18 | faite (perf/018-relue 8bc9021), prise par la 0.19 | terminé |
 | 0.19.0 : habitants non humains dans le jeu, correctifs relus, lumière au seuil des portes | en cours | sa-0-4bbfad6c |
