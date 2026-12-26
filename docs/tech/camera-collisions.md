@@ -148,6 +148,11 @@ Aucun autre plafond de caméra dépassé ; traversées, immobile, piégé, chute
 
 **Reste** : la marche aléatoire ne voit que 32 pièces sur 33 (n° 3, étage de `h_potion`, escalier de 0,66 m), comme avant ce changement ; le test robot échoue encore sur ce seul point. À pied (`ROBOT_REACH=1`) : 33 / 33. Non essayé sur iPhone, Swift non compilé, pas de relecture par un second agent.
 
+### Relecture (release/0.20, agent distinct de l'auteur)
+Code relu, aucune correction. Refait sur le VPS (même village cuit 0.19) : les nombres du tableau sont retrouvés ; 0 traversée, coincé, piégé, chute ; marche au hasard 32 pièces sur 33, comme avant.
+
+Saut de vue en pièce, mesuré image par image (186 278 images, sonde temporaire non commitée), avant → après : direction au plus 3,4° → 3,4° ; déplacement de l'œil par rapport à la tête au plus 0,35 → 0,35 m (la limite `EYE_SPEED`) ; images au-delà de 0,25 m 1 416 → 1 174. Allers-retours de plus de 1 cm : 566 → 943 (plus de 3 cm : 341 → 490 ; plus de 10 cm : 29 → 29), au plus 3 d'affilée (avant : 2). Pas de tremblement soutenu ; non jugé à l'œil sur iPhone.
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
