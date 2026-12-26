@@ -872,7 +872,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 // No discard here: the solid variant keeps hidden surface removal.
 static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                                     texture2d<float> noise, texture2d<float> sky, texture3d<float> volume,
-                                    float4 area) {
+                                    float4 area, bool cut) {
     float3 n = normalize(float3(in.normal));
     float3 albedo = float3(in.color);
     float3 q = in.rest;
@@ -926,7 +926,7 @@ fragment Faded plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[b
                                 texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
     uint mask = kept(in.fade, in.position.xy, fract(u.screen.x));
     if (mask == 0) { discard_fragment(); }
-    return handed(plant_surface(in, u, near, far, noise, sky, volume, area), mask);
+    return handed(plant_surface(in, u, near, far, noise, sky, volume, area, true), mask);
 }
 
 // Whole instances of meshes without holes (Renderer.swift, drawPlants).
@@ -934,7 +934,7 @@ fragment Surface plant_solid_fragment(PlantOut in [[stage_in]], constant Uniform
                                       depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                       texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                       texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    return plant_surface(in, u, near, far, noise, sky, volume, area);
+    return plant_surface(in, u, near, far, noise, sky, volume, area, false);
 }
 
 // Casters that hand over to another mesh: the dither is on the texels of the
