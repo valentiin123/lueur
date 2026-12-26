@@ -203,15 +203,13 @@ public final class Renderer {
                 noolume_first_targets($0, UInt32(output.width), UInt32(output.height),
                                       Targets.supportsTemporal(device) ? 1 : 0, Targets.supportsSpatial(device) ? 1 : 0, &want)
             }
-            let fourSamples = device.supportsTextureSampleCount(4)
             DispatchQueue.global(qos: .userInitiated).async(group: early.group) {
                 guard let mode = DisplayMode(rawValue: want[0]) else { return }
                 let start = Date()
-                let most = Targets.supportsTemporal(device) || !fourSamples ? 1 : 4
                 // A failure is met again, and handled, by the first frame.
                 early.targets = try? Targets(device: device, mode: mode, width: Int(want[1]), height: Int(want[2]),
                                              outputWidth: output.width, outputHeight: output.height,
-                                             samples: mode == .temporal ? 1 : min(Int(want[3]), most))
+                                             samples: Renderer.samples(mode, asked: Int(want[3]), device))
                 early.ms = -start.timeIntervalSinceNow * 1000
             }
         }
@@ -353,6 +351,11 @@ public final class Renderer {
 
     public var settingsErrors: String { String(cString: noolume_errors(game)) }
     public func text(_ what: UInt32) -> String { String(cString: noolume_text(game, what)) }
+
+    /// MSAA samples of the targets; one rule for the early and the late path.
+    private static func samples(_ mode: DisplayMode, asked: Int, _ device: MTLDevice) -> Int {
+        mode == .temporal ? 1 : min(asked, device.supportsTextureSampleCount(4) ? 4 : 1)
+    }
 
     private var sampleCount: Int { device.supportsTextureSampleCount(4) ? 4 : 1 }
 
@@ -565,13 +568,23 @@ public final class Renderer {
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
-        var samples = mode == .temporal ? 1 : min(Int(f.msaa), sampleCount)
+        var samples = Renderer.samples(mode, asked: Int(f.msaa), device)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
         var remade = false
         if let early {
             early.group.wait()
-            targets = early.targets
-            setupPhases.append(("cibles (en parallèle)", early.ms))
+            step("image 1 : attente des cibles")
+            // Kept only if the guess was right; a wrong one is freed here, before
+            // the right targets are made.
+            var outcome = "échec"
+            if let made = early.targets {
+                let fits = made.mode == mode && made.width == rw && made.height == rh && made.samples == samples
+                    && made.outputWidth == width && made.outputHeight == height
+                outcome = fits ? "reprises" : "refaites"
+                if fits { targets = made }
+                early.targets = nil
+            }
+            setupPhases.append(("cibles en parallèle (\(outcome))", early.ms))
             self.early = nil
         }
         if targets?.mode != mode || targets?.width != rw || targets?.height != rh || targets?.samples != samples
