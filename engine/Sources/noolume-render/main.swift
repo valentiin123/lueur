@@ -50,6 +50,39 @@ for view in ["square", "tree", "start", "grove", "close", "village"] {
     try shot(best, "new-\(view)", 844, 390, view)
 }
 print("passes: \(best.passReport)")
+// Pompli up close, to hold against the validated renders: the camera turns
+// round him, then he jumps, walks and runs. Narrow field of view as a zoom.
+do {
+    let r = try renderer("mode = msaa\nrender_scale = 1\nfov = 30")
+    let folder = out.appendingPathComponent("pompli")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    _ = try r.still(width: 422, height: 196, at: (-11, 33, 0.25, -0.42))
+    func play(_ frames: Int, stick: SIMD2<Float> = .zero, look: Float = 0, jump: Int = 0,
+              shots: [Int: String] = [:]) throws {
+        for i in 1...frames {
+            try autoreleasepool {
+                var input = FrameInput()
+                input.dt = 1.0 / 60
+                input.stick = stick
+                input.look = SIMD2(look, 0)
+                input.jump = i <= jump
+                let name = shots[i]
+                let (image, _, _) = try r.render(width: name == nil ? 422 : 1688, height: name == nil ? 196 : 780, input: input)
+                if let name { try image.writePNG(to: folder.appendingPathComponent("\(name).png")) }
+            }
+        }
+    }
+    let eighth = Float.pi / 4 / 30
+    try play(90, shots: [90: "dos"])
+    for name in ["trois-quarts-dos", "profil", "trois-quarts", "face"] {
+        try play(30, look: eighth)
+        try play(20, shots: [20: name])
+    }
+    try play(70, jump: 14, shots: [3: "saut-1", 10: "saut-2", 18: "saut-3", 28: "saut-4", 36: "saut-5", 44: "saut-6"])
+    try play(60, stick: SIMD2(0.45, 0), shots: [36: "marche-1", 43: "marche-2", 50: "marche-3"])
+    try play(60)
+    try play(60, stick: SIMD2(-1, 0), shots: [36: "course-1", 41: "course-2", 46: "course-3"])
+}
 // Same picture as the phone would compute it, by mode and tier.
 for (mode, name) in [("msaa", "msaa"), ("spatial", "spatial")] {
     try shot(try renderer("mode = \(mode)"), "mode-\(name)", 2532, 1170, "village")

@@ -497,6 +497,16 @@ mod tests {
         assert_eq!(near[..far.len()], far[..]);
     }
 
+    /// The engine lets the levels of a cell read one buffer.
+    #[test]
+    fn every_coarser_level_is_the_start_of_every_finer_one() {
+        for (x, z) in [(0, 0), (-2, 1), (7, 7), (-5, 3), (12, -9), (3, -5)] {
+            let levels = [0, 1, 2].map(|l| blades(&W, x, z, l));
+            assert!(levels[0].starts_with(&levels[1]), "{x} {z}");
+            assert!(levels[1].starts_with(&levels[2]), "{x} {z}");
+        }
+    }
+
     #[test]
     fn a_prefix_covers_the_whole_cell() {
         let a = blades(&W, 0, 0, 0);

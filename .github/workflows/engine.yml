@@ -238,6 +238,9 @@ jobs:
             | sed 's/^/with shader validation: /' | tee -a build/out/probe.txt || true
           find build/out -name 'probe-*.err' -empty -delete
 
+      - name: Pompli beside the cooked packs
+        run: cp game/assets/hero/pompli.npom app/Generated/
+
       - name: Render tests
         env:
           NOOLUME_RECORD: ${{ inputs.record && '1' || '0' }}

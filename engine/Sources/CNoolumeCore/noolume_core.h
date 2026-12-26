@@ -164,3 +164,12 @@ typedef struct {
     float music[4], ambience[4], stream_at[3], fire_at[3], listener[3], listener_yaw;
 } NoolumeSound;
 NoolumeSound noolume_sound(NoolumeGame *game, float dt);
+
+// Pompli (core/ffi/src/pompli.rs): `PompliPose` of Scene.metal. All float4.
+typedef struct {
+    float root[4], turn[4], shape[4], body[4], feet[2][4], arms[2][3][4];
+    float face[4], look[4], props[4], mouth[4], light[4], halo[4], extra[4], lod[4];
+} NoolumePompli;
+
+// Writes this frame's pose to out[0] and the previous one to out[1].
+void noolume_pompli(NoolumeGame *game, float dt, const float *eye, uint32_t strands, NoolumePompli *out);

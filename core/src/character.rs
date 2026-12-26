@@ -569,6 +569,8 @@ pub struct Cast {
     pub draws: Vec<CastDraw>,
     /// x, y, z, radius of the soft shadow under each visible character.
     pub blobs: Vec<[f32; 4]>,
+    /// Set when Pompli is drawn in the stand-in's place (`pompli.rs`).
+    pub hide_hero: bool,
     last: Option<V3>,
     speed: f32,
     gait: crate::gait::Gait,
@@ -643,6 +645,7 @@ impl Cast {
             matrices,
             draws: Vec::with_capacity(draws),
             blobs: Vec::with_capacity(blobs),
+            hide_hero: false,
             last: None,
             speed: 0.0,
             gait: Default::default(),
@@ -682,7 +685,10 @@ impl Cast {
         } else if dt > 0.0 {
             self.squash.step(dt, hero.airborne, (hero.at[1] - from) / dt);
         }
-        if let Some(site) = crate::village::site() {
+        // Pompli fits himself (`pompli.rs`): nothing to do for a hidden stand-in.
+        if !self.hide_hero
+            && let Some(site) = crate::village::site()
+        {
             let ([dx, dz], wide) = site.fit(hero.at[0], hero.at[2], hero.at[1], actor.yaw, BODY_HALF);
             // Eased over a few frames; at once after a jump of place.
             let share = if teleport { 1.0 } else { 1.0 - (-dt * 25.0).exp() };
@@ -764,6 +770,9 @@ impl Cast {
         self.blobs.clear();
         for actor in &mut self.actors {
             let model = &self.library.models[actor.model];
+            if self.hide_hero && model.role == Role::Hero {
+                continue;
+            }
             let height = model.height * actor.scale;
             let centre = [actor.at[0], actor.at[1] + height * 0.5, actor.at[2]];
             if !seen(view_projection, centre, height * 0.75 + 0.3) {
