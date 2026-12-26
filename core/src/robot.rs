@@ -621,6 +621,12 @@ fn robot_walks_the_cooked_village() {
                     for &spot in spots.iter().skip(k).step_by(threads) {
                         let mut here = Table::default();
                         look_around(site, w, oracle, spot, &mut here);
+                        // `ROBOT_PLACES=1`: each faulty place, to compare two versions at the same ones.
+                        for (zone, f) in here[1].iter().enumerate() {
+                            if f.views > 0 && std::env::var_os("ROBOT_PLACES").is_some() && (f.in_geometry + f.short + f.turn_jumps + f.blind) > 0 {
+                                println!("PLACE {zone} {} {} {} short {} geom {} jumps {} blind {}", spot.0, spot.1, spot.2, f.short, f.in_geometry, f.turn_jumps, f.blind);
+                            }
+                        }
                         // `ROBOT_UPSTAIRS=1`: the upper places one by one, to group them by house.
                         let up = &here[1][2];
                         if up.views > 0 && std::env::var("ROBOT_UPSTAIRS").is_ok() {

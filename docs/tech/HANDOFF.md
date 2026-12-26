@@ -1,3 +1,13 @@
+# Passation 0.20.0
+
+IPA `noolum-0.20.0-c25254c-unsigned.ipa` (Drive `04-builds/`, 116 846 389 octets, taille vérifiée par rclone), run 51929840442 vert avec simulateurs (13 tests de rendu, 0 échec). `com.valentiin.noolum`, 0.20.0 (20), ni signature ni profil.
+
+Réunit `fix/camera-5` (relue, `camera-collisions.md`) et `perf/019-relue`. Aucun changement Swift ni Metal. Aucun plafond relevé.
+
+VPS : `cargo test --release` sans échec ; robot : plafonds caméra tenus, 0 traversée, coincé, piégé, chute ; seul écart, 1 pièce sur 33 non vue par la marche au hasard (étage de `h_potion`).
+
+Non prouvé sur iPhone 13 : caméra (portes, terrasses, œil écarté des murs), gain du nouvel ordre des triangles.
+
 # Passation 0.19.0
 
 Noolum 0.19.0 (19), ni signature ni profil. IPA `noolum-0.19.0-1d1804f-unsigned.ipa` (Drive `04-builds/`, 116 639 722 octets, taille vérifiée par rclone), run 51916960278 vert avec simulateurs (13 tests, 0 échec). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/portes-relue`.
