@@ -3,7 +3,7 @@
 
 usage: test_village_parts.py [village.nvil] [--without-groups]
 First the pair search against cases known by construction, then, given a cooked
-file, a new cut of its large meshes from the order of the file: no pair may
+file, a new cut and reordering of its meshes (water aside) from the order of the file: no pair may
 change order. The flag cuts without groups and must fail (negative control).
 """
 import sys
@@ -44,8 +44,10 @@ def main():
     indices = bytearray(sections[b"INDX"])
     records = vp.add_parts(meshes, vertices, indices)
     pairs = flipped = 0
-    for m in sorted({vp.PART.unpack(r)[0] for r in records}):
-        first, n, offset, count, size, _, *box = vp.MESH.unpack(meshes[m])
+    for m in range(len(meshes)):
+        first, n, offset, count, size, material, *box = vp.MESH.unpack(meshes[m])
+        if material == vp.WATER:
+            continue
         kind = "<u2" if size == 2 else "<u4"
         old = np.frombuffer(sections[b"INDX"][offset:offset + count * size], kind).reshape(-1, 3)
         new = np.frombuffer(bytes(indices[offset:offset + count * size]), kind).reshape(-1, 3)

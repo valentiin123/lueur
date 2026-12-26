@@ -260,3 +260,74 @@ niveaux de détail à comparer image contre image), puis les ombres. Le CPU (1,2
 ### Réunion (perf/sommets-4)
 `planner.rs` (bloc des projeteurs proches : la doublure est construite avant le test ; test étendu au kit),
 `core/examples/site.rs` (nouveau), ce document. Aucun Swift ni Metal touché (non compilés).
+
+## perf/sommets-5 : réutilisation des sommets (base 0.18.0)
+
+Compte avant (VPS, 8 vues, paquets de l'IPA 0.18.0, k sommets uniques / défauts d'un cache FIFO de 32) :
+village + feuillage 300 / 343 ; nature feuillage 216 / 216 ; plantes 112 / 112 ; **sol 50 / 98** ; nature pleine 74 / 77 ;
+herbe 364 soumis (avant le rejet GPU des brins, non simulé par l'outil) ; imposteurs 17. Ombres par redessin :
+plantes 357, sol lointain 124, village lointain 114, village proche 63, sol proche 36, nature proche 34.
+Le cache de réutilisation d'Apple n'est pas documenté : ces « défauts » sont un **modèle**, pas une mesure.
+
+### Sol : ordre des quads (écrit avant le code)
+La grille 32 × 32 est tirée par rangées de 33 sommets : la rangée précédente est sortie du cache quand on y
+revient, chaque sommet intérieur est transformé deux fois. Algorithme : mêmes triangles, mêmes trois sommets dans
+le même ordre, tirés par bandes verticales de 6 quads (rangée de 7 sommets). Jupe inchangée, toujours à la fin
+(les 32 × 32 × 6 premiers indices restent la grille sans jupe). Coût : une fois au chargement, O(quads) ; par
+image, rien. Écarté : meshoptimizer (dépendance ou table pour 4 % de mieux) ; bandes de 8 (mauvais à 16
+entrées) ; courbe de Morton (moins bon).
+
+| Défauts par maillage de sol (1 221 sommets) | FIFO 16 / 32 | lots de 32 / 64 / 128 |
+|---|---|---|
+| rangées | 2376 / 2376 | 2520 / 2448 / 1699 |
+| bandes de 6 | 1518 / 1518 | 1823 / 1651 / 1588 |
+
+### Village : ordre des triangles dans une grappe (écrit avant le code)
+La coupe en grappes garde l'ordre de la source, peu favorable à la réutilisation. À la cuisson seulement
+(`village_parts.py`) : dans chaque grappe (et chaque petit maillage, eau exclue), `meshopt_optimizeVertexCache`,
+puis chaque groupe de triangles coplanaires qui se recouvrent reprend son ordre d'origine dans les places que
+meshoptimizer lui a données. Mêmes triangles, mêmes grappes, mêmes boîtes, mêmes sommets. Coût : O(triangles)
+à la cuisson ; rien par image. Écarté : optimiser avant la coupe (la coupe reforme l'ordre) ; fusionner des
+sommets (identiques < 0,06 %). Préalable à l'identité : `test_village_parts.py`, 0 paire coplanaire inversée.
+
+### Résultats (VPS, 8 vues, k sommets transformés par image selon le modèle de cache ; iPhone non mesuré)
+| Scène | FIFO 16 | FIFO 32 | lots de 32 | lots de 64 |
+|---|---|---|---|---|
+| Village + feuillage | 381 → 325 | 343 → 323 | 378 → 336 | 350 → 329 |
+| Sol (41 nœuds) | 98 → 62 | 98 → 62 | 104 → 75 | 101 → 68 |
+
+Total de la scène (FIFO 32, herbe estimée après rejet) : environ 1 070 k → 1 015 k, soit −5 % ; −7 à −8 % avec
+FIFO 16 ou des lots de 32. Gain en temps **estimé**, 0,2 à 0,5 ms sur les 5,3 à 6,8 ms de « scène sommets ».
+Sol dans les ombres, par redessin, même rapport (−36 % en FIFO) ; village dans les ombres : non compté.
+Le compte de sommets du panneau (maillages soumis) ne change pas : comparer « scène sommets » sur iPhone.
+
+Identité : sol, mêmes triangles, mêmes sommets dans le même ordre (test
+`node_grid_is_the_row_major_one_in_another_order`) ; village, `test_village_parts.py` sur le paquet de l'IPA
+0.18.0, étendu aux petits maillages : 137 646 paires coplanaires, **0 inversée** (sans les groupes : 25 601,
+échec). Restent théoriques les égalités de profondeur sur une arête ou une intersection. Image non comparée ;
+relecture règle 4 à faire. Le village ne change qu'à la prochaine cuisson (`village_parts.py` est dans la clé
+de cache CI) ; cuisson plus longue, non chronométrée. Plantes et nature : déjà à un défaut par sommet.
+`count_vertices.py` corrigé (bit « plante pleine » de `lod`).
+
+## Relecture de 88e1e11, fada177 et du non relu de la 0.19.0 (règle 4, branche perf/019-relue)
+- Sommets-5 : pas de défaut trouvé. `test_village_parts.py` sur le village 0.19 décompressé : 136 334 paires,
+  0 inversée ; témoin sans groupes : 22 820 inversées (échec attendu). Exécuté sur aarch64, pas sur x86_64 (CI).
+- 0.19.0 : poussée par `walk`, lumière au seuil, halo après ciel et eau, teinte, `Cooked.decode` : pas de
+  défaut trouvé à la lecture (Swift et Metal non compilés). `cook_pompli.py` non touché.
+- Tests : `core` 142 réussis, 1 ignoré ; `core/ffi` 4 réussis.
+
+## Ombres recomptées après sommets-5 : rien codé
+8 vues, village 0.19, kit 0.15, cache FIFO de 16 simulé, milliers de sommets par redessin ; ordre de
+sommets-5 approché (sans les groupes coplanaires).
+
+| Ombre | 0.19.0 | sommets-5 | soudée par position et réordonnée |
+|---|---|---|---|
+| Village opaque proche | 73 | 64 | 59 |
+| Village opaque lointaine | 130 | 114 | 107 |
+| Plantes proche | 358 | 357 | 344 |
+
+Piste (algorithme, avant tout code) : à la cuisson, pour les ombres sans fragment, un second tampon d'indices
+où les sommets de même position n'en font qu'un, réordonné par grappe ; O(indices) au cook, rien par image
+côté CPU, mêmes triangles donc même carte. Coût : un tampon d'indices en double (mémoire et application).
+Gain : 5 et 7 k sommets par redessin au village, 13 k sur les plantes, aux seules images de redessin.
+**Presque rien : non codé.** Écarté aussi : niveau de détail d'ombre (silhouette différente).

@@ -110,6 +110,49 @@ Exploration complète après : 33/33 pièces, 0 immobile, 0 piégé, 0 chute ; t
 
 Diagnostic : `ROBOT_UPSTAIRS=1` (une ligne par lieu d'étage), `ROBOT_CLIMB="nom:x z y:hauteur|…"` (un escalier est-il montable).
 
+## Plafonds du robot en 0.19 (fix/camera-5)
+### Attribution (mêmes 4 284 lieux, ceux explorés en 0.19 ; code/village)
+| Mesure (plafond) | 0.19/0.19 | 0.17/0.17 | 0.19/0.17 | 0.17/0.19 |
+|---|---|---|---|---|
+| Dehors : bras court (11) | 21 | 19 | 19 | 16 |
+| Dehors : saut en tournant (0) | 1 | 1 | 1 | 1 |
+| Pièces : géométrie (3660) | 3880 | 3919 | 3953 | 3861 |
+| Pièces : bras court (3095) | 3107 | 3099 | 3074 | 3076 |
+| Étage : aveugle (0) | 1 | 1 | 2 | 1 |
+
+La 0.17 est aussi au-dessus aux mêmes lieux : les plafonds datent d'un autre village et d'autres lieux. Le découpage des zones change un peu avec le village (11 778 vues en pièce en 0.19, 12 480 en 0.17).
+- Bras court dehors : marche qui franchit une porte. Pendant le mélange rue/pièce, le minimum descend vers « dos à un meuble » (0,55 m) : 0,68 à 0,77 m à (-19,5 ; 14,4), (-24 ; 30), (-16 ; 34), (-8 ; 34 et 48). Deux vues à l'escalier (-23,4 ; 30,1), minimum d'étage.
+- Saut : un seul, (-0,27 ; 16,07), en tournant au pied d'une terrasse : le plancher « jamais sous le sol » remonte l'œil de 0,67 m en une image.
+- Étage aveugle : un seul, (-13,35 ; 12,25 ; 6,0), image 0 après une téléportation.
+- Pièces : œil à `least` du héros même si un mur ou un plafond y est.
+
+### Algorithme (écrit avant le code)
+1. Minimum « dos à un meuble » appliqué en proportion de `smoothstep(0,75 ; 1 ; inside)` : dans la porte, le minimum reste celui d'une pièce (au moins 0,86 m) ; la découpe ouvre le mur. O(1), aucune lecture de plus.
+2. Sol en avance : quand le héros ou le cap bouge, pour les horizons `τ` de la découpe, lire la surface à la place future de l'œil (bras tourné de `ωτ`, héros avancé de `vτ`) ; plancher = surface + 0,2 - 4τ, six horizons jusqu'à 0,3 s (terrasse de 1,2 m). L'œil monte à 4 m/s avant le bord au lieu d'y sauter, et ne redescend pas plus vite (arrêt devant le bord). Au plus 6 lectures de surface par pas.
+3. Dégagement de l'œil, dedans seulement : si le champ donne moins de 0,2 m à l'œil, le pousser selon le gradient du champ (2 pas au plus, 0,3 m au plus), sans le rapprocher de la tête sous 0,87 m. Le décalage est lissé (demi-vie 0,06 s, 1,5 m/s au plus) : rien de brusque. Au plus 14 lectures du champ (8 octets chacune), 12 octets d'état, aucune allocation.
+4. Après un saut de lieu, l'inclinaison sous plafond est calculée avec le bras obtenu (deux passes, à la téléportation seulement).
+
+GPU inchangé. Écartés : bras minimal plus long partout (œil dans les murs), recherche d'un angle libre (balayages et sauts), rayon de collision changé (traversées), modèles des maisons (la cause n'est pas un modèle).
+
+### Résultats (village cuit 0.19, Linux, mêmes 4 284 lieux)
+| Mesure (plafond) | 0.19.0 | fix/camera-5 |
+|---|---|---|
+| Dehors : bras court (11) | 21 | 4 |
+| Dehors : saut en tournant (0) | 1 | 0 |
+| Pièces : géométrie (3660) | 3880 | 2603 |
+| Pièces : bras court (3095) | 3107 | 2890 |
+| Étage : aveugle (0) | 1 | 0 |
+| Pas + vue (µs, VPS, charge variable) | 32,6 | 28,8 à 31,2 |
+
+Aucun autre plafond de caméra dépassé ; traversées, immobile, piégé, chute : 0. Plus grand déplacement de l'œil (par rapport à la tête) en une image, marche puis arrêt ou rotation : 0,67 m avant, 0,43 m après.
+
+**Reste** : la marche aléatoire ne voit que 32 pièces sur 33 (n° 3, étage de `h_potion`, escalier de 0,66 m), comme avant ce changement ; le test robot échoue encore sur ce seul point. À pied (`ROBOT_REACH=1`) : 33 / 33. Non essayé sur iPhone, Swift non compilé, pas de relecture par un second agent.
+
+### Relecture (release/0.20, agent distinct de l'auteur)
+Code relu, aucune correction. Refait sur le VPS (même village cuit 0.19) : les nombres du tableau sont retrouvés ; 0 traversée, coincé, piégé, chute ; marche au hasard 32 pièces sur 33, comme avant.
+
+Saut de vue en pièce, mesuré image par image (186 278 images, sonde temporaire non commitée), avant → après : direction au plus 3,4° → 3,4° ; déplacement de l'œil par rapport à la tête au plus 0,35 → 0,35 m (la limite `EYE_SPEED`) ; images au-delà de 0,25 m 1 416 → 1 174. Allers-retours de plus de 1 cm : 566 → 943 (plus de 3 cm : 341 → 490 ; plus de 10 cm : 29 → 29), au plus 3 d'affilée (avant : 2). Pas de tremblement soutenu ; non jugé à l'œil sur iPhone.
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
