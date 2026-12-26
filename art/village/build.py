@@ -989,6 +989,7 @@ def furnished(name):
         if got:
             upstairs.widen(got["width"])
             spec["flight"], spec["stair"] = got, got["taken"]
+            print(f"stair {name}: {got['width']:.2f} m")
         print(said, end="")
         meshlib.SMOOTH = False
         far = houses.build(spec, 1)
