@@ -2246,7 +2246,7 @@ static float3 pompli_glow(float3 at, float3 n, float3 world, constant PompliPose
 // flanks and the back), plus a warm fill that is nil facing the sun, so nothing burns there.
 static float3 pompli_ivory(float3 lit, float3 albedo, float sunward) {
     float y = dot(lit, float3(0.2126, 0.7152, 0.0722));
-    return mix(lit, y * float3(1.10, 0.99, 0.78), 0.75) + albedo * float3(0.34, 0.28, 0.19) * (1.0 - sunward);
+    return mix(lit, y * float3(1.14, 0.975, 0.82), 0.75) + albedo * float3(0.30, 0.20, 0.15) * (1.0 - sunward);
 }
 
 static PompliOut pompli_out(float3 world, float3 before, constant Uniforms &u) {

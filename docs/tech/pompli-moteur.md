@@ -130,3 +130,22 @@ Le halo garde le même quad. Les ombres de pied ajoutent environ 3 000 pixels m�
 | racine des bras | cuisson : même teinte et normale fondue vers celle du corps à l'épaule, ombre seulement loin de la racine | 0 |
 
 Retour aux facteurs 0,34 (part de scène) et 0,72 (dehors), `arms[0].w` inchangé, bras au repos à 30° (pas d'élargissement).
+
+### Résultat de la seconde passe (aperçu GLSL, pas le Metal ; fond de la référence v9)
+
+Moyennes RVB sur les quatre vues (crâne et flancs : rectangles relatifs à la silhouette) :
+
+| zone | référence v9 jour | 0.18.0 | après |
+|---|---|---|---|
+| crâne | 240,222,200 | 213,190,177 | 230,211,189 |
+| flanc gauche | 212,187,164 | 207,178,155 | 221,199,175 |
+| flanc droit | 213,187,164 | 184,161,145 | 207,186,162 |
+| bas | 220,193,164 | 204,177,152 | 217,193,167 |
+| contour | 199,185,171 | 219,190,169 | 229,210,186 |
+| grain (écart-type passe-haut) | 4,8 | 7,1 | 4,8 |
+
+Au « crépuscule » (inventé par l'aperçu) : flanc gauche 196,163,136 / 175,149,125 / 192,172,148 ; le vert y reste trop haut (moins rosé). Pixels quasi blancs de jour : 0,0 % (référence 0,3 %). Largeur × hauteur dessinée à 420 px : 331×307 avant, 328×299 après (référence 350×317).
+
+`arms[0].w`, la part de scène 0,34 et le facteur dehors 0,72 sont ceux de la 0.18.0 ; bras au repos revenus à 30°. Halo de fond de jour : force 0,30 (0,75 à la première passe).
+
+Restent : poil court et lisse, sans longues mèches libres ni ombrage entre brins (aspect feutre) ; lueur centrale plus faible ; bras encore lisibles comme pièces à part ; ombre au sol trop claire. Pas, coût GPU et chauffe : non mesurés. Relecture par un agent tiers : non faite.
