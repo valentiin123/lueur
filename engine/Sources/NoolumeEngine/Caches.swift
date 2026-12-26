@@ -209,3 +209,22 @@ struct Plants {
         meshes[Int(species) * Self.levels + Int(level)]
     }
 }
+
+// For the memory report only (`Renderer.memoryReport`).
+extension GrassCache {
+    var resources: [MTLResource?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return cells.values.map { $0.buffer as MTLResource? } + ready.map { $0.1 as MTLResource? }
+    }
+}
+
+extension NodeCache {
+    var resources: [MTLResource?] { nodes.values.map { $0.buffer as MTLResource? } }
+}
+
+extension Plants {
+    var resources: [MTLResource?] {
+        meshes.flatMap { [$0?.vertices as MTLResource?, $0?.indices as MTLResource?] }
+    }
+}
