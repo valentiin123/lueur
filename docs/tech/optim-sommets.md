@@ -331,3 +331,24 @@ où les sommets de même position n'en font qu'un, réordonné par grappe ; O(in
 côté CPU, mêmes triangles donc même carte. Coût : un tampon d'indices en double (mémoire et application).
 Gain : 5 et 7 k sommets par redessin au village, 13 k sur les plantes, aux seules images de redessin.
 **Presque rien : non codé.** Écarté aussi : niveau de détail d'ombre (silhouette différente).
+
+## perf/village-triangles (26/12, base 0.21.0) : rien de gardé
+
+Compte avant : VPS, 8 vues, paquets de l'IPA 0.21.0 (`vertices` + `count_vertices.py`). Temps iPhone non mesuré.
+
+- La ligne « village » du panneau n'est pas que le village : `Renderer.swift` y ajoute les personnages
+  (`characters.draw`) et Pompli (`pompli.draw`).
+- Décor du village, moyenne des 8 vues : 215 k triangles en vue (hors champ ≈ 18 %, dos ≈ 37 %, sans pixel ≈ 10 %,
+  caché ≈ 32 %). Vues tournées vers le village : environ 400 à 420 k soumis.
+
+Pistes comptées, aucune codée :
+- Triangles enfouis dans un volume fermé convexe du même maillage (retrait à la cuisson) : 2 084 sur
+  1 525 694 (0,14 %).
+- Faces arrière : 9 % seulement des triangles sont dans un composant fermé (soudure par position exacte) ;
+  éliminer des grappes par cône de normales ne peut donc presque rien.
+- Triangles plats (deux sommets à la même position et au même vent, donc jamais rastérisés) : 73 631 (4,8 %),
+  tous opaques. Les retirer des tirages donnerait en vue −8,8 k triangles (−4,1 %) mais −3,5 k sommets (−1,2 %)
+  en moyenne, −15,9 k triangles sur la vue « village ». Le GPU rejette ces triangles dès leur assemblage : gain en
+  temps **estimé** négligeable. Pour le faire sans changer les budgets (densité d'herbe) : les placer en fin de
+  maillage à la cuisson (`village_parts.py`), garder `MESH.triangles` pour les budgets et raccourcir les tirages
+  dans `village.rs`.
