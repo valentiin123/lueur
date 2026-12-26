@@ -61,6 +61,21 @@ Rien ne change à sec : chaque terme vaut 0 et le shader sort sur une seule bran
 
 Écartés : guide de mèche cuit (format de `pompli.npom` à changer, pour le même aspect à cette taille) ; gouttelettes par pixel (un bruit de plus par pixel) ; reflet planaire de Pompli (le redessine) ; mouillage par texture.
 
+### Passe 2 (écrit avant le code) : le volume, les mèches, les gouttes
+À sec tout vaut 0 ; chaque terme est continu en l'humidité, donc revient sans saut.
+
+| Effet | Algorithme | Coût (mouillé seulement) |
+|---|---|---|
+| Silhouette | `lod.y` = humidité moyenne (CPU) ; dans `pompli_deform`, largeur et profondeur au repos × (1 − 0,10·lod.y) : peau, mèches et visage ensemble. Bras : peau et racines rentrées de 7 mm (modèle) le long de la normale | O(1) par sommet |
+| Mèches | voisin le plus proche sur une grille de 3 cm à germes décalés et pondérés (8 cases) : tailles variées, pas de motif. La pointe et le milieu du brin vont vers une pointe commune, le long de la peau vers le bas (tangente), longueur propre à la mèche, courbure légère ; `mix` avec le brin sec | ≈ 150 opérations par sommet de mèche, ≈ 110 000 sommets : **+0,3 à +0,8 ms, non mesuré** |
+| Yeux | brin dont le milieu ou la pointe mouillés approcheraient un œil : raccourci en fondu | ≈ 15 |
+| Matière | teinte du brin ramenée vers la moyenne du poil, assombrie chaud ; plus de perle ni de lobe par brin | ≈ 10 |
+| Reflets | une bande fine par mèche, à la position en travers qui renvoie la lumière : continue d'un bout à l'autre ; soleil et 3 lampes ; l'eau qui coule est un passage clair qui descend la mèche | ≈ 40 |
+| Gouttes | 6 quads attachés au corps (menton, bouts des bras, bas du ventre) : grossit, tombe, `fract(phase + décalage)` ; taille nulle quand sec | 24 sommets, quelques centaines de pixels |
+| Tête | à l'entrée dans l'eau, la gerbe mouille aussi le haut (0,65) pendant 0,5 s : choix de jeu, l'eau ne fait que 0,5 m | O(16) CPU |
+
+Remplace, pour les mèches, la grille de la passe 1 (`wet_clump`, motif visible, aspect paille) et `wet_shine`.
+
 ## 4. Variantes écartées
 
 | Variante | Raison |
