@@ -186,3 +186,8 @@ final class Pompli {
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
     }
 }
+
+extension Pompli {
+    /// For the memory report.
+    var resources: [MTLResource?] { [geometry] }
+}

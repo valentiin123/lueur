@@ -61,3 +61,7 @@ Coût : O(ressources), ≈ 2 000, avec allocations, **seulement quand le texte e
 
 Prochain pas : un relevé iPhone avec la ventilation. Si « non attribué » reste proche de 135 Mo, mesurer
 `currentAllocatedSize` autour de la création du scaler MetalFX.
+
+## Fait
+`MemoryTally.swift` et `Renderer.memoryReport`, affiché dans le panneau et le rapport copié. **Swift et Metal non
+compilés**, pas de CI, pas de relecture par un autre agent (règle 4).
