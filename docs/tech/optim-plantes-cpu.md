@@ -51,7 +51,10 @@ Image du cœur entière (`moving`, meilleur temps sur 5 passes), charge VPS d'en
 
 Gain modeste, environ 0,1 ms (5 à 10 %). Course non mesurée.
 Sortie : 698 lignes d'empreintes des scènes identiques à la base. Tests `--lib` (98, 1 ignoré) et
-`cells_alloc` réussis, sans LTO. Relecture par un autre agent : pas faite.
+`cells_alloc` réussis, sans LTO. Relecture par un autre agent (26/12, arbre réuni avec `release/0.23` et `main`) : corps de la boucle identique ligne
+à ligne (hors `sums.` et `continue` de cellule devenu `return`). Identité refaite avec `planner.rs` avant/après : 8100 images
+en mouvement et 710 autres lignes d'empreintes identiques (14 kits synthétiques repris des tests, `nature.nnat` absent ;
+sans LTO). `cargo test --release` du cœur réussi. Gain non remesuré.
 
 ## Pistes suivantes (non essayées)
 1. Rejet par cellule : si la distance au carré de terrain dépasse toutes les portées et qu'aucune
@@ -90,7 +93,10 @@ Image du cœur entière (`moving`, moyenne, meilleur temps par image sur 5 passe
 Gain : 0,11 à 0,15 ms (7 à 9 %).
 Sortie identique : 698 lignes d'empreintes des scènes, et les 8100 images en mouvement (instances, listes de
 dessin, deux ombres, triangles ; instrumentation temporaire du banc, retirée). `cargo test --release` :
-`--lib` (98, 1 ignoré) et `cells_alloc` réussis. Relecture par un autre agent : pas faite.
+`--lib` (98, 1 ignoré) et `cells_alloc` réussis. Relecture par un autre agent (26/12, arbre réuni avec `release/0.23` et `main`) : corps de la boucle identique ligne
+à ligne (hors `sums.` et `continue` de cellule devenu `return`). Identité refaite avec `planner.rs` avant/après : 8100 images
+en mouvement et 710 autres lignes d'empreintes identiques (14 kits synthétiques repris des tests, `nature.nnat` absent ;
+sans LTO). `cargo test --release` du cœur réussi. Gain non remesuré.
 
 ### Pistes restantes : faible rendement attendu (estimations, non mesurées)
 - Rejet de cellule par distance : ne concernerait que 5 à 7 % des plantes (compté).
@@ -199,4 +205,7 @@ B (sommes entières) : pas de gain en plus (instructions en légère hausse).
 
 Identité : 698 lignes d'empreintes des scènes et 8100 images en mouvement (instances, listes, ombres, nœuds,
 triangles ; instrumentation temporaire du banc, retirée) identiques. `--lib` (125, 1 ignoré) et `cells_alloc`
-réussis, sans LTO. Aucune allocation ajoutée dans le code. Relecture par un autre agent : pas faite.
+réussis, sans LTO. Aucune allocation ajoutée dans le code. Relecture par un autre agent (26/12, arbre réuni avec `release/0.23` et `main`) : corps de la boucle identique ligne
+à ligne (hors `sums.` et `continue` de cellule devenu `return`). Identité refaite avec `planner.rs` avant/après : 8100 images
+en mouvement et 710 autres lignes d'empreintes identiques (14 kits synthétiques repris des tests, `nature.nnat` absent ;
+sans LTO). `cargo test --release` du cœur réussi. Gain non remesuré.
