@@ -371,7 +371,7 @@ def volume(p, rng, spec, lod=0, inside=None):
         holes, extra = [], []
         dx = None
         if is_front and spec.get("door", True):
-            dw, dh = spec.get("door_size", (0.72, 1.18))
+            dw, dh = spec.get("door_size", (kit.DOOR_W, 1.18))
             dx = spec.get("door_x", rng.choice([-1, 1]) * max(0.0, width / 2 - 0.68))
             leaf = Piece() if inside is not None else None
             kit.door(q, rng, dx, 0.0, spec.get("doorc", "#8b5a43"), dw, dh, lod=lod, leaf=leaf)
@@ -425,7 +425,7 @@ def volume(p, rng, spec, lod=0, inside=None):
             if dx is None or abs(bx - dx) > 0.7:
                 bare_bricks(q, rng, bx, rng.uniform(0.52, 0.6), 0.006)
         if is_front and dx is not None and lod == 0:
-            dw = spec.get("door_size", (0.72, 1.18))[0]
+            dw = spec.get("door_size", (kit.DOOR_W, 1.18))[0]
             for i in range(3):  # worn threshold: slabs dished where feet pass
                 q.o.box(((dw + 0.5) / 3 - 0.012, 0.075 - 0.014 * (i == 1), 0.36),
                         (dx + (i - 1) * (dw + 0.5) / 3, 0.035 - 0.006 * (i == 1), 0.26), kit.STONE,
@@ -771,7 +771,7 @@ def specs():
         ivy=[((-1.05, 1.55), 0.0, 1.0, 2.7)], bloom="#fff0dc")
     out["h_tower"] = dict(seed=6, volumes=[
         V(w=3.0, d=3.0, ground=1.8, upper=1.8, jetty=0.0, wall="#e4d8c0", material=RUBBLE, gable=PLASTER, shutters=None,
-          roof="#5f6f86", belfry=True, door_size=(0.72, 1.2), door_x=0.5, doorc="#4f7d8c", timber=False,
+          roof="#5f6f86", belfry=True, door_size=(kit.DOOR_W, 1.2), door_x=0.5, doorc="#4f7d8c", timber=False,
           chimney=False, rounds=(), plinth=0.55)],
         extras=[belfry(3.6)])
     # the rise before the storeys grew, volume by volume

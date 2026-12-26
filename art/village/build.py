@@ -952,9 +952,25 @@ def furnished(name):
         top = spec["volumes"][0].get("ground", houses.GROUND) + 0.03
         spec.pop("flight", None), spec.pop("stair", None)
         door = houses.build(spec, 0).door
-        faults = "no stair fits"
-        for got in upstairs.candidates(name, door, hx, hz, top) if name in upstairs.PLANS else [None]:
-            # the door decides the stair, the stair decides the windows; the walk decides
+        faults, best = "no stair fits", None
+        def stairs():
+            if name not in upstairs.PLANS:
+                yield None
+                return
+            for wide in upstairs.WIDTHS[-1:] if name in upstairs.NARROW else upstairs.WIDTHS:
+                upstairs.widen(wide)
+                yield from upstairs.candidates(name, door, hx, hz, top)
+
+        def cost(said):
+            """Pieces left without a place, a dweller or a bed counting for more."""
+            return sum({"mimo": 5, "bed": 3, "hearth": 3}.get(w, 1) for line in said.splitlines()
+                       if "no room for" in line for w in line.split("no room for ")[1].split(", "))
+
+        for got in stairs():
+            # the door decides the stair, the stair decides the windows; the walk decides.
+            # Among the stairs the hero passes, the one that leaves most furniture.
+            if got and best and got["width"] < kit.HERO_W:
+                break
             if got:
                 spec["flight"], spec["stair"] = got, got["taken"]
             near = houses.build(spec, 0)
@@ -963,11 +979,18 @@ def furnished(name):
             FURNISHED[name] = {"levels": (near, None), "rooms": own}
             faults = [f for e in rooms([], only=name) for f in floors.walk(e)] if got else []
             del FURNISHED[name]
-            if not faults:
-                break
-        if faults:
+            if not faults and (best is None or cost(said.getvalue()) < best[0]):
+                best = cost(said.getvalue()), got, near, own, said.getvalue()
+                if not best[0]:
+                    break
+        if best is None:
             raise ValueError("%s: no stair can be walked (%s)" % (name, faults))
-        print(said.getvalue(), end="")
+        _, got, near, own, said = best
+        if got:
+            upstairs.widen(got["width"])
+            spec["flight"], spec["stair"] = got, got["taken"]
+            print(f"stair {name}: {got['width']:.2f} m")
+        print(said, end="")
         meshlib.SMOOTH = False
         far = houses.build(spec, 1)
         meshlib.SMOOTH = True
@@ -1026,13 +1049,7 @@ def modules():
                                       ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
                                       ("stall_potion", 8, ("#8a78b8", "#f0dff0"), "potion")):
 
-        def build(lod, a=(seed, colours, kind), who={"fruit": "mimo_seller", "veg": "mimo_baker", "potion": "mimo_cap"}[kind]):
-            # the keeper stands on a step behind the counter and is part of the stall: no extra draw
-            p = kit.stall(*a, lod=lod)
-            p.o.box((0.62, 0.36, 0.34), (-0.12, 0.18, -0.34), PLANK, linear(kit.WOOD) * 0.85, 0.015 if lod == 0 else 0)
-            p.stamp(folk.mimo(*folk.MIMOS[who], lod=lod), (-0.12, 0.36, -0.34), 0.12, 1.3)
-            return p
-        add(name, build, sight=45)
+        add(name, lambda lod, a=(seed, colours, kind): kit.stall(*a, lod=lod), sight=45)
     add("lamp", lambda lod: kit.lamp_post(random.Random(3), lod), shadow=False, sight=45)
     add("well", lambda lod: kit.well(5, lod=lod), sight=45)
     add("bench", single(lambda p, lod: kit.bench(p, random.Random(1), (0, 0, 0), 0, lod)), shadow=False, sight=32)
@@ -1292,17 +1309,7 @@ def scatter():
     line((20.0, 18.6), (20.0, 24.0))
     line((-20.5, -3.9), (-17.9, -3.9))
 
-    # the Mimos: (module, x, z, yaw, scale, y)
-    for name, x, z, yaw, s, y in (
-            ("mimo_wave", 0.85, 17.3, 0.15, 1.0, 0.0), ("mimo_baker", -1.75, 14.3, E - 0.5, 1.0, 0.0),
-            ("mimo_child", -0.55, 5.35, 0.5, 0.74, 0.0), ("mimo_sit", -1.95, 6.6, E, 0.95, 0.28),
-            ("mimo_gardener", 7.7, 17.0, 0.9, 1.0, None), ("mimo_child", 4.55, -2.0, E + 0.15, 0.72, 0.0),
-            ("mimo_cap", 4.6, -3.6, E + 0.3, 0.95, 0.0), ("mimo_wave", 4.45, -5.0, E - 0.2, 0.9, 0.0),
-            ("mimo_wave", -4.0, -0.1, E - 0.9, 0.9, 0.0), ("mimo_sit", -2.6 + math.sin(0.35) * 1.85, -2.6 + math.cos(0.35) * 1.85, 0.35, 1.0, 0.28),
-            ("mimo_cap", -9.6, 16.4, 1.2, 0.9, None), ("mimo_child", -8.6, 16.9, -1.4, 0.7, None),
-            ("mimo_gardener", -12.4, -3.6, 0.2, 0.95, None), ("mimo_child", 1.6, -5.2, -0.6, 0.72, 0.0),
-            ("mimo_baker", 3.2, -10.3, -0.5, 0.95, TERRACE_H), ("mimo_wave", 0.35, 9.4, 2.9, 0.85, bridge_height(9.4) - 0.01)):
-        put(name, x, z, yaw, s * 1.08, y)
+    # No standing figures: the inhabitants are animated characters (docs/design/habitants.md).
     for x, z, yaw in ((-4.6, None, 1.2), (4.2, None, -1.7), (-15.6, None, 0.6)):
         zz = float(stream_z(x))
         put("duck", x, zz, yaw, 1.0, WATER_Y - 0.012)
@@ -1640,7 +1647,7 @@ def rooms(boxes, only=None):
         if "reach" in up:
             out[-1]["levels"][-1]["blocked_to"] = round(y + up["reach"], 3)
         flight = room.stair
-        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
+        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": flight["width"]}
                                                  for a, b in flight["flights"]]}
         if flight["landing"]:
             stair["landings"] = [{"rect": area(flight["landing"][0]), "height": round(y + flight["landing"][1], 3)}]

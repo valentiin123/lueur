@@ -373,6 +373,8 @@ class Fitter:
         # [x0, x1, z0, z1] already taken; the first is the way in
         self.taken = [[dx - dw / 2 - 0.2, dx + dw / 2 + 0.2, room.hz - 0.85, room.hz],
                       [min(dx, 0) - 0.24, max(dx, 0) + 0.24, -0.12, room.hz - 0.8]]  # and on to the middle
+        # the same with slimmer ways, only for what finds no place otherwise
+        self.tight = [[dx - dw / 2 - 0.1, dx + dw / 2 + 0.1, room.hz - 0.85, room.hz], list(self.taken[1])]
 
     def windows(self, wall):
         """Spans along the wall (in its own left-right axis) that hold a window."""
@@ -390,7 +392,7 @@ class Fitter:
         pts = np.array([base + r @ [u + s * width / 2, 0, d] for s in (-1, 1) for d in (0, depth)])
         return [pts[:, 0].min(), pts[:, 0].max(), pts[:, 2].min(), pts[:, 2].max()]
 
-    def put(self, fn, width, depth, walls=("back", "left", "right"), tall=False, block=True):
+    def put(self, fn, width, depth, walls=("back", "left", "right"), tall=False, block=True, taken=None):
         """Sets a piece against the first wall that has room for it."""
         for wall in walls:
             half = self.hx if wall in ("back", "front") else self.hz
@@ -402,7 +404,7 @@ class Fitter:
                 if tall and any(u - width / 2 < b and u + width / 2 > a for a, b, _, _ in self.windows(wall)):
                     continue
                 x0, x1, z0, z1 = self.rect(wall, u, width, depth)
-                if any(x0 < t[1] - 0.01 and x1 > t[0] + 0.01 and z0 < t[3] - 0.01 and z1 > t[2] + 0.01 for t in self.taken):
+                if any(x0 < t[1] - 0.01 and x1 > t[0] + 0.01 and z0 < t[3] - 0.01 and z1 > t[2] + 0.01 for t in (self.taken if taken is None else taken)):
                     continue
                 q = Piece()
                 fn(q, self.room.rng)
@@ -410,11 +412,19 @@ class Fitter:
                 origin = r @ [u, 0, -(self.hz if wall in ("back", "front") else self.hx)]
                 self.room.p.stamp(q, (origin[0], 0, origin[2]), WALLS[wall])
                 self.taken.append([x0, x1, z0, z1])
+                self.tight.append([x0, x1, z0, z1])
                 if block:
                     self.room.block((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)
                 return True
-        self.room.missed.append(getattr(fn, "__qualname__", "?").split(".")[0])
         return False
+
+    def again(self, left):
+        """What found no place: the front wall too, then past the slimmer ways."""
+        for fn, width, depth, sides, tall in left:
+            if not any(self.put(fn, width, depth, (*sides, "front"), tall, taken=t) for t in (self.taken, self.tight)):
+                self.room.missed.append(getattr(fn, "__qualname__", "?").split(".")[0])
+            elif tall:
+                self.room.high.append(self.taken[-1])
 
     def hang(self, fn, width, y=1.02, walls=("back", "left", "right")):
         """Something flat on a free stretch of wall, above the furniture."""
@@ -438,25 +448,6 @@ class Fitter:
                 self.room.hung.append(key)
                 return True
         return False
-
-    def dweller(self, who, prefer=(0.0, -0.1), scale=0.95):
-        """A Mimo on the free spot nearest `prefer`, looking at the door."""
-        best = None
-        for x in np.arange(-self.hx + 0.2, self.hx - 0.19, 0.05):
-            for z in np.arange(-self.hz + 0.2, self.hz - 0.55, 0.05):
-                m = 0.3 if self.room.stair else 0.18  # a way must stay open past the dweller
-                if any(x + m > t[0] and x - m < t[1] and z + m > t[2] and z - m < t[3] for t in self.taken):
-                    continue
-                d = math.hypot(x - prefer[0], z - prefer[1])
-                if best is None or d < best[0]:
-                    best = (d, float(x), float(z))
-        if best is None:
-            self.room.missed.append("mimo")
-            return
-        _, x, z = best
-        dx, dz = self.room.door[0], self.room.door[1]
-        self.room.mimo(who, x, z, math.atan2(dx - x, dz - z) * 0.8, scale)
-        self.taken.append([x - 0.15, x + 0.15, z - 0.15, z + 0.15])
 
 
 # ---- the households ------------------------------------------------------
@@ -484,103 +475,85 @@ def drying(room, kinds, z=None):
         kit.bunch(room.p, room.rng, (-(n - 1) * 0.085 + k * 0.17, room.height - 0.14, z), kinds[k % len(kinds)])
 
 
-DWELLERS = {  # seed, body, pose, hat, scarf, apron, sprig
-    "mimo_potion": (11, "#b7a1e0", "carry", "cap", "#4f7d8c", None, "#9fe0d0"),
-    "mimo_tea": (12, "#f0a9b0", "carry", None, "#5fb3a8", "#fbf0dc", "#ffd45e"),
-    "mimo_florist": (13, "#a9d18c", "wave", "straw", "#e9779a", "#f4ecd8", "#f29ab5"),
-    "mimo_painter": (14, "#f4c27a", "stand", "cap", "#8f4f9a", "#d8d0e8", "leaf"),
-    "mimo_cobbler": (15, "#c9a487", "stand", None, "#5d86a8", "#8a5a3c", "leaf"),
-    "mimo_reader": (16, "#9fc3d8", "sit", None, "#c8574a", None, "#ffd45e"),
-    "mimo_granny": (17, "#e6b8cf", "stand", None, "#8f6a9c", "#fbf0dc", "#fff0dc"),
-    "mimo_potter": (18, "#d99a72", "carry", None, "#6f9a58", "#a86a52", "leaf"),
-    "mimo_weaver": (19, "#c7d98a", "stand", None, "#e8705f", None, "#b9a2ec"),
-    "mimo_joiner": (20, "#e8b36a", "stand", "cap", "#5d86a8", "#c89a6c", "leaf"),
-    "mimo_clock": (21, "#8fb4e0", "stand", "cap", "#d9b25a", "#6b6470", "leaf"),
-    "mimo_nanny": (22, "#f2cf86", "wave", None, "#9fbfe3", "#fbf0dc", "#f29ab5"),
-    "mimo_cook": (23, "#eda08a", "carry", None, "#6f9a58", "#fbf0dc", "#ffd45e"),
-    "mimo_shepherd": (24, "#b9c8a0", "wave", "straw", "#8c5a50", None, "leaf"),
-}
-
-# name -> one recipe per instance:
-# (wall colour, floor, dweller, [(piece, width, depth, walls, tall)], [wall decorations], drying, rug colours)
+# (wall colour, floor, household, [(piece, width, depth, walls, tall)], [wall decorations], drying, rug colours)
 B, L, R, F = (("back", "left", "right", "front"), ("left", "back", "right", "front"), ("right", "back", "left", "front"),
               ("front", "left", "right"))
 HOMES = {
-    "h_potion": [("#a9ad96", "flag", "mimo_potion", [
+    "h_potion": [("#a9ad96", "flag", "potion", [
         (hearth(1.75), 0.8, 0.36, B, True), (shelves("vials"), 0.66, 0.21, L, True), (shelves("jars"), 0.66, 0.21, R, True),
         (counter("vials"), 0.8, 0.33, R, False), (basket("apples"), 0.32, 0.32, L, False), (plant, 0.28, 0.28, F, False)],
         [pictures(2)], ("herbs", "herbs", "garlic"), ["#4f5a8f", "#e8cfa0", "#4f5a8f"])],
-    "h_tea": [("#bfa08a", "plank", "mimo_tea", [
+    "h_tea": [("#bfa08a", "plank", "tea", [
         (hearth(1.55), 0.8, 0.36, B, True), (shelves("jars"), 0.66, 0.21, B, True), (counter("tea"), 0.8, 0.33, R, False),
         (dining(True, "cake"), 0.82, 0.46, L, False), (dining(True, "cake"), 0.82, 0.46, ("right", "front", "back"), False),
         (shelves("plates"), 0.66, 0.21, L, True), (plant, 0.28, 0.28, F, False)],
         [pictures(3)], ("herbs",), ["#5fb3a8", "#fbf0dc", "#e8705f", "#fbf0dc"])],
     "h_flower": [
-        ("#c4b488", "flag", "mimo_florist", [
+        ("#c4b488", "flag", "florist", [
             (counter("flowers"), 0.8, 0.33, B, False), (plant, 0.28, 0.28, L, False), (plant, 0.28, 0.28, L, False),
             (shelves("pots"), 0.66, 0.21, B, True), (plant, 0.28, 0.28, R, False), (plant, 0.28, 0.28, R, False),
             (barrel, 0.38, 0.38, B, False), (basket("yarn"), 0.32, 0.32, F, False)],
             [pictures(1)], ("herbs",), ["#6f9a58", "#f2d58a", "#e9a79a"]),
-        ("#b4aca6", "plank", "mimo_painter", [
+        ("#b4aca6", "plank", "painter", [
             (bed("#5d86a8"), 0.56, 0.93, L, False), (easel, 0.44, 0.34, B, True), (workbench("leather"), 0.82, 0.36, B, False),
             (shelves("pots"), 0.66, 0.21, R, True), (chest, 0.48, 0.3, R, False), (plant, 0.28, 0.28, F, False)],
             [pictures(4)], (), ["#e0a043", "#8f6a9c", "#e8cfa0"])],
     "h_narrow": [
-        ("#a89a8c", "plank", "mimo_cobbler", [
+        ("#a89a8c", "plank", "cobbler", [
             (workbench("leather"), 0.82, 0.36, B, False), (shelves("shoes"), 0.66, 0.21, L, True),
             (chest, 0.48, 0.3, R, False), (basket("yarn"), 0.32, 0.32, R, False), (barrel, 0.38, 0.38, L, False)],
             [pictures(1), clocks(1)], (), ["#8a5a3c", "#d9a860", "#8a5a3c"]),
-        ("#b0a890", "plank", "mimo_reader", [
+        ("#b0a890", "plank", "reader", [
             (shelves("books"), 0.66, 0.21, B, True), (shelves("books"), 0.66, 0.21, B, True),
             (shelves("books"), 0.66, 0.21, L, True), (dining(True, "cake"), 0.82, 0.46, R, False),
             (chest, 0.48, 0.3, L, False), (plant, 0.28, 0.28, F, False)],
             [pictures(2)], (), ["#8f4f5a", "#d9a860", "#e8cfa0"])],
     "h_thatch_a": [
-        ("#c6b69c", "plank", "mimo_granny", [
+        ("#c6b69c", "plank", "granny", [
             (hearth(1.55), 0.8, 0.36, B, True), (bed(), 0.56, 0.93, L, False), (shelves("plates"), 0.66, 0.21, R, True),
             (dining(), 1.02, 0.45, R, False), (chest, 0.48, 0.3, B, False), (basket("apples"), 0.32, 0.32, F, False)],
             [pictures(2)], ("onion", "garlic"), ["#b9654f", "#e8cfa0", "#6f8f86"]),
-        ("#b39a7c", "flag", "mimo_potter", [
+        ("#b39a7c", "flag", "potter", [
             (hearth(1.55, False), 0.8, 0.36, B, True), (wheel, 0.55, 0.4, L, False), (shelves("pots"), 0.66, 0.21, R, True),
             (shelves("pots"), 0.66, 0.21, B, True), (workbench("leather"), 0.82, 0.36, R, False),
             (barrel, 0.38, 0.38, L, False), (basket("apples"), 0.32, 0.32, F, False)],
             [pictures(1)], (), ["#8a6a5a", "#d9c0a0"])],
     "h_thatch_b": [
-        ("#aaac8e", "plank", "mimo_weaver", [
+        ("#aaac8e", "plank", "weaver", [
             (loom, 0.74, 0.44, B, True), (shelves("cloth"), 0.66, 0.21, L, True), (bed("#8f6a9c"), 0.56, 0.93, R, False),
             (basket("yarn"), 0.32, 0.32, B, False), (basket("yarn"), 0.32, 0.32, L, False), (chest, 0.48, 0.3, F, False),
             (dining(), 1.02, 0.45, B, False)],
             [pictures(2)], ("herbs",), ["#8f6a9c", "#e8cfa0", "#6f9a58"]),
-        ("#b4a284", "plank", "mimo_joiner", [
+        ("#b4a284", "plank", "joiner", [
             (workbench("wood"), 0.82, 0.48, B, False), (workbench("wood"), 0.82, 0.48, L, False),
             (shelves("jars"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, B, False), (chest, 0.48, 0.3, R, False),
             (cradle, 0.45, 0.55, F, False)],
             [clocks(1), pictures(1)], (), [])],
-    "h_tall": [("#9fa8a8", "plank", "mimo_clock", [
+    "h_tall": [("#9fa8a8", "plank", "clock", [
         (clock, 0.28, 0.2, B, True), (workbench("clock"), 0.82, 0.36, B, False), (bed("#e0a043"), 0.56, 0.93, L, False),
         (shelves("books"), 0.66, 0.21, R, True), (clock, 0.28, 0.2, R, True), (chest, 0.48, 0.3, F, False)],
         [clocks(6)], (), ["#8f4f5a", "#d9a860", "#4f5a8f"])],
-    "h_long": [("#c2a988", "plank", "mimo_nanny", [
+    "h_long": [("#c2a988", "plank", "nanny", [
         (bed("#c8574a"), 0.56, 0.93, ("back",), False), (bed("#5d86a8"), 0.56, 0.93, ("back",), False),
         (bed("#6f9a58"), 0.56, 0.93, ("back",), False), (hearth(1.55), 0.8, 0.36, L, True),
         (shelves("books"), 0.66, 0.21, R, True), (cradle, 0.45, 0.55, R, False), (chest, 0.48, 0.3, F, False),
         (dining(False, "cake"), 1.02, 0.45, F, False)],
         [pictures(3)], (), ["#e0a043", "#fbf0dc", "#5d86a8", "#fbf0dc"])],
-    "h_ell": [("#bea083", "flag", "mimo_cook", [
+    "h_ell": [("#bea083", "flag", "cook", [
         (hearth(1.55), 0.8, 0.36, B, True), (shelves("plates"), 0.66, 0.21, B, True), (dining(), 1.02, 0.45, L, False),
         (shelves("cheese"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, R, False), (basket("apples"), 0.32, 0.32, F, False),
         (bed("#6f9a58"), 0.56, 0.93, R, False), (chest, 0.48, 0.3, B, False)],
         [pictures(2)], ("onion", "garlic", "herbs"), ["#b9654f", "#e8cfa0", "#b9654f"])],
-    "h_tower": [("#a89f8e", "flag", "mimo_clock", [
+    "h_tower": [("#a89f8e", "flag", "clock", [
         (workbench("clock"), 0.82, 0.36, B, False), (shelves("books"), 0.66, 0.21, L, True),
         (chest, 0.48, 0.3, R, False), (barrel, 0.38, 0.38, B, False)],
         [clocks(3)], (), ["#4f5a8f", "#d9a860", "#4f5a8f"])],
-    "h_barn": [("#9a7858", "flag", "mimo_shepherd", [
+    "h_barn": [("#9a7858", "flag", "shepherd", [
         (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, B, False),
         (workbench("wood"), 0.82, 0.48, R, False), (basket("apples"), 0.32, 0.32, B, False),
         (basket("wool"), 0.32, 0.32, B, False), (chest, 0.48, 0.3, F, False)],
         [], ("onion", "garlic"), [])],
-    "h_stone": [("#b8ac98", "flag", "mimo_shepherd", [
+    "h_stone": [("#b8ac98", "flag", "shepherd", [
         (hearth(1.55), 0.8, 0.36, B, True), (bed("#e8cfa0"), 0.56, 0.93, L, False), (shelves("cheese"), 0.66, 0.21, R, True),
         (basket("wool"), 0.32, 0.32, B, False), (basket("wool"), 0.32, 0.32, R, False), (dining(), 1.02, 0.45, R, False),
         (barrel, 0.38, 0.38, F, False), (chest, 0.48, 0.3, F, False)],
@@ -591,18 +564,25 @@ HOMES = {
 def furnish(room, rng, name, k):
     import upstairs  # upstairs imports this module
 
-    wall, floor, who, pieces, walls, herbs, rug = HOMES[name][k]
+    wall, floor, _, pieces, walls, herbs, rug = HOMES[name][k]
     room.rng, room.hung, room.high, room.missed = rng, [], [], []
     room.shell(rng, wall, floor)
     fit = Fitter(room)
     if room.stair:
+        foot = room.stair["foot"]
         fit.taken += [list(r) for r in room.stair["taken"]]
-        fit.taken += upstairs.corridor(room.stair["foot"][0], room.stair["foot"][2])
+        fit.taken += upstairs.corridor(foot[0], foot[2])
+        fit.tight += [list(r) for r in room.stair["taken"]]
+        fit.tight += upstairs.corridor(foot[0], foot[2], 0.25)
         room.high += [list(r) for r in room.stair["taken"]]
-    for fn, width, depth, sides, tall in pieces:
-        if fit.put(fn, width, depth, sides, tall) and tall:
+    left = []
+    for piece in pieces:
+        fn, width, depth, sides, tall = piece
+        if not fit.put(fn, width, depth, sides, tall):
+            left.append(piece)
+        elif tall:
             room.high.append(fit.taken[-1])
-    fit.dweller(who)
+    fit.again(left)
     for decorate in walls:
         decorate(fit)
     if herbs:

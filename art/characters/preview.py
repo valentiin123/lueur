@@ -36,7 +36,7 @@ void main(){
     o=vec4(mix(tone(c), vec3(0.40,0.36,0.48), far),1.0); return; }
   vec3 alb = base*C;
   if(textured==1){ vec4 t=texture(tex,U); if(cut==1 && t.a<0.5) discard; alb*=lin(t.rgb); }
-  if(mode==2){ o=vec4(tone(vec3(1.3)),1.0); return; }
+  if(mode==2){ o=vec4(tone(alb*1.5),1.0); return; }   // unlit: its own colour, as in the engine
   vec3 n=normalize(N), v=normalize(eye-P); if(dot(n,v)<0.0 && mode!=3) n=-n;
   float wrap = mode==3 ? 0.65 : 0.12;
   float k = clamp((dot(n,key)+wrap)/(1.0+wrap),0.0,1.0);

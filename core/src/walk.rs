@@ -2,7 +2,7 @@
 //! taken when it is free, so the walker cannot end up inside a shape or shut in
 //! by two of them. No allocation; a step costs a few passes over some 300 boxes.
 
-use super::{Block, DOOR_REACH, INDOOR_RADIUS, PLAYER_RADIUS, STOREY_RADIUS, Site, WALL_RADIUS};
+use super::{Block, DOOR_RADIUS, DOOR_REACH, INDOOR_RADIUS, PLAYER_RADIUS, STOREY_RADIUS, Site, WALL_RADIUS};
 
 /// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
@@ -22,6 +22,10 @@ const NARROWEST: f32 = 0.7;
 fn contact(b: &Block, x: f32, z: f32, radius: f32) -> Option<(f32, f32)> {
     let p = b.local(x, z);
     let over = [(p[0].abs() - b.half[0]).max(0.0), (p[1].abs() - b.half[1]).max(0.0)];
+    // Out on one axis alone: out, without the square root.
+    if over[0] >= radius || over[1] >= radius {
+        return None;
+    }
     let d = over[0].hypot(over[1]);
     if d >= radius {
         return None;
@@ -43,6 +47,11 @@ fn contact(b: &Block, x: f32, z: f32, radius: f32) -> Option<(f32, f32)> {
 fn touches(b: &Block, x: f32, z: f32, radius: f32) -> bool {
     let p = b.local(x, z);
     (p[0].abs() - b.half[0]).max(0.0).hypot((p[1].abs() - b.half[1]).max(0.0)) < radius - 0.004
+}
+
+/// `dx.hypot(dz) < d`, the square root only for what is near on both axes.
+fn closer(dx: f32, dz: f32, d: f32) -> bool {
+    dx.abs() < d && dz.abs() < d && dx.hypot(dz) < d
 }
 
 /// Height of the walker, from its feet.
@@ -82,13 +91,13 @@ fn overlaps(b: &Block, x: f32, z: f32, radius: f32) -> bool {
 impl Site {
     /// Every upright shape near `(x, z)` at this height, with the radius to keep.
     fn solids(&self, x: f32, z: f32, feet: f32) -> impl Iterator<Item = (&Block, f32)> {
-        // In the way through a door everything is kept at the narrow radius.
-        let door = self.rooms.iter().any(|r| (x - r.door_at[0]).hypot(z - r.door_at[1]) < DOOR_REACH);
-        let (wall, storey) = if door { (INDOOR_RADIUS, INDOOR_RADIUS) } else { (WALL_RADIUS, STOREY_RADIUS) };
+        // In the way through a door walls are kept at the door's radius.
+        let door = self.rooms.iter().any(|r| closer(x - r.door_at[0], z - r.door_at[1], DOOR_REACH));
+        let (wall, storey) = if door { (DOOR_RADIUS, DOOR_RADIUS) } else { (WALL_RADIUS, STOREY_RADIUS) };
         let rooms = self
             .rooms
             .iter()
-            .filter(move |r| (r.inside.x - x).hypot(r.inside.z - z) < 8.0)
+            .filter(move |r| closer(r.inside.x - x, r.inside.z - z, 8.0))
             // Walls hold until the storey above takes over, halfway up a flight too.
             .flat_map(move |r| {
                 let walls = r.walls.iter().filter(move |b| b.height[0] < feet + HEIGHT && b.height[1] > feet - 0.05);
@@ -163,7 +172,11 @@ impl Site {
             }
             for &[cx, cz, radius] in &self.circles {
                 let (dx, dz) = (px - cx, pz - cz);
-                let (d, r) = (dx.hypot(dz), radius + most);
+                let r = radius + most;
+                if dx.abs() >= r || dz.abs() >= r {
+                    continue;
+                }
+                let d = dx.hypot(dz);
                 if d < r && d > 1e-4 && feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 {
                     meet((dx / d * (r - d), dz / d * (r - d)));
                 }

@@ -1,13 +1,13 @@
 # Personnages de Noolum
 
-Héros provisoire, habitants et animaux. Tout est reconstruit par script ; **aucun binaire dans git** (`build/` est ignoré).
+Héros provisoire, habitants (créatures, `docs/design/habitants.md`) et animaux. Tout est reconstruit par script, sans source tierce ; **aucun binaire dans git** (`build/` est ignoré).
 
 ```
-pip install numpy pillow scipy scikit-image fast-simplification      # aperçus : moderngl==5.12.0 glcontext
+pip install numpy pillow scipy scikit-image fast-simplification meshoptimizer      # aperçus : moderngl==5.12.0 glcontext
 python3 art/characters/hero.py                                       # build/hero.glb, build/hero_lod1.glb
-python3 art/characters/fetch.py                                      # sources tierces (~290 Mo), SHA-256 vérifiés
-python3 art/characters/humans.py                                     # build/villager_*.glb
-python3 art/characters/animals.py                                    # build/animal_*.glb
+xvfb-run -a python3 art/characters/residents.py                              # build/res_*.glb et res_*_lod1..5.glb
+python3 art/characters/animals.py                                    # build/animal_*.glb et animal_*_lod1.glb
+xvfb-run -a python3 art/characters/board.py DOSSIER                  # planches des habitants
 xvfb-run -a python3 art/characters/preview.py out.png hero.glb:idle:0:30
 ```
 
@@ -16,7 +16,7 @@ xvfb-run -a python3 art/characters/preview.py out.png hero.glb:idle:0:30
 - Mètres, +Y vers le haut, le personnage regarde +Z, pieds à y = 0. Triangles indexés.
 - Un squelette par fichier, parents avant enfants. **Tous les os ont une rotation de repos identité** ; la matrice inverse de liaison est une pure translation.
 - `JOINTS_0` (u16) et `WEIGHTS_0` (f32), 4 influences de somme 1.
-- `COLOR_0` (RGBA8 normalisé, **linéaire**) multiplie `baseColorFactor` et la texture éventuelle. Textures PNG/JPEG embarquées (sRGB), découpe `alphaMode: MASK`.
+- `COLOR_0` (RGBA8 normalisé, **linéaire**) multiplie `baseColorFactor` et la texture éventuelle.
 - Clips = `animations` glTF : rotations locales (quaternions xyzw) et translations, interpolation linéaire, 30 clés/s. Les clips cycliques bouclent (dernière clé = première).
 - `asset.extras` : taille, vitesses de référence des clips de marche et de course (cadence = vitesse réelle / vitesse de référence).
 
@@ -29,30 +29,18 @@ Mascotte blanche debout d'environ 0,43 m ; les pattes et le corps sont une seule
 - Budget : `hero.glb` 48 182 triangles (peau 4 200, environ 14 300 mèches, yeux) ; `hero_lod1.glb` 12 001 triangles. Coût sur iPhone **non mesuré**.
 - Nœud `glints` : reflets des yeux, à rendre sans éclairage.
 
-## Habitants (`humans.py`)
+## Habitants (`residents.py`)
 
-`awa` (1,79 m), `marcel` (1,70 m), `kenji` (1,68 m), `odette` (1,49 m) : 28 700 à 34 700 triangles, 31 os (squelette CMU de MPFB), poids de MakeHuman, textures de 1024 px embarquées. Pas de LOD.
+Neuf créatures originales modélisées et animées par code (`residents.py` ; vêtements, mains et objets dans `outfit.py`). 0,50 à 1,10 m ; proche 8 800 à 14 900 triangles, niveau le plus lointain 1 500 à 4 700 (dérivés du proche, `lod.py` ; écart mesuré par `lod_diff.py`) ; 16 à 21 os.
 
-- Clips : `walk`, `run` (cycles sur place, vitesse de référence dans `asset.extras`), `idle` 4 s, `talk` 6 s, `wave` 2,67 s (à jouer une fois). Le bouclage est forcé par un fondu sur la fin.
-- Primitives par vêtement, cheveux, sourcils, cils, yeux ; la peau cachée sous les vêtements est supprimée. Les logos imprimés des deux t-shirts sont effacés par recopie de tissu.
-- Pas de doigts animés, pas de visage animé, pas de clignement.
+- Clips : `idle` 4 s, `walk` (sur place, `walk_speed_mps` = vitesse du pied d'appui), `work` 3 s, `tend` 4 s.
+- Bras et jambes résolus par cinématique inverse à la construction ; l'objet tenu suit l'os de la main.
+- Routines et trajets : `scripts/bake_routines.py`, à relancer si le village change.
 
 ## Animaux (`animals.py`)
 
-Modélisés et animés par code (aucune source tierce). Chat (26 500 triangles) et chien (32 100) : 23 os, `idle`, `walk`, `run`, `sit` (1,2 s, à jouer une fois puis tenir). Canard colvert (16 000) : 11 os, `idle`, `walk`, `peck`. Pelage en mèches comme le héros ; `fur_whiskers` = moustaches.
+Chat et chien : 23 os, `idle`, `walk`, `run`, `sit` (1,2 s, à jouer une fois puis tenir). Canard colvert : 11 os, `idle`, `walk`, `peck`. Pelage en mèches comme le héros ; `fur_whiskers` = moustaches. Chacun a un niveau lointain.
 
-## Sources et licences (pages lues le 2026-12-24)
+## Réalisme atteint
 
-| Source | Usage | Licence |
-|---|---|---|
-| [MPFB2](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md), `LICENSE.md` section C | maillage de base, morphologies, squelette, poids | CC0 1.0 (le code GPL de MPFB n'est ni copié ni exécuté) |
-| [MakeHuman system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) | peaux, vêtements, cheveux, yeux | CC0 |
-| [CMU mocap, conversion BVH cgspeed](https://github.com/una-dinosauria/cmu-mocap/blob/master/READMEFIRST.txt) | 08_11 marche, 09_01 course, 137_28 attente, 18_08 conversation, 111_37 salut | usage libre, commercial compris ; remerciement demandé ci-dessous |
-
-« The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. » À mettre dans les crédits du jeu. La page mocap.cs.cmu.edu n'a pas répondu depuis le VPS : la citation vient du READMEFIRST ; la relire avant publication.
-
-## Réalisme atteint et atteignable
-
-Aujourd'hui : silhouettes et mouvements humains crédibles à quelques mètres, **pas photoréalistes** de près (peau sans relief ni diffusion sous la surface, cheveux en plaques, visages figés, vêtements plaqués). Atteignable avec ces bases : cartes de normales, shader de peau, cheveux en cartes plus denses, visage et doigts animés, plus de variété. Un niveau AAA de près demande des scans et un travail d'artiste par personnage. Animaux : niveau jeu stylisé, sous les humains.
-
-Les rendus d'aperçu viennent de `preview.py` (OpenGL logiciel, éclairage approché), pas du moteur Metal. Rien n'a été mesuré ni chargé sur iPhone : le moteur n'a pas encore de lecteur de ces `.glb` ni de skinning.
+Niveau jeu stylisé : silhouettes et occupations lisibles, pas photoréaliste de près (matières unies, doigts simples, visages figés). Les aperçus viennent de `preview.py` (OpenGL logiciel), pas du moteur Metal ; rien n'est mesuré sur iPhone.

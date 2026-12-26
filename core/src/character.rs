@@ -9,6 +9,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::world::noise::smoothstep;
 use crate::math::V3;
+use crate::residents::{Walker, turn};
+use crate::routines::ROUTINES;
 
 pub const MAX_BONES: usize = 32;
 pub const ANIMS: usize = 8;
@@ -21,8 +23,36 @@ pub const BODY_HALF: [f32; 2] = [0.41, 0.35];
 /// The far level takes over between these distances, pixel by pixel.
 const LOD_NEAR: f32 = 2.75;
 const LOD_FAR: f32 = 3.75;
-const GREET: f32 = 2.5;
-const LEAVE: f32 = 3.0;
+/// The inhabitants and the pets hand over further out and over a wider band:
+/// their far level is a simplified shape (hat, linen), so it takes over pixel by
+/// pixel while walking 3 m.
+const OTHER_FAR: f32 = 10.0;
+const OTHER_NEAR: f32 = 7.0;
+/// Inhabitants have finer steps instead: where levels 1.. come in, metres
+/// (`DISTANCES` in `art/characters/lod.py`). Each keeps a subset of the near
+/// vertices, within half a pixel at that distance.
+const RESIDENT_LEVELS: [f32; 5] = [2.2, 3.5, 6.0, 10.0, 18.0];
+/// A step is handed over from its distance to this many times it: narrow, so
+/// that few inhabitants are drawn twice at once.
+const RESIDENT_BAND: f32 = 1.08;
+/// Inhabitants lose strands with distance, one by one: all of them up to
+/// `FUR_FULL` metres, a quarter from `OTHER_NEAR` on. Their one coat is that of
+/// the near level, whatever level the rest of the body is at.
+const FUR_FULL: f32 = 3.0;
+/// Indices of one strand (three triangles).
+const STRAND: u32 = 9;
+/// Flag of a fur part, as cooked by `scripts/cook_characters.py`.
+const FUR: u32 = 4;
+
+/// Indices to draw of an inhabitant's coat, `distance` from the eye.
+fn fur_indices(count: u32, distance: f32) -> u32 {
+    let strands = count / STRAND;
+    let gone = ((distance - FUR_FULL) / (OTHER_NEAR - FUR_FULL)).clamp(0.0, 1.0);
+    let kept = (strands as f32 * (1.0 - 0.75 * gone)) as u32;
+    kept.clamp(strands / 4, strands) * STRAND
+}
+/// Room the hero takes when it walks into an inhabitant.
+const HERO_RADIUS: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anim {
@@ -31,19 +61,19 @@ pub enum Anim {
     Run,
     Jump,
     Sit,
-    Talk,
-    Wave,
+    Work,
+    Tend,
     Peck,
 }
 
 /// Clip names, in the order of `Anim`. Stable: the game finds clips by name.
-const NAMES: [&str; ANIMS] = ["idle", "walk", "run", "jump", "sit", "talk", "wave", "peck"];
-const ONCE: [Anim; 3] = [Anim::Jump, Anim::Sit, Anim::Wave];
+const NAMES: [&str; ANIMS] = ["idle", "walk", "run", "jump", "sit", "work", "tend", "peck"];
+const ONCE: [Anim; 2] = [Anim::Jump, Anim::Sit];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Hero,
-    Villager,
+    Resident,
     Animal,
 }
 
@@ -81,6 +111,14 @@ pub struct Part {
     pub texture: i32,
     pub flags: u32,
     pub roughness: f32,
+}
+
+impl Part {
+    /// Same data drawn the same way, whatever the number of indices.
+    fn same(&self, other: &Part) -> bool {
+        (self.vertex_offset, self.index_offset, self.texture, self.flags, self.roughness)
+            == (other.vertex_offset, other.index_offset, other.texture, other.flags, other.roughness)
+    }
 }
 
 pub struct Model {
@@ -168,7 +206,7 @@ impl Library {
         let name = r.name(16)?;
         let role = match r.u32()? {
             0 => Role::Hero,
-            1 => Role::Villager,
+            1 => Role::Resident,
             _ => Role::Animal,
         };
         let (height, walk_speed, run_speed) = (r.f32()?, r.f32()?, r.f32()?);
@@ -202,7 +240,7 @@ impl Library {
             let translations = (0..frames * moving_count).map(|_| r.v3()).collect::<Option<Vec<_>>>()?;
             clips.push(Clip { name, duration, frames, moving, rotations, translations });
         }
-        let lod_count = r.count(4).filter(|&n| n > 0)?;
+        let lod_count = r.count(8).filter(|&n| n > 0)?;
         let mut lods = Vec::with_capacity(lod_count);
         for _ in 0..lod_count {
             let part_count = r.count(64)?;
@@ -472,12 +510,20 @@ impl Animator {
 
 /// (level, fade) of the two levels at `d` metres: a function of the distance
 /// alone, so that it never changes at once and each actor has its own.
-fn lod_levels(d: f32) -> [(usize, f32); 2] {
-    let keep = ((LOD_FAR - d) / (LOD_FAR - LOD_NEAR)).clamp(0.0, 1.0);
+fn lod_levels(d: f32, near: f32, far: f32) -> [(usize, f32); 2] {
+    let keep = ((far - d) / (far - near)).clamp(0.0, 1.0);
     match keep {
         1.0 => [(0, 1.0), (0, 0.0)],
         0.0 => [(1, 1.0), (0, 0.0)],
         _ => [(0, keep), (1, -keep)],
+    }
+}
+
+/// The two levels of an inhabitant that has `count` of them, at `d` metres.
+fn resident_levels(d: f32, count: usize) -> [(usize, f32); 2] {
+    match RESIDENT_LEVELS.iter().take(count.saturating_sub(1)).rposition(|&at| d > at) {
+        Some(k) => lod_levels(d, RESIDENT_LEVELS[k], RESIDENT_LEVELS[k] * RESIDENT_BAND).map(|(i, fade)| (k + i, fade)),
+        None => [(0, 1.0), (0, 0.0)],
     }
 }
 
@@ -549,12 +595,10 @@ struct Actor {
     model: usize,
     at: V3,
     yaw: f32,
-    home: f32,
     scale: f32,
     animator: Animator,
-    near: bool,
-    /// Seconds since the hero came close.
-    since: f32,
+    /// Its routine; none for the hero.
+    walker: Option<Walker>,
     /// First matrix in one half of the palette.
     first: usize,
     posed: bool,
@@ -573,27 +617,12 @@ pub struct Cast {
     pub hide_hero: bool,
     last: Option<V3>,
     speed: f32,
+    /// Village origin, where the routines' coordinates start.
+    origin: [f32; 2],
     gait: crate::gait::Gait,
     squash: Squash,
     /// Offset and width that keep the drawn hero out of what is around.
     fit: [f32; 3],
-}
-
-/// Name of the model, offset from the village origin (x, z), heading.
-pub const PLACES: [(&str, [f32; 2], f32); 7] = [
-    ("awa", [-1.45, 14.7], 0.6),
-    ("marcel", [2.4, 2.4], -1.0),
-    ("odette", [-2.05, -2.05], 0.8),
-    ("kenji", [-4.6, -5.2], 1.6),
-    ("cat", [1.4, 17.0], -0.5),
-    ("dog", [1.8, 6.0], -1.6),
-    ("duck", [-2.6, 13.0], 2.2),
-];
-
-fn turn(from: f32, to: f32, most: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    let d = (to - from + PI).rem_euclid(TAU) - PI;
-    (from + d.clamp(-most, most)).rem_euclid(TAU)
 }
 
 /// Side planes of the frustum of a column-major view-projection: enough to
@@ -615,24 +644,25 @@ impl Cast {
         self.gait.planted
     }
 
-    /// `place` turns a wished (x, z) into where a character stands, feet height
-    /// included. Without a village pass `None`: the hero is alone.
-    pub fn new(library: Arc<Library>, mut place: Option<&mut dyn FnMut(&str, [f32; 2]) -> V3>) -> Self {
+    /// `origin`: where the village stands, for the inhabitants' routines.
+    /// Without a village pass `None`: the hero is alone.
+    pub fn new(library: Arc<Library>, origin: Option<[f32; 2]>) -> Self {
         let mut actors: Vec<Actor> = Vec::new();
         let mut matrices = 0;
-        let mut add = |model: usize, at: V3, yaw: f32, scale: f32, actors: &mut Vec<Actor>| {
+        let mut add = |model: usize, scale: f32, walker: Option<Walker>, actors: &mut Vec<Actor>| {
             let animator = Animator::new(Anim::Idle);
-            actors.push(Actor { model, at, yaw, home: yaw, scale, animator, near: false, since: 0.0, first: matrices, posed: false });
+            let (at, yaw) = ([0.0; 3], walker.map_or(0.0, |w| w.yaw));
+            actors.push(Actor { model, at, yaw, scale, animator, walker, first: matrices, posed: false });
             matrices += library.models[model].bones.len();
         };
         // The hero is the first actor.
         if let Some(i) = library.models.iter().position(|m| m.role == Role::Hero) {
-            add(i, [0.0; 3], 0.0, HERO_SCALE, &mut actors);
+            add(i, HERO_SCALE, None, &mut actors);
         }
-        if let Some(place) = place.as_mut() {
-            for (name, offset, yaw) in PLACES {
-                if let Some(i) = library.models.iter().position(|m| m.name == name) {
-                    add(i, place(name, offset), yaw, 1.0, &mut actors);
+        if origin.is_some() {
+            for routine in &ROUTINES {
+                if let Some(i) = library.models.iter().position(|m| m.name == routine.name) {
+                    add(i, 1.0, Some(Walker::new(routine)), &mut actors);
                 }
             }
         }
@@ -648,10 +678,25 @@ impl Cast {
             hide_hero: false,
             last: None,
             speed: 0.0,
+            origin: origin.unwrap_or_default(),
             gait: Default::default(),
             squash: Default::default(),
             fit: [0.0, 0.0, 1.0],
         }
+    }
+
+    /// Where the hero at `(x, z)`, feet at `y`, ends up once it no longer
+    /// overlaps anyone: the inhabitants do not make way, it is gently pushed.
+    pub fn push(&self, mut x: f32, y: f32, mut z: f32) -> (f32, f32) {
+        for actor in &self.actors {
+            let Some(walker) = &actor.walker else { continue };
+            let (dx, dz) = (x - actor.at[0], z - actor.at[2]);
+            let (d, r) = (dx.hypot(dz), walker.routine.radius + HERO_RADIUS);
+            if d < r && d > 1e-4 && (y - actor.at[1]).abs() < 1.0 {
+                (x, z) = (actor.at[0] + dx / d * r, actor.at[2] + dz / d * r);
+            }
+        }
+        (x, z)
     }
 
     pub fn library(&self) -> &Library {
@@ -731,39 +776,35 @@ impl Cast {
         }
     }
 
-    fn drive_others(&mut self, dt: f32, hero: &HeroState) {
+    /// The routines run for everyone, seen or not, so that nobody is ever
+    /// found somewhere it could not have walked to.
+    fn drive_others(&mut self, dt: f32, ground: &dyn Fn(f32, f32) -> f32) {
         for actor in &mut self.actors {
+            let Some(walker) = actor.walker.as_mut() else { continue };
             let model = &self.library.models[actor.model];
-            if model.role == Role::Hero {
-                continue;
-            }
-            let (dx, dz) = (hero.at[0] - actor.at[0], hero.at[2] - actor.at[2]);
-            let reach = if actor.near { LEAVE } else { GREET };
-            let near = dx.hypot(dz) < reach && (hero.at[1] - actor.at[1]).abs() < 1.5;
-            actor.since = if near && actor.near { actor.since + dt } else { 0.0 };
-            actor.near = near;
-            let want = if near { dx.atan2(dz) } else { actor.home };
-            actor.yaw = turn(actor.yaw, want, 270f32.to_radians() * dt);
-            let target = if !near {
-                Anim::Idle
-            } else if model.clip(Anim::Wave).is_some() {
-                // Once: the clip holds nothing, idle takes over at its end.
-                if model.clip(Anim::Wave).is_some_and(|c| actor.since >= c.duration() - FADE) { Anim::Idle } else { Anim::Wave }
-            } else if model.clip(Anim::Sit).is_some() {
-                Anim::Sit
-            } else if model.clip(Anim::Peck).is_some_and(|c| actor.since < c.duration()) {
-                Anim::Peck
-            } else {
-                Anim::Idle
-            };
-            actor.animator.advance(model, target, dt, &[1.0; ANIMS]);
+            let (target, cadence) = walker.advance(model.walk_speed * actor.scale, dt);
+            let mut rate = [1.0; ANIMS];
+            // Fading out of the walk, the feet stay where they are.
+            rate[Anim::Walk as usize] = if target == Anim::Walk { cadence } else { 0.0 };
+            actor.animator.advance(model, target, dt, &rate);
+            let (x, z) = (self.origin[0] + walker.at[0], self.origin[1] + walker.at[1]);
+            actor.at = [x, ground(x, z), z];
+            actor.yaw = walker.yaw;
         }
     }
 
     /// Moves everyone by `dt`, then poses and lists what `view_projection` sees.
-    pub fn update(&mut self, dt: f32, hero: &HeroState, eye: V3, view_projection: &[f32; 16], indoors: &dyn Fn(f32, f32) -> f32) {
+    pub fn update(
+        &mut self,
+        dt: f32,
+        hero: &HeroState,
+        eye: V3,
+        view_projection: &[f32; 16],
+        ground: &dyn Fn(f32, f32) -> f32,
+        indoors: &dyn Fn(f32, f32) -> f32,
+    ) {
         self.drive_hero(dt, hero);
-        self.drive_others(dt, hero);
+        self.drive_others(dt, ground);
         let half = self.matrices * 12;
         self.palette.copy_within(..half, half);
         self.draws.clear();
@@ -789,12 +830,15 @@ impl Cast {
                 // No previous pose to speak of: no motion.
                 self.palette.copy_within(range.clone(), half + range.start);
             }
-            // Level of detail, for the models that have two.
-            let mut levels = [(0, 1.0f32), (0, 0.0)];
-            if model.lods.len() > 1 {
-                let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
-                levels = lod_levels(d);
-            }
+            // Level of detail, for the models that have several.
+            let d = (0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
+            let resident = model.role == Role::Resident;
+            let mut levels = match model.role {
+                _ if model.lods.len() < 2 => [(0, 1.0), (0, 0.0)],
+                Role::Hero => lod_levels(d, LOD_NEAR, LOD_FAR),
+                Role::Resident => resident_levels(d, model.lods.len()),
+                Role::Animal => lod_levels(d, OTHER_NEAR, OTHER_FAR),
+            };
             actor.posed = true;
             // Very close to the eye the hero is dithered away, gone at 0.35 m.
             let mut shown = 1.0;
@@ -806,48 +850,82 @@ impl Cast {
                 }
             }
             let indoor = indoors(actor.at[0], actor.at[2]);
-            for (level, fade) in levels {
+            let (palette, previous) = (actor.first as u32, (actor.first + self.matrices) as u32);
+            let [x, y, z] = model.low;
+            let [a, b, c] = model.size;
+            let draw = |p: &Part, index_count: u32, fade: f32| CastDraw {
+                vertex_offset: p.vertex_offset,
+                index_offset: p.index_offset,
+                index_count,
+                texture: p.texture,
+                flags: p.flags,
+                palette,
+                previous,
+                roughness: p.roughness,
+                low: [x, y, z, 0.0],
+                size: [a, b, c, 0.0],
+                fade,
+                indoor,
+            };
+            // An inhabitant's coat thins strand by strand, apart from the levels.
+            let coat = |p: &Part| resident && p.flags & FUR != 0;
+            let both = levels[0].1 != 0.0 && levels[1].1 != 0.0;
+            for (i, (level, fade)) in levels.into_iter().enumerate() {
                 if fade == 0.0 || shown == 0.0 {
                     continue;
                 }
-                for p in &model.lods[level] {
-                    let [x, y, z] = model.low;
-                    let [a, b, c] = model.size;
-                    self.draws.push(CastDraw {
-                        vertex_offset: p.vertex_offset,
-                        index_offset: p.index_offset,
-                        index_count: p.index_count,
-                        texture: p.texture,
-                        flags: p.flags,
-                        palette: actor.first as u32,
-                        previous: (actor.first + self.matrices) as u32,
-                        roughness: p.roughness,
-                        low: [x, y, z, 0.0],
-                        size: [a, b, c, 0.0],
-                        fade,
-                        indoor,
-                    });
+                for p in model.lods[level].iter().filter(|p| !coat(p)) {
+                    // Asked twice by the hand-over: once, whole, is the same picture.
+                    let mut fade = fade;
+                    if both && model.lods[levels[1 - i].0].iter().any(|q| p.same(q) && q.index_count == p.index_count) {
+                        if i == 1 {
+                            continue;
+                        }
+                        fade = 1.0;
+                    }
+                    self.draws.push(draw(p, p.index_count, fade));
                 }
+            }
+            for p in model.lods[0].iter().filter(|p| coat(p)) {
+                self.draws.push(draw(p, fur_indices(p.index_count, d), 1.0));
             }
             let (ground, radius) = match model.role {
                 Role::Hero => {
                     let lift = (actor.at[1] - hero.ground).max(0.0);
                     (hero.ground, 0.16 * actor.scale / (1.0 + lift))
                 }
-                Role::Villager => (actor.at[1], 0.40),
-                Role::Animal => (actor.at[1], model.height * 0.55),
+                Role::Resident | Role::Animal => (actor.at[1], actor.walker.map_or(0.3, |w| w.routine.radius)),
             };
             self.blobs.push([actor.at[0], ground, actor.at[2], radius]);
         }
     }
 
-    /// Where the others stand, for tests and probes.
+    /// Where everyone stands, for tests and probes.
     pub fn positions(&self) -> impl Iterator<Item = (&str, V3, f32)> {
         self.actors.iter().map(|a| (self.library.models[a.model].name.as_str(), a.at, a.yaw))
     }
 
     pub fn animator(&self, index: usize) -> &Animator {
         &self.actors[index].animator
+    }
+}
+
+#[cfg(test)]
+mod fur_tests {
+    use super::{STRAND, fur_indices};
+
+    #[test]
+    fn fur_thins_smoothly_down_to_the_far_level() {
+        let full = 2300 * STRAND;
+        assert_eq!(fur_indices(full, 1.0), full);
+        assert_eq!(fur_indices(full, 7.0), 2300 / 4 * STRAND);
+        assert_eq!(fur_indices(full, 20.0), 2300 / 4 * STRAND);
+        let mut last = full;
+        for i in 0..800 {
+            let n = fur_indices(full, i as f32 * 0.01);
+            assert!(n <= last && last - n <= 6 * STRAND && n % STRAND == 0);
+            last = n;
+        }
     }
 }
 
@@ -872,7 +950,7 @@ mod feet_tests {
                 &crate::math::perspective_reversed(1.2, 2.0, 0.1, 500.0),
                 &crate::math::look_at(eye, [0.0, 0.5, at[2]]),
             );
-            all.update(dt, &hero, eye, &view, &|_, _| 0.0);
+            all.update(dt, &hero, eye, &view, &|_, _| 0.0, &|_, _| 0.0);
             let ankles: Vec<V3> = feet
                 .iter()
                 .map(|&b| {
@@ -953,15 +1031,40 @@ mod squash_tests {
 mod level_tests {
     #[test]
     fn levels_follow_the_distance_without_a_jump() {
-        // A negative fade keeps what the other level leaves.
-        let far = |d: f32| {
-            let share = |f: f32| if f < 0.0 { 1.0 + f } else { f };
-            super::lod_levels(d).iter().filter(|l| l.0 == 1).map(|l| share(l.1)).sum::<f32>()
-        };
-        assert_eq!((far(2.0), far(5.0)), (0.0, 1.0));
-        for n in 0..300 {
-            let d = 2.0 + n as f32 * 0.01;
-            assert!((far(d + 0.01) - far(d)).abs() < 0.02, "{d}");
+        for (near, far_at) in [(super::LOD_NEAR, super::LOD_FAR), (super::OTHER_NEAR, super::OTHER_FAR)] {
+            // A negative fade keeps what the other level leaves.
+            let far = |d: f32| {
+                let share = |f: f32| if f < 0.0 { 1.0 + f } else { f };
+                super::lod_levels(d, near, far_at).iter().filter(|l| l.0 == 1).map(|l| share(l.1)).sum::<f32>()
+            };
+            assert_eq!((far(near - 0.5), far(far_at + 0.5)), (0.0, 1.0));
+            for n in 0..1200 {
+                let d = 1.0 + n as f32 * 0.01;
+                assert!((far(d + 0.01) - far(d)).abs() < 0.02, "{d}");
+            }
         }
+    }
+
+    #[test]
+    fn inhabitant_levels_step_one_at_a_time_without_a_jump() {
+        let count = super::RESIDENT_LEVELS.len() + 1;
+        // Mean level on screen at `d`.
+        let mean = |d: f32| {
+            let [a, b] = super::resident_levels(d, count);
+            if b.1 == 0.0 {
+                a.0 as f32
+            } else {
+                assert!(b.0 == a.0 + 1 && b.1 == -a.1, "{d}");
+                a.0 as f32 * a.1 + b.0 as f32 * (1.0 - a.1)
+            }
+        };
+        assert_eq!((mean(1.0), mean(40.0)), (0.0, super::RESIDENT_LEVELS.len() as f32));
+        for n in 0..3000 {
+            let d = 1.0 + n as f32 * 0.01;
+            let step = mean(d + 0.01) - mean(d);
+            assert!((0.0..0.06).contains(&step), "{d} {step}");
+        }
+        // A model with fewer levels stops at its last one.
+        assert_eq!(super::resident_levels(40.0, 2)[0].0, 1);
     }
 }

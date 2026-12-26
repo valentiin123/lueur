@@ -131,12 +131,6 @@ class Room:
             for sz in (-1, 1):
                 p.o.box((0.09, top, 0.09), (sx * (hx - 0.03), top / 2, sz * (hz - 0.03)), PLANK, linear(beam), 0.012)
 
-    def mimo(self, who, x, z, yaw, scale=1.0, y=FLOOR, blocks=True):
-        """A dweller, still for now; loads and unloads with the room."""
-        self.p.stamp(folk.mimo(*{**folk.MIMOS, **homes.DWELLERS}[who]), (x, y - 0.012, z), yaw, scale)
-        if blocks:
-            self.block(x, z, 0.15 * scale, 0.15 * scale)
-
     # ---- shared furniture ------------------------------------------------
     def lamp(self, x, z, drop=0.28, power=1.0):
         top = self.height - 0.11
@@ -337,7 +331,6 @@ def bakery(room, rng):
         room.loaf(rng, (hx - 0.09, 0.965, 0.27 + k * 0.18), k)
     room.rug(rng, 0.15, 0.25, 0.42, 0.3, ["#b9654f", "#e8cfa0", "#6f8f86", "#e8cfa0"])
     room.lamp(0.7, 0.32, 0.14)
-    room.mimo("mimo_baker", tx + 0.05, tz - 0.48, 0.15, 0.95)
     kit.cat(p, rng, (ox + 0.66, FLOOR, back + 0.78), 0.9, "#e89a52")
 
 
@@ -441,8 +434,6 @@ def inn(room, rng):
     kit.barrel(p, rng, (-hx + 0.3, FLOOR, hz - 0.3), 0.9, 0)
     room.block(-hx + 0.3, hz - 0.3, 0.22, 0.22)
     kit.pot(p, rng, (-hx + 0.3, FLOOR + 0.47, hz - 0.3), 0.7, 0)
-    room.mimo("mimo_seller", hx - 0.6, -0.55, -math.pi / 2)
-    room.mimo("mimo_sit", 0.2, -0.73, 0.0, 0.9, 0.22, blocks=False)
 
 
 def mill(room, rng):
@@ -548,7 +539,6 @@ def mill(room, rng):
     room.pegs_and_tools(rng, hx - 0.02, 1.05, -0.75, -math.pi / 2)
     room.lamp(0.55, 0.45, 0.14, 1.1)
     room.lamp(-0.95, 0.15, 0.12, 0.8)
-    room.mimo("mimo_cap", 0.65, 0.3, -0.5, 0.95)
 
 
 BUILDERS = {"h_bakery": bakery, "h_inn": inn, "h_mill": mill}

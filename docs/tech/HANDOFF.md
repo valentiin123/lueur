@@ -1,3 +1,26 @@
+# Passation 0.19.0
+
+Noolum 0.19.0 (19), ni signature ni profil. IPA `noolum-0.19.0-1d1804f-unsigned.ipa` (Drive `04-builds/`, 116 639 722 octets, taille vérifiée par rclone), run 51916960278 vert avec simulateurs (13 tests, 0 échec). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/portes-relue`.
+
+## Fait
+- Neuf habitants non humains à leurs routines (`docs/design/habitants.md`), routines recuites sur le village aux portes élargies. Ils poussent doucement le héros (`Site::walk`, glisse le long des murs).
+- Lumière de Pompli progressive au seuil des portes (`pompli-moteur.md`).
+- Portes élargies ; escaliers réels à la cuisson : 0,66 m dans `h_potion`, `h_flower` (ses deux foyers, dont « h_flower_1 »), `h_tower` ; 0,86 m `h_narrow` ; 0,90 m ailleurs. Le héros (0,82 m) reste plus large que les trois premiers.
+- Halo, lueur au sol et ombre de contact de Pompli dessinés après le ciel et l'eau (le ciel recouvrait le halo ; repris de `feat/pompli-fourrure`, sans le reste de la branche).
+- Teinte de Pompli moins brûlée et moins orange (`pompli-moteur.md`), mesurée sur les images Metal.
+- Moteur : un fichier de personnages sans texture ne demande plus une liste vide au cœur (`Cooked.decode`).
+- Visibilité du dépôt : uniquement par `~/.hermes/scripts/lueur_public.py <minutes>`.
+
+## Mesuré en CI (run 51914054472)
+Crâne de Pompli 241,216,189 (0.18 : 247,208,169 ; visé 238,219,194), bas 206,187,164 (visé 211,186,160). Ombres un peu moins rouges que la v9 (190,172,155 contre 202,176,155). Halo : aucune tache sur les images, mais aucune vue ne le montre devant le ciel ou l'eau. Robot complet (VPS) : bras court dehors 21 (plafond 11), saut en tournant dehors 1 (0), pièces géométrie 3880 (3660), bras court en pièce 3107 (3095), mouvement : 1 pièce non visitée sur 33 ; aucun plafond relevé ; 0 traversée, coincé, piégé, chute.
+
+## Non relu par un second agent (règle 4)
+Teinte, ordre du halo, Résolution des fusions, poussée par `walk`, mélange de lumière au seuil, `Cooked.decode`, ligne d'escalier dans `build.py`.
+
+## Non prouvé
+Les neuf habitants n'ont pas tous été vus sur des images Metal (les vues de la CI n'en montrent que quelques-uns).
+Tout sur iPhone 13 : habitants (aspect, mouvement, chauffe, cadence), relais tramés, seuil des portes, escaliers. Plafonds caméra du robot toujours dépassés, aucun relevé.
+
 # Passation 0.18.0
 
 Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `feat/pompli`, `fix/lointain-2`, `perf/herbe`, `fix/physique-2`, `perf/pompli`. IPA `noolum-0.18.0-9774818-unsigned.ipa` (Drive `04-builds/`, 122 451 761 octets, taille vérifiée par rclone), run 51895862079 vert avec simulateurs (13 tests, 0 échec).
@@ -16,6 +39,7 @@ Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est 
 
 ## Non atteint ou non prouvé
 - Relecture (règle 4) non faite sur les correctifs écrits pendant l'intégration (resserrement et pas en virage, lumière, shaders) ni sur `cook_pompli.py`.
+- Faite depuis (perf/018-relue, Linux ; Swift et Metal non compilés) : pied d'appui qui glissait corps resserré (corrigé), `Site::fit` moins cher (`physique-hero.md`). Reste : un demi-tour instantané tire encore un pied de moins de 3 cm.
 - Marche au village : pire pas 2,57 % pour 1,5 % visé ; champs 1,08 % (0,16 : 0,92 %).
 - Pointillé à l'arrêt (`village2`) : 3,5 % des pixels (0,16 : 1,72 %), plus de surface en fondu avec la bande longue.
 - Niveaux de loin de Pompli : 1,4 % de ses pixels à 4,6 m. Vérifié à l'aperçu en reculant de 1 cm par image : mêmes écarts avec et sans, aucun saut. Pas vérifié en Metal.

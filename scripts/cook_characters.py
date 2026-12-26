@@ -19,17 +19,12 @@ from cook_village import astcenc, texture
 from pack_assets import pack_file
 
 ROOT = Path(__file__).resolve().parent.parent
-# name, files by level of detail, role (0 hero, 1 villager, 2 animal)
-MODELS = [
-    ("hero", ["hero", "hero_lod1"], 0),
-    ("awa", ["villager_awa"], 1),
-    ("marcel", ["villager_marcel"], 1),
-    ("kenji", ["villager_kenji"], 1),
-    ("odette", ["villager_odette"], 1),
-    ("cat", ["animal_cat"], 2),
-    ("dog", ["animal_dog"], 2),
-    ("duck", ["animal_duck"], 2),
-]
+# name, files by level of detail, role (0 hero, 1 inhabitant, 2 animal). Inhabitant names are the
+# routines' (core/src/routines.rs).
+RESIDENTS = ["brioche", "sillage", "falot", "mousse", "pli", "brosse", "clapotis", "farine", "tictac"]
+MODELS = [("hero", ["hero", "hero_lod1"], 0)] \
+    + [(n, [f"res_{n}"] + [f"res_{n}_lod{k}" for k in range(1, 6)], 1) for n in RESIDENTS] \
+    + [(n, [f"animal_{n}", f"animal_{n}_lod1"], 2) for n in ("cat", "dog", "duck")]
 UNLIT, MASKED, FUR = 1, 2, 4
 # Pompli (pompli.npom) is drawn in the hero's place: the stand-in keeps its bones and
 # clips (gait, footfalls) but neither mesh nor texture, which nothing would draw.
@@ -153,8 +148,13 @@ def primitives(doc, accessor, images):
     return out
 
 
-def chunks(part, limit=65535):
-    """Cuts a part so that 16-bit indices are enough, keeping triangle order."""
+def chunks(part, limit=65535, prefix=False):
+    """Cuts a part so that 16-bit indices are enough, keeping triangle order. `prefix` keeps the unused
+    vertices below the last used one: a level of detail then starts with the very bytes of the near
+    level's vertices and is stored in them."""
+    if prefix and len(part["indices"]) and (end := part["indices"].max() + 1) <= limit:
+        yield {k: v if k == "indices" else v[:end] for k, v in part.items()}
+        return
     triangles = part["indices"].reshape(-1, 3)
     start = 0
     while start < len(triangles):
@@ -201,13 +201,28 @@ def main():
     target = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "app/Generated/characters.nchr"
     tool = astcenc()
     geometry = bytearray()
-    textures, records = [], []
+    textures, records, written = [], [], []
 
     def put(data):
+        # The far level's strands are the first of the near ones: same bytes, stored once.
+        for at, earlier in written:
+            if earlier.startswith(data):
+                return at
+        written.append((len(geometry), data))
         at = len(geometry)
         geometry.extend(data)
         geometry.extend(b"\0" * (-len(geometry) % 16))
         return at
+
+    # Inhabitants' coats are numbered alike, strand after strand: the longest goes in first, so that
+    # the others are found as its first bytes and stored once.
+    coats = []
+    for _, files, role in MODELS:
+        if role == 1:
+            doc, _, accessor = read(source / f"{files[0]}.glb")
+            coats += [piece["indices"].astype("<u2").tobytes() for key, merged in primitives(doc, accessor, 0)
+                      if key[1] & FUR for piece in chunks(merged)]
+    put(max(coats, key=len, default=b""))
 
     for name, files, role in MODELS:
         loaded = [read(source / f"{f}.glb") for f in files]
@@ -249,7 +264,7 @@ def main():
         for level in levels:
             parts = []
             for (image, flags, roughness), merged in level if drawn else []:
-                for piece in chunks(merged):
+                for piece in chunks(merged, prefix=role == 1):
                     v = put(vertices(piece, low, size))
                     i = put(piece["indices"].astype("<u2").tobytes())
                     parts.append(struct.pack("<IIIiIf", v, i, len(piece["indices"]), image, flags, roughness))

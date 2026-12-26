@@ -9,6 +9,8 @@ pub mod math;
 pub mod pack;
 pub mod planner;
 pub mod player;
+pub mod residents;
+pub mod routines;
 pub mod settings;
 pub mod sound;
 pub mod touch;
