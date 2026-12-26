@@ -116,6 +116,24 @@ def split(centres, group, ids, limit, out):
     out.append(np.sort(ids))
 
 
+def cache_order(tris, group, vertices):
+    """`tris` reordered for the GPU's vertex reuse. A coplanar group keeps its
+    own order, in the places the reordering gave to its triangles."""
+    import meshoptimizer  # here: other cooks import this module without it
+    flat = tris.ravel().astype(np.uint32)
+    out = np.empty_like(flat)
+    meshoptimizer.optimize_vertex_cache(out, flat, len(flat), vertices)
+    places = {}
+    for i, t in enumerate(tris.tolist()):
+        places.setdefault(tuple(t), []).append(i)
+    order = np.array([places[tuple(t)].pop(0) for t in out.reshape(-1, 3).tolist()])
+    _, label, size = np.unique(group, return_inverse=True, return_counts=True)
+    for g in np.flatnonzero(size > 1):
+        at = np.flatnonzero(label[order] == g)
+        order[at] = np.sort(order[at])
+    return tris[order]
+
+
 def add_parts(meshes, vertices, indices, limit=LIMIT):
     """`meshes`: MESH records, `vertices`: the cooked vertex array, `indices`:
     a bytearray, reordered in place. Returns the PART records."""
@@ -123,7 +141,7 @@ def add_parts(meshes, vertices, indices, limit=LIMIT):
     for m, raw in enumerate(meshes):
         first, n, offset, count, size, material, *box = MESH.unpack(raw)
         # Water blends: its order shows, and it is small.
-        if material == WATER or count // 3 <= limit:
+        if material == WATER:
             continue
         low, high = np.float32(box[:3]), np.float32(box[3:])
         # The positions exactly as the shader unpacks them.
@@ -133,12 +151,16 @@ def add_parts(meshes, vertices, indices, limit=LIMIT):
         corners = p[tris]
         parts = []
         group = groups(len(tris), coplanar_pairs(corners.astype(np.float64)))
+        if len(tris) <= limit:
+            indices[offset:offset + count * size] = cache_order(tris, group, n).tobytes()
+            continue
         # A group goes where its mean centre is.
         total = np.zeros((len(tris), 3))
         np.add.at(total, group, corners.mean(1))
         centres = total[group] / np.bincount(group, minlength=len(tris))[group, None]
         split(centres, group, np.arange(len(tris)), limit, parts)
-        indices[offset:offset + count * size] = tris[np.concatenate(parts)].tobytes()
+        ordered = [cache_order(tris[ids], group[ids], n) for ids in parts]
+        indices[offset:offset + count * size] = np.concatenate(ordered).tobytes()
         at = 0
         for ids in parts:
             c = corners[ids].reshape(-1, 3)
