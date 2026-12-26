@@ -30,3 +30,18 @@ et la durée de la ligne « préparation personnages » d'avant, quelques dizain
 Code de chargement et fichiers inchangés (seul l'appelant change) : mêmes octets envoyés à Metal. **Swift non
 compilé.** Sur iPhone : « démarrage (ms) » et les lignes « préparation … », images identiques, pic mémoire (les
 décodages se recouvrent).
+
+
+## Relecture (`perf/demarrage-relue`)
+Parallèle habitants / Pompli : pas de course trouvée. `noolume_new` ne lit ni les personnages ni Pompli (créés à la
+première image) ; la bibliothèque des habitants est un `OnceLock` ; résultats lus après `wait()`, erreurs relancées.
+Si le village échoue, les tâches finissent seules sans toucher au moteur. Mémoire : les tampons de décodage du village
+et des habitants peuvent maintenant coexister, et deux décodages ouvrent chacun leurs fils ; pic **non mesuré**.
+
+## Premier plan (cellules de plantes) : essayé, non retenu
+Mesure (VPS, `timing`) : le premier `noolume_frame` est à 99 % la génération de 569 cellules, déjà parallèle avec une
+part fixe par fil. Essai écrit avant le code : compteur atomique, chaque fil prend la cellule suivante, ordre de sortie
+conservé (102 empreintes du banc sans village identiques). 7 essais, VPS chargé (charge 3 à 9), médianes avant → après :
+cœurs égaux 211 → 195 ms ; 3 cœurs sur 4 ralentis par des boucles 579 → 550 ms (minima 519 → 532). Dans le bruit :
+pas de gain net, code retiré. Piste épuisée sans mesure sur iPhone de l'étape « monde » (634 ms en 0.10.0, dont la
+part de ce plan n'est pas connue).
