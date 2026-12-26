@@ -952,9 +952,25 @@ def furnished(name):
         top = spec["volumes"][0].get("ground", houses.GROUND) + 0.03
         spec.pop("flight", None), spec.pop("stair", None)
         door = houses.build(spec, 0).door
-        faults = "no stair fits"
-        for got in upstairs.candidates(name, door, hx, hz, top) if name in upstairs.PLANS else [None]:
-            # the door decides the stair, the stair decides the windows; the walk decides
+        faults, best = "no stair fits", None
+        def stairs():
+            if name not in upstairs.PLANS:
+                yield None
+                return
+            for wide in upstairs.WIDTHS[-1:] if name in upstairs.NARROW else upstairs.WIDTHS:
+                upstairs.widen(wide)
+                yield from upstairs.candidates(name, door, hx, hz, top)
+
+        def cost(said):
+            """Pieces left without a place, a dweller or a bed counting for more."""
+            return sum({"mimo": 5, "bed": 3, "hearth": 3}.get(w, 1) for line in said.splitlines()
+                       if "no room for" in line for w in line.split("no room for ")[1].split(", "))
+
+        for got in stairs():
+            # the door decides the stair, the stair decides the windows; the walk decides.
+            # Among the stairs the hero passes, the one that leaves most furniture.
+            if got and best and got["width"] < kit.HERO_W:
+                break
             if got:
                 spec["flight"], spec["stair"] = got, got["taken"]
             near = houses.build(spec, 0)
@@ -963,11 +979,17 @@ def furnished(name):
             FURNISHED[name] = {"levels": (near, None), "rooms": own}
             faults = [f for e in rooms([], only=name) for f in floors.walk(e)] if got else []
             del FURNISHED[name]
-            if not faults:
-                break
-        if faults:
+            if not faults and (best is None or cost(said.getvalue()) < best[0]):
+                best = cost(said.getvalue()), got, near, own, said.getvalue()
+                if not best[0]:
+                    break
+        if best is None:
             raise ValueError("%s: no stair can be walked (%s)" % (name, faults))
-        print(said.getvalue(), end="")
+        _, got, near, own, said = best
+        if got:
+            upstairs.widen(got["width"])
+            spec["flight"], spec["stair"] = got, got["taken"]
+        print(said, end="")
         meshlib.SMOOTH = False
         far = houses.build(spec, 1)
         meshlib.SMOOTH = True
@@ -1624,7 +1646,7 @@ def rooms(boxes, only=None):
         if "reach" in up:
             out[-1]["levels"][-1]["blocked_to"] = round(y + up["reach"], 3)
         flight = room.stair
-        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
+        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": flight["width"]}
                                                  for a, b in flight["flights"]]}
         if flight["landing"]:
             stair["landings"] = [{"rect": area(flight["landing"][0]), "height": round(y + flight["landing"][1], 3)}]

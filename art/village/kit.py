@@ -357,7 +357,11 @@ def window(p, rng, at, w=0.56, h=0.66, shutters=None, box=False, arched=False, l
         p.lamps.append((np.array([x, y + h / 2, z + 0.35]), 1.7, 0.45))
 
 
-def door(p, rng, x, z, colour, w=0.72, h=1.18, lod=0, step=True, leaf=None):
+HERO_W = 0.82  # Pompli
+DOOR_W = 0.92  # clear width of the doors that are walked through
+
+
+def door(p, rng, x, z, colour, w=DOOR_W, h=1.18, lod=0, step=True, leaf=None):
     """Arched plank door with a stone surround, standing on y = 0."""
     frame, p = p, leaf or p
     col = linear(colour)

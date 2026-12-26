@@ -2,7 +2,7 @@
 //! taken when it is free, so the walker cannot end up inside a shape or shut in
 //! by two of them. No allocation; a step costs a few passes over some 300 boxes.
 
-use super::{Block, DOOR_REACH, INDOOR_RADIUS, PLAYER_RADIUS, STOREY_RADIUS, Site, WALL_RADIUS};
+use super::{Block, DOOR_RADIUS, DOOR_REACH, INDOOR_RADIUS, PLAYER_RADIUS, STOREY_RADIUS, Site, WALL_RADIUS};
 
 /// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
@@ -91,9 +91,9 @@ fn overlaps(b: &Block, x: f32, z: f32, radius: f32) -> bool {
 impl Site {
     /// Every upright shape near `(x, z)` at this height, with the radius to keep.
     fn solids(&self, x: f32, z: f32, feet: f32) -> impl Iterator<Item = (&Block, f32)> {
-        // In the way through a door everything is kept at the narrow radius.
+        // In the way through a door walls are kept at the door's radius.
         let door = self.rooms.iter().any(|r| closer(x - r.door_at[0], z - r.door_at[1], DOOR_REACH));
-        let (wall, storey) = if door { (INDOOR_RADIUS, INDOOR_RADIUS) } else { (WALL_RADIUS, STOREY_RADIUS) };
+        let (wall, storey) = if door { (DOOR_RADIUS, DOOR_RADIUS) } else { (WALL_RADIUS, STOREY_RADIUS) };
         let rooms = self
             .rooms
             .iter()
