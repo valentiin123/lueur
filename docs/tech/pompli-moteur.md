@@ -88,3 +88,18 @@ L'aperçu traduit en GLSL le code de sommets de `Scene.metal` (mêmes formules, 
 - Au repos, il réagit seul (curiosité, joie, gêne, rire, fierté, sommeil après 45 s) ; effort contre un mur, surprise après une grosse chute.
 - Peur et tristesse sont prêtes mais rien ne les déclenche encore.
 - Largeur avec les bras environ 0,75 m pour un rayon de collision de 0,28 m (`village.rs`) : les bras peuvent entrer dans un mur.
+
+## 8. Rapprochement de la v10 (écrit avant le code, 26/12)
+
+Constat : la caméra qui suit est à 4,6 m ou plus, donc `level()` ne garde que 62 % des mèches (élargies de 1,27) et une mèche fait environ 1 pixel : c'est le poil « rêche et clairsemé ». Aucune mèche ni aucun sommet n'est ajouté (le téléphone chauffe).
+
+| écart | algorithme | coût ajouté par image | écarté |
+|---|---|---|---|
+| poil | mèche 1,3 fois plus large, pointe moins en aiguille (effilement 0,9 à 0,65) ; normale latérale 0,35 à 0,12 ; écart de teinte et de lumière entre mèches réduit de moitié | pixels de mèches seulement ; 0 sommet | plus de mèches (sommets), coques (surdessin), alpha-to-coverage (coupe l'élimination des faces cachées) |
+| halo de jour | le même quad passe d'additif à « par-dessus » prémultiplié : il teinte un ciel clair au lieu de s'y saturer | 0 (même quad, même gaussienne) | bloom (passe plein écran) |
+| lumière | cœur plus chaud et plus contrasté, part de la scène 0,34 à 0,28 | 0 | monter l'intensité seule (brûle) |
+| bras | ombre de contact sur le corps et dessous du bras assombris à la cuisson ; lumière du bras 1,45 à 1,2 | 0 | ombres portées |
+| jambes | entrejambe assombri à la cuisson ; mèches raccourcies au ras du sol | 0 | semelles en plus |
+| pas | une ombre de contact par pied (2 quads d'environ 0,2 m de rayon) qui pâlit quand le pied se lève ; levée 0,070 à 0,095 | 8 sommets, 2 petits quads mélangés | allonger l'appui (glissement) |
+
+Niveaux de détail inchangés : `n(r)` reste continu.
