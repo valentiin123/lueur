@@ -591,10 +591,13 @@ fn robot_walks_the_cooked_village() {
     found.sort_by_key(|s| s.0);
     let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
     println!("ROBOT moves {t:?}");
+    // Movement alone, blocking in CI: nothing gone through, nobody held.
     if std::env::var("ROBOT_MOVES").is_ok() {
+        let faults = [t.stuck, t.trapped, t.fell, t.through_wall, t.through_wall_jumping];
+        assert!(faults == [0; 5], "ROBOT stuck, trapped, fell, through wall, jumping: {faults:?}");
         return;
     }
-    for (name, v, most) in [("stuck", t.stuck, 0), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 6), ("through wall jumping", t.through_wall_jumping, 23), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
+    for (name, v, most) in [("stuck", t.stuck, 0), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 0), ("through wall jumping", t.through_wall_jumping, 0), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
         if v > most {
             moves.push(format!("moves {name}: {v} > {most}"));
         }

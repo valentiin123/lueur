@@ -37,3 +37,19 @@ Le chemin d'essai du village contourne désormais le coin d'une maison : avec le
 - **Traversées** : géométrie mince (lisses, chants de plancher) absente des boîtes et des voxels ; à corriger par la forme en cause, mesurée au robot.
 - Coût : même nombre d'opérations par pas ; le placement de l'image ajoute au plus 5 passes (environ 300 formes) par image. Aucune allocation.
 - Écartés : un seul rayon de 0,41 m (pièces fermées : 27 sur 33 à 0,41/0,34), grille fine cuite des triangles au chargement (démarrage et mémoire), écriture dans art/.
+
+## Résultats de fix/physique-2 (village cuit 0.17, Linux)
+
+| Mesure | 0.17.0 | fix/physique-2 |
+|---|---|---|
+| Traversées (marche + saut) | 8 + 4 | 0 + 0 |
+| Immobile, piégé, chute | 0 | 0 |
+| Corps dessiné dans un mur (lieux) | 3629 / 60373 (sur l'axe) | 685 / 58505 |
+| Accès (test du village, retour compris) | 33 / 33 | 33 / 33 |
+| Pièces vues par la marche aléatoire | 32 / 33 | 31 / 33 |
+| Caméra, pièces : géométrie (plafond 3660) | 4417 | 3674 |
+| Caméra, pièces : héros caché (référence `main`) | 2564 (2421) | 1796 (1763) |
+| Caméra, dehors : bras court (plafond 11) | 43 | 13 |
+| Caméra, étage : aveugle (plafond 0) | non signalé | 2 |
+
+Rayons : rue 0,36 ; murs des pièces 0,34 ; étages 0,26 ; meubles et passage de porte 0,23. En CI, le mouvement (`ROBOT_MOVES=1`) est bloquant ; le robot complet reste un rapport. Portes de 0,72 m pour un corps de 0,82 m : l'image se resserre ; les élargir à 0,90 m au moins (art/, non fait) supprimerait ce resserrement. Coût de `fit` non mesuré sur iPhone ; pas de relecture par un second agent. Non branché sur le rendu de feat/pompli.
