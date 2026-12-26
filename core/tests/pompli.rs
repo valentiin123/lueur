@@ -195,3 +195,67 @@ fn between_walls_the_arms_come_in_and_the_body_barely_narrows() {
     assert!(p.uniform.arms[1][2][0].abs() < open[0].abs() * 0.5, "{open:?}");
     assert!((p.uniform.root[0] - 0.05).abs() < 0.002);
 }
+
+/// Worst move of a bearing sole, as drawn, on a path given by speed and turn,
+/// with the room `width(t)` around him.
+fn drawn_slide(speed: f32, turn: impl Fn(f32) -> f32, width: impl Fn(f32) -> f32) -> (f32, usize) {
+    let mut p = Pompli::default();
+    let (mut at, mut heading, mut worst, mut measured) = ([0.0f32; 3], 0.0f32, 0.0f32, 0);
+    for frame in 0..600 {
+        let t = frame as f32 * DT;
+        heading += turn(t) * DT;
+        at[0] += heading.sin() * speed * DT;
+        at[2] += heading.cos() * speed * DT;
+        let mut i = input(at);
+        i.room[2] = width(t);
+        let before: Vec<_> = (0..2).map(|i| (p.bearing(i), p.sole(i))).collect();
+        p.update(DT, &i, [at[0], 1.0, at[2] - 3.0], 24_000);
+        for (i, (was, sole)) in before.into_iter().enumerate() {
+            if frame > 60 && was && p.bearing(i) {
+                let now = p.sole(i);
+                worst = worst.max((now[0] - sole[0]).hypot(now[2] - sole[2]));
+                measured += 1;
+            }
+        }
+    }
+    (worst, measured)
+}
+
+#[test]
+fn a_bearing_foot_does_not_slide_while_narrowed() {
+    for speed in [0.6, 1.5, 4.2, 6.1] {
+        for turn in [0.0f32, 3.0] {
+            // Steadily between two walls, then going in and out of them.
+            let steady = drawn_slide(speed, |_| turn, |_| 0.7);
+            let changing = drawn_slide(speed, |_| turn, |t| if (t * 1.7).fract() < 0.5 { 1.0 } else { 0.7 });
+            for (worst, measured) in [steady, changing] {
+                println!("{speed} m/s, {turn} rad/s: {:.2} mm over {measured}", worst * 1000.0);
+                assert!(measured > 50 && worst < 0.002, "{speed} m/s, turn {turn}: {worst} m");
+            }
+        }
+    }
+}
+
+#[test]
+fn sharp_turns_do_not_drag_a_bearing_foot() {
+    let mut bad = Vec::new();
+    for speed in [0.35f32, 0.6, 1.5, 4.2, 6.1] {
+        let cases: [(&str, Box<dyn Fn(f32) -> f32>); 4] = [
+            ("6 rad/s", Box::new(|_| 6.0)),
+            ("12 rad/s", Box::new(|_| -12.0)),
+            ("about turn", Box::new(|t| if (t % 2.0) < DT { std::f32::consts::PI * 0.999 / DT } else { 0.0 })),
+            ("zigzag", Box::new(|t| if (t % 0.5) < 0.25 { 5.0 } else { -5.0 })),
+        ];
+        for (name, turn) in cases {
+            let (worst, measured) = drawn_slide(speed, turn, |_| 1.0);
+            println!("{speed} m/s, {name}: {:.2} mm over {measured}", worst * 1000.0);
+            // An instant about-turn puts the hip on the other side of a planted
+            // foot, further than the leg reaches: it is pulled once, under 3 cm.
+            let most = if name == "about turn" { 0.03 } else { 0.002 };
+            if worst >= most {
+                bad.push(format!("{speed} {name} {worst}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
