@@ -221,6 +221,32 @@ fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, sp
     found
 }
 
+/// Places where the drawn body, an ellipse at two heights, reaches through a
+/// triangle: on the walker's axis, then where `fit` draws it.
+fn body_in_walls(site: &village::Site, oracle: &Oracle, at: &[(f32, f32, f32)]) {
+    let half = crate::character::BODY_HALF;
+    let (mut raw, mut fitted, mut tried, mut narrow) = (0, 0, 0, 1.0_f32);
+    for (n, &(x, z, y)) in at.iter().enumerate() {
+        let heading = (n % 8) as f32 * std::f32::consts::FRAC_PI_4;
+        let (sin, cos) = heading.sin_cos();
+        let ([dx, dz], wide) = site.fit(x, z, y, heading, half);
+        narrow = narrow.min(wide);
+        let enters = |cx: f32, cz: f32, wide: f32| {
+            [0.4, 0.65].iter().any(|up| {
+                (0..16).any(|k| {
+                    let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos();
+                    let (side, ahead) = (c * half[0] * wide, s * half[1] * wide);
+                    oracle.crosses([cx, y + up, cz], [cx + side * cos + ahead * sin, y + up, cz - side * sin + ahead * cos])
+                })
+            })
+        };
+        raw += usize::from(enters(x, z, 1.0));
+        fitted += usize::from(enters(x + dx, z + dz, wide) || oracle.crosses([x, y + 0.55, z], [x + dx, y + 0.55, z + dz]));
+        tried += 1;
+    }
+    println!("ROBOT body in walls: {raw} on the axis, {fitted} drawn, of {tried} places; narrowest {narrow:.2}");
+}
+
 /// Whether walking alone leads from the ground floor of a house, at `(x, z,
 /// y)`, up to its floor at `goal`: cells of 8 cm, sixteen headings.
 fn climbs(w: &World, x: f32, z: f32, y: f32, goal: f32) -> bool {
@@ -491,6 +517,7 @@ fn robot_walks_the_cooked_village() {
             assert!(at.len() < 200_000);
         }
     }
+    body_in_walls(site, &oracle, &at);
     t.cells = at.len();
     t.rooms = rooms;
     for (i, _) in entered.iter().enumerate().filter(|e| !e.1) {

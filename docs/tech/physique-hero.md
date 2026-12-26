@@ -33,7 +33,7 @@ Le chemin d'essai du village contourne désormais le coin d'une maison : avec le
 Écrit avant le code définitif.
 
 - **Rayon par nature d'obstacle** au lieu de deux rayons : rue et murs des pièces au plus près de la demi-largeur, étages et garde-corps plus étroits, meubles et passage de porte (moins de 0,6 m de la porte) serrés. Valeurs choisies par inondation de tout le village avec `walk` (`ROBOT_FLOOD=1`) : les plus grandes qui gardent 33 pièces sur 33.
-- **Corps qui se resserre** : là où la place réelle est moindre que la demi-largeur, l'image du héros est rétrécie en largeur (jamais le joueur arrêté). Place = distance de l'axe à la forme la plus proche, au plus une passe sur les formes par image affichée.
+- **Corps qui se resserre** : là où la place réelle est moindre que la demi-largeur, l'image du héros est rétrécie en largeur (jamais le joueur arrêté). `Site::fit` (ellipse 0,41 × 0,35 m) : l'image est d'abord décalée à l'écart des formes (au plus 5 passes), puis rétrécie (jamais sous 70 %) seulement entre deux formes ; lissage sur quelques images. La position de collision ne change pas.
 - **Traversées** : géométrie mince (lisses, chants de plancher) absente des boîtes et des voxels ; à corriger par la forme en cause, mesurée au robot.
-- Coût : même nombre d'opérations par pas ; le resserrement ajoute une passe (environ 300 formes) par image. Aucune allocation.
+- Coût : même nombre d'opérations par pas ; le placement de l'image ajoute au plus 5 passes (environ 300 formes) par image. Aucune allocation.
 - Écartés : un seul rayon de 0,41 m (pièces fermées : 27 sur 33 à 0,41/0,34), grille fine cuite des triangles au chargement (démarrage et mémoire), écriture dans art/.

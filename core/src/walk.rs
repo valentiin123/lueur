@@ -14,6 +14,9 @@ pub const INNER_STEP: f32 = 0.25;
 const DROP: f32 = INNER_STEP - 0.01;
 /// Furthest a fall is nudged out of a shape it comes down on.
 const PUSH: f32 = 0.2;
+const FIT_PASSES: u32 = 4;
+/// The body is never drawn narrower than this share of its width.
+const NARROWEST: f32 = 0.7;
 /// How far the body is from a box it touches, as the move that separates them.
 /// Corners are round, so a body that meets a door jamb is led into the door.
 fn contact(b: &Block, x: f32, z: f32, radius: f32) -> Option<(f32, f32)> {
@@ -120,6 +123,73 @@ impl Site {
             .map(|v| v.height[1]);
         let doors = self.lintels.iter().filter(|b| overlaps(b, x, z, INDOOR_RADIUS)).map(|b| b.height[0]);
         floors.chain(rooms).chain(doors).filter(|&c| c >= feet + HEIGHT - 0.05).fold(f32::INFINITY, f32::min)
+    }
+
+    /// Where to draw a body wider than the walker's radius so that it stays
+    /// out of what is around: the offset from its axis, and its width (1, or
+    /// less between two shapes closer than it is wide). `half` is its half width
+    /// and half depth, `heading` where it faces. Never moves the walker.
+    pub fn fit(&self, x: f32, z: f32, feet: f32, heading: f32, half: [f32; 2]) -> ([f32; 2], f32) {
+        let (sin, cos) = heading.sin_cos();
+        // Half extent of the body, an ellipse, towards the unit vector (nx, nz).
+        let reach = |nx: f32, nz: f32| (half[0] * (nx * cos - nz * sin)).hypot(half[1] * (nx * sin + nz * cos));
+        let most = half[0].max(half[1]);
+        let (mut px, mut pz, mut wide) = (x, z, 1.0_f32);
+        // What every pass has asked for, along x and along z.
+        let (mut low, mut high) = ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]);
+        for pass in 0..=FIT_PASSES {
+            // The deepest way in from each side: +x, -x, +z, -z.
+            let mut deep = [0.0_f32; 4];
+            wide = 1.0;
+            // `push` is the move that takes a disc of `most` out of one shape.
+            let mut meet = |push: (f32, f32)| {
+                let len = push.0.hypot(push.1);
+                if len < 1e-5 {
+                    return;
+                }
+                let (nx, nz) = (push.0 / len, push.1 / len);
+                let (d, h) = ((most - len).max(0.0), reach(nx, nz));
+                if d < h {
+                    wide = wide.min(d / h);
+                    for (side, v) in [nx, -nx, nz, -nz].into_iter().enumerate() {
+                        deep[side] = deep[side].max((h - d) * v);
+                    }
+                }
+            };
+            for (b, _) in self.solids(px, pz, feet) {
+                if let Some(push) = contact(b, px, pz, most) {
+                    meet(push);
+                }
+            }
+            for &[cx, cz, radius] in &self.circles {
+                let (dx, dz) = (px - cx, pz - cz);
+                let (d, r) = (dx.hypot(dz), radius + most);
+                if d < r && d > 1e-4 && feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 {
+                    meet((dx / d * (r - d), dz / d * (r - d)));
+                }
+            }
+            if !self.at_home(px, pz)
+                && let Some(push) = self.voxel_contact(px, pz, feet, most)
+            {
+                meet(push);
+            }
+            if pass == FIT_PASSES || deep == [0.0; 4] {
+                break;
+            }
+            // As near the axis as both sides allow; halfway if they cannot.
+            let mut at = [px, pz];
+            for (k, (axis, own)) in at.iter_mut().zip([x, z]).enumerate() {
+                if deep[2 * k] > 0.0 {
+                    low[k] = low[k].max(*axis + deep[2 * k]);
+                }
+                if deep[2 * k + 1] > 0.0 {
+                    high[k] = high[k].min(*axis - deep[2 * k + 1]);
+                }
+                *axis = if low[k] > high[k] { (low[k] + high[k]) * 0.5 } else { own.clamp(low[k], high[k]) };
+            }
+            [px, pz] = at;
+        }
+        ([px - x, pz - z], wide.max(NARROWEST))
     }
 
     /// Whether the walker may be at `(x, z)` with its feet at `feet`.
@@ -437,5 +507,19 @@ mod tests {
         let mut p = at(0.0, 0.5, 0.045);
         go(&s, &mut p, -0.05, 0.0, 100);
         assert!(p.0 > at(-1.15, 0.0, 0.0).0 && p.2 < LEVEL + 0.1, "{p:?}");
+    }
+
+    #[test]
+    fn a_wide_body_is_drawn_clear_of_a_wall_and_squeezes_in_a_door() {
+        let s = two_levels();
+        let half = [0.41, 0.35];
+        // Side on to the west wall (inner face at x = -2), 0.2 m from it.
+        let p = at(-1.8, 1.0, 0.045);
+        let ([dx, dz], wide) = s.fit(p.0, p.1, p.2, 0.0, half);
+        assert!((dx - 0.21).abs() < 0.01 && dz.abs() < 0.01 && wide > 0.99, "{dx} {dz} {wide}");
+        // In the 0.8 m door of the south wall, off its middle.
+        let p = at(0.1, 2.1, 0.0);
+        let ([dx, _], wide) = s.fit(p.0, p.1, p.2, 0.0, half);
+        assert!((dx + 0.1).abs() < 0.02 && (wide - 0.4 / 0.41).abs() < 0.02, "{dx} {wide}");
     }
 }
