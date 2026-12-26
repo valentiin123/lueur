@@ -1,3 +1,27 @@
+# Passation 0.18.0
+
+Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est essayé sur appareil. Réunit `feat/pompli`, `fix/lointain-2`, `perf/herbe`, `fix/physique-2`, `perf/pompli`. IPA et run : voir `SUIVI.md`.
+
+## Fait
+- Pompli v10 remplace le héros provisoire, saut compris. Ombre et lueur sur le sol sous ses pieds, étages compris.
+- Entre deux murs : les bras rentrent, le corps se resserre d'au plus 8 % (0,12 s, sans rebond). Vu à l'aperçu GLSL seulement : contour lisse, bras presque effacés, yeux un peu rapprochés.
+- Pieds d'appui : plus traînés en virage serré (test à 3 rad/s, sous 2 mm).
+- Au jour, Pompli reçoit un tiers de la lumière de scène (la moitié le brûlait).
+- Robot : 0 traversée, coincé, piégé, chute ; étape bloquante.
+- Lointain : bande 0,8 à 2,0 fois la distance. Partage des échantillons MSAA retiré (village 3,45 %). Seuil de marche 2,7 %.
+
+## Écarts avec les rendus validés
+- Poil plus rêche et clairsemé, pas de halo visible en plein jour, bras peu détachés, encoche des jambes peu lisible vue de dessus.
+- Marche et course : pas peu visibles de dos.
+
+## Non atteint ou non prouvé
+- Marche au village : pire pas 2,57 % pour 1,5 % visé ; champs 1,08 % (0,16 : 0,92 %).
+- Pointillé à l'arrêt (`village2`) : 3,5 % des pixels (0,16 : 1,72 %), plus de surface en fondu avec la bande longue.
+- Niveaux de loin de Pompli : 1,4 % de ses pixels à 4,6 m. Vérifié à l'aperçu en reculant de 1 cm par image : mêmes écarts avec et sans, aucun saut. Pas vérifié en Metal.
+- Pièces vues par la marche aléatoire : 31 sur 33.
+- Portes élargies (`fix/portes`) : non incluses.
+- Sur iPhone 13 : aspect, saut, toucher, resserrement, lointain, mémoire de l'herbe, son, chauffe, cadence.
+
 # Passation 0.17.0
 
 IPA `noolum-0.17.0-af78878-unsigned.ipa` (Drive `04-builds/`, 122 170 252 octets), run 51853902395 vert avec simulateurs (13 tests de rendu, 0 échec ; le robot, non bloquant, échoue). Ombres réordonnées de `perf/reunion-2` : pas comparées à l'image avec l'ancien ordre.
