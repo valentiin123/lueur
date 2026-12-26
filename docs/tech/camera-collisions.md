@@ -186,6 +186,9 @@ Coût par pas : une vingtaine d'opérations, aucune lecture du champ, aucune all
 
 Dehors inchangé aux arrondis près (bras court 4, saut 0). Traversées, immobile, piégé, chute : 0 ; le test robot échoue encore sur la seule pièce non atteinte au hasard (32 sur 33, comme avant). Contreparties : un peu plus de vues dans la géométrie qu'en 0.20.0 (+101), et plus de retours séparés par une image immobile. Les comptes diffèrent un peu de la sonde de la 0.20.0 (566 → 943), non commitée. Non jugé à l'œil, non essayé sur iPhone, pas de relecture par un second agent.
 
+### Relecture et correction (0.21)
+Relu par un second agent ; nombres refaits : 624, 366, géométrie 2 704 confirmés. Le retrait du recul ne regardait que le dernier pas : après une image immobile, le retour passait (89 → 125). Jugement : un aller-retour isolé de 1 à 3 cm avec une pause se voit peu (environ 0,07 % des images), mais il est corrigé car peu coûteux : la direction du dernier pas est retenue pendant une image immobile (pas ≤ 8 mm), une seule fois. Aucun état en plus, quelques opérations par pas. Essayés (mêmes lieux ; > 1 cm / retours après pause) : 5 mm 627 / 92, 7 mm 627 / 76, 8 mm 626 / 65, 10 mm 628 / 53 (au-dessus du plafond). Plafond ajouté au robot : 73 retours après pause (0.19.0). Limite : une partie des retours est seulement retardée (2 à 3 images immobiles : 539 → 585 avec > 1 cm, sonde temporaire ; au plus 3 images : 998 → 981). Non jugé à l'œil, non essayé sur iPhone.
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 

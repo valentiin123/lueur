@@ -54,6 +54,8 @@ const NUDGE: f32 = 0.3;
 const NUDGE_SPEED: f32 = 1.5;
 /// Half-life of the first smoothing of where the nudge aims.
 const NUDGE_AIM: f32 = 0.02;
+/// A step of the eye this short is a still picture.
+const STILL: f32 = 0.008;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -544,7 +546,8 @@ impl Player {
             }
         }
         let offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
-        c.step = if settle { [0.0; 3] } else { std::array::from_fn(|k| offset[k] - c.offset[k]) };
+        let step: V3 = std::array::from_fn(|k| offset[k] - c.offset[k]);
+        c.step = if settle { [0.0; 3] } else { remembered(c.step, step) };
         c.offset = offset;
         // The eye close to geometry, or the line to it meeting some.
         let gets_in = |head: V3, eye: V3, room: f32, near: f32| {
@@ -609,6 +612,14 @@ impl Player {
         let c = &self.camera;
         View { eye: c.eye, target: add(c.eye, scale(c.dir, 5.2)) }
     }
+}
+
+/// What `not_back` compares the next step with: `step`, or the direction of
+/// `last` when the eye has just stopped, so that it does not go back after one
+/// still picture either. Held that once: 2 mm is under `STILL`.
+fn remembered(last: V3, step: V3) -> V3 {
+    let length = |v: V3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if length(step) <= STILL && length(last) > STILL { scale(last, 0.002 / length(last)) } else { step }
 }
 
 /// The nudge's step `own`, changed so that the eye's step `moved` does not go
@@ -788,6 +799,15 @@ mod tests {
             p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
         }
         assert!(p.feet()[1] < -0.3, "{:?}", p.feet());
+    }
+
+    #[test]
+    fn the_last_step_is_remembered_over_one_still_picture() {
+        let held = super::remembered([0.02, 0.0, 0.0], [0.001, 0.0, 0.0]);
+        assert!((held[0] - 0.002).abs() < 1e-6, "{held:?}");
+        // Only once, and never over a step that moves.
+        assert_eq!(super::remembered(held, [0.0; 3]), [0.0; 3]);
+        assert_eq!(super::remembered([0.02, 0.0, 0.0], [-0.01, 0.0, 0.0]), [-0.01, 0.0, 0.0]);
     }
 
     #[test]

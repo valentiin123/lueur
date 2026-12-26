@@ -689,6 +689,11 @@ fn robot_walks_the_cooked_village() {
     if shakes > 627 {
         worse.push(format!("indoor eye back and forth over 1 cm: {shakes} > 627 reached"));
     }
+    // The same across one still picture, no more than in 0.19.0.
+    let paused = table[1][1].paused + table[1][2].paused;
+    if paused > 73 {
+        worse.push(format!("indoor eye back after a still picture: {paused} > 73 reached"));
+    }
     println!("ROBOT ground in the way {} eye where the wild grows {}", GROUND.load(Ordering::Relaxed), WILD.load(Ordering::Relaxed));
     assert!(worse.is_empty(), "ROBOT {worse:#?}");
 }
