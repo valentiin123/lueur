@@ -30,6 +30,8 @@ Les mèches sont mélangées au hasard à la cuisson. À la distance `r`, on des
 
 Formule v9 par sommet, rien par pixel pour elle. Le soleil, son ombre, le ciel et les lampes sont calculés par pixel visible, comme pour les autres personnages, sur 34 % de l'albédo (sinon le poil blanc sature) ; la lumière intérieure est à 72 % au jour. Halo : un quad additif derrière le corps, gaussienne par pixel, sans écriture de profondeur. Lueur au sol : un quad additif. Ombre de contact : un quad multiplicatif, qui rétrécit et pâlit avec la hauteur. **Aucun flou plein écran** (bloom écarté : passe par pixel sur tout l'écran pour un seul personnage).
 
+**Seuil des portes (0.19)** : `extra.y` = `Site::indoors`, rampe de 0 à 1 sur 0,65 m. Le shader mêle les lumières de dehors et de dedans selon cette valeur. Coût : hors rampe, inchangé (une seule des deux) ; dans la rampe, les deux par pixel de Pompli. Écarté : lisser dans le temps (état de plus, et change à l'arrêt). Non vu sur iPhone.
+
 ## 5. Coût par image (compté à la cuisson ; rien n'est mesuré sur iPhone)
 
 | poste | avant (héros provisoire) | Pompli à 3,2 m ou moins | Pompli à 6 m |

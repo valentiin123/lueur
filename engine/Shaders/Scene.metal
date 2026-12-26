@@ -2474,9 +2474,10 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
                               texture2d<float> sky, texture3d<float> volume) {
     float3 n = normalize(float3(in.normal)), albedo = float3(in.albedo);
     float3 color;
-    if (p->extra.y > 0.5) {
-        color = indoor_light(albedo * 0.34, n, 1.0, 0.6);
-    } else {
+    // `extra.y` ramps across a doorway (0 to 1 over 0.65 m): the two lights are
+    // mixed there, and only there are both computed.
+    float inside = saturate(p->extra.y);
+    if (inside < 1.0) {
         float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
         float lit = turned > 0 ? sun_through(in.world, n, u, near, far, noise) * turned : 0.0;
         // A third of the scene's light: with half, white fur burnt flat in
@@ -2484,6 +2485,10 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
         float3 half_ = albedo * 0.34;
         color = light_in(half_, n, lit, 1.0, indirect(in.world, n, volume, area), u)
               + half_ * lamp_light(in.world, n, volume, area);
+    }
+    if (inside > 0.0) {
+        float3 room = indoor_light(albedo * 0.34, n, 1.0, 0.6);
+        color = inside < 1.0 ? mix(color, room, inside) : room;
     }
     color += float3(in.glow);
     if (in.gloss > 0.0h) {
