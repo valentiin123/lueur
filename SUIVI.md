@@ -30,5 +30,5 @@
 | Portes à 0,92 m (fix/portes-relue e146a6b) | relues ; 0 faute de déplacement, caméra un peu moins bonne au rez ; proposées à la 0.19 | sa-0-4bbfad6c |
 | Rapprocher le Pompli du jeu du v10 validé | 4 passes, fourrure en nuage non atteinte (feat/pompli-fourrure-2 86d38f3), options chiffrées en attente du choix de Valentin ; crâne brûlé et halo demandés à la 0.19 | sa-0-4bbfad6c |
 | Relecture et optimisation des correctifs de la 0.18 | faite (perf/018-relue 8bc9021), prise par la 0.19 | terminé |
-| 0.19.0 : habitants non humains dans le jeu, correctifs relus, lumière au seuil des portes | en cours | sa-0-4bbfad6c |
+| 0.19.0 : habitants non humains dans le jeu, correctifs relus, lumière au seuil des portes | livrée (1d1804f), non essayée sur iPhone | sa-0-4bbfad6c |
 | Optimisation : travail par sommet (perf/sommets-5) | en cours | sa-1-04d943fe |

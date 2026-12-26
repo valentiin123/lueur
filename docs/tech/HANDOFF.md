@@ -1,6 +1,6 @@
 # Passation 0.19.0
 
-Noolum 0.19.0 (19). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/portes-relue`.
+Noolum 0.19.0 (19), ni signature ni profil. IPA `noolum-0.19.0-1d1804f-unsigned.ipa` (Drive `04-builds/`, 116 639 722 octets, taille vérifiée par rclone), run 51916960278 vert avec simulateurs (13 tests, 0 échec). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/portes-relue`.
 
 ## Fait
 - Neuf habitants non humains à leurs routines (`docs/design/habitants.md`), routines recuites sur le village aux portes élargies. Ils poussent doucement le héros (`Site::walk`, glisse le long des murs).
@@ -18,6 +18,7 @@ Crâne de Pompli 241,216,189 (0.18 : 247,208,169 ; visé 238,219,194), bas 206,1
 Teinte, ordre du halo, Résolution des fusions, poussée par `walk`, mélange de lumière au seuil, `Cooked.decode`, ligne d'escalier dans `build.py`.
 
 ## Non prouvé
+Les neuf habitants n'ont pas tous été vus sur des images Metal (les vues de la CI n'en montrent que quelques-uns).
 Tout sur iPhone 13 : habitants (aspect, mouvement, chauffe, cadence), relais tramés, seuil des portes, escaliers. Plafonds caméra du robot toujours dépassés, aucun relevé.
 
 # Passation 0.18.0
