@@ -27,4 +27,4 @@
 | 0.18.0 : Pompli v10 dans le jeu, au loin, herbe, physique, Pompli allégé | pas livrée au premier passage, agent relancé | sa-0-9f69016b |
 | Physique : traversées et largeur de Pompli | faite (fix/physique-2), 0 traversée au robot, à intégrer en 0.18 | sa-0-9f69016b |
 | Optimisation : coût de Pompli | faite (perf/pompli 07ef23a), à relire et intégrer en 0.18 | sa-0-9f69016b |
-| Portes à 0,90 m pour Pompli (sans changer Pompli) et 2 régressions du robot | en cours (fix/portes) | agent |
+| Portes à 0,92 m (fix/portes 78346e7) et 2 régressions du robot | faites, caméra en hausse sur certaines mesures ; relecture en cours, hors 0.18 | sa-0-50fd7ea5 |
