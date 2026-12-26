@@ -2168,7 +2168,8 @@ struct PompliRig {
 struct PompliSkin { packed_float3 position; packed_char4 normal; packed_uchar4 color; packed_uchar4 info; };
 struct PompliStrand {
     packed_short3 root; ushort part; packed_short3 mid; packed_short3 tip; packed_char2 normal;
-    uchar phase; uchar radius; packed_uchar4 color; packed_uchar4 info;
+    uchar phase; uchar radius; packed_uchar4 color; packed_uchar4 info;   // info: blush, root shade, dries at, lock shade
+    packed_char3 wetMid; packed_char3 wetTip; packed_char2 wetNormal;     // the soaked strand, shaped at the cook
 };
 struct PompliFace { packed_float3 position; packed_char4 normal; packed_uchar4 info; uint morph; };
 struct PompliOut {
@@ -2259,37 +2260,23 @@ static PompliWet pompli_wet(float h, float height, constant WaterFx &fx) {
     return w;
 }
 
-struct PompliLock { float3 seed; float id; };
-
-static float3 pompli_hash(float3 c) {
-    return fract(sin(float3(dot(c, float3(12.71, 31.17, 7.47)), dot(c, float3(26.95, 18.33, 24.61)),
-                            dot(c, float3(11.35, 27.19, 12.46)))) * 437.585453);
+// The coat dries in patches: water held (per height band) under which the lock
+// at rest point x is dry. Same formula as `dries_at` in cook_pompli.py.
+static float pompli_dries_at(float3 x) {
+    float n = sin(dot(x, float3(30.75, 9.75, 14.25)) + 1.3) + sin(dot(x, float3(-12.75, 27.75, 17.25)) + 4.1)
+        + sin(dot(x, float3(8.25, -21.75, 32.25)) + 2.2);
+    return clamp(0.44 + 0.17 * n, 0.08, 0.80);
 }
 
-// The lock a rest point belongs to: nearest of jittered, weighted seeds on a
-// grid of 2.2 by 4.6 cm (model units), so that sizes vary and no pattern shows.
-static PompliLock pompli_lock(float3 x) {
-    const float3 cellSize = float3(0.022, 0.022, 0.046);   // taller than wide: locks, not stars
-    float3 q = x / cellSize, low = floor(q - 0.5);
-    PompliLock lock = { x, 0.0 };
-    float best = 1e9;
-    for (int i = 0; i < 8; i++) {
-        float3 cell = low + float3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        float3 h = pompli_hash(cell);
-        float3 seed = cell + 0.15 + 0.7 * h;
-        float d = length(q - seed) - 0.8 * fract(h.x * 7.3) * fract(h.x * 7.3);
-        if (d < best) { best = d; lock.seed = seed * cellSize; lock.id = fract(h.y * 5.7 + h.z); }
-    }
-    return lock;
-}
+static float pompli_soaked(float wet, float dries) { return smoothstep(dries - 0.15, dries + 0.12, wet); }
 
-// A fine band of light along a lock. `x`: place of the strand across its lock,
-// `side` and `n`: across and out of the lock, `l`: to the light.
-static float pompli_band(float x, float3 side, float3 n, float3 view, float3 l) {
-    float3 half_ = normalize(view + l);
-    float away = x - clamp(1.6 * dot(half_, side), -0.6, 0.6);
-    float facing = saturate(dot(n, half_));
-    return exp(-away * away / 0.05) * facing * facing * facing * facing;
+// A lock that has opened is still damp: its colour returns later than its shape.
+static float pompli_damp(float wet, float soaked) { return max(soaked, 0.6 * smoothstep(0.02, 0.6, wet)); }
+
+static float3 pompli_unpack_normal(float2 oct) {
+    float3 n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+    if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0.0); }
+    return normalize(n);
 }
 
 #define POMPLI_INPUTS constant WaterFx &fx [[buffer(9)]], \
@@ -2341,11 +2328,12 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     o.normal = half3(pompli_turn(turned, p[0]));
     float3 rest = info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x;
     PompliWet w = pompli_wet(saturate(rest.z / POMPLI_TOP), world.y, fx);
-    float soaked = smoothstep(0.04, 0.85, w.wet);
+    float soaked = w.wet > 0.0 ? pompli_soaked(w.wet, pompli_dries_at(rest)) : 0.0;
     if (soaked > 0.0) { o.water = half2(0.08 * soaked, 0.0); }
-    o.albedo = half3(albedo * mix(float3(1.0), float3(0.70, 0.58, 0.48), soaked));
+    float3 parted = mix(float3(1.0), float3(0.60, 0.49, 0.41), pompli_damp(w.wet, soaked));
+    o.albedo = half3(albedo * parted);
     o.glow = half3(albedo * pompli_glow(at, turned, world, p[0], g, u) * gain
-                   * mix(float3(1.0), float3(0.66, 0.55, 0.46), soaked));
+                   * parted);
     return o;
 }
 
@@ -2356,10 +2344,21 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float3 root = float3(short3(in.root)) * (0.6 / 32767.0);
     float3 mid = float3(short3(in.mid)) * (0.15 / 32767.0);
     float3 tip = float3(short3(in.tip)) * (0.15 / 32767.0);
-    float2 oct = float2(char2(in.normal)) / 127.0;
-    float3 n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
-    if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0.0); }
-    n = normalize(n);
+    float3 n = pompli_unpack_normal(float2(char2(in.normal)) / 127.0);
+
+    // Water (core/src/water.rs): each strand goes to its place in a soaked lock,
+    // shaped at the cook, and comes back lock by lock as the coat dries.
+    float3 shoulder = in.part == 0 ? float3(0.0) : g.arms[4 * (in.part - 1)].xyz;
+    float3 rest = shoulder + root;
+    float standing = p[0].root.y + pompli_deform(rest, p[0], g).z * p[0].root.w;
+    PompliWet w = pompli_wet(saturate(rest.z / POMPLI_TOP), standing, fx);
+    uchar4 info = uchar4(in.info);
+    float soaked = w.wet > 0.0 ? pompli_soaked(w.wet, float(info.z) / 255.0) : 0.0;
+    if (soaked > 0.0) {
+        mid = mix(mid, float3(char3(in.wetMid)) * (0.08 / 127.0), soaked);
+        tip = mix(tip, float3(char3(in.wetTip)) * (0.08 / 127.0), soaked);
+        n = normalize(mix(n, pompli_unpack_normal(float2(char2(in.wetNormal)) / 127.0), soaked));
+    }
 
     float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
     float3 base, before;
@@ -2376,7 +2375,6 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     } else {
         uint arm = in.part - 1;
         float3x3 m = pompli_arm(p[0], arm);
-        float3 shoulder = g.arms[4 * arm].xyz;
         base = m * root + pompli_deform(shoulder, p[0], g);
         before = pompli_arm(p[1], arm) * root + pompli_deform(shoulder, p[1], g);
         mid = m * mid;
@@ -2395,68 +2393,11 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     off += float3(1.0, 0.25, 0.08) * (wind * gust * long_);
     off.z += 0.3 * wind * sin(5.0 * M_PI_F * time + lag) * long_;
 
-    // Water (core/src/water.rs): the strands gather into pointed locks that
-    // follow the skin downward, then come back as they dry.
+    off *= 1.0 - soaked;
     if (in.part != 0) {
         float3 inward = n * (0.007 * p[0].lod.y);
         base -= inward;
         before -= inward;
-    }
-    float3 rest = in.part == 0 ? root : g.arms[4 * (in.part - 1)].xyz + root;
-    float height = p[0].root.y + base.z * p[0].root.w;
-    PompliWet w = pompli_wet(saturate(rest.z / POMPLI_TOP), height, fx);
-    float soaked = smoothstep(0.04, 0.85, w.wet);
-    float across = 0.0, lockId = 0.0, lockShade = 1.0;
-    float3 side_lock = float3(1.0, 0.0, 0.0);
-    if (soaked > 0.0) {
-        float3 rest_n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
-        if (rest_n.z < 0.0) { rest_n.xy = (1.0 - abs(rest_n.yx)) * select(float2(-1), float2(1), rest_n.xy >= 0.0); }
-        rest_n = normalize(rest_n);
-        float3 where_ = in.part == 0 ? root : root + float3(0.37, 0.11, 0.0) * float(in.part);
-        PompliLock lock = pompli_lock(where_);
-        float3 to = lock.seed - where_;
-        to -= rest_n * dot(to, rest_n);
-        // Down the body (down the arm, towards the hand); outward from the crown.
-        float3 way = in.part == 0 ? float3(1.2 * rest.x, 1.2 * rest.y, -1.0) : float3(0.0, 0.0, 1.0);
-        float3 down = normalize(way - rest_n * dot(way, rest_n) + float3(1e-5, 2e-5, 0.0));
-        float3 aside = cross(rest_n, down);
-        float pick = fract(lock.id * 13.1);
-        float len = 0.022 + 0.034 * pick * pick;   // many short locks, a few long ones
-        float bend = (fract(lock.id * 31.7) - 0.5) * 0.45;
-        float3 tipW = to + (down + aside * bend) * len + rest_n * 0.002;
-        // The strands run down and meet on the tip.
-        float3 midW = to * 0.62 + (down + aside * bend * 0.25) * (0.5 * len) + rest_n * 0.005;
-        if (in.part == 0) {   // nothing across the eyes nor the mouth
-            float near = 1.0;
-            for (int i = 0; i < 2; i++) {
-                float3 eye = g.eyes[4 * i].xyz;
-                near = min(near, min(length(root + midW - eye), length(root + tipW - eye)));
-                near = min(near, length(root - eye));
-            }
-            near = min(near, length(root + tipW - g.mouth.xyz));
-            float keep = mix(0.12, 1.0, smoothstep(0.027, 0.052, near));
-            midW *= keep;
-            tipW *= keep;
-        }
-        across = clamp(-dot(to, aside) / 0.010, -1.0, 1.0);
-        lockId = lock.id;
-        lockShade = 1.0 - 0.24 * soaked * smoothstep(0.35, 0.9, length(to - down * dot(to, down)) / 0.012);   // partings
-        if (in.part == 0) {
-            float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
-            midW = float3(c * midW.x + s * midW.z, midW.y, -s * midW.x + c * midW.z);
-            tipW = float3(c * tipW.x + s * tipW.z, tipW.y, -s * tipW.x + c * tipW.z);
-            side_lock = float3(c * aside.x + s * aside.z, aside.y, -s * aside.x + c * aside.z);
-        } else {
-            float3x3 m = pompli_arm(p[0], in.part - 1);
-            midW = m * midW;
-            tipW = m * tipW;
-            side_lock = m * aside;
-        }
-        // The blush stays a soft tint: its strands are not gathered.
-        float gathered = soaked * (1.0 - 0.85 * saturate(3.0 * float(uchar4(in.info).x) / 255.0));
-        mid = mix(mid, midW, gathered);
-        tip = mix(tip, tipW, gathered);
-        off *= 1.0 - soaked;
     }
 
     // Curve through root, middle and tip.
@@ -2471,7 +2412,7 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float count = p[0].turn.w, total = p[0].extra.w;
     float edge = min(0.12 * count, total - count) + 1.0;
     float kept = saturate((count - float(iid)) / edge);
-    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept * (1.0 + 0.7 * soaked);
+    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept * (1.0 + 0.6 * soaked);
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
     float lateral = id == 4 ? 0.0 : ((id & 1) ? 1.0 : -1.0);
     float3 offset = side * (radius * lateral * (1.0 - 0.9 * pow(at_u, 1.4)));
@@ -2483,7 +2424,6 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float4 c = float4(uchar4(in.color)) / 255.0;
     // Wet, the strands of a lock take one colour (the mean of the coat).
     c = mix(c, float4(0.896, 0.880, 0.876, 0.545), 0.6 * soaked);
-    uchar4 info = uchar4(in.info);
     float dark = float(info.y) / 255.0;
     float shade = mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)) / mix(dark, 1.0, 0.741);
     shade = mix(shade, 1.0, 0.7 * soaked);
@@ -2491,22 +2431,22 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.62 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
     // The normal of the skin lights the strand; a little of its own side rounds it.
     float3 normal = pompli_turn(n, p[0]);
-    // Wet, a lock is round as a whole, not strand by strand.
-    normal = normalize(normal + pompli_turn(side_lock, p[0]) * (0.8 * across * soaked));
     o.normal = half3(normalize(normal + side * (0.35 * (1.0 - soaked) * lateral)));
-    o.albedo = half3(albedo * mix(float3(1.0), float3(0.70, 0.58, 0.48), soaked) * lockShade);
+    // Wet: darker between locks and at their foot, a little lighter at the points.
+    float lockShade = mix(1.0, float(info.w) / 255.0 * mix(0.88, 1.02, at_u), soaked);
+    float damp = pompli_damp(w.wet, soaked);
+    o.albedo = half3(albedo * mix(float3(1.0), float3(0.70, 0.59, 0.50), damp) * lockShade);
     float gain = 2.0 * c.a * mix(0.80 + 0.55 * at_u, 1.0, soaked) / 1.075;
     float3 shine = float3(0.0);
     if (soaked > 0.0) {
-        // One band of light per lock, from the sun (shadowed in the fragment)
-        // and the three nearest lamps; running water is a glint going down it.
+        // The locks are round (cooked normal): a small glint of the sun (shadowed
+        // in the fragment) and of the three nearest lamps; running water goes down.
         float3 view = normalize(u.eye.xyz - world);
-        float3 sideW = pompli_turn(side_lock, p[0]);
-        float ends = smoothstep(0.0, 0.4, at_u) * (1.0 - 0.6 * smoothstep(0.6, 1.0, at_u));
-        float phase = fract(2.0 * rest.z / POMPLI_TOP + fx.flow.x + 7.31 * lockId);
+        float ends = smoothstep(0.0, 0.5, at_u);
+        float phase = fract(2.0 * rest.z / POMPLI_TOP + fx.flow.x + float(info.z) * (7.31 / 255.0));
         float tail = (1.0 - phase) * (1.0 - phase);
-        float run = tail * tail * smoothstep(0.0, 0.08, phase) * saturate(3.0 * w.film) * exp(-across * across / 0.2);
-        float sun = pompli_band(across, sideW, normal, view, u.sun.xyz);
+        float run = tail * tail * smoothstep(0.0, 0.08, phase) * saturate(3.0 * w.film);
+        float sun = pow(saturate(dot(normal, normalize(view + u.sun.xyz))), 24.0);
         float lamps = 0.0;
         for (int i = 0; i < 3; i++) {
             float4 lamp = fx.lamps[i];
@@ -2514,13 +2454,13 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
             float far = length(toward);
             float reach = saturate(1.0 - far / 6.0);
             if (lamp.w <= 0.0 || reach <= 0.0) { continue; }
-            lamps += pompli_band(across, sideW, normal, view, toward / far) * min(lamp.w, 1.0) * reach * reach;
+            lamps += pow(saturate(dot(normal, normalize(view + toward / far))), 24.0) * min(lamp.w, 1.0) * reach * reach;
         }
-        o.water = half2(0.08 * soaked, (0.32 * sun + 0.3 * run) * ends * soaked);
-        shine = (float3(0.30, 0.22, 0.13) * lamps + float3(0.10, 0.11, 0.13) * run) * ends * soaked;
+        o.water = half2(0.05 * soaked, (0.14 * sun + 0.10 * run) * ends * soaked);
+        shine = (float3(0.12, 0.09, 0.055) * lamps + float3(0.04, 0.045, 0.055) * run) * ends * soaked;
     }
     o.glow = half3(albedo * pompli_glow(base + along, n, world, p[0], g, u) * gain
-                   * mix(float3(1.0), float3(0.66, 0.55, 0.46), soaked) * lockShade + shine);
+                   * mix(float3(1.0), float3(0.66, 0.56, 0.48), damp) * lockShade + shine);
     return o;
 }
 

@@ -10,7 +10,7 @@
 | cartes / ailettes texturées | transparence ou `discard`, tri | plaques visibles de près | écartée |
 | mèches courbes en géométrie opaque, **une instance par mèche** | 5 sommets, 3 triangles ; chaque pixel ombré une fois ; aucune texture | celui des rendus validés | **retenue** |
 
-Une mèche = 32 octets (racine, milieu, pointe, normale, couleur, rayon, phase). Le shader de sommets développe une bande de 5 sommets face à la caméra. Aucun tampon de sommets par mèche, aucun travail CPU par mèche.
+Une mèche = 40 octets (racine, milieu, pointe, normale, couleur, rayon, phase, et 8 octets pour sa forme trempée, `eau.md` passe 3). Le shader de sommets développe une bande de 5 sommets face à la caméra. Aucun tampon de sommets par mèche, aucun travail CPU par mèche.
 
 ## 2. Maillage et mouvement
 

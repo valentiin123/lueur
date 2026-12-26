@@ -33,7 +33,7 @@ final class Pompli {
         func word(_ at: Int) -> Int {
             data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: at, as: UInt32.self)) }
         }
-        guard data.count > 72, data.prefix(4) == Data("NPOM".utf8), word(4) == 2 else {
+        guard data.count > 72, data.prefix(4) == Data("NPOM".utf8), word(4) == 3 else {
             throw EngineError("Pompli : fichier illisible")
         }
         let (skin, skinIndex, strandTotal) = (word(8), word(12), word(16))
@@ -53,7 +53,7 @@ final class Pompli {
         }
         skinVertices = part(24 * skin)
         skinIndices = part(2 * skinIndex)
-        strands = part(32 * strandTotal)
+        strands = part(40 * strandTotal)
         faceVertices = part(24 * face)
         faceIndices = part(2 * faceIndex)
         morphs = part(12 * 13 * shape)

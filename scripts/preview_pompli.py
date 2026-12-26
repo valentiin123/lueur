@@ -61,7 +61,6 @@ struct WaterFx { vec4 body, state, wet[4], film[4], ripples[16], lamps[6], flow;
 uniform WaterFx fx;
 out vec2 v_water;
 struct PompliWet { float wet, film; };
-struct PompliLock { vec3 seed; float id; };
 const float POMPLI_TOP = 0.482;
 uniform PompliPose p[1];
 uniform PompliRig g;
@@ -79,7 +78,7 @@ def wet_helpers():
     c = whole.index("static PompliWet pompli_wet")
     text = whole[a:b] + whole[c:whole.index("#define POMPLI_INPUTS", c)]
     text = text.replace("static inline ", "").replace("constant float4 *bands", "float4 bands[4]")
-    text = text.replace("{ 0.0, 0.0 }", "PompliWet(0.0, 0.0)").replace("{ x, 0.0 }", "PompliLock(x, 0.0)")
+    text = text.replace("{ 0.0, 0.0 }", "PompliWet(0.0, 0.0)")
     return glsl(text)
 
 
@@ -111,37 +110,39 @@ void main() {
     v_gloss = 0.0; v_water = vec2(0.0);
     vec3 world = v_world;
 """ + body("vertex PompliOut pompli_skin_vertex", "float3 rest =", "o.albedo =").replace("o.water", "v_water") + """
-    v_normal = pompli_turn(turned, p[0]); v_albedo = albedo * mix(vec3(1.0), vec3(0.70, 0.58, 0.48), soaked);
-    v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.66, 0.55, 0.46), soaked);
+    v_normal = pompli_turn(turned, p[0]); v_albedo = albedo * parted;
+    v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain * parted;
 }"""
 
 strand = block("vertex PompliOut pompli_strand_vertex")
-STRAND = HEAD + """in vec3 a_root, a_mid, a_tip; in vec2 a_normal; in vec4 a_bytes, a_color, a_info;   // bytes: part, phase, radius
+STRAND = HEAD + """in vec3 a_root, a_mid, a_tip, a_wet_mid, a_wet_tip; in vec2 a_normal, a_wet_normal;
+in vec4 a_bytes, a_color, a_info;   // bytes: part, phase, radius
 """ + COMMON + """
 void main() {
     int id = gl_VertexID, iid = gl_InstanceID;
     vec3 root = a_root * (0.6 / 32767.0), mid = a_mid * (0.15 / 32767.0), tip = a_tip * (0.15 / 32767.0);
-    vec2 oct = a_normal / 127.0;
-    vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
-    if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * (step(0.0, n.xy) * 2.0 - 1.0); }
-    n = normalize(n);
+""" + glsl(strand[strand.index("float3 n = pompli_unpack_normal"):strand.index("float at_u =")]
+           .replace("float2(char2(in.normal))", "a_normal").replace("float2(char2(in.wetNormal))", "a_wet_normal")
+           .replace("float3(char3(in.wetMid))", "a_wet_mid").replace("float3(char3(in.wetTip))", "a_wet_tip")
+           .replace("uchar4 info = uchar4(in.info);", "ivec4 info = ivec4(a_info);")
+           .replace("in.part", "int(a_bytes.x)")) + """
     float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
     vec3 base, before;
 """ + glsl(strand[strand.index("if (in.part == 0)"):strand.index("before = pompli_world(before + along")]).replace(
     "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace(
-    "in.part", "int(a_bytes.x)").replace("float(in.phase)", "a_bytes.y").replace("float(uchar4(in.info).x)", "a_info.x") + """
+    "float(in.phase)", "a_bytes.y") + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
-    "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
+    "id & 1", "(id & 1) != 0") + """
 """ + emit("world") + """
     if (kept <= 0.0) gl_Position = vec4(0, 0, -2, 1);
     vec4 c = a_color / 255.0;
-    ivec4 info = ivec4(a_info);
-""" + glsl(strand[strand.index("c = mix(c, float4(0.896"):strand.index("o.normal =")]).replace("uchar4 info = uchar4(in.info);", "") + """
-    v_normal = normalize(normal + side * (0.35 * (1.0 - soaked) * lateral)); v_albedo = albedo * mix(vec3(1.0), vec3(0.70, 0.58, 0.48), soaked) * lockShade; v_gloss = 0.0;
     v_water = vec2(0.0);
-    float gain = 2.0 * c.a * mix(0.80 + 0.55 * at_u, 1.0, soaked) / 1.075;
-""" + glsl(strand[strand.index("float3 shine ="):strand.index("o.glow = half3(albedo")]).replace("o.water", "v_water") + """
-    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.66, 0.55, 0.46), soaked) * lockShade + shine;
+    c = mix(c, vec4(0.896, 0.880, 0.876, 0.545), 0.6 * soaked);
+""" + glsl(strand[strand.index("float dark ="):strand.index("o.glow = half3(albedo")]).replace(
+    "o.water", "v_water").replace("o.normal =", "v_normal =").replace("o.albedo =", "v_albedo =").replace(
+    "half3(", "float3(") + """
+    v_gloss = 0.0;
+    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.66, 0.56, 0.48), damp) * lockShade + shine;
 }"""
 
 face = block("vertex PompliOut pompli_face_vertex")
@@ -225,7 +226,7 @@ def load():
     data = (ROOT / "game/assets/hero/pompli.npom").read_bytes()
     words = struct.unpack_from("<4s17I", data)
     _, version, skin, skin_i, strands, face_n, face_i, shape, meta, skin_far, dome_far = words[:11]
-    assert version == 2
+    assert version == 3
     end = 72 + 4 * meta
     rig = np.frombuffer(data, "<f4", meta, 72)
 
@@ -237,7 +238,8 @@ def load():
 
     skin_t = [("position", "<f4", 3), ("normal", "i1", 4), ("color", "u1", 4), ("info", "u1", 4)]
     strand_t = [("root", "<i2", 3), ("part", "<u2"), ("mid", "<i2", 3), ("tip", "<i2", 3), ("normal", "i1", 2),
-                ("phase", "u1"), ("radius", "u1"), ("color", "u1", 4), ("info", "u1", 4)]
+                ("phase", "u1"), ("radius", "u1"), ("color", "u1", 4), ("info", "u1", 4),
+                ("wet_mid", "i1", 3), ("wet_tip", "i1", 3), ("wet_normal", "i1", 2)]
     face_t = [("position", "<f4", 3), ("normal", "i1", 4), ("info", "u1", 4), ("morph", "<u4")]
     out = (rig, part(skin_t, skin), part("<u2", skin_i), part(strand_t, strands), part(face_t, face_n),
            part("<u2", face_i), part("<f4", 13 * shape * 3).reshape(13, shape, 3))
@@ -365,7 +367,9 @@ def main():
         f.render()
         h = vao(ctx, progs[1], {"a_root": strands["root"], "a_mid": strands["mid"], "a_tip": strands["tip"],
                                   "a_normal": strands["normal"], "a_color": strands["color"], "a_info": strands["info"],
-                                  "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1)},
+                                  "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1),
+                                  "a_wet_mid": strands["wet_mid"], "a_wet_tip": strands["wet_tip"],
+                                  "a_wet_normal": strands["wet_normal"]},
                 instanced=True)
         h.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=count)
         if fx[1, 1] > 0.002:

@@ -94,6 +94,8 @@ La passe 2 déformait les brins secs au vol : paille. Ici la forme mouillée est
 
 Écartés : mèches séparées en plus des brins secs (deux jeux dessinés pendant le fondu) ; rubans de 7 sommets (+40 % de sommets) ; ombrage par pixel en travers du brin (varying de plus pour toute la fourrure).
 
+**Résultat (26/12) : la piste ne suffit pas pour le poil trempé.** Aperçu GLSL (pas du Metal), jugé par un modèle de vision qui n'a pas écrit le code : 2 à 3 sur 10, il y voit de la paille, du chaume ou des copeaux, pas du poil trempé. Des brins plus fins font moins bien. Le séchage par taches, lui, distingue 60 s nettement ; 25 s reste proche de 0,5 s. Ce qu'il faudrait (non codé, chiffres estimés) : des **mèches en volume** qui remplacent les brins mouillés (≈ 1 800 cônes courbes effilés de 24 sommets, ≈ 43 000 sommets et 65 000 triangles, moins que les ≈ 110 000 sommets actuels), avec **stries de poils et reflet allongé par pixel** (texture 256², ≈ 90 Ko ; fichier ≈ + 60 Ko ; GPU +0,2 à +0,5 ms de fragment, non mesuré). Aspect non garanti : le valider d'abord sur une image de référence Blender.
+
 ## 4. Variantes écartées
 
 | Variante | Raison |
@@ -112,7 +114,7 @@ La passe 2 déformait les brins secs au vol : paille. Ici la forme mouillée est
 
 ## 5. Manques connus
 
-- Aperçu passe 2 : plus mince, plus sombre, en mèches, gouttes visibles, mais les mèches restent anguleuses (rubans de 5 sommets) et un regard extérieur y voit encore en partie de la paille (4 à 5 sur 10). À juger sur iPhone.
+- Poil trempé non convaincant (voir « Passe 3 », résultat).
 - Avec 0,5 m de fond au plus, la tête n'est mouillée que par la gerbe d'entrée (choix de jeu).
 - Reflet de Pompli : une tache lumineuse à sa place, sans visage ni bras. Aperçu : ni l'eau, ni les traces, ni les gouttes en vol (seules les gouttes pendantes).
 - Berges et maisons ne se reflètent pas réellement (ligne de berges simulée).

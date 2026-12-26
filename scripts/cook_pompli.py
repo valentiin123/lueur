@@ -75,7 +75,8 @@ def records(dtype, count, **fields):
 
 SKIN = np.dtype([("position", "<f4", 3), ("normal", "i1", 4), ("color", "u1", 4), ("info", "u1", 4)])
 STRAND = np.dtype([("root", "<i2", 3), ("part", "<u2"), ("mid", "<i2", 3), ("tip", "<i2", 3),
-                   ("normal", "i1", 2), ("phase", "u1"), ("radius", "u1"), ("color", "u1", 4), ("info", "u1", 4)])
+                   ("normal", "i1", 2), ("phase", "u1"), ("radius", "u1"), ("color", "u1", 4), ("info", "u1", 4),
+                   ("wet_mid", "i1", 3), ("wet_tip", "i1", 3), ("wet_normal", "i1", 2)])
 FACE = np.dtype([("position", "<f4", 3), ("normal", "i1", 4), ("info", "u1", 4), ("morph", "<u4")])
 
 
@@ -321,6 +322,113 @@ def strands():
     return out[rng.permutation(len(out))]                                  # any prefix is an even coat
 
 
+# ---------------------------------------------------------------- soaked coat
+# docs/tech/eau.md, pass 3: the locks of the wet coat are shaped here, the shader only blends
+# towards them. Own random sequence: the dry fields do not move.
+WET_STEP = 0.08   # range of the soaked offsets (signed byte); `Scene.metal`
+DRY_WAVES = np.array(((41.0, 13.0, 19.0), (-17.0, 37.0, 23.0), (11.0, -29.0, 43.0)))   # `pompli_dries_at`
+
+
+def dries_at(x):
+    """Water held under which the lock at rest point x has dried: patches of a few centimetres."""
+    return np.clip(0.44 + 0.17 * np.sin(x @ (0.75 * DRY_WAVES).T + (1.3, 4.1, 2.2)).sum(1), 0.08, 0.80)
+
+
+def along(v, n):
+    """v brought into the plane of normal n."""
+    return v - n * (v * n).sum(1)[:, None]
+
+
+def turned(v, axis, angle):
+    """v (in the plane of `axis`) turned around it."""
+    return v * np.cos(angle)[:, None] + np.cross(axis, v) * np.sin(angle)[:, None]
+
+
+def lock_seeds(points, spacing, rng):
+    """Indices of points kept at least `spacing` (one value per point) from the earlier ones."""
+    kept = []
+    for i in rng.permutation(len(points)):
+        if not kept or ((points[kept] - points[i]) ** 2).sum(1).min() > spacing[i] ** 2:
+            kept.append(i)
+    return np.array(kept)
+
+
+def on_body(x, lift):
+    """x brought onto the skin, `lift` above it."""
+    for _ in range(3):
+        x = x - sh.normal(x, S) * (sh.sdf(x, S) - lift)[:, None]
+    return x
+
+
+def wet_coat(fur):
+    rng = np.random.default_rng(1307)
+    root = fur["root"] * (0.6 / 32767)
+    dry_mid, dry_tip = fur["mid"] * (0.15 / 32767), fur["tip"] * (0.15 / 32767)
+    xy = fur["normal"] / 127.0
+    normal = np.c_[xy, 1 - np.abs(xy).sum(1)]
+    low = normal[:, 2] < 0
+    normal[low, :2] = (1 - np.abs(xy[low][:, ::-1])) * np.where(xy[low] >= 0, 1, -1)
+    normal = sh.unit(normal)
+    blush = fur["info"][:, 0] / 255.0
+    length = np.linalg.norm(dry_mid, axis=1) + np.linalg.norm(dry_tip - dry_mid, axis=1)
+    eyes = [hit for hit, *_ in v10.FEAT[:2]]
+    mouth = sh.on_face(np.array([(0.0, -0.0048)]), 0.0058)[0]
+    mid, tip, wet_normal, shade, when = (np.zeros_like(root), np.zeros_like(root), normal.copy(),
+                                         np.ones(len(fur)), np.zeros(len(fur)))
+    for part in range(3):
+        of = np.nonzero(fur["part"] == part)[0]
+        r, n = root[of], normal[of]
+        shoulder = 0 if part == 0 else arm_frames()[part - 1][1]
+        model = r + shoulder
+        face = np.min([np.linalg.norm(model - c, axis=1) for c in (*eyes, mouth)], axis=0)
+        near_face = v10.ramp(0.035, 0.085, face) if part == 0 else np.ones(len(of))
+        seeds = lock_seeds(r, 0.011 + 0.0125 * near_face, rng)
+        mine = nearest(r[seeds], r)
+        sr, sn = r[seeds], n[seeds]
+        # Down the body, or down the arm towards the hand; outward from the crown.
+        way = sr * (1.2, 1.2, 0) + (0, 0, -1) if part == 0 else np.tile((0.0, 0.0, 1.0), (len(seeds), 1))
+        down = sh.unit(along(way, sn) + 1e-5)
+        down = turned(down, sn, rng.uniform(-0.35, 0.35, len(seeds)))
+        size = (0.026 + 0.030 * rng.random(len(seeds)) ** 1.6) * (0.4 + 0.6 * near_face[seeds])
+        bend = rng.uniform(-0.6, 0.6, len(seeds))
+        start = sr - down * 0.004
+        half = start + down * (0.55 * size)[:, None]
+        end = half + turned(down, sn, bend) * (0.45 * size)[:, None]
+        if part == 0:
+            half, end = on_body(half, 0.0055), on_body(end, rng.uniform(0.0015, 0.006, len(end)))
+        else:
+            half, end = half + sn * 0.0045, end + sn * 0.0016
+        axis = down[mine]
+        aside = np.cross(n, axis)
+        off = along(r - sr[mine], n)
+        across = np.clip((off * aside).sum(1) / 0.012, -1, 1)
+        # Round in section at mid length, gathered at the end: a small tapered tuft.
+        m = half[mine] + off * 0.42 + n * (0.0040 * (1 - across ** 2))[:, None]
+        t = end[mine] + off * 0.04
+        if part == 0:
+            m = np.where((m - r).__pow__(2).sum(1)[:, None] > 0.06 ** 2, r, m)
+        m, t = m - r, t - r
+        # Blush, velvet and the face: lie flat where they are, nothing gathered.
+        flat = along(dry_tip[of], n) * 0.3 + sh.unit(along(np.tile((0.0, 0.0, -1.0), (len(of), 1)), n) + 1e-5) * (
+            0.5 * length[of])[:, None] + n * 0.0015
+        keep = np.clip(1 - 3 * blush[of], 0, 1) * v10.ramp(0.0085, 0.0105, length[of])
+        if part == 0:
+            for c in eyes:
+                keep *= v10.ramp(0.030, 0.050, np.linalg.norm(r + t - c, axis=1))
+                flat *= np.maximum(v10.ramp(0.022, 0.045, np.linalg.norm(r - c, axis=1)), 0.15)[:, None]
+            keep *= v10.ramp(0.014, 0.030, np.linalg.norm(r + t - mouth, axis=1))
+        mid[of] = flat * 0.5 + n * 0.001 + (m - flat * 0.5 - n * 0.001) * keep[:, None]
+        tip[of] = flat + (t - flat) * keep[:, None]
+        wet_normal[of] = sh.unit(n + aside * (0.85 * across * keep)[:, None])
+        tone = rng.uniform(0.86, 1.0, len(seeds))[mine]
+        shade[of] = 1 - keep * (1 - tone * (1 - 0.34 * v10.ramp(0.25, 1.0, np.abs(across))))
+        when[of] = dries_at(sr + shoulder)[mine]
+    q = lambda v: np.clip(np.round(v / WET_STEP * 127), -127, 127).astype(np.int8)  # noqa: E731
+    fur["wet_mid"], fur["wet_tip"], fur["wet_normal"] = q(mid), q(tip), octahedral(wet_normal)
+    fur["info"][:, 2], fur["info"][:, 3] = unorm8(when), unorm8(shade)
+    return fur
+
+
 # ---------------------------------------------------------------- face and props
 # kinds: 0 eye dome, 1 glint, 2 lips, 3 tongue, 4 chevron, 5 sweat drop, 6 spark, 7 "Z", 8 drop glint
 def face():
@@ -409,7 +517,7 @@ def meta(drop_at):
 
 def main(path):
     skin_v, skin_i = skin()
-    fur = strands()
+    fur = wet_coat(strands())
     face_v, face_i, morphs, drop_at = face()
     m = meta(drop_at)
     V = skin_v["position"].astype(float)
@@ -435,7 +543,7 @@ def main(path):
     skin_far = skin_far.astype("<u2")
     parts = [skin_v.tobytes(), skin_i.tobytes(), fur.tobytes(), face_v.tobytes(), face_i.tobytes(), morphs.tobytes(),
              skin_far.tobytes(), dome_far.tobytes()]
-    head = struct.pack("<4s17I", b"NPOM", 2, len(skin_v), skin_i.size, len(fur), len(face_v), face_i.size,
+    head = struct.pack("<4s17I", b"NPOM", 3, len(skin_v), skin_i.size, len(fur), len(face_v), face_i.size,
                        morphs.shape[1], len(m), skin_far.size, dome_far.size, *counts)
     blob = bytearray(head + m.tobytes())
     for p in parts:

@@ -1,5 +1,5 @@
 //! `WaterFx` of a bath, for `scripts/preview_pompli.py --water=FILE`:
-//! out of the water since 0.5 s, 25 s and 100 s, 132 floats each.
+//! out of the water since 0.5 s, 25 s, 60 s and 100 s, 132 floats each.
 use lueur_core::pompli::HEIGHT;
 use lueur_core::water::{Actor, Water};
 
@@ -11,7 +11,7 @@ fn main() {
     let mut run = |seconds: f32, y: f32, water: &mut Water| (0..(seconds * 60.0) as u32).for_each(|_| water.step(1.0 / 60.0, actor(y)));
     run(3.0, -0.6, &mut water);
     let mut out = Vec::new();
-    for seconds in [0.5, 24.5, 75.0] {
+    for seconds in [0.5, 24.5, 35.0, 40.0] {
         run(seconds, 0.0, &mut water);
         let fx = water.fx();
         let floats = [fx.body, fx.state]
