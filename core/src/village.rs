@@ -13,7 +13,7 @@ use crate::world::noise::{lerp, smoothstep};
 pub const ORIGIN: (f32, f32) = (-12.0, 28.0);
 /// Height of village y = 0 in the world.
 pub const LEVEL: f32 = 3.2;
-const PLAYER_RADIUS: f32 = 0.28;
+const PLAYER_RADIUS: f32 = 0.36;
 
 /// One draw: a run of the indices of a mesh, `flags` = material | fading << 2.
 #[repr(C)]
@@ -224,8 +224,13 @@ impl Block {
     }
 }
 
-/// Radius against the walls of a room: its doors are only 0.72 m wide.
-const INDOOR_RADIUS: f32 = 0.2;
+/// Radii by kind of obstacle, each the largest that keeps every room open
+/// (`ROBOT_FLOOD`). The narrow one is for furniture and the way through a door,
+/// only 0.72 m wide.
+const WALL_RADIUS: f32 = 0.34;
+const STOREY_RADIUS: f32 = 0.26;
+const INDOOR_RADIUS: f32 = 0.23;
+const DOOR_REACH: f32 = 0.6;
 const DOOR_HEIGHT: f32 = 1.18;
 /// The camera widens nothing but shortens to this inside a room.
 pub const ROOM_BOOM: f32 = 2.1;
@@ -388,10 +393,16 @@ fn crosses(a: V3, b: V3, low: V3, high: V3) -> bool {
 }
 
 /// Share of the far level at `d` metres for a limit at `at`: 0 up to 80 % of
-/// it, 1 from 120 %, continuous in between.
-fn handover(d: f32, at: f32) -> f32 {
-    ((d - at * 0.8) / (at * 0.4)).clamp(0.0, 1.0)
+/// it, 1 from `end` times it, continuous in between.
+fn handover(d: f32, at: f32, end: f32) -> f32 {
+    ((d - at * 0.8) / (at * (end - 0.8))).clamp(0.0, 1.0)
 }
+
+/// Where the band ends. Twice the limit, so that a 25 cm step moves few pixels
+/// from one mesh to the other. A model with a `max_distance` keeps 1.2: it
+/// must have finished its hand-over before it goes.
+const BAND_END: f32 = 2.0;
+const SHORT_BAND_END: f32 = 1.2;
 
 fn distance_to(p: V3, lo: V3, hi: V3) -> f32 {
     let d: V3 = std::array::from_fn(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
@@ -1005,7 +1016,7 @@ impl Site {
                 fade.far = 0.0;
             }
             fade.frame = frame;
-            let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch)) } else { 0.0 };
+            let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch, if model.max_distance > 0.0 { SHORT_BAND_END } else { BAND_END })) } else { 0.0 };
             // Gone to the far level before its cluster starts taking over.
             let t = if has_far { t.max(stage.min(1.0)) } else { t };
             // A thin thing between the eye and the walker lets them be seen.

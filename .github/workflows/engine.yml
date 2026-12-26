@@ -198,8 +198,14 @@ jobs:
           NOOLUME_CHARACTERS="$PWD/app/Generated/characters.nchr" cargo "+$RUST_VERSION" test --release \
             --manifest-path core/Cargo.toml --lib supporting_foot -- --nocapture | tee build/out/feet.txt
 
-      # Measured, not blocking: its limits are kept and not yet met (traversals
-      # and camera ceilings, docs/tech/physique-hero.md).
+      # Blocking: nothing gone through, nobody stuck, trapped or fallen.
+      - name: Walking robot (movement)
+        run: |
+          ROBOT_MOVES=1 NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
+            --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot-moves.txt
+
+      # Measured, not blocking: camera ceilings and rooms entered by the random
+      # walk are not yet met (docs/tech/physique-hero.md).
       - name: Walking robot (report)
         continue-on-error: true
         run: |
@@ -231,6 +237,9 @@ jobs:
           MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 "$probe" compute 2>&1 \
             | sed 's/^/with shader validation: /' | tee -a build/out/probe.txt || true
           find build/out -name 'probe-*.err' -empty -delete
+
+      - name: Pompli beside the cooked packs
+        run: cp game/assets/hero/pompli.npom app/Generated/
 
       - name: Render tests
         env:

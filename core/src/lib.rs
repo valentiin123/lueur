@@ -3,6 +3,7 @@
 pub mod character;
 pub mod contact;
 mod gait;
+pub mod pompli;
 pub mod game;
 pub mod math;
 pub mod pack;

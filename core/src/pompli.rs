@@ -1,0 +1,921 @@
+//! Pompli v10, the hero: clip targets, the three `ELASTIC` springs and the steps,
+//! ported from `art/blender/pompli_v10_anim.py`. The deformation itself is in the
+//! vertex shaders; this fills the numbers they need. No allocation per frame.
+//! Algorithm and cost: `docs/tech/pompli-moteur.md`.
+
+use std::f32::consts::{PI, TAU};
+
+type V3 = [f32; 3];
+
+/// Model metres to world metres.
+pub const SCALE: f32 = 1.5;
+const DT: f32 = 1.0 / 480.0;
+const SQUASH: f32 = 0.45;
+const SQ: (f32, f32) = (0.88, 1.09);
+const REST: f32 = 30.0;
+const FWD: f32 = 14.0;
+/// Feet at rest, model metres aside; the furthest a foot goes forward or back.
+const HOME: f32 = 0.085;
+const REACH: f32 = 0.07;
+
+// ---------------------------------------------------------------- pose
+const SQUASHED: usize = 0;
+const LEAN_X: usize = 1;
+const LEAN_Y: usize = 2;
+const ROLL: usize = 3;
+const HOP: usize = 4;
+const SPLAY: usize = 5;
+const ARM_L: usize = 6;
+const ARM_R: usize = 9;
+const BLINK: usize = 12;
+const LID_CURVE: usize = 13;
+const LID_TILT: usize = 14;
+const EYE_SIZE: usize = 15;
+const GAZE_X: usize = 16;
+const GAZE_Y: usize = 17;
+const EYE_ASYM: usize = 18;
+const BLUSH: usize = 19;
+const SWEAT: usize = 20;
+const ZZZ: usize = 21;
+const SPARK: usize = 22;
+const CHEVRON: usize = 23;
+const MOUTH_SIZE: usize = 24;
+const LIGHT: usize = 25;
+const LIGHT_DZ: usize = 26;
+const LIGHT_SIZE: usize = 27;
+const TINT: usize = 28;
+const HAIR_LAG: usize = 31;
+const HAIR_SIDE: usize = 32;
+const HAIR_BACK: usize = 33;
+const WIND: usize = 34;
+const MOUTH: usize = 35;
+const MOUTHS: usize = 13;
+const POSE: usize = MOUTH + MOUTHS;
+
+// Order of `pompli_v9_shape.MOUTHS`.
+const SMILE: usize = 0;
+const LAUGHING: usize = 1;
+const O: usize = 3;
+const SAD: usize = 5;
+const DOZING: usize = 6;
+const STRAIN: usize = 7;
+const JOY: usize = 8;
+const AFRAID: usize = 9;
+const PROUD: usize = 10;
+const SHY: usize = 11;
+const CURIOUS: usize = 12;
+
+type Pose = [f32; POSE];
+
+/// intensity, centre offset, size, heart colour, pulse depth and Hz.
+type Emotion = (f32, f32, f32, V3, f32, f32);
+const CALM: Emotion = (1.00, 0.000, 1.00, [1.00, 0.68, 0.32], 0.06, 0.33);
+const E_JOY: Emotion = (1.08, 0.012, 1.10, [1.00, 0.62, 0.16], 0.10, 2.0);
+const E_LAUGH: Emotion = (1.06, 0.006, 1.06, [1.00, 0.60, 0.18], 0.14, 4.2);
+const E_SURPRISE: Emotion = (1.10, 0.022, 1.18, [1.00, 0.90, 0.72], 0.00, 1.0);
+const E_SAD: Emotion = (0.50, -0.055, 0.82, [0.62, 0.74, 1.00], 0.05, 0.2);
+const E_SLEEP: Emotion = (0.42, -0.035, 0.95, [1.00, 0.68, 0.40], 0.28, 0.22);
+const E_EFFORT: Emotion = (1.08, -0.012, 0.82, [1.00, 0.62, 0.30], 0.12, 5.0);
+const E_FEAR: Emotion = (0.66, -0.020, 0.68, [0.80, 0.88, 1.00], 0.22, 7.0);
+const E_CURIOUS: Emotion = (1.02, 0.028, 0.90, [1.00, 0.68, 0.22], 0.07, 1.2);
+const E_PROUD: Emotion = (1.10, 0.020, 1.22, [1.00, 0.72, 0.30], 0.05, 0.6);
+const E_SHY: Emotion = (0.90, -0.022, 0.92, [1.00, 0.58, 0.56], 0.10, 1.4);
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn pulse(t: f32, at: f32, width: f32) -> f32 {
+    let u = (t - at) / width;
+    if 0.0 < u && u < 1.0 { (PI * u).sin().powi(2) } else { 0.0 }
+}
+
+fn keys(t: f32, table: &[(f32, f32)]) -> f32 {
+    if t <= table[0].0 {
+        return table[0].1;
+    }
+    for w in table.windows(2) {
+        let ((a, va), (b, vb)) = (w[0], w[1]);
+        if t <= b {
+            return va + (vb - va) * smooth((t - a) / (b - a));
+        }
+    }
+    table[table.len() - 1].1
+}
+
+fn calm(e: Emotion, t: f32, amount: f32) -> Pose {
+    let mut p = [0.0; POSE];
+    (p[SQUASHED], p[EYE_SIZE], p[BLUSH], p[MOUTH_SIZE]) = (1.0, 1.0, 1.0, 1.0);
+    (p[ARM_L], p[ARM_L + 1], p[ARM_R], p[ARM_R + 1]) = (REST, FWD, REST, FWD);
+    let mix = |a: f32, b: f32| a + (b - a) * amount;
+    p[LIGHT] = mix(CALM.0, e.0) * (1.0 + e.4 * (TAU * e.5 * t).sin());
+    p[LIGHT_DZ] = mix(CALM.1, e.1);
+    p[LIGHT_SIZE] = mix(CALM.2, e.2);
+    for c in 0..3 {
+        p[TINT + c] = mix(CALM.3[c], e.3[c]);
+    }
+    p[WIND] = 0.04;
+    p[MOUTH + SMILE] = 1.0;
+    p
+}
+
+/// `a` of `shape`, the rest of the smile.
+fn mouth(p: &mut Pose, shape: usize, a: f32) {
+    p[MOUTH + SMILE] = 1.0 - a;
+    p[MOUTH + shape] += a;
+}
+
+fn arms(p: &mut Pose, left: V3, right: V3) {
+    p[ARM_L..ARM_L + 3].copy_from_slice(&left);
+    p[ARM_R..ARM_R + 3].copy_from_slice(&right);
+}
+
+fn both(p: &mut Pose, out: f32, fwd: f32) {
+    arms(p, [out, fwd, 0.0], [out, fwd, 0.0]);
+}
+
+fn idle(t: f32) -> Pose {
+    let breath = (TAU * t / 3.0).sin();
+    let swing = 3.0 * (TAU * t / 3.0 - 0.9).sin();
+    let mut p = calm(CALM, t, 1.0);
+    p[SQUASHED] = 1.0 + 0.028 * breath;
+    p[LIGHT] *= 1.0 + 0.09 * breath;
+    p[LEAN_X] = 0.002 * breath;
+    both(&mut p, REST + swing, FWD);
+    p
+}
+
+/// `w`: angle of the walk cycle (left foot in the air for 0..π).
+fn walk(w: f32, t: f32) -> Pose {
+    let (s, c) = w.sin_cos();
+    let mut p = calm(CALM, t, 1.0);
+    p[ROLL] = 0.105 * s;
+    p[SQUASHED] = 1.0 + 0.022 * (2.0 * w).cos();
+    p[HOP] = 0.015 * c.abs();
+    p[LEAN_Y] = -0.010;
+    arms(&mut p, [32.0, 6.0 - 34.0 * c, 0.0], [32.0, 6.0 + 34.0 * c, 0.0]);
+    p[HAIR_SIDE] = 0.022 * (w - 0.5).sin();
+    p
+}
+
+/// Like `walk`, but in the air between the two supports.
+fn run(w: f32, t: f32) -> Pose {
+    let (s, c) = w.sin_cos();
+    let air = c.abs().powf(1.3);
+    let mut p = calm(E_JOY, t, 0.45);
+    p[SPLAY] = 0.022;
+    p[ROLL] = 0.095 * s;
+    p[SQUASHED] = 0.96 + 0.065 * air;
+    p[HOP] = 0.030 * air;
+    p[LEAN_Y] = -0.090;
+    arms(&mut p, [46.0, -18.0 - 62.0 * c, 0.0], [46.0, -18.0 + 62.0 * c, 0.0]);
+    mouth(&mut p, LAUGHING, 1.0);
+    (p[HAIR_BACK], p[WIND], p[BLINK], p[LID_CURVE]) = (-0.26, 0.10, 0.12, -0.3);
+    p
+}
+
+/// In the air: `t` since the take-off, `rising` from 1 (going up) to 0.
+fn airborne(t: f32, rising: f32) -> Pose {
+    // The clip of v10 from its take-off (0.62 s); the height is the game's.
+    let at = 0.70 + t.min(0.75);
+    let air = smooth(t / 0.12);
+    let mut p = calm(E_JOY, t, air);
+    p[SQUASHED] = 1.06 + 0.13 * rising;
+    let out = keys(at, &[(0.66, 14.0), (0.86, 140.0), (1.18, 112.0), (1.46, 70.0)]);
+    let fwd = keys(at, &[(0.66, -28.0), (0.90, 14.0), (1.45, 24.0)]);
+    both(&mut p, out, fwd);
+    mouth(&mut p, JOY, air);
+    p
+}
+
+/// `t` since the reception, `hard` from 0 to 1.
+fn land(p: &mut Pose, t: f32, hard: f32) {
+    let w = hard * (1.0 - smooth((t - 0.10) / 0.12));
+    p[SQUASHED] += (0.80 - p[SQUASHED]) * w * smooth((t + 0.02) / 0.06);
+    p[BLINK] = p[BLINK].max(0.9 * hard * pulse(t, 0.0, 0.25));
+}
+
+// ---------------------------------------------------------------- reactions
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    Joy,
+    Laugh,
+    Surprise,
+    Sad,
+    Sleep,
+    Effort,
+    Fear,
+    Curious,
+    Proud,
+    Shy,
+}
+
+impl Reaction {
+    pub const ALL: [Self; 10] = [
+        Self::Joy, Self::Laugh, Self::Surprise, Self::Sad, Self::Sleep,
+        Self::Effort, Self::Fear, Self::Curious, Self::Proud, Self::Shy,
+    ];
+
+    /// Seconds; sleep lasts until something wakes him.
+    pub fn duration(self) -> f32 {
+        match self {
+            Self::Joy | Self::Laugh => 1.6,
+            Self::Surprise => 1.7,
+            Self::Sad | Self::Curious | Self::Shy => 2.4,
+            Self::Sleep => f32::INFINITY,
+            Self::Effort => 1.5,
+            Self::Fear => 1.8,
+            Self::Proud => 2.0,
+        }
+    }
+
+    fn pose(self, t: f32) -> Pose {
+        let on = |a: f32, b: f32| smooth((t - a) / (b - a));
+        match self {
+            Self::Joy => {
+                let a = on(0.05, 0.3);
+                let (b, wave) = ((TAU * t * 1.5).sin().abs(), (TAU * t * 3.0).sin());
+                let mut p = calm(E_JOY, t, a);
+                p[HOP] = 0.045 * b * a;
+                p[SQUASHED] = 1.0 - 0.03 * a + 0.07 * b * a;
+                arms(&mut p, [REST + (108.0 + 18.0 * wave) * a, FWD + 8.0 * a, 0.0], [REST + (108.0 - 18.0 * wave) * a, FWD + 8.0 * a, 0.0]);
+                mouth(&mut p, JOY, a);
+                (p[BLINK], p[LID_CURVE], p[BLUSH]) = (0.93 * a, 1.15, 1.0 + 0.4 * a);
+                p[ROLL] = 0.06 * a * (TAU * t * 1.5).sin();
+                p
+            }
+            Self::Laugh => {
+                let a = on(0.05, 0.3);
+                let j = (TAU * t * 4.2).sin().abs() * a;
+                let mut p = calm(E_LAUGH, t, a);
+                p[SQUASHED] = 1.0 - 0.08 * a + 0.04 * j;
+                (p[LEAN_Y], p[ROLL], p[MOUTH_SIZE]) = (0.085 * a, 0.10 * a, 1.0 + 0.55 * a);
+                both(&mut p, REST + (8.0 + 8.0 * j) * a, FWD + (56.0 + 8.0 * j) * a);
+                mouth(&mut p, JOY, a);
+                (p[BLINK], p[LID_CURVE], p[BLUSH]) = (0.96 * a, 1.3, 1.0 + 0.6 * a);
+                p
+            }
+            Self::Surprise => {
+                let a = keys(t, &[(0.0, 0.0), (0.25, 0.0), (0.40, 1.0), (1.3, 1.0), (1.6, 0.35)]);
+                let mut p = calm(E_SURPRISE, t, a);
+                p[SQUASHED] = keys(t, &[(0.0, 1.0), (0.22, 0.88), (0.38, 1.16), (0.8, 1.05), (1.6, 1.0)]);
+                (p[HOP], p[EYE_SIZE]) = (0.045 * pulse(t, 0.3, 0.34), 1.0 + 0.24 * a);
+                mouth(&mut p, O, a);
+                both(&mut p, REST + 66.0 * a, FWD + 8.0 * a);
+                (p[LEAN_Y], p[GAZE_Y]) = (0.028 * a, 0.003 * a);
+                p
+            }
+            Self::Sad => {
+                let a = on(0.0, 0.9);
+                let mut p = calm(E_SAD, t, a);
+                p[SQUASHED] = 1.0 - 0.095 * a + 0.045 * pulse(t, 1.3, 0.9);
+                p[LEAN_Y] = -0.052 * a;
+                mouth(&mut p, SAD, a);
+                (p[BLINK], p[LID_CURVE], p[LID_TILT], p[GAZE_Y]) = (0.30 * a, -0.5, 0.40 * a, -0.007 * a);
+                both(&mut p, REST - 19.0 * a, FWD - 8.0 * a);
+                p[BLUSH] = 1.0 - 0.6 * a;
+                p
+            }
+            Self::Sleep => {
+                let br = (TAU * t / 3.0).sin();
+                let mut p = calm(E_SLEEP, t, 1.0);
+                p[SQUASHED] = 0.83 + 0.065 * br;
+                (p[LEAN_X], p[LEAN_Y], p[ROLL]) = (0.085, -0.060, 0.13 - 0.02 * br.max(0.0));
+                mouth(&mut p, DOZING, 1.0);
+                (p[MOUTH_SIZE], p[BLINK], p[LID_CURVE]) = (1.0 + 0.35 * br.max(0.0), 1.0, -1.0);
+                both(&mut p, 14.0, 4.0);
+                (p[WIND], p[ZZZ], p[BLUSH]) = (0.015, 1.0, 1.15);
+                p
+            }
+            Self::Effort => {
+                let a = on(0.0, 0.40);
+                let shake = (TAU * 9.0 * t).sin() * a * (-(t - 0.45).max(0.0) / 0.18).exp();
+                let push = 0.5 + 0.5 * (TAU * 1.4 * t - 1.2).sin();
+                let mut p = calm(E_EFFORT, t, a);
+                p[SQUASHED] = 1.0 - (0.19 + 0.04 * push) * a;
+                (p[LEAN_Y], p[LEAN_X]) = (-0.085 * a, 0.008 * shake);
+                mouth(&mut p, STRAIN, a);
+                (p[BLINK], p[LID_CURVE], p[LID_TILT], p[MOUTH_SIZE]) = (0.9 * a, -0.15, -0.85 * a, 1.0 + 0.45 * a);
+                (p[SWEAT], p[CHEVRON], p[BLUSH], p[SPLAY]) = (a, a, 1.0 + 1.4 * a, 0.014 * a);
+                let out = REST + (64.0 + 8.0 * push) * a;
+                arms(&mut p, [out, FWD + (48.0 + 5.0 * shake) * a, 0.0], [out, FWD + (48.0 - 5.0 * shake) * a, 0.0]);
+                p
+            }
+            Self::Fear => {
+                let a = on(0.2, 0.36);
+                let shake = (TAU * 11.0 * t).sin() * a * (-(t - 0.36).max(0.0) / 0.18).exp();
+                let mut p = calm(E_FEAR, t, a);
+                p[SQUASHED] = 1.0 - 0.13 * a;
+                (p[LEAN_Y], p[LEAN_X]) = (0.050 * a, 0.006 * shake);
+                mouth(&mut p, AFRAID, a);
+                (p[MOUTH_SIZE], p[EYE_SIZE], p[LID_TILT]) = (1.0 + 0.4 * a, 1.0 + 0.20 * a, 0.45 * a);
+                (p[GAZE_X], p[BLUSH]) = (0.006 * a * (TAU * 0.9 * t).sin(), 1.0 - 0.8 * a);
+                arms(&mut p, [REST - 16.0 * a, FWD + (96.0 + 4.0 * shake) * a, 0.0], [REST - 16.0 * a, FWD + (96.0 - 4.0 * shake) * a, 0.0]);
+                p[HOP] = 0.020 * pulse(t, 0.2, 0.22);
+                p
+            }
+            Self::Curious => {
+                let a = on(0.15, 0.55);
+                let mut p = calm(E_CURIOUS, t, a);
+                (p[SQUASHED], p[ROLL], p[LEAN_Y]) = (1.0 + 0.045 * a, 0.21 * a, -0.052 * a);
+                (p[MOUTH_SIZE], p[EYE_SIZE], p[EYE_ASYM], p[LID_TILT]) = (1.0 + 0.2 * a, 1.0 + 0.08 * a, 0.20 * a, 0.10 * a);
+                mouth(&mut p, CURIOUS, a);
+                p[GAZE_X] = keys(t, &[(0.0, 0.0), (0.5, 0.007), (1.3, 0.007), (1.65, -0.007), (2.4, -0.005)]);
+                p[GAZE_Y] = 0.003 * a;
+                arms(&mut p, [REST + 6.0 * a, FWD - 6.0 * a, 0.0], [REST + 30.0 * a, FWD + 82.0 * a, 0.0]);
+                p
+            }
+            Self::Proud => {
+                let a = on(0.15, 0.50);
+                let bob = (TAU * 1.25 * (t - 0.5).max(0.0)).sin() * a;
+                let mut p = calm(E_PROUD, t, a);
+                p[SQUASHED] = 1.0 + 0.15 * a + 0.022 * bob;
+                (p[LEAN_Y], p[ROLL]) = (0.125 * a, -0.075 * a);
+                mouth(&mut p, PROUD, a);
+                (p[MOUTH_SIZE], p[BLINK], p[LID_CURVE], p[LID_TILT]) = (1.0 + 0.55 * a, 0.94 * a, 1.0, -0.18 * a);
+                (p[BLUSH], p[HOP], p[SPLAY], p[SPARK]) = (1.0 + 0.6 * a, 0.028 * pulse(t, 0.3, 0.4), 0.012 * a, a);
+                both(&mut p, REST + (30.0 + 3.0 * bob) * a, FWD - 46.0 * a);
+                p
+            }
+            Self::Shy => {
+                let a = on(0.15, 0.55);
+                let sway = (TAU * t / 1.3).sin() * a;
+                let mut p = calm(E_SHY, t, a);
+                (p[SQUASHED], p[ROLL], p[LEAN_Y]) = (1.0 - 0.065 * a, 0.06 * sway, -0.018 * a);
+                mouth(&mut p, SHY, a);
+                (p[BLINK], p[LID_TILT], p[LID_CURVE]) = (0.22 * a, 0.20 * a, -0.3);
+                (p[GAZE_X], p[GAZE_Y], p[BLUSH]) = (0.0085 * a, -0.006 * a, 1.0 + 1.15 * a);
+                arms(&mut p, [REST - 20.0 * a, FWD + (64.0 + 6.0 * sway) * a, 0.0], [REST - 20.0 * a, FWD + (64.0 - 6.0 * sway) * a, 0.0]);
+                p
+            }
+        }
+    }
+}
+
+fn blend(into: &mut Pose, other: &Pose, w: f32) {
+    for (a, b) in into.iter_mut().zip(other) {
+        *a += (b - *a) * w;
+    }
+}
+
+// ---------------------------------------------------------------- springs
+/// sq, arm_l xyz, arm_r xyz, arm swing, strand tips. (freq, zeta, gain)
+const SPRINGS: [(f32, f32, f32); 9] = [
+    (4.3, 0.62, 0.80),
+    (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0),
+    (3.7, 0.66, 130.0),
+    (4.1, 0.62, 0.14),
+];
+const SWING: (f32, f32) = (-7.0, 16.0);
+
+// ---------------------------------------------------------------- uniforms
+/// What the shaders read: see `PompliPose` in Scene.metal. All float4.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Uniform {
+    /// Feet of the hero, scale.
+    pub root: [f32; 4],
+    /// sin and cos of the heading, time, strands to draw.
+    pub turn: [f32; 4],
+    /// sq, lean_x, lean_y, roll.
+    pub shape: [f32; 4],
+    /// hop, splay, hair_lag, hair_side.
+    pub body: [f32; 4],
+    /// Offset of each foot (model frame); w: hair_back, then wind.
+    pub feet: [[f32; 4]; 2],
+    /// Per arm: the three columns of its rotation.
+    pub arms: [[[f32; 4]; 3]; 2],
+    /// blink, lid_curve, lid_tilt, eye_size.
+    pub face: [f32; 4],
+    /// gaze x and y, eye_asym, blush.
+    pub look: [f32; 4],
+    /// sweat, zzz, spark, chevron.
+    pub props: [f32; 4],
+    /// Two mouth shapes, share of the second, size.
+    pub mouth: [f32; 4],
+    /// Heart colour, intensity.
+    pub light: [f32; 4],
+    /// Light centre offset, size, height of the ground, widening of the strands.
+    pub halo: [f32; 4],
+    /// Presence (dithered away close to the eye), indoors, height over the ground.
+    pub extra: [f32; 4],
+    /// x: how far skin and eyes are folded onto their far mesh (0..1); y: face groups to draw.
+    pub lod: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Input {
+    /// Feet of the walker.
+    pub at: V3,
+    pub view_yaw: f32,
+    pub airborne: bool,
+    pub ground: f32,
+    /// The stick asks to move.
+    pub pushing: bool,
+    /// 1 under a roof.
+    pub indoor: f32,
+    /// What is around (`Site::fit` of `HALF`): where to draw him, x and z from
+    /// his axis, and the share of his width that fits there.
+    pub room: [f32; 3],
+}
+
+/// Half width and half depth as drawn, arms included.
+pub const HALF: [f32; 2] = [0.43, 0.30];
+/// Share of that width with the arms tucked in, and the arms' angle then, degrees.
+const TUCKED: f32 = 0.77;
+const TUCK_OUT: f32 = 4.0;
+/// The body itself is never drawn narrower than this.
+const NARROWEST: f32 = 0.92;
+/// Seconds to follow the room: first order, so nothing overshoots or wobbles.
+const ROOM_EASE: f32 = 0.12;
+
+#[derive(Clone, Copy, Default)]
+struct Foot {
+    /// Where it stands, world, while it bears.
+    anchor: Option<V3>,
+    offset: V3,
+    lifted_from: V3,
+}
+
+pub struct Pompli {
+    pos: [f32; 9],
+    vel: [f32; 9],
+    carry: f32,
+    last: Option<V3>,
+    yaw: f32,
+    speed: f32,
+    /// Smoothed vertical speed, model metres per second.
+    rise: f32,
+    hop: f32,
+    phase: f32,
+    feet: [Foot; 2],
+    time: f32,
+    air: f32,
+    was_airborne: bool,
+    fallen: f32,
+    top: f32,
+    /// Seconds since the reception and how hard it was.
+    landed: (f32, f32),
+    still: f32,
+    pushed: f32,
+    reaction: Option<(Reaction, f32)>,
+    fading: (Reaction, f32, f32),
+    turns: u32,
+    seed: u32,
+    blink: (f32, f32),
+    /// `Input::room`, eased.
+    room: [f32; 3],
+    pub uniform: Uniform,
+    pub previous: Uniform,
+}
+
+impl Default for Pompli {
+    fn default() -> Self {
+        let mut pos = [0.0; 9];
+        (pos[0], pos[1], pos[2], pos[4], pos[5]) = (1.0, REST, FWD, REST, FWD);
+        Self {
+            pos,
+            vel: [0.0; 9],
+            carry: 0.0,
+            last: None,
+            yaw: 0.0,
+            speed: 0.0,
+            rise: 0.0,
+            hop: 0.0,
+            phase: 0.0,
+            feet: Default::default(),
+            time: 0.0,
+            air: 0.0,
+            was_airborne: false,
+            fallen: 0.0,
+            top: 0.0,
+            landed: (1.0, 0.0),
+            still: 0.0,
+            pushed: 0.0,
+            reaction: None,
+            fading: (Reaction::Joy, 0.0, 0.0),
+            turns: 0,
+            seed: 0x9e37_79b9,
+            blink: (1.5, 1.0),
+            room: [0.0, 0.0, 1.0],
+            uniform: Uniform::default(),
+            previous: Uniform::default(),
+        }
+    }
+}
+
+/// Cycles per second of the steps, length of a cycle and share of it on one foot.
+pub fn gait(speed: f32) -> (f32, f32) {
+    let cadence = (1.5 + 0.55 * speed).min(3.8);
+    let length = (speed / cadence).max(0.25);
+    (length, (2.0 * REACH * SCALE / length).min(0.5))
+}
+
+impl Pompli {
+    pub fn react(&mut self, r: Reaction) {
+        self.reaction = Some((r, 0.0));
+    }
+
+    /// Where he faces, as `Site::fit` expects it.
+    pub fn heading(&self) -> f32 {
+        self.yaw
+    }
+
+    pub fn reaction(&self) -> Option<Reaction> {
+        self.reaction.map(|r| r.0)
+    }
+
+    fn random(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// What he does by himself.
+    fn mood(&mut self, dt: f32, input: &Input, moving: bool, landed: bool) {
+        self.still = if moving || input.airborne || input.pushing { 0.0 } else { self.still + dt };
+        self.pushed = if input.pushing && !moving && !input.airborne { self.pushed + dt } else { 0.0 };
+        if let Some((r, t)) = &mut self.reaction {
+            *t += dt;
+            let done = *t >= r.duration();
+            if done || moving && *r != Reaction::Effort || input.airborne || *r == Reaction::Effort && self.pushed == 0.0 {
+                let woken = *r == Reaction::Sleep && !done;
+                self.fading = (*r, *t, 1.0);
+                self.reaction = None;
+                if woken && !input.airborne {
+                    self.react(Reaction::Surprise);
+                }
+            }
+        }
+        if landed && self.fallen > 2.5 {
+            self.react(Reaction::Surprise);
+        }
+        if self.pushed > 0.35 && self.reaction.is_none() {
+            self.react(Reaction::Effort);
+        }
+        if self.still > 45.0 && self.reaction() != Some(Reaction::Sleep) {
+            self.react(Reaction::Sleep);
+        } else if self.reaction.is_none() && self.still > 7.0 * (self.turns + 1) as f32 {
+            const IDLE: [Reaction; 5] = [Reaction::Curious, Reaction::Joy, Reaction::Shy, Reaction::Laugh, Reaction::Proud];
+            self.react(IDLE[self.turns as usize % IDLE.len()]);
+            self.turns += 1;
+        }
+        if self.still == 0.0 {
+            self.turns = 0;
+        }
+    }
+
+    fn steps(&mut self, dt: f32, input: &Input, moved: [f32; 2], turned: f32, run_share: f32) {
+        let (sin, cos) = self.yaw.sin_cos();
+        let dist = moved[0].hypot(moved[1]);
+        let walking = self.speed > 0.15 && !input.airborne;
+        let (length, duty) = gait(self.speed);
+        if walking {
+            // Turning on the spot moves the hips too: step as fast as they go,
+            // or a bearing foot is dragged in a tight turn.
+            self.phase = (self.phase + (dist + turned.abs() * HOME * SCALE) / length).fract();
+        }
+        let dir = if dist > 1e-5 { [moved[0] / dist, moved[1] / dist] } else { [sin, cos] };
+        for (i, foot) in self.feet.iter_mut().enumerate() {
+            let side = if i == 0 { -1.0 } else { 1.0 };
+            // Model x is the engine's left-right, model y is backwards.
+            let home = [input.at[0] + cos * side * HOME * SCALE, input.at[1], input.at[2] - sin * side * HOME * SCALE];
+            let local = |w: V3| -> V3 {
+                let d: V3 = std::array::from_fn(|c| (w[c] - home[c]) / SCALE);
+                [cos * d[0] - sin * d[2], -(sin * d[0] + cos * d[2]), d[1].clamp(-0.05, 0.05)]
+            };
+            if input.airborne {
+                foot.anchor = None;
+                let k = 1.0 - (-dt * 14.0).exp();
+                for (c, goal) in [0.0, 0.0, 0.032].into_iter().enumerate() {
+                    foot.offset[c] += (goal - foot.offset[c]) * k;
+                }
+                foot.lifted_from = foot.offset;
+                continue;
+            }
+            if !walking {
+                // A small step home, never a slide.
+                foot.anchor = None;
+                let k = 1.0 - (-dt * 14.0).exp();
+                foot.offset[0] -= foot.offset[0] * k;
+                foot.offset[1] -= foot.offset[1] * k;
+                let away = foot.offset[0].hypot(foot.offset[1]);
+                foot.offset[2] = if away > 0.004 { (away * 0.6).min(0.03) } else { 0.0 };
+                foot.lifted_from = foot.offset;
+                continue;
+            }
+            let p = (self.phase + 0.5 * i as f32).fract();
+            // Where the support starts: half of its travel ahead of the hip.
+            let half = 0.5 * duty * length;
+            let ahead = [home[0] + dir[0] * half, home[1], home[2] + dir[1] * half];
+            if p < duty {
+                let anchor = *foot.anchor.get_or_insert_with(|| {
+                    let back = p * length;
+                    [ahead[0] - dir[0] * back, ahead[1], ahead[2] - dir[1] * back]
+                });
+                let o = local(anchor);
+                let far = o[0].hypot(o[1]);
+                let k = if far > 1.6 * REACH { 1.6 * REACH / far } else { 1.0 };
+                foot.offset = [o[0] * k, o[1] * k, o[2]];
+                foot.lifted_from = foot.offset;
+            } else {
+                foot.anchor = None;
+                let s = (p - duty) / (1.0 - duty);
+                let goal = local(ahead);
+                let lift = 0.070 + 0.035 * run_share;
+                let u = smooth(s);
+                foot.offset = [
+                    foot.lifted_from[0] + (goal[0] - foot.lifted_from[0]) * u,
+                    foot.lifted_from[1] + (goal[1] - foot.lifted_from[1]) * u,
+                    lift * (PI * s).sin(),
+                ];
+            }
+        }
+    }
+
+    /// One frame. `strands`: what the asset holds; `eye`: the camera.
+    pub fn update(&mut self, dt: f32, input: &Input, eye: V3, strands: u32) {
+        let dt = dt.clamp(0.0, 0.1);
+        let from = self.last.unwrap_or(input.at);
+        let moved = [input.at[0] - from[0], input.at[2] - from[2]];
+        let teleport = self.last.is_none() || moved[0].hypot(moved[1]) > 2.0;
+        self.last = Some(input.at);
+        let moved = if teleport { [0.0; 2] } else { moved };
+        if teleport {
+            (self.yaw, self.speed, self.rise, self.feet) = (PI - input.view_yaw, 0.0, 0.0, Default::default());
+        }
+        self.time = (self.time + dt) % 600.0;
+        let share = if teleport { 1.0 } else { 1.0 - (-dt / ROOM_EASE).exp() };
+        for (now, want) in self.room.iter_mut().zip(input.room) {
+            *now += (want - *now) * share;
+        }
+        let mut turned = 0.0;
+        let mut vertical = 0.0;
+        if dt > 0.0 {
+            let now = moved[0].hypot(moved[1]) / dt;
+            self.speed += (now - self.speed) * (1.0 - (-dt * 12.0).exp());
+            if now > 0.3 {
+                let want = moved[0].atan2(moved[1]);
+                let gap = (want - self.yaw + PI).rem_euclid(TAU) - PI;
+                let most = 12.0 * dt;
+                turned = gap.clamp(-most, most);
+                self.yaw += turned;
+            }
+            if !teleport {
+                vertical = (input.at[1] - from[1]) / dt;
+            }
+        }
+        let moving = self.speed > 0.15;
+
+        // Take-off, flight and reception, read from the walker's physics.
+        let landed = self.was_airborne && !input.airborne;
+        if input.airborne {
+            if !self.was_airborne {
+                (self.air, self.top) = (0.0, input.at[1]);
+            }
+            self.air += dt;
+            self.top = self.top.max(input.at[1]);
+        } else if landed {
+            self.fallen = self.top - input.at[1];
+            // A step down is no jump.
+            let hard = smooth((self.air - 0.12) / 0.4);
+            self.landed = (0.0, hard);
+        }
+        self.was_airborne = input.airborne;
+        self.mood(dt, input, moving, landed);
+
+        let walk_share = smooth((self.speed - 0.1) / 0.6);
+        let run_share = smooth((self.speed - 2.0) / 1.4);
+        // Drawn aside of what is around: the feet bear where he is drawn.
+        let at = [input.at[0] + self.room[0], input.at[1], input.at[2] + self.room[1]];
+        let shown = Input { at, ..*input };
+        self.steps(dt, &shown, moved, turned, run_share);
+
+        // Targets: standing, walking, running, then the air and the reaction.
+        let (_, duty) = gait(self.speed);
+        let w = TAU * (self.phase - 0.5 * duty - 0.25);
+        let mut pose = idle(self.time);
+        if walk_share > 0.0 {
+            let mut steps = walk(w, self.time);
+            blend(&mut steps, &run(w, self.time), run_share);
+            blend(&mut pose, &steps, walk_share);
+        }
+        if let Some((r, t)) = self.reaction {
+            let target = r.pose(t);
+            blend(&mut pose, &target, smooth(t / 0.15));
+        } else if self.fading.2 > 0.0 {
+            self.fading.1 += dt;
+            self.fading.2 = (self.fading.2 - dt / 0.2).max(0.0);
+            let target = self.fading.0.pose(self.fading.1);
+            blend(&mut pose, &target, self.fading.2);
+        }
+        if input.airborne {
+            let up = smooth(0.5 + vertical / 8.0);
+            let target = airborne(self.air, up);
+            blend(&mut pose, &target, smooth(self.air / 0.08));
+        } else if self.landed.0 < 0.4 {
+            self.landed.0 += dt;
+            land(&mut pose, self.landed.0, self.landed.1);
+        }
+        // Blinks on their own.
+        self.blink.0 -= dt;
+        if self.blink.0 < -0.18 {
+            self.blink = (if self.random() < 0.18 { 0.12 } else { 1.8 + 2.8 * self.random() }, 1.0);
+        }
+        if self.blink.0 < 0.0 {
+            pose[BLINK] = pose[BLINK].max((PI * (-self.blink.0 / 0.18)).sin().powi(2));
+        }
+        pose[SQUASHED] = 1.0 + (pose[SQUASHED] - 1.0) * SQUASH;
+
+        // Springs, at their own step; the body feels the vertical acceleration.
+        let height = pose[HOP];
+        let v = vertical / SCALE + if dt > 0.0 { (height - self.hop) / dt } else { 0.0 };
+        self.hop = height;
+        let rise = self.rise + (v - self.rise) * (1.0 - (-dt / 0.03).exp());
+        let acc = if dt > 0.0 && !teleport { ((rise - self.rise) / dt).clamp(-40.0, 40.0) } else { 0.0 };
+        self.rise = rise;
+        let mut goal = [0.0; 9];
+        goal[0] = pose[SQUASHED];
+        goal[1..4].copy_from_slice(&pose[ARM_L..ARM_L + 3]);
+        goal[4..7].copy_from_slice(&pose[ARM_R..ARM_R + 3]);
+        if teleport {
+            (self.pos, self.vel) = (goal, [0.0; 9]);
+        }
+        self.carry += dt;
+        while self.carry >= DT {
+            self.carry -= DT;
+            for i in 0..9 {
+                let (freq, zeta, gain) = SPRINGS[i];
+                let w = TAU * freq;
+                self.vel[i] += (w * w * (goal[i] - self.pos[i]) - 2.0 * zeta * w * self.vel[i] - gain * acc) * DT;
+                self.pos[i] += self.vel[i] * DT;
+            }
+        }
+        self.write(&pose, &shown, eye, strands, teleport);
+    }
+
+    fn write(&mut self, pose: &Pose, input: &Input, eye: V3, strands: u32, teleport: bool) {
+        let sq = self.pos[0].clamp(SQ.0, SQ.1);
+        let swing = self.pos[7].clamp(SWING.0, SWING.1);
+        let (sin, cos) = self.yaw.sin_cos();
+        let distance = (0..3).map(|c| (eye[c] - input.at[c]).powi(2)).sum::<f32>().sqrt();
+        let (count, widen) = level(distance, strands);
+        let lift = [0.0, 0.25 * SCALE, 0.0];
+        let middle = (0..3).map(|c| (eye[c] - input.at[c] - lift[c]).powi(2)).sum::<f32>().sqrt();
+        // Short of room the arms come in first; the body hardly narrows.
+        let wide = self.room[2];
+        let tuck = ((1.0 - wide) / (1.0 - TUCKED)).clamp(0.0, 1.0);
+        let mut arms = [[[0.0; 4]; 3]; 2];
+        for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+            let a = 1 + 3 * k;
+            let out = self.pos[a] + swing;
+            let out = out + (out.min(TUCK_OUT) - out) * tuck;
+            let m = arm_matrix(side, out, self.pos[a + 1], self.pos[a + 2], pose[ROLL]);
+            for c in 0..3 {
+                arms[k][c] = [m[0][c], m[1][c], m[2][c], 0.0];
+            }
+        }
+        // Free column: how wide the whole of him is drawn.
+        arms[0][0][3] = (wide / TUCKED).clamp(NARROWEST, 1.0);
+        // The two heaviest mouth shapes.
+        let (mut a, mut b) = (0, 0);
+        let weight = |i: usize| pose[MOUTH + i];
+        for i in 1..MOUTHS {
+            if weight(i) > weight(a) {
+                (b, a) = (a, i);
+            } else if b == a || weight(i) > weight(b) {
+                b = i;
+            }
+        }
+        let share = if a == b { 0.0 } else { weight(b) / (weight(a) + weight(b)).max(1e-6) };
+        let foot = |i: usize, w: f32| {
+            let o = self.feet[i].offset;
+            // The hop lifts the body, not the foot that bears.
+            [o[0], o[1], o[2] - if input.airborne { 0.0 } else { pose[HOP] }, w]
+        };
+        let next = Uniform {
+            root: [input.at[0], input.at[1], input.at[2], SCALE],
+            turn: [sin, cos, self.time, count],
+            shape: [sq, pose[LEAN_X], pose[LEAN_Y], pose[ROLL]],
+            body: [pose[HOP], pose[SPLAY], pose[HAIR_LAG] + self.pos[8], pose[HAIR_SIDE]],
+            feet: [foot(0, pose[HAIR_BACK]), foot(1, pose[WIND])],
+            arms,
+            face: [pose[BLINK].clamp(0.0, 1.0), pose[LID_CURVE], pose[LID_TILT], pose[EYE_SIZE]],
+            look: [pose[GAZE_X], pose[GAZE_Y], pose[EYE_ASYM], pose[BLUSH]],
+            props: [pose[SWEAT], pose[ZZZ], pose[SPARK], pose[CHEVRON]],
+            mouth: [a as f32, b as f32, share, pose[MOUTH_SIZE]],
+            light: [pose[TINT], pose[TINT + 1], pose[TINT + 2], pose[LIGHT]],
+            halo: [pose[LIGHT_DZ], pose[LIGHT_SIZE], input.ground, widen],
+            // Gone at 0.45 m from the eye to his middle, whole from 0.9 m.
+            extra: [smooth((middle - 0.45) / 0.45), input.indoor, (input.at[1] - input.ground).max(0.0), strands as f32],
+            lod: [fold(distance), 0.0, 0.0, 0.0],
+        };
+        let mut next = next;
+        let head = [input.at[0], input.at[1] + 0.25 * SCALE, input.at[2]];
+        let to: V3 = std::array::from_fn(|c| eye[c] - head[c]);
+        let away = (sin * to[0] + cos * to[2]) / to.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+        next.lod[1] = f32::from(groups(&next, away));
+        self.previous = if teleport { next } else { self.uniform };
+        self.uniform = next;
+    }
+
+    /// World position of the sole of a foot, as the shader places it.
+    pub fn sole(&self, i: usize) -> V3 {
+        let u = &self.uniform;
+        let side = if i == 0 { -1.0 } else { 1.0 };
+        let (x, y) = (side * HOME + u.feet[i][0], u.feet[i][1]);
+        let (sin, cos) = (u.turn[0], u.turn[1]);
+        [
+            u.root[0] + (cos * x - sin * y) * SCALE,
+            u.root[1] + self.feet[i].offset[2] * SCALE,
+            u.root[2] + (-sin * x - cos * y) * SCALE,
+        ]
+    }
+
+    pub fn bearing(&self, i: usize) -> bool {
+        self.feet[i].anchor.is_some()
+    }
+}
+
+/// Strands drawn at `distance` metres, and how much wider each is: continuous.
+pub fn level(distance: f32, strands: u32) -> (f32, f32) {
+    let share = (3.2 / distance.max(0.1)).powf(1.3).clamp(0.12, 1.0);
+    (share * strands as f32, share.sqrt().recip())
+}
+
+/// Nearest distance where the far skin is within half a pixel of the full one
+/// (0.8 mm x SCALE, iPhone 13, 52 degrees), and where the slide ends: before
+/// the closest the following camera stands (boom of 4.6 m, `player.rs`).
+pub const FOLD: (f32, f32) = (2.9, 4.4);
+
+pub fn fold(distance: f32) -> f32 {
+    smooth((distance - FOLD.0) / (FOLD.1 - FOLD.0))
+}
+
+/// Below this cosine between his front and the eye, the head hides the whole face.
+pub const BEHIND: f32 = -0.75;
+
+/// Face groups worth sending (bits: mouth, eyes, glints, chevrons, drops, stars,
+/// Z), by the very tests of `pompli_face_vertex`: the rest would be thrown away.
+pub fn groups(u: &Uniform, away: f32) -> u8 {
+    let squeezed = u.props[3] > 0.5;
+    let front = away > BEHIND;
+    let shown = [
+        front,
+        front && !squeezed,
+        front && !squeezed && u.face[0] <= 0.45,
+        front && squeezed,
+        u.props[0] >= 0.05,
+        u.props[2] >= 0.05,
+        u.props[1] >= 0.05,
+    ];
+    shown.iter().enumerate().fold(0, |mask, (i, &on)| mask | (u8::from(on) << i))
+}
+
+/// `Rb · rotation_between(rest, dir) · frame(rest) · Rz`, rows (model frame, Z up).
+fn arm_matrix(side: f32, out: f32, fwd: f32, roll: f32, body_roll: f32) -> [[f32; 3]; 3] {
+    let dir = |out: f32, fwd: f32| -> V3 {
+        let (so, co) = out.to_radians().sin_cos();
+        let (sf, cf) = fwd.to_radians().sin_cos();
+        [side * so * cf, -sf, -co * cf]
+    };
+    let unit = |v: V3| {
+        let l = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+        v.map(|x| x / l)
+    };
+    let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    // `rest_axis`: x without the cosine of the forward angle.
+    let rest = {
+        let (so, co) = REST.to_radians().sin_cos();
+        let (sf, cf) = FWD.to_radians().sin_cos();
+        unit([side * so, -sf, -co * cf])
+    };
+    let side_axis = unit(cross([0.0, 1.0, 0.0], rest));
+    let other = cross(rest, side_axis);
+    let frame = [
+        [side_axis[0], other[0], rest[0]],
+        [side_axis[1], other[1], rest[1]],
+        [side_axis[2], other[2], rest[2]],
+    ];
+    let to = unit(dir(out, fwd));
+    let v = cross(rest, to);
+    let c: f32 = (0..3).map(|i| rest[i] * to[i]).sum();
+    let turn = if c < -0.9999 {
+        [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]]
+    } else {
+        let k = [[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]];
+        let k2 = product(k, k);
+        std::array::from_fn(|r| std::array::from_fn(|col| f32::from(u8::from(r == col)) + k[r][col] + k2[r][col] / (1.0 + c)))
+    };
+    let (sr, cr) = (roll.to_radians() * side).sin_cos();
+    let rz = [[cr, -sr, 0.0], [sr, cr, 0.0], [0.0, 0.0, 1.0]];
+    let (sb, cb) = body_roll.sin_cos();
+    let rb = [[cb, 0.0, sb], [0.0, 1.0, 0.0], [-sb, 0.0, cb]];
+    product(product(product(rb, turn), frame), rz)
+}
+
+fn product(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    std::array::from_fn(|r| std::array::from_fn(|c| a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]))
+}

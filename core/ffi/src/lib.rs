@@ -7,6 +7,7 @@
 
 mod cast;
 mod sound;
+mod pompli;
 
 use std::ffi::{CStr, CString, c_char};
 
@@ -171,6 +172,9 @@ pub struct Handle {
     cast: Option<lueur_core::character::Cast>,
     touches: lueur_core::touch::Touches,
     sound: lueur_core::sound::Sound,
+    pompli: Option<Box<lueur_core::pompli::Pompli>>,
+    /// How far the stick was pushed in the last frame.
+    push: f32,
 }
 
 impl Handle {
@@ -189,7 +193,7 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default() }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, push: 0.0 }))
 }
 
 #[repr(C)]
@@ -273,6 +277,7 @@ pub unsafe extern "C" fn noolume_look_speed(h: *const Handle) -> f32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> Frame {
     let (h, input) = unsafe { (&mut *h, &*input) };
+    h.push = input.stick[0].hypot(input.stick[1]);
     let s = h.game.frame(input);
     let p = &h.game.plan;
     Frame {

@@ -16,6 +16,8 @@ pub const ANIMS: usize = 8;
 const FADE: f32 = 0.15;
 /// The stand-in hero is 0.43 m in its file, asked bigger on 24/12.
 pub const HERO_SCALE: f32 = 1.6;
+/// Half width and half depth of the hero as drawn, arms included.
+pub const BODY_HALF: [f32; 2] = [0.41, 0.35];
 /// The far level takes over between these distances, pixel by pixel.
 const LOD_NEAR: f32 = 2.75;
 const LOD_FAR: f32 = 3.75;
@@ -567,10 +569,14 @@ pub struct Cast {
     pub draws: Vec<CastDraw>,
     /// x, y, z, radius of the soft shadow under each visible character.
     pub blobs: Vec<[f32; 4]>,
+    /// Set when Pompli is drawn in the stand-in's place (`pompli.rs`).
+    pub hide_hero: bool,
     last: Option<V3>,
     speed: f32,
     gait: crate::gait::Gait,
     squash: Squash,
+    /// Offset and width that keep the drawn hero out of what is around.
+    fit: [f32; 3],
 }
 
 /// Name of the model, offset from the village origin (x, z), heading.
@@ -639,10 +645,12 @@ impl Cast {
             matrices,
             draws: Vec::with_capacity(draws),
             blobs: Vec::with_capacity(blobs),
+            hide_hero: false,
             last: None,
             speed: 0.0,
             gait: Default::default(),
             squash: Default::default(),
+            fit: [0.0, 0.0, 1.0],
         }
     }
 
@@ -676,6 +684,17 @@ impl Cast {
             self.squash = Squash::default();
         } else if dt > 0.0 {
             self.squash.step(dt, hero.airborne, (hero.at[1] - from) / dt);
+        }
+        // Pompli fits himself (`pompli.rs`): nothing to do for a hidden stand-in.
+        if !self.hide_hero
+            && let Some(site) = crate::village::site()
+        {
+            let ([dx, dz], wide) = site.fit(hero.at[0], hero.at[2], hero.at[1], actor.yaw, BODY_HALF);
+            // Eased over a few frames; at once after a jump of place.
+            let share = if teleport { 1.0 } else { 1.0 - (-dt * 25.0).exp() };
+            for (now, want) in self.fit.iter_mut().zip([dx, dz, wide]) {
+                *now += (want - *now) * share;
+            }
         }
         let running = actor.animator.weight(Anim::Run) > 0.5;
         let target = if hero.airborne {
@@ -751,6 +770,9 @@ impl Cast {
         self.blobs.clear();
         for actor in &mut self.actors {
             let model = &self.library.models[actor.model];
+            if self.hide_hero && model.role == Role::Hero {
+                continue;
+            }
             let height = model.height * actor.scale;
             let centre = [actor.at[0], actor.at[1] + height * 0.5, actor.at[2]];
             if !seen(view_projection, centre, height * 0.75 + 0.3) {
@@ -761,6 +783,7 @@ impl Cast {
             actor.animator.pose(model, actor.at, actor.yaw, actor.scale, &mut self.palette[range.clone()]);
             if model.role == Role::Hero {
                 self.squash.apply(model, actor.at, &mut self.palette[range.clone()]);
+                fit_body(self.fit, actor.at, &mut self.palette[range.clone()]);
             }
             if !actor.posed {
                 // No previous pose to speak of: no motion.
@@ -881,6 +904,17 @@ mod feet_tests {
         let (walk, run) = (still_share(&data, 0.4), still_share(&data, 4.2));
         println!("FEET still share: walk {walk} run {run}");
         assert!(walk > 0.8 && run > 0.2, "walk {walk} run {run}");
+    }
+}
+
+/// Narrows the posed bones round the axis at `at`, then moves them aside.
+fn fit_body([dx, dz, wide]: [f32; 3], at: V3, out: &mut [f32]) {
+    for bone in out.chunks_exact_mut(12) {
+        for (r, offset) in [(0, dx), (2, dz)] {
+            let row = &mut bone[r * 4..r * 4 + 4];
+            row[..3].iter_mut().for_each(|v| *v *= wide);
+            row[3] = at[r] + (row[3] - at[r]) * wide + offset;
+        }
     }
 }
 

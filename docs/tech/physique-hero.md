@@ -27,3 +27,29 @@ Moteur physique externe (poids, rien ne l'exige) ; collision contre les triangle
 ## Mesures (village cuit de fix/camera-4, 0.15, Linux)
 Robot (`core/src/robot.rs`) : **12 traversées restantes** (8 à la marche, 4 en saut ; fix/camera-4 : 18 et 35), dans les maisons en (12,3 ; 15,6), (-4,0 ; 4,7) et (3,4 ; 5,2) ; 0 héros immobile, 0 piégé, 0 chute. Accès à pied, sans saut (`ROBOT_REACH=1`) : 33 pièces sur 33 ; l'exploration aléatoire en manque une (n° 24). L'objectif zéro traversée n'est **pas atteint** et les plafonds ne sont pas relevés : le test robot échoue encore (traversées, et plafonds de caméra hérités). En CI il est exécuté et rapporté sans bloquer.
 Le chemin d'essai du village contourne désormais le coin d'une maison : avec le corps entier, il y était gêné.
+
+# Physique 2 : traversées et corps dans les murs (fix/physique-2)
+
+Écrit avant le code définitif.
+
+- **Rayon par nature d'obstacle** au lieu de deux rayons : rue et murs des pièces au plus près de la demi-largeur, étages et garde-corps plus étroits, meubles et passage de porte (moins de 0,6 m de la porte) serrés. Valeurs choisies par inondation de tout le village avec `walk` (`ROBOT_FLOOD=1`) : les plus grandes qui gardent 33 pièces sur 33.
+- **Corps qui se resserre** : là où la place réelle est moindre que la demi-largeur, l'image du héros est rétrécie en largeur (jamais le joueur arrêté). `Site::fit` (ellipse 0,41 × 0,35 m) : l'image est d'abord décalée à l'écart des formes (au plus 5 passes), puis rétrécie (jamais sous 70 %) seulement entre deux formes ; lissage sur quelques images. La position de collision ne change pas.
+- **Traversées** : géométrie mince (lisses, chants de plancher) absente des boîtes et des voxels ; à corriger par la forme en cause, mesurée au robot.
+- Coût : même nombre d'opérations par pas ; le placement de l'image ajoute au plus 5 passes (environ 300 formes) par image. Aucune allocation.
+- Écartés : un seul rayon de 0,41 m (pièces fermées : 27 sur 33 à 0,41/0,34), grille fine cuite des triangles au chargement (démarrage et mémoire), écriture dans art/.
+
+## Résultats de fix/physique-2 (village cuit 0.17, Linux)
+
+| Mesure | 0.17.0 | fix/physique-2 |
+|---|---|---|
+| Traversées (marche + saut) | 8 + 4 | 0 + 0 |
+| Immobile, piégé, chute | 0 | 0 |
+| Corps dessiné dans un mur (lieux) | 3629 / 60373 (sur l'axe) | 685 / 58505 |
+| Accès (test du village, retour compris) | 33 / 33 | 33 / 33 |
+| Pièces vues par la marche aléatoire | 32 / 33 | 31 / 33 |
+| Caméra, pièces : géométrie (plafond 3660) | 4417 | 3674 |
+| Caméra, pièces : héros caché (référence `main`) | 2564 (2421) | 1796 (1763) |
+| Caméra, dehors : bras court (plafond 11) | 43 | 13 |
+| Caméra, étage : aveugle (plafond 0) | non signalé | 2 |
+
+Rayons : rue 0,36 ; murs des pièces 0,34 ; étages 0,26 ; meubles et passage de porte 0,23. En CI, le mouvement (`ROBOT_MOVES=1`) est bloquant ; le robot complet reste un rapport. Portes de 0,72 m pour un corps de 0,82 m : l'image se resserre ; les élargir à 0,90 m au moins (art/, non fait) supprimerait ce resserrement. Coût de `fit` non mesuré sur iPhone ; pas de relecture par un second agent. Non branché sur le rendu de feat/pompli.

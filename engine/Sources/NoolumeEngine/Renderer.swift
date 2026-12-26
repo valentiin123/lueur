@@ -117,6 +117,7 @@ public final class Renderer {
     private let village: Village?
     private let contact: ContactMap
     private let characters: Characters?
+    private let pompli: Pompli?
     private let villageShadow, villageLeafShadow: MTLRenderPipelineState
     private var villageBuffers = [MTLBuffer?](repeating: nil, count: inFlight)
     private let scanned: Nature?
@@ -216,6 +217,12 @@ public final class Renderer {
             try Characters(device: device, library: library,
                            url: $0.deletingLastPathComponent().appendingPathComponent("characters.nchr"),
                            sampleCounts: device.supportsTextureSampleCount(4) ? [1, 4] : [1], inFlight: Renderer.inFlight)
+        }
+        // The hero; without its file the stand-in of `characters` stays.
+        pompli = try url.flatMap {
+            try Pompli(device: device, library: library,
+                       url: $0.deletingLastPathComponent().appendingPathComponent("pompli.npom"),
+                       sampleCounts: device.supportsTextureSampleCount(4) ? [1, 4] : [1])
         }
         lap("personnages")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
@@ -561,6 +568,7 @@ public final class Renderer {
             if let source = f.village_instances { villageBuffers[slot]?.contents().copyMemory(from: source, byteCount: villageBytes) }
         }
         _ = lap()
+        pompli?.update(game: game, dt: input.dt, uniforms: f.uniforms)
         characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
         let castMs = lap()
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
@@ -881,6 +889,7 @@ public final class Renderer {
         }
         // Counted with the village in the triangle report.
         load[2] += characters?.draw(e, samples: samples, slot: slot) ?? 0
+        load[2] += pompli?.draw(e, samples: samples) ?? 0
 
         if scanned != nil {
             // Before everything it hides, and without any test per pixel.
@@ -940,6 +949,7 @@ public final class Renderer {
         }
 
         characters?.drawShadows(e, samples: samples, slot: slot, depth: waterDepth)
+        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
 
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)

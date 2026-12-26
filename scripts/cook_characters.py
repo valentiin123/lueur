@@ -31,6 +31,9 @@ MODELS = [
     ("duck", ["animal_duck"], 2),
 ]
 UNLIT, MASKED, FUR = 1, 2, 4
+# Pompli (pompli.npom) is drawn in the hero's place: the stand-in keeps its bones and
+# clips (gait, footfalls) but neither mesh nor texture, which nothing would draw.
+POMPLI = ROOT / "game/assets/hero/pompli.npom"
 FPS = 30
 
 
@@ -213,12 +216,13 @@ def main():
         anims = clips(doc, accessor, bones, index)
         levels = []
         first_image = len(textures)
+        drawn = not (role == 0 and POMPLI.exists())
         for k, (d, b, acc) in enumerate(loaded):
             assert [x[0] for x in skeleton(d, acc)[0]] == [x[0] for x in bones], "LOD skeletons differ"
             assert k == 0 or not d.get("images"), "textured LODs are not handled"
             levels.append(primitives(d, acc, first_image))
         masked = {key[0] for level in levels for key, _ in level if key[1] & MASKED}
-        for i, image in enumerate(doc.get("images", [])):
+        for i, image in enumerate(doc.get("images", []) if drawn else []):
             view = doc["bufferViews"][image["bufferView"]]
             at = view.get("byteOffset", 0)
             picture = Image.open(io.BytesIO(blob[at:at + view["byteLength"]])).convert("RGBA")
@@ -244,7 +248,7 @@ def main():
         record += struct.pack("<I", len(levels))
         for level in levels:
             parts = []
-            for (image, flags, roughness), merged in level:
+            for (image, flags, roughness), merged in level if drawn else []:
                 for piece in chunks(merged):
                     v = put(vertices(piece, low, size))
                     i = put(piece["indices"].astype("<u2").tobytes())
