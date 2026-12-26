@@ -953,7 +953,15 @@ def furnished(name):
         spec.pop("flight", None), spec.pop("stair", None)
         door = houses.build(spec, 0).door
         faults = "no stair fits"
-        for got in upstairs.candidates(name, door, hx, hz, top) if name in upstairs.PLANS else [None]:
+        def stairs():
+            if name not in upstairs.PLANS:
+                yield None
+                return
+            for wide in upstairs.WIDTHS:
+                upstairs.widen(wide)
+                yield from upstairs.candidates(name, door, hx, hz, top)
+
+        for got in stairs():
             # the door decides the stair, the stair decides the windows; the walk decides
             if got:
                 spec["flight"], spec["stair"] = got, got["taken"]
@@ -1640,7 +1648,7 @@ def rooms(boxes, only=None):
         if "reach" in up:
             out[-1]["levels"][-1]["blocked_to"] = round(y + up["reach"], 3)
         flight = room.stair
-        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": upstairs.WIDE}
+        stair = {"from": 0, "to": 1, "flights": [{"a": world(*a), "b": world(*b), "width": flight["width"]}
                                                  for a, b in flight["flights"]]}
         if flight["landing"]:
             stair["landings"] = [{"rect": area(flight["landing"][0]), "height": round(y + flight["landing"][1], 3)}]

@@ -572,7 +572,7 @@ impl Site {
             .map(|r| {
                 let p = r.inside.local(r.door_at[0], r.door_at[1]);
                 let across = p[0].abs() - r.inside.half[0] > p[1].abs() - r.inside.half[1];
-                let half = if across { [0.12, 0.45] } else { [0.45, 0.12] };
+                let half = if across { [0.12, 0.55] } else { [0.55, 0.12] };
                 let floor = r.inside.height[0];
                 Block { x: r.door_at[0], z: r.door_at[1], half, height: [floor + DOOR_HEIGHT, r.inside.height[1] + 0.3], ..r.inside }
             })

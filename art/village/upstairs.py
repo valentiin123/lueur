@@ -15,7 +15,10 @@ from kit import Piece
 from mesh import THATCH, linear, rot_y, rot_z
 
 PLANK = kit.PLANK
-WIDE = 0.66                      # stair width
+# stair widths, widest first: 0.90 m lets the hero (0.82 m) up, 0.66 m is what
+# the smallest houses can hold
+WIDTHS = (0.90, 0.66)
+WIDE = WIDTHS[0]
 CLEAR = WIDE + 0.03
 TAN = math.tan(math.radians(39))
 APPROACH, ARRIVAL = 0.45, 0.6
@@ -25,6 +28,12 @@ STRIP = 0.74                     # what a built room gives up to its stair
 PLANS = {"h_bakery": "I", "h_inn": "I", "h_mill": "I", "h_potion": "L", "h_tea": "I", "h_flower": "L",
          "h_tall": "I", "h_narrow": "L", "h_long": "I", "h_stone": "L", "h_tower": "L", "h_barn": "loft"}
 LOFT = 1.3
+
+
+def widen(w):
+    """The width of the stair of the house being built."""
+    global WIDE, CLEAR
+    WIDE, CLEAR = w, w + 0.03
 
 
 def frame(wall, hx, hz):
@@ -51,7 +60,7 @@ def door_zone(door, hx, hz):
     return [*sorted((nx * hx, nx * (hx - 0.65))), z - w / 2 - 0.1, z + w / 2 + 0.1]
 
 
-def corridor(x, z, half=0.25):
+def corridor(x, z, half=0.45):
     """From a point to the middle of the room, kept free of furniture."""
     return [[min(x, 0) - half, max(x, 0) + half, z - half, z + half], [-half, half, min(z, 0) - half, max(z, 0) + half]]
 
@@ -71,7 +80,7 @@ def stair(kind, wall, flip, hx, hz, top):
         v = WIDE / 2 + 0.02
         a, b = at(u0, v), at(u0 + run, v)
         cut = u0 + run * max(0.0, (y_open - low) / (high - low))
-        return {"wall": wall, "kind": kind,
+        return {"wall": wall, "kind": kind, "width": WIDE,
                 "flights": [((a[0], low, a[2]), (b[0], high, b[2]))], "landing": None,
                 "taken": [rect(at, u0 - APPROACH, u0 + run + 0.25, 0, CLEAR)],
                 "foot": at(u0 - 0.25, CLEAR / 2 + 0.05), "head": at(u0 + run + 0.3, CLEAR / 2 + 0.05),
@@ -92,7 +101,7 @@ def stair(kind, wall, flip, hx, hz, top):
     f = min(1.0, max(0.0, (mid - y_open) / (mid - low)))
     vcut = CLEAR + run * f
     holes = [rect(at, -half, edge + run, 0, CLEAR), rect(at, -half, edge, CLEAR, vcut)]
-    return {"wall": wall, "kind": kind,
+    return {"wall": wall, "kind": kind, "width": WIDE,
             "flights": [((a0[0], low, a0[2]), (a1[0], mid, a1[2])), ((b0[0], mid, b0[2]), (b1[0], high, b1[2]))],
             "landing": (rect(at, -half, edge, 0, CLEAR), mid),
             "taken": [rect(at, -half, edge + run + 0.25, 0, CLEAR), rect(at, -half, edge, 0, v1 + APPROACH)],
@@ -124,7 +133,7 @@ def loft(door, hx, hz):
     run = (LOFT - 0.045) / TAN
     edge = -hz + max(1.15, 2 * hz - run - APPROACH - 0.1)
     x = -hx + WIDE / 2 + 0.02
-    return {"wall": "left", "kind": "loft",
+    return {"wall": "left", "kind": "loft", "width": WIDE,
             "flights": [((x, 0.045, edge + run), (x, LOFT, edge))], "landing": None,
             "taken": [[-hx, -hx + CLEAR, edge, edge + run + APPROACH]],
             "foot": np.array([x, 0.0, edge + run + 0.2]), "head": np.array([x, 0.0, edge - 0.3]),
