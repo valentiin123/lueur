@@ -33,5 +33,6 @@
 | 0.19.0 : habitants dans le jeu, portes, lumière au seuil, halo, teinte | livrée (1d1804f), non essayée sur iPhone ; plafonds caméra dépassés | terminé |
 | Optimisation : travail par sommet (perf/019-relue 2fac665) | relue, aucun défaut ; prise par la 0.20 | sa-0-b802eb1f |
 | Caméra : repasser sous les plafonds du robot (fix/camera-5 6206ad4) | plafonds tenus, 32 pièces sur 33 au hasard ; relecture dans la 0.20 | sa-0-b802eb1f |
-| 0.20.0 : caméra, dessin des formes | livrée (c25254c), non essayée sur iPhone | sa-0-b802eb1f |
-| Optimisation : démarrage et mémoire (perf/demarrage) | en cours | sa-1-db49ceaa |
+| 0.20.0 : caméra, dessin des formes | livrée (c25254c), non essayée sur iPhone ; léger tremblement de caméra à corriger | terminé |
+| Optimisation : démarrage et mémoire (perf/demarrage) | gain faible et non mesuré ; relecture en cours | sa-1-fbb92de7 |
+| Caméra : léger tremblement depuis la 0.20 | en cours (fix/camera-6) | sa-0-b422593c |
