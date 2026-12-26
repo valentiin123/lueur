@@ -24,6 +24,7 @@
 | Apprentissage, 1re tranche (feat/apprentissage) : cœur codé, pas branché au jeu | attend les décisions et éléments de Valentin | terminé |
 | Optimisations réunies et relues (perf/reunion-2 7f75727) | proposées à la 0.17 | sa-0-4f9980b8 |
 | 0.17.0 : saut, physique, caméra, étages, son | livrée (af78878), non essayée sur iPhone ; 12 traversées restantes | terminé |
-| 0.18.0 : Pompli v10 dans le jeu, au loin, herbe | en cours | sa-0-9f69016b |
-| Physique : traversées et largeur de Pompli | en cours (fix/physique-2) | sa-1-3f553349 |
-| Optimisation : coût de Pompli | en cours (perf/pompli) | sa-2-02ff672a |
+| 0.18.0 : Pompli v10 dans le jeu, au loin, herbe, physique, Pompli allégé | pas livrée au premier passage, agent relancé | sa-0-9f69016b |
+| Physique : traversées et largeur de Pompli | faite (fix/physique-2), 0 traversée au robot, à intégrer en 0.18 | sa-0-9f69016b |
+| Optimisation : coût de Pompli | faite (perf/pompli 07ef23a), à relire et intégrer en 0.18 | sa-0-9f69016b |
+| Portes à 0,92 m (fix/portes 78346e7) et 2 régressions du robot | faites, caméra en hausse sur certaines mesures ; relecture en cours, hors 0.18 | sa-0-50fd7ea5 |
