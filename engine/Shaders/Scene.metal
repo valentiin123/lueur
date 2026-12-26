@@ -1813,6 +1813,39 @@ fragment float4 halo_fragment(HaloOut in [[stage_in]]) {
     return float4(float3(0.85, 0.42, 0.13) * (r * r * r) * in.strength, 0);
 }
 
+// The evening's glows and lanterns (core/src/glow.rs): additive cards.
+struct Glow { float4 at, colour; };
+struct GlowOut {
+    float4 position [[position]];
+    float2 corner;
+    float3 colour [[flat]];
+};
+
+vertex GlowOut glow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                           const device Glow *glows [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    Glow glow = glows[instance];
+    float3 away = u.eye.xyz - glow.at.xyz;
+    float distance = max(length(away), 1e-3);
+    float3 view = away / distance;
+    float3 right = normalize(cross(float3(0, 1, 0), view) + float3(1e-4, 0, 0));
+    float3 up = cross(view, right);
+    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    // Never more than a share of the screen, which bounds the overdraw.
+    float size = min(glow.at.w, distance * 0.08);
+    GlowOut o;
+    o.position = u.viewProjection * float4(glow.at.xyz + (right * corner.x + up * corner.y) * size, 1);
+    o.corner = corner;
+    o.colour = glow.colour.rgb * glow.colour.a * smoothstep(0.3, 1.2, distance) * u.sun.w;
+    return o;
+}
+
+// A small bright heart in a soft ring.
+fragment float4 glow_fragment(GlowOut in [[stage_in]]) {
+    float r = saturate(1.0 - length(in.corner));
+    float r2 = r * r;
+    return float4(in.colour * (0.35 * r2 + r2 * r2 * r2 * 2.0), 0);
+}
+
 // ---------------------------------------------------------------- sky
 
 struct ScreenOut {

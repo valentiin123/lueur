@@ -5,6 +5,7 @@ pub mod contact;
 mod gait;
 pub mod pompli;
 pub mod game;
+pub mod glow;
 pub mod math;
 pub mod pack;
 pub mod planner;

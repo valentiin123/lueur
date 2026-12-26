@@ -50,6 +50,8 @@ pub struct Touches {
     drag: [f32; 2],
     /// A jump asked and not yet read: a tap between two frames is not lost.
     asked: bool,
+    /// Where the last tap was, for what lies under it.
+    tap: Option<[f32; 2]>,
 }
 
 impl Touches {
@@ -63,6 +65,7 @@ impl Touches {
             } else {
                 self.extra = Some(id);
                 self.asked = true;
+                self.tap = Some(at);
             }
             return;
         }
@@ -78,12 +81,20 @@ impl Touches {
             f.at = at;
             f.slip = f.slip.max((at[0] - f.start[0]).hypot(at[1] - f.start[1]));
             if lifted {
-                self.asked |= phase == Phase::Ended && !f.jumping && f.slip <= TAP_SLIP && time - f.since <= TAP_TIME;
+                if phase == Phase::Ended && !f.jumping && f.slip <= TAP_SLIP && time - f.since <= TAP_TIME {
+                    self.asked = true;
+                    self.tap = Some(at);
+                }
                 self.look = None;
             }
         } else if self.extra == Some(id) && lifted {
             self.extra = None;
         }
+    }
+
+    /// The point of the last tap, once.
+    pub fn take_tap(&mut self) -> Option<[f32; 2]> {
+        self.tap.take()
     }
 
     /// Forgets every finger (the game left the screen).
