@@ -98,3 +98,6 @@ Swift **non compilé** (pas de Swift sur ce VPS, CI réservée à un autre agent
 
 ### Réunion après la 0.15.0
 `release/0.15` n'était pas dans `main` à la relecture. Fusion d’essai avec `1192616` : **aucun conflit** ; la 0.15 ne touche que les imposteurs dans `Scene.metal`. Tests du cœur et de la marge d’herbe passés sur l’arbre fusionné (`lockfiles` non jugé : l’extrait n’avait pas tous les fichiers). Si la 0.15 avance encore, garder des deux côtés ; dans `grass_cull`, garder `bend` avant le rejet et relancer `cargo test --test grass_cull_bound`.
+
+## Attente écran de 268 ms (0.20.0, 161,7 s) : cause inconnue
+`currentDrawable` (`GameViewController.draw`) a bloqué ; « attente GPU 0 » n'écarte pas un GPU en retard de une ou deux images. Dans le même intervalle : 202,5 ms de processeur du processus (5,7 pour le fil principal), 249 lectures disque, sans fil identifié. Ajouté (non compilé) : fin GPU et affichage des 6 dernières images sur la ligne de l'à-coup (`FrameHistory`, algorithme et lecture dans `optim-demarrage.md`).

@@ -86,6 +86,9 @@ uint32_t noolume_unpack_pieces(const uint8_t *data, size_t length, const Noolume
 // Before noolume_new. 0 when the cooked file cannot be read.
 uint32_t noolume_load_village(const uint8_t *data, size_t length);
 void noolume_village_anchor(float *xyz);
+// Mode, render width, render height, MSAA samples of the first frame.
+void noolume_first_targets(const char *settings, uint32_t width, uint32_t height, uint32_t temporal,
+                           uint32_t spatial, uint32_t *out);
 NoolumeGame *noolume_new(const char *settings);
 void noolume_free(NoolumeGame *game);
 const char *noolume_settings_template(void);

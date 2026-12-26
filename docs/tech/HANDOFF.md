@@ -1,3 +1,15 @@
+# Passation 0.22.0
+
+Réunit `perf/gel` ebabd2b (relue et corrigée, `optim-demarrage.md`, « Relecture ») et `perf/metalfx` 85e1af2 (documents). `com.valentiin.noolum`, 0.22.0 (22), ni signature ni profil. Mode d'affichage par défaut inchangé.
+
+Run 51957156182 (sans simulateur, b0d3b10) vert : 14 tests de rendu, 0 échec, dont `testEarlyTargetsAreReused` ; `cargo test --release` sans échec sur le VPS. Run 51962430628 (même commit, avec simulateurs) vert, 14 tests de rendu, 0 échec. IPA `noolum-0.22.0-b0d3b10-unsigned.ipa` (Drive `04-builds/`, 116 854 632 octets, taille vérifiée par rclone).
+
+Corrigé à la relecture : sur un appareil à MetalFX temporel, les cibles anticipées en MSAA ou spatial avaient 1 échantillon au lieu de 4 et étaient recréées ; une mauvaise prévision de taille libère les cibles avant de créer les bonnes.
+
+À lire dans le bilan iPhone 13 : « cibles en parallèle (reprises) », « image 1 : attente des cibles », « image 1 : cibles » (370 en 0.20.0), « démarrage (ms) » étape image (1683), pic mémoire (741 Mo) ; pour un gel, la ligne « images (fin GPU (durée)/affichage) ».
+
+Non prouvé sur iPhone 13 : gain au démarrage, création des cibles et de MetalFX temporel hors du fil principal, repli et fichier témoin, pic mémoire au chargement, relevé par image ; cause du gel toujours inconnue.
+
 # Passation 0.21.0
 
 IPA `noolum-0.21.0-ee642c6-unsigned.ipa` (Drive `04-builds/`, 116 848 382 octets, taille vérifiée par rclone), run 51952287333 vert avec simulateurs (13 tests de rendu, 0 échec).

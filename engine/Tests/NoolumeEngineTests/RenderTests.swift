@@ -16,13 +16,14 @@ final class RenderTests: XCTestCase {
         .deletingLastPathComponent().appendingPathComponent("reference")
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    private func makeRenderer(_ settings: String = "mode = msaa\nrender_scale = 1", library override: String? = nil) throws -> Renderer {
+    private func makeRenderer(_ settings: String = "mode = msaa\nrender_scale = 1", library override: String? = nil,
+                              output: (width: Int, height: Int)? = nil) throws -> Renderer {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
         let path = try XCTUnwrap(override ?? environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
         let village = try XCTUnwrap(environment["NOOLUME_VILLAGE"], "NOOLUME_VILLAGE is not set")
         let nature = try XCTUnwrap(environment["NOOLUME_NATURE"], "NOOLUME_NATURE is not set")
         return try Renderer(device: device, library: device.makeLibrary(URL: URL(fileURLWithPath: path)), settings: settings,
-                            village: URL(fileURLWithPath: village), nature: URL(fileURLWithPath: nature))
+                            village: URL(fileURLWithPath: village), nature: URL(fileURLWithPath: nature), output: output)
     }
 
     private var out: URL {
@@ -101,6 +102,17 @@ final class RenderTests: XCTestCase {
                 XCTAssertLessThan(d.mean, 0.1, "\(label) \(view)")
                 XCTAssertLessThan(d.changed, 0.0005, "\(label) \(view)")
             }
+        }
+    }
+
+    /// The targets made beside the loading serve the first frame when the screen
+    /// size was guessed right, and are remade when it was not.
+    func testEarlyTargetsAreReused() throws {
+        for (output, outcome) in [((width: 844, height: 390), "reprises"), ((width: 640, height: 360), "refaites")] {
+            let renderer = try makeRenderer(output: output)
+            _ = try renderer.still(width: 844, height: 390, at: Renderer.views["village"]!)
+            let names = renderer.setupPhases.map { $0.0 }
+            XCTAssertTrue(names.contains("cibles en parallèle (\(outcome))"), "\(names)")
         }
     }
 

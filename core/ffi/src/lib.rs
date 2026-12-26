@@ -184,6 +184,21 @@ impl Handle {
     }
 }
 
+/// Mode, render width, render height and MSAA samples of the first frame.
+///
+/// # Safety
+/// `settings` is null or a NUL-terminated string; `out` holds four `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_first_targets(settings: *const c_char, width: u32, height: u32, temporal: u32, spatial: u32, out: *mut u32) {
+    let text = if settings.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
+    };
+    let made = lueur_core::game::first_targets(&text, width, height, temporal != 0, spatial != 0);
+    unsafe { out.copy_from_nonoverlapping(made.as_ptr(), made.len()) };
+}
+
 /// # Safety
 /// `settings` is null or a NUL-terminated string. Release with `noolume_free`.
 #[unsafe(no_mangle)]

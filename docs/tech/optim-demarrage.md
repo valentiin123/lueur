@@ -45,3 +45,24 @@ conservé (102 empreintes du banc sans village identiques). 7 essais, VPS charg�
 cœurs égaux 211 → 195 ms ; 3 cœurs sur 4 ralentis par des boucles 579 → 550 ms (minima 519 → 532). Dans le bruit :
 pas de gain net, code retiré. Piste épuisée sans mesure sur iPhone de l'étape « monde » (634 ms en 0.10.0, dont la
 part de ce plan n'est pas connue).
+
+## Cibles de la première image en parallèle (26/12, relevé 0.20.0)
+
+**Constat (code).** « image 1 : cibles » (370 ms ; 191 en 0.14) ne contient que le choix du mode et `Targets(...)` (`Renderer.encode`), sur le fil principal, après tout le chargement. Que le coût soit surtout la création du scaler MetalFX temporel est **supposé** (le reste : quatre textures). L'écart 191 → 370 est inexpliqué.
+
+**Algorithme.** La taille 3D et le mode ne dépendent que des réglages et de la taille de l'écran : le cœur les donne sans créer le jeu (`noolume_first_targets`, même code que `frame`). Au début de `Renderer.init`, un fil crée ces `Targets` à côté du chargement. La première image attend ce fil (`attente` comprise dans « image 1 : cibles »), et ne les prend que si mode, taille, sortie et échantillons concordent ; sinon chemin d'avant.
+
+**Coût.** O(1), une seule fois ; rien par image (un test d'optionnel). Une prévision fausse libère les cibles anticipées avant de créer les bonnes. Si la prévision est juste, les cibles existent plus tôt, pendant le chargement : pic mémoire au chargement **non mesuré** (panneau : « mémoire … pic »). Gain attendu jusqu'à environ 300 ms, **non mesuré** : un fil de plus se dispute les cœurs avec le village et la nature. Écarté : mémoriser la taille du lancement précédent (périmée après un réglage) ; différer MetalFX après la première image (qualité de la première image).
+
+## À-coup d'attente écran : ce que la prochaine capture dira (26/12)
+
+`attente GPU 0` dit seulement qu'une des 3 places est libre : les deux images précédentes peuvent encore être chez le GPU et tenir leurs drawables. Pour les 6 dernières images, on garde (fin GPU, durée GPU, affichage), et la ligne d'un à-coup les écrit.
+
+**Coût.** Tableau fixe, O(1) par image ; un bloc `addPresentedHandler` de plus par image ; texte formaté seulement pour une image retenue.
+**Lecture** (ms après l'envoi) : fin GPU tardive avec durée GPU longue → notre travail GPU ; fin tardive avec durée courte → GPU pris ailleurs ou non ordonnancé ; fin normale et affichage tardif ou « jamais » → l'écran (système) ; tout normal → la réserve de drawables elle-même, hors de l'application.
+
+## Relecture (0.22, agent qui n'a pas écrit le code)
+
+Corrigé : sur un appareil à MetalFX temporel, les cibles anticipées en MSAA ou spatial avaient 1 échantillon au lieu de 4 et étaient recréées ; les deux chemins utilisent la même règle. UIKit : la taille d'écran est lue sur le fil principal, avant le fil de chargement. Échec de MetalFX temporel : l'erreur anticipée est ignorée, la première image réessaie puis passe en MSAA ; le fichier témoin est posé avant le fil de chargement. Accès à `Early` ordonnés par `group`.
+
+À lire sur iPhone (bilan) : « préparation (ms) » → « cibles en parallèle (reprises) » (sinon « refaites » ou « échec »), « image 1 : attente des cibles », « image 1 : cibles » (370 en 0.20.0) ; « démarrage (ms) », étape image (1683 en 0.20.0) ; pic mémoire (741 Mo en 0.20.0).
