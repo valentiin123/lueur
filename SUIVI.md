@@ -47,4 +47,4 @@
 | Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
 | **GitHub a désactivé le dépôt (26/12)** : plus de push, de CI ni de passage en public tant que GitHub n’a pas répondu à Valentin ; la 0.23.0 attend (release/0.23, local) | bloqué | Valentin |
-| Optimisation : plants() sur plusieurs fils (795e66e) | rejeté (chaleur) ; gain sur 1 fil à vérifier (perf/plantes-un) | sa-0-9adba2f9 |
+| Optimisation : plants() sur un fil (perf/plantes-un 86f5189) ; plusieurs fils rejeté | environ 0,07 ms gagné sur VPS ; relecture en cours, à prendre dans la 0.23 | sa-0-ed936b5c |
