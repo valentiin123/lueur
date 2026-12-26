@@ -149,3 +149,19 @@ Au « crépuscule » (inventé par l'aperçu) : flanc gauche 196,163,136 / 175,1
 `arms[0].w`, la part de scène 0,34 et le facteur dehors 0,72 sont ceux de la 0.18.0 ; bras au repos revenus à 30°. Halo de fond de jour : force 0,30 (0,75 à la première passe).
 
 Restent : poil court et lisse, sans longues mèches libres ni ombrage entre brins (aspect feutre) ; lueur centrale plus faible ; bras encore lisibles comme pièces à part ; ombre au sol trop claire. Pas, coût GPU et chauffe : non mesurés. Relecture par un agent tiers : non faite.
+
+## 10. Fourrure en nuage : comparaison (écrit avant le code, 26/12)
+
+Constat (mesuré sur `pompli.npom`) : longueur médiane d'une mèche 16 mm pour 481 mm de haut (3 %), la référence montre 6 à 10 % ; au contour, le shader couche en plus les pointes vers la peau. Tout est opaque, à bord net.
+
+Alpha-to-coverage écarté : avec MetalFX temporel (iPhone 13) la scène n'a qu'**un** échantillon (`Renderer.swift`), ce serait un test alpha dur.
+
+`N` = 22 024 mèches, `n(r)` = préfixe dessiné à la distance r (continu, inchangé).
+
+| technique | algorithme | coût par image (estimé) |
+|---|---|---|
+| A. mèches plus longues | mêmes mèches ; longueur × jusqu'à 1,7, plus de couchage au contour | 0 triangle, 0 sommet ; un peu plus de pixels opaques |
+| B. coques | 12 peaux décalées le long de la normale, `discard` par bruit de cellule 3D | +12 × 10 156 = 122 k triangles, +60 k sommets ; environ 12 fragments par pixel du héros, sans élimination des faces cachées |
+| C. deux couches | A, puis les `n/k` premières mèches **redessinées** en touffes translucides : ruban plus long et plus large, 2 à 3 fibres tracées par l'alpha (`fract` en travers), « par-dessus » prémultiplié, test de profondeur sans écriture, sans tri (teintes voisines) ; contre-jour ajouté au bord | +3 `n/k` triangles, +5 `n/k` sommets ; fragments mélangés : à mesurer ; 0 octet (même tampon) ; O(n) sommets, rien sur le CPU |
+
+Jugées sur images par l'aperçu GLSL (pas le Metal). Risque propre à C : sans vecteur de mouvement, MetalFX peut traîner sur les touffes (non mesurable ici).
