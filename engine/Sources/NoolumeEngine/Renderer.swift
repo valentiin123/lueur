@@ -954,9 +954,6 @@ public final class Renderer {
         e.setDepthStencilState(skyDepth)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
 
-        // Blended, without depth writes: before the sky it was painted over them.
-        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
-        load[2] += pompli?.drawWisps(e, samples: samples, depth: waterDepth) ?? 0
 
         // Footprints lie on the opaque ground, under the water and the air. Both
         // arrays live in the core until the next frame and fit in 4 KB.
@@ -998,6 +995,10 @@ public final class Renderer {
             e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
         }
+        // Blended, without depth writes, so after the sky and the water: drawn
+        // before them they would be painted over.
+        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
+        load[2] += pompli?.drawWisps(e, samples: samples, depth: waterDepth) ?? 0
         // MetalFX encodes its own passes: marks around it, ordered by fences,
         // tell its time from the waits before and after.
         let marks = measuring && targets.upscales ? timer : nil

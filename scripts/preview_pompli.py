@@ -205,6 +205,7 @@ def scene(vp, eye, size, q, light, backdrop=None):
     img[ground] = (0.16, 0.19, 0.08) if day else (0.025, 0.03, 0.022)
     if backdrop:                 # the reference's own studio backdrop, row by row (through the tone curve)
         ref = np.asarray(Image.open(backdrop).convert("RGB").resize((size, size)), "f8")[:, 2:14].mean(1) / 255
+        ref = np.stack([np.convolve(np.pad(c, 12, "edge"), np.ones(25) / 25, "valid") for c in ref.T], 1)   # no bands
         img = np.repeat((((ref + 0.055) / 1.055) ** 2.4 + 0.04)[:, None, :] / 1.15, size, 1)
     lum = q[16, 3]
     warm = np.array((1.0, 0.62, 0.32))
@@ -369,7 +370,7 @@ def main():
         progs = progs + [cloud]
     for name in (args[2].split(",") if len(args) > 2 else shots):
         q = shots[name].reshape(20, 4)
-        vp, eye = camera(dist, az, 8, fov=math.radians(float(opt["fov"])) if "fov" in opt else None)
+        vp, eye = camera(dist, az, float(opt.get("el", 8)), fov=math.radians(float(opt["fov"])) if "fov" in opt else None)
         # core `level`: what the game draws at this distance.
         count = int(opt.get("strands", len(strands) * min(max((3.2 / dist) ** 1.3, 0.12), 1.0)))
         q[1, 3] = count
