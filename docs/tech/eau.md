@@ -45,10 +45,21 @@ CPU estimé < 0,02 ms. Octets envoyés : uniformes ≈ 0,5 Ko, traces ≤ 1,5 Ko
 ### Traces, gouttes
 Quads instanciés, mélange prémultiplié, test de profondeur sans écriture. Trace : sol assombri + reflet du ciel en incidence rasante (l'eau comble la rugosité, le matériau paraît plus sombre et plus brillant [E4], [E5]). Goutte : petite bille étirée selon sa vitesse, bord brillant, ciel retourné. ≤ 144 quads minuscules : **< 0,1 ms**.
 
-### Poils mouillés (fonctions prêtes dans `Scene.metal`, **non branchées : aucun héros dans le moteur**)
-- **Mèches** : la pointe de chaque brin est tirée vers la pointe d'un brin guide (`∝ eau·t²`), longueur du segment conservée. Guide choisi **au cook** (cellules de Voronoï), donc une lecture par sommet. Même idée de mèches à centre et rayon que Silva et al. [E6].
-- **Matière** : albédo assombri et un peu plus saturé, lobe brillant étroit le long du brin, gouttelettes par hachage sur les pointes les plus chargées [E4]. La saturation et l'exposant sont nos réglages, pas des mesures.
-- Coût estimé pour 23 000 mèches (`POMPLI-FOURRURE.md`) : +0,1 à +0,3 ms.
+### Pompli mouillé (écrit avant le code)
+Rien ne change à sec : chaque terme vaut 0 et le shader sort sur une seule branche uniforme (`humidité moyenne + film < 0,004`).
+
+| Effet | Algorithme | Coût (mouillé) |
+|---|---|---|
+| Hauteur | `h = z de la racine au repos / 0,482` (sommet du modèle), mêmes 16 tranches ; bras : hauteur de l'épaule + z local. Le CPU prend 0,723 m (`pompli::HEIGHT`) au lieu de 0,9 m | O(1) par sommet |
+| Mèches collées | la racine au repos tombe dans une cellule de 2,2 cm (modèle) ; la pointe est tirée vers l'axe de la cellule (`∝ eau·t²`), longueur conservée (`wet_clump`), puis pend un peu, vent amorti. Sans cuisson ni lecture en plus | ≈ 25 opérations par sommet |
+| Matière | `wet_albedo` ; la lumière intérieure baisse de 18 % au plus | ≈ 8 |
+| Eau qui coule | 48 colonnes autour du corps, une sur deux active : tête brillante et traîne au-dessus, `fract(2h + phase + hachage)`. La phase est intégrée sur le CPU (`0,2 + 0,8·film²` par seconde) : le filet descend, sans saut quand le débit change | ≈ 20 par sommet ; O(16) CPU |
+| Reflets sur le poil | lobe le long du brin (`wet_shine`) pour le soleil (ombré) et les 3 lampes proches ; ciel en incidence rasante, dehors seulement | ≈ 60 par sommet, ≈ 123 000 sommets de près : **+0,2 à +0,6 ms, non mesuré** |
+| Reflet de Pompli dans l'eau | le rayon réfléchi (donc déformé par les rides) contre un ellipsoïde à la place du corps, partie émergée ; silhouette lumineuse floue, pas un reflet détaillé | ≈ 20 par pixel d'eau à moins de 2,5 m |
+| Traces | posées quand un pied de Pompli touche le sol (`Water::foot`), à la place de la semelle ; même anneau de 48, même suite décroissante ; fondu jusqu'à 0 avant retrait | O(1) par pas |
+| Imbibition | le poil immergé se remplit en ≈ 0,3 s au lieu d'une image | O(16) |
+
+Écartés : guide de mèche cuit (format de `pompli.npom` à changer, pour le même aspect à cette taille) ; gouttelettes par pixel (un bruit de plus par pixel) ; reflet planaire de Pompli (le redessine) ; mouillage par texture.
 
 ## 4. Variantes écartées
 

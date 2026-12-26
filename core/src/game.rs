@@ -206,7 +206,7 @@ impl Game {
             settings,
             errors,
             player: Player::new(&world),
-            water: Water::new(HERO_HEIGHT),
+            water: Water::new(crate::pompli::HEIGHT),
             planner: Planner::new(),
             plan: Plan::default(),
             live: Live::default(),

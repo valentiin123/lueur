@@ -13,7 +13,7 @@ struct Vertex { packed_float3 position; packed_float3 normal; packed_uchar4 colo
 struct Prop { float4 r0, r1, r2, info; };
 struct GrassParams { float width, segments, reach, count; };
 // Water on the character (core/src/water.rs), feet first in wet and film.
-struct WaterFx { float4 body, state, wet[4], film[4], ripples[16], lamps[6]; };
+struct WaterFx { float4 body, state, wet[4], film[4], ripples[16], lamps[6], flow; };
 struct Print { float4 at, look; };     // position, yaw; half length, water, pitch
 struct Drop { float4 at, motion; };    // position, radius; velocity, landing height
 

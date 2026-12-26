@@ -34,6 +34,10 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
         indoor: village::site().map_or(0.0, |v| v.indoors(x, z)),
     };
     pompli.update(dt, &input, eye, strands);
+    // Wet prints go where the feet come down; drawn from the next frame on.
+    for i in 0..2 {
+        h.game.water.foot(i, pompli.grounded(i, input.airborne), pompli.sole(i), player.yaw);
+    }
     unsafe {
         out.write_unaligned(pompli.uniform);
         out.add(1).write_unaligned(pompli.previous);
