@@ -263,7 +263,10 @@ def duck_clips(b):
 
 
 # build -----------------------------------------------------------------------
-def build(name, b, info, colour, clips, look):
+def build(name, b, info, colour, clips, look, lod=0):
+    if lod:                 # far level: coarse skin of the same colours, a few wider tufts, no whiskers
+        look = dict(look, voxel=look["voxel"] * 1.6, skin_tris=look["skin_tris"] // 3, strands=look["strands"] // 7,
+                    width=look["width"] * 2.8)
     rng = np.random.default_rng(11)
     pts = np.array([q for sh in b.shapes for q in (sh[1], sh[2])])
     pad = max(max(sh[3], sh[4]) for sh in b.shapes) + 0.01
@@ -314,7 +317,7 @@ def build(name, b, info, colour, clips, look):
         tip = zs[np.argmax(b.sdf(zs) < 0)]
         part("nose", [ellipsoid(tip, (look["nose"], look["nose"] * 0.75, look["nose"] * 0.6))], "head",
              dict(color=lin(look["nosecol"]), rough=0.35))
-        if name == "cat":                                                   # whiskers
+        if name == "cat" and not lod:                                       # whiskers
             m = 12
             side = np.tile((-1.0, 1.0), m // 2)
             root = tip + np.c_[side * 0.014, rng.uniform(-0.016, -0.004, m), np.full(m, -0.008)]
@@ -331,12 +334,17 @@ def build(name, b, info, colour, clips, look):
                 ellipsoid(head + (0, -0.017, 0.046), (0.017, 0.006, 0.034))]
         part("bill", bill, "head", dict(color=lin("D9A521"), rough=0.35))
 
-    path = os.path.join(BUILD, f"animal_{name}.glb")
+    path = os.path.join(BUILD, f"animal_{name}{'_lod1' if lod else ''}.glb")
     heads = np.array(b.heads, float)
     tris = gltf.write(path, b.names, b.parents, heads, prims, clips,
                       {"role": "animal", "height_m": round(float(FP[:, 1].max()), 2), "sit_loops": False,
                        "fur_uv": "u: 0 root..1 tip, v: phase"})
     print(name, tris, "triangles", os.path.getsize(path) // 1024, "KiB", len(b.names), "bones", list(clips))
+
+
+def both(*args):
+    for lod in (0, 1):
+        build(*args, lod=lod)
 
 
 def main():
@@ -345,18 +353,18 @@ def main():
                muzzle=0.0, nose=0.34, ear=(0.018, 0.056, -0.006), earbase=0.031,
                tail=((0, 0.03, -0.11), (0, 0.07, -0.07), (0, 0.10, -0.01)), tailr=0.026, walk=0.9, run=0.45, wag=0)
     b, info = quadruped(cat)
-    build("cat", b, info, cat_colour, quad_clips(b, cat),
+    both("cat", b, info, cat_colour, quad_clips(b, cat),
           dict(voxel=0.0042, skin_tris=5000, soft=0.012, strands=7000, fur=0.022, width=0.0016, stand=0.45,
                eye=0.0145, iris="3A4A12", nose=0.008, nosecol="B5656A", tailfur=0.7))
     dog = dict(height=0.45, length=0.48, girth=0.135, leg=0.040, neck=(0, 0.15, 0.10), skull=0.093,
                muzzle=0.06, nose=0.42, ear=(0.060, -0.125, 0.0), earbase=0.050,
                tail=((0, 0.02, -0.12), (0, 0.03, -0.11), (0, 0.05, -0.09)), tailr=0.042, walk=1.0, run=0.5, wag=0.5)
     b, info = quadruped(dog)
-    build("dog", b, info, dog_colour, quad_clips(b, dog),
+    both("dog", b, info, dog_colour, quad_clips(b, dog),
           dict(voxel=0.0065, skin_tris=6000, soft=0.022, strands=8500, fur=0.035, width=0.0028, stand=0.35,
                eye=0.0145, iris="24140A", nose=0.026, nosecol="17100E", tailfur=0.9))
     b, info = mallard()
-    build("duck", b, info, duck_colour, duck_clips(b),
+    both("duck", b, info, duck_colour, duck_clips(b),
           dict(voxel=0.0035, skin_tris=5500, soft=0.010, strands=3800, fur=0.018, width=0.0028, stand=0.12,
                eye=0.0065, iris="100C0A", bare=0.09))
 
