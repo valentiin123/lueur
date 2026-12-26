@@ -28,5 +28,7 @@
 | Physique : traversées et largeur de Pompli | livrée en 0.18, 0 traversée au robot | terminé |
 | Optimisation : coût de Pompli | livrée en 0.18 | terminé |
 | Portes à 0,92 m (fix/portes 78346e7) et 2 régressions du robot | faites, caméra en hausse sur certaines mesures ; relecture en cours, hors 0.18 | sa-0-50fd7ea5 |
-| Rapprocher le Pompli du jeu du v10 validé | en cours (feat/pompli-fidele) | sa-0-2029b16f |
-| Relecture et optimisation des correctifs de la 0.18 | en cours (perf/018-relue) | sa-1-5ba4e19a |
+| Rapprocher le Pompli du jeu du v10 validé | 1re passe pas nettement plus fidèle (feat/pompli-fidele), 2e passe en cours | sa-0-2029b16f |
+| Relecture et optimisation des correctifs de la 0.18 | faite (perf/018-relue 8bc9021), prise par la 0.19 | terminé |
+| 0.19.0 : habitants non humains dans le jeu, correctifs relus, lumière au seuil des portes | en cours | sa-0-4bbfad6c |
+| Optimisation : travail par sommet (perf/sommets-5) | en cours | sa-1-04d943fe |
