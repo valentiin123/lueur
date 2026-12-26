@@ -99,3 +99,20 @@ Non compilé : Swift et Metal. D n'a pas encore été relu par un autre agent.
 **Non fait : plantes pleines avant les fondus dans la scène.** Une égalité exacte de profondeur entre une plante pleine et une plante en fondu ou trouée dessinée avant elle changerait de gagnant. Je ne sais pas la prouver impossible (deux plantes qui se traversent), et forcer le départage demanderait un tri par recouvrement des sphères à chaque liste. Le gain réel est aussi plus petit que l'estimation de 0,3 à 1 ms : après D, tous les autres opaques (village, nature scannée, herbe, sol) précèdent déjà les fondus ; ne restent que les pixels de plantes en fondu recouverts par des plantes pleines.
 
 **Ombres, ordre de grandeur** (capture 0.14.0) : proche 0,44 à 0,53 ms et lointaine 0,50 à 0,54 ms **quand la passe tourne** (la lointaine au plus 1 image sur 6). La piste « 0,2 à 0,4 ms par image » est donc surestimée.
+
+## Lueurs et halos (feat/jeu be733c8) : mesuré, rien changé
+
+Algorithme actuel : `O(24 + 8)` par image, tableaux fixes ; un appel instancié de 32 quads (128 sommets, 1 Ko), test de profondeur sans écriture, sans texture.
+
+Mesure (sonde temporaire sur le VPS, non gardée) : village cuit, 256 caméras **synthétiques** (bras 5 m), rendu supposé 1696×784, murs testés par `Site::clearance` (ni personnages ni GPU réel).
+
+| | début | 12 lueurs confiées |
+|---|---|---|
+| fragments dessinés, % de l'écran (moyenne / max) | 2,2 / 6,5 | 2,7 / 8,7 |
+| dont quads invisibles (lueurs rentrées) | 0 / 0 | 0,75 / 5,7 |
+| fragments derrière un mur, rejetés par la profondeur (attendu, non mesuré sur GPU) | 0,6 / 3,4 | 1,2 / 6,9 |
+| recouvrement entre quads (murs ignorés) | 2 % | 26 % |
+
+Environ 62 % des quads sont hors champ (4 sommets chacun, aucun fragment). `update` + `save` : 1 à 2 µs par image (VPS ARM, pas l'iPhone).
+
+Pistes écartées, gain **estimé** : supprimer les quads éteints (environ 10 000 fragments très simples en moyenne) ; octogone au lieu du carré (au plus 0,6 point d'écran, et image pas garantie au bit près) ; élagage CPU du hors champ (128 sommets). Toutes attendues sous 0,05 ms : code non gardé. Temps GPU **non mesuré**.
