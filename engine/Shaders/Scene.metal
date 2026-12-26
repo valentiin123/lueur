@@ -2234,6 +2234,8 @@ static float3 pompli_glow(float3 at, float3 n, float3 world, constant PompliPose
     float core = exp(-pow(b / (0.170 * size), 2.0)), fall = exp(-pow(d / (0.27 * size), 2.0));
     float rim = pow(saturate(1.0 - abs(dot(n, v))), 2.2) * exp(-pow(d / 0.25, 4.0));
     float e = (0.13 + 0.44 * core + 0.20 * fall + 0.70 * rim) * 1.13 * 1.08 * p.light.w;
+    // Full under a roof; by day the sky lights him too, and the sum burnt flat.
+    e *= mix(0.72, 1.0, saturate(p.extra.y));
     float3 tint = mix(float3(1.0, 0.80, 0.62), p.light.rgb, core);
     tint = mix(tint, float3(1.0, 0.66, 0.34), saturate(2.0 * rim));
     tint = mix(tint, float3(1.0, 0.90, 0.66), 0.22 * exp(-pow(b / 0.150, 2.0)));
