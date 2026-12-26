@@ -2,6 +2,8 @@
 
 En cours : réunit `feat/jeu` be733c8 (relue, `docs/design/tranche-jeu.md`) et `perf/memoire-metal` f4ba8cf. Images des places : `testGlowPlaces` (`glow-*.png` dans l'artefact). Sans `feat/mouille`.
 
+Bloqué le 26/12 : `git fetch` répond « Repository 'valentiin123/lueur' is disabled. Please ask the owner to check their account. » (403), juste après l'ouverture ; dépôt remis privé, aucun run lancé. Reste : run sans simulateur (`scripts/ci.py <dossier> no-simulator ref=release/0.23`), regarder les `glow-*.png`, run final, IPA, fusion dans main. Swift et Metal jamais compilés.
+
 # Passation 0.22.0
 
 Réunit `perf/gel` ebabd2b (relue et corrigée, `optim-demarrage.md`, « Relecture ») et `perf/metalfx` 85e1af2 (documents). `com.valentiin.noolum`, 0.22.0 (22), ni signature ni profil. Mode d'affichage par défaut inchangé.
