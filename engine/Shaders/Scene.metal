@@ -2248,6 +2248,8 @@ static float3 pompli_turn(float3 v, constant PompliPose &p) {
     return float3(p.turn.y * v.x - p.turn.x * v.y, v.z, -p.turn.x * v.x - p.turn.y * v.y);
 }
 static float3 pompli_world(float3 model, constant PompliPose &p) {
+    // `arms[0].w`: a little narrower between two walls (core `pompli.rs`).
+    model.xy *= p.arms[0].w;
     return p.root.xyz + pompli_turn(model, p) * p.root.w;
 }
 static float3x3 pompli_arm(constant PompliPose &p, uint arm) {

@@ -1,7 +1,7 @@
 //! Pompli for the engine: the numbers his shaders read (`lueur_core::pompli`).
 
 use crate::Handle;
-use lueur_core::pompli::{Input, Pompli, Uniform};
+use lueur_core::pompli::{HALF, Input, Pompli, Uniform};
 use lueur_core::village;
 
 /// # Safety
@@ -15,7 +15,11 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
     let (x, z) = (player.x, player.z);
     // The floor he stands on, not the street under an upper storey.
     let ground = player.floor_below(world);
+    let pompli = h.pompli.get_or_insert_with(|| Box::new(Pompli::default()));
+    let foot = player.foot_height();
+    let ([dx, dz], wide) = village::site().map_or(([0.0; 2], 1.0), |v| v.fit(x, z, foot, pompli.heading(), HALF));
     let input = Input {
+        room: [dx, dz, wide],
         at: [x, player.foot_height(), z],
         view_yaw: player.yaw,
         airborne: player.airborne(),
@@ -23,7 +27,6 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
         pushing: h.push > 0.5,
         indoor: village::site().map_or(0.0, |v| v.indoors(x, z)),
     };
-    let pompli = h.pompli.get_or_insert_with(|| Box::new(Pompli::default()));
     pompli.update(dt, &input, eye, strands);
     unsafe {
         out.write_unaligned(pompli.uniform);

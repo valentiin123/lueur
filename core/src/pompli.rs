@@ -415,7 +415,20 @@ pub struct Input {
     pub pushing: bool,
     /// 1 under a roof.
     pub indoor: f32,
+    /// What is around (`Site::fit` of `HALF`): where to draw him, x and z from
+    /// his axis, and the share of his width that fits there.
+    pub room: [f32; 3],
 }
+
+/// Half width and half depth as drawn, arms included.
+pub const HALF: [f32; 2] = [0.43, 0.30];
+/// Share of that width with the arms tucked in, and the arms' angle then, degrees.
+const TUCKED: f32 = 0.77;
+const TUCK_OUT: f32 = 4.0;
+/// The body itself is never drawn narrower than this.
+const NARROWEST: f32 = 0.92;
+/// Seconds to follow the room: first order, so nothing overshoots or wobbles.
+const ROOM_EASE: f32 = 0.12;
 
 #[derive(Clone, Copy, Default)]
 struct Foot {
@@ -451,6 +464,8 @@ pub struct Pompli {
     turns: u32,
     seed: u32,
     blink: (f32, f32),
+    /// `Input::room`, eased.
+    room: [f32; 3],
     pub uniform: Uniform,
     pub previous: Uniform,
 }
@@ -483,6 +498,7 @@ impl Default for Pompli {
             turns: 0,
             seed: 0x9e37_79b9,
             blink: (1.5, 1.0),
+            room: [0.0, 0.0, 1.0],
             uniform: Uniform::default(),
             previous: Uniform::default(),
         }
@@ -499,6 +515,11 @@ pub fn gait(speed: f32) -> (f32, f32) {
 impl Pompli {
     pub fn react(&mut self, r: Reaction) {
         self.reaction = Some((r, 0.0));
+    }
+
+    /// Where he faces, as `Site::fit` expects it.
+    pub fn heading(&self) -> f32 {
+        self.yaw
     }
 
     pub fn reaction(&self) -> Option<Reaction> {
@@ -546,13 +567,15 @@ impl Pompli {
         }
     }
 
-    fn steps(&mut self, dt: f32, input: &Input, moved: [f32; 2], run_share: f32) {
+    fn steps(&mut self, dt: f32, input: &Input, moved: [f32; 2], turned: f32, run_share: f32) {
         let (sin, cos) = self.yaw.sin_cos();
         let dist = moved[0].hypot(moved[1]);
         let walking = self.speed > 0.15 && !input.airborne;
         let (length, duty) = gait(self.speed);
         if walking {
-            self.phase = (self.phase + dist / length).fract();
+            // Turning on the spot moves the hips too: step as fast as they go,
+            // or a bearing foot is dragged in a tight turn.
+            self.phase = (self.phase + (dist + turned.abs() * HOME * SCALE) / length).fract();
         }
         let dir = if dist > 1e-5 { [moved[0] / dist, moved[1] / dist] } else { [sin, cos] };
         for (i, foot) in self.feet.iter_mut().enumerate() {
@@ -624,6 +647,11 @@ impl Pompli {
             (self.yaw, self.speed, self.rise, self.feet) = (PI - input.view_yaw, 0.0, 0.0, Default::default());
         }
         self.time = (self.time + dt) % 600.0;
+        let share = if teleport { 1.0 } else { 1.0 - (-dt / ROOM_EASE).exp() };
+        for (now, want) in self.room.iter_mut().zip(input.room) {
+            *now += (want - *now) * share;
+        }
+        let mut turned = 0.0;
         let mut vertical = 0.0;
         if dt > 0.0 {
             let now = moved[0].hypot(moved[1]) / dt;
@@ -632,7 +660,8 @@ impl Pompli {
                 let want = moved[0].atan2(moved[1]);
                 let gap = (want - self.yaw + PI).rem_euclid(TAU) - PI;
                 let most = 12.0 * dt;
-                self.yaw += gap.clamp(-most, most);
+                turned = gap.clamp(-most, most);
+                self.yaw += turned;
             }
             if !teleport {
                 vertical = (input.at[1] - from[1]) / dt;
@@ -659,7 +688,10 @@ impl Pompli {
 
         let walk_share = smooth((self.speed - 0.1) / 0.6);
         let run_share = smooth((self.speed - 2.0) / 1.4);
-        self.steps(dt, input, moved, run_share);
+        // Drawn aside of what is around: the feet bear where he is drawn.
+        let at = [input.at[0] + self.room[0], input.at[1], input.at[2] + self.room[1]];
+        let shown = Input { at, ..*input };
+        self.steps(dt, &shown, moved, turned, run_share);
 
         // Targets: standing, walking, running, then the air and the reaction.
         let (_, duty) = gait(self.speed);
@@ -721,7 +753,7 @@ impl Pompli {
                 self.pos[i] += self.vel[i] * DT;
             }
         }
-        self.write(&pose, input, eye, strands, teleport);
+        self.write(&pose, &shown, eye, strands, teleport);
     }
 
     fn write(&mut self, pose: &Pose, input: &Input, eye: V3, strands: u32, teleport: bool) {
@@ -732,14 +764,21 @@ impl Pompli {
         let (count, widen) = level(distance, strands);
         let lift = [0.0, 0.25 * SCALE, 0.0];
         let middle = (0..3).map(|c| (eye[c] - input.at[c] - lift[c]).powi(2)).sum::<f32>().sqrt();
+        // Short of room the arms come in first; the body hardly narrows.
+        let wide = self.room[2];
+        let tuck = ((1.0 - wide) / (1.0 - TUCKED)).clamp(0.0, 1.0);
         let mut arms = [[[0.0; 4]; 3]; 2];
         for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
             let a = 1 + 3 * k;
-            let m = arm_matrix(side, self.pos[a] + swing, self.pos[a + 1], self.pos[a + 2], pose[ROLL]);
+            let out = self.pos[a] + swing;
+            let out = out + (out.min(TUCK_OUT) - out) * tuck;
+            let m = arm_matrix(side, out, self.pos[a + 1], self.pos[a + 2], pose[ROLL]);
             for c in 0..3 {
                 arms[k][c] = [m[0][c], m[1][c], m[2][c], 0.0];
             }
         }
+        // Free column: how wide the whole of him is drawn.
+        arms[0][0][3] = (wide / TUCKED).clamp(NARROWEST, 1.0);
         // The two heaviest mouth shapes.
         let (mut a, mut b) = (0, 0);
         let weight = |i: usize| pose[MOUTH + i];

@@ -685,7 +685,10 @@ impl Cast {
         } else if dt > 0.0 {
             self.squash.step(dt, hero.airborne, (hero.at[1] - from) / dt);
         }
-        if let Some(site) = crate::village::site() {
+        // Pompli fits himself (`pompli.rs`): nothing to do for a hidden stand-in.
+        if !self.hide_hero
+            && let Some(site) = crate::village::site()
+        {
             let ([dx, dz], wide) = site.fit(hero.at[0], hero.at[2], hero.at[1], actor.yaw, BODY_HALF);
             // Eased over a few frames; at once after a jump of place.
             let share = if teleport { 1.0 } else { 1.0 - (-dt * 25.0).exp() };

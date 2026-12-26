@@ -3,7 +3,7 @@ use lueur_core::pompli::{Input, Pompli, Reaction, gait, level};
 const DT: f32 = 1.0 / 60.0;
 
 fn input(at: [f32; 3]) -> Input {
-    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false, indoor: 0.0 }
+    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false, indoor: 0.0, room: [0.0, 0.0, 1.0] }
 }
 
 /// Worst move of a bearing sole between two frames, and the frames measured.
@@ -151,4 +151,47 @@ fn hidden_face_groups_are_not_sent() {
     u.props = [1.0, 1.0, 1.0, 1.0];
     assert_eq!(groups(&u, 1.0), 0b111_1001);
     assert_eq!(groups(&u, -1.0), 0b111_0000);
+}
+
+#[test]
+fn a_tight_turn_does_not_drag_a_bearing_foot() {
+    for turn in [3.0f32, -3.0] {
+        for dt in [1.0 / 30.0f32, 1.0 / 60.0, 1.0 / 120.0] {
+            let mut p = Pompli::default();
+            let (mut at, mut heading, mut t, mut worst) = ([0.0f32; 3], 0.0f32, 0.0f32, 0.0f32);
+            while t < 8.0 {
+                t += dt;
+                heading += turn * dt;
+                at[0] += heading.sin() * 0.6 * dt;
+                at[2] += heading.cos() * 0.6 * dt;
+                let before: Vec<_> = (0..2).map(|i| (p.bearing(i), p.sole(i))).collect();
+                p.update(dt, &input(at), [at[0], 1.0, at[2] - 3.0], 24_000);
+                for (i, (was, sole)) in before.into_iter().enumerate() {
+                    if t > 1.5 && was && p.bearing(i) {
+                        let now = p.sole(i);
+                        worst = worst.max((now[0] - sole[0]).hypot(now[2] - sole[2]));
+                    }
+                }
+            }
+            assert!(worst < 0.002, "turn {turn}, dt {dt}: {worst} m");
+        }
+    }
+}
+
+#[test]
+fn between_walls_the_arms_come_in_and_the_body_barely_narrows() {
+    let mut p = Pompli::default();
+    let mut i = input([0.0; 3]);
+    p.update(DT, &i, [0.0, 1.0, -3.0], 24_000);
+    let (open, mut last) = (p.uniform.arms[1][2], 1.0f32);
+    i.room = [0.05, 0.0, 0.7];
+    for _ in 0..60 {
+        p.update(DT, &i, [0.0, 1.0, -3.0], 24_000);
+        let wide = p.uniform.arms[0][0][3];
+        // Never back and forth, never a jump.
+        assert!(wide <= last + 1e-6 && last - wide < 0.03 && wide >= 0.92, "{wide}");
+        last = wide;
+    }
+    assert!(p.uniform.arms[1][2][0].abs() < open[0].abs() * 0.5, "{open:?}");
+    assert!((p.uniform.root[0] - 0.05).abs() < 0.002);
 }
