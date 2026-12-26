@@ -33,6 +33,9 @@ struct Cooked {
     }
 
     func decode(_ pieces: [Piece]) throws {
+        // Nothing to read (characters without a single texture): an empty list
+        // has no address to give the core.
+        guard !pieces.isEmpty else { return }
         let sorted = pieces.sorted { $0.offset < $1.offset }
         let wanted = sorted.map {
             NoolumePiece(offset: $0.offset, length: $0.length, into: $0.into?.assumingMemoryBound(to: UInt8.self))
