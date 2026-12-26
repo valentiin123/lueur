@@ -949,11 +949,14 @@ public final class Renderer {
         }
 
         characters?.drawShadows(e, samples: samples, slot: slot, depth: waterDepth)
-        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
 
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        // Blended, without depth writes: before the sky it was painted over them.
+        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
+        load[2] += pompli?.drawWisps(e, samples: samples, depth: waterDepth) ?? 0
 
         // Footprints lie on the opaque ground, under the water and the air. Both
         // arrays live in the core until the next frame and fit in 4 KB.

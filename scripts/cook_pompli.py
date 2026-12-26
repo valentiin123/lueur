@@ -147,9 +147,11 @@ def skin():
     shade = arm_shade(V)
     N = sh.normal(V, S)
     col = v10.gradient(V[:, 2]) * 0.945 * v10.eye_shade(V)[:, None] * warm_shade(0.46 * shade) * warm_shade(0.42 * arch_shade(V, N))
+    face = v10.face_weight(V, N)
+    col *= (0.82 + 0.18 * face)[:, None]      # the skin between the strands is the shade of the coat
     body = records(SKIN, len(V), position=V, normal=snorm8(np.c_[N, 0 * V[:, 0]]),
                    color=unorm8(np.c_[np.sqrt(np.clip(col, 0, 1)), v10.blush(V)]),
-                   info=np.c_[0 * V[:, 0], unorm8(v10.face_weight(V, N)), 0 * V[:, 0], 0 * V[:, 0]])
+                   info=np.c_[0 * V[:, 0], unorm8(face), 0 * V[:, 0], 0 * V[:, 0]])
     verts, tris, base = [body], [T], len(V)
 
     for k, (side, origin, _, M0) in enumerate(arm_frames()):
@@ -161,6 +163,7 @@ def skin():
         free = root_fusion(W, origin, M0[:, 2])
         col = v10.gradient(W[:, 2]) * 0.945 * warm_shade(0.34 * free * np.clip(-(nrm @ M0.T)[:, 2], 0, 1))
         nrm = sh.unit(sh.normal(W, S) @ M0 * (1 - free)[:, None] + nrm * free[:, None])
+        col = col * 0.82
         local = melted_local(X, origin, M0)
         verts.append(records(SKIN, len(X), position=local, normal=snorm8(np.c_[nrm, 0 * X[:, 0]]),
                              color=unorm8(np.c_[np.sqrt(np.clip(col, 0, 1)), 0 * X[:, 0]]),
@@ -301,6 +304,27 @@ def with_targets(records_, target):
 
 
 # ---------------------------------------------------------------- strands
+# The cloud (docs/tech/pompli-moteur.md §10): all of it at cook time, nothing per frame.
+def cloud(Q, C, N, rng):
+    """Longer strands (capped: no lone needle), gathered into locks, curled, each its own shade."""
+    root = Q[:, 0]
+    D = Q - Q[:, :1]
+    raw = np.linalg.norm(D[:, 3], axis=1) + np.linalg.norm(D[:, -1] - D[:, 3], axis=1)
+    grow = 1.2 * (0.7 + 0.6 * rng.random(len(Q)))
+    D = D * np.minimum(grow, 0.034 / np.maximum(raw, 1e-5))[:, None, None]
+    D[:, -1, 2] -= 0.10 * np.linalg.norm(D[:, -1], axis=1)
+    cell = np.floor(root / 0.034 + 0.5)
+    lock = cell * 0.034 - root                                             # towards the lock's axis
+    lock -= N * (lock * N).sum(1)[:, None]
+    length = np.linalg.norm(D[:, -1], axis=1)[:, None]
+    D[:, 3] += 0.15 * lock + 0.11 * length * (rng.random((len(Q), 3)) - 0.5)
+    D[:, -1] += 0.50 * lock + 0.25 * length * (rng.random((len(Q), 3)) - 0.5)
+    of_lock = np.modf(np.abs(np.sin(cell @ (17.1, 113.5, 61.7)) * 43758.5))[0]
+    C = C.copy()
+    C[:, :, :3] *= ((1 + 0.18 * (of_lock - 0.5)) * (1 + 0.12 * (rng.random(len(Q)) - 0.5)))[:, None, None]
+    return root[:, None, :] + D, C
+
+
 def strand_records(P, C, R, B, part, normal):
     root, mid, tip = P[:, 0], P[:, 3], P[:, -1]
     assert np.abs(P).max() < 0.6
@@ -341,6 +365,8 @@ def strands():
     C[:, :, :3] *= (warm_shade(0.44 * shade) * warm_shade(0.40 * arch_shade(Q[:, 0], N)))[:, None, :]
     # Short coat near the ground: long strands there blurred the outline of the legs.
     Q = Q[:, :1] + (Q - Q[:, :1]) * (0.6 + 0.4 * v10.ramp(0.015, 0.09, Q[:, 0, 2]))[:, None, None]
+    more = np.random.default_rng(4100)                                     # the face velvet stays as it is
+    Q[:coat_n], C[:coat_n] = cloud(Q[:coat_n], C[:coat_n], N[:coat_n], more)
     out = [strand_records(Q, C, R[idx], B[idx], 0, N)]
     for k, (side, origin, _, M0) in enumerate(arm_frames()):
         P, C, R = v10.arm_fur(0.140, side, (1.0, 1.0), rng, M0, origin)
@@ -356,6 +382,7 @@ def strands():
         C[:, 3, :3] += 0.65 * (v10.gradient(W[:, 2]) * 0.945 - C[:, 3, :3])
         C[:, 3, 3] = body_alpha
         C[:, 3, :3] *= warm_shade(0.30 * free * np.clip(-(nrm @ M0.T)[:, 2], 0, 1))     # the underside reads the arm
+        P, C = cloud(P, C, nrm, more)
         out.append(strand_records(P, C, R, np.zeros(len(P)), k + 1, nrm))
     out = np.concatenate(out)
     return out[rng.permutation(len(out))]                                  # any prefix is an even coat

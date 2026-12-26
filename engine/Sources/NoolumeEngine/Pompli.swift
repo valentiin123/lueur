@@ -8,7 +8,7 @@ import simd
 
 final class Pompli {
     private struct States {
-        let skin, strand, face: MTLRenderPipelineState
+        let skin, strand, face, wisp: MTLRenderPipelineState
         let skinFade, strandFade, faceFade: MTLRenderPipelineState
         let light, shadow: MTLRenderPipelineState
     }
@@ -92,6 +92,7 @@ final class Pompli {
         return try States(
             skin: state("pompli_skin_vertex", "pompli_fragment"),
             strand: state("pompli_strand_vertex", "pompli_fragment"),
+            wisp: state("pompli_wisp_vertex", "pompli_wisp_fragment", .over),
             face: state("pompli_face_vertex", "pompli_fragment"),
             skinFade: state("pompli_skin_vertex", "pompli_fade_fragment"),
             strandFade: state("pompli_strand_vertex", "pompli_fade_fragment"),
@@ -184,5 +185,23 @@ final class Pompli {
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 3, baseInstance: 2)
         e.setRenderPipelineState(set.light)
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
+    }
+
+    /// The see-through strands around him. After the sky: they write no depth.
+    /// The scene's fragment textures are still those of the opaque pass.
+    /// Returns the triangles drawn.
+    func drawWisps(_ e: MTLRenderCommandEncoder, samples: Int, depth: MTLDepthStencilState) -> Int {
+        let p = pose[0]
+        guard let set = states[samples], p.extra.0 > 0 else { return 0 }
+        // Half the coat's prefix (`turn.w`), from the same buffer: nothing more in memory.
+        let kept = min(Int((p.turn.3 * 0.5).rounded(.up)), Int(strandCount))
+        e.setDepthStencilState(depth)
+        e.setCullMode(.none)
+        bind(e)
+        rig.withUnsafeBytes { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 11) }
+        e.setRenderPipelineState(set.wisp)
+        e.setVertexBuffer(geometry, offset: strands, index: 0)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 5, instanceCount: max(kept, 1))
+        return 3 * kept
     }
 }

@@ -2306,9 +2306,12 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     return o;
 }
 
-// One instance per strand: a curved ribbon of five corners facing the camera.
-vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance_id]],
-                                      const device PompliStrand *v [[buffer(0)]], POMPLI_INPUTS) {
+// One instance per strand: a curved ribbon of five corners facing the camera. Drawn twice
+// (docs/tech/pompli-moteur.md §10): the opaque coat, then `wisp`, the first strands of the
+// same buffer again, longer, wider and see-through: the cloud around him.
+// `fibre`: across the ribbon, along it, how much it is on the outline, phase.
+static PompliOut pompli_strand(uint id, uint iid, const device PompliStrand *v, constant Uniforms &u,
+                               constant PompliPose *p, constant PompliRig &g, bool wisp, thread float4 &fibre) {
     PompliStrand in = v[iid];
     float3 root = float3(short3(in.root)) * (0.6 / 32767.0);
     float3 mid = float3(short3(in.mid)) * (0.15 / 32767.0);
@@ -2343,12 +2346,17 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     // On the outline the tips lie back towards the skin: a soft cloud, not a brush, and no wider.
     float contour = saturate(1.0 - abs(dot(pompli_turn(n, p[0]), normalize(u.eye.xyz - pompli_world(base, p[0])))));
     contour *= contour;
-    mid -= n * (0.45 * contour * max(dot(mid, n), 0.0));
-    tip -= n * (0.55 * contour * max(dot(tip, n), 0.0));
+    // The coat stays close to him (it makes the outline), the wisps stand up.
+    float lay = wisp ? 0.1 : 0.5;
+    mid -= n * (lay * contour * max(dot(mid, n), 0.0));
+    tip -= n * (1.2 * lay * contour * max(dot(tip, n), 0.0));
+    float reach = wisp ? 1.9 : 1.0;
+    mid *= reach;
+    tip *= reach;
     // One strand in eight stays up, longer and finer: the loose wisps of the cloud.
-    float wisp = (uint(in.phase) & 7u) == 0u ? 1.0 : 0.0;
-    mid += n * (0.004 * contour * wisp);
-    tip += n * (0.012 * contour * wisp);
+    float tuft = (uint(in.phase) & 7u) == 0u ? 1.0 : 0.0;
+    mid += n * (0.004 * contour * tuft);
+    tip += n * (0.012 * contour * tuft);
     // Lag of the tips and wind; the roots do not move.
     float long_ = length(mid) + length(tip - mid);
     float lag = float(in.phase) * (2.0 * M_PI_F / 256.0);
@@ -2370,15 +2378,19 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     before = pompli_world(before + along, p[1]);
 
     // Fewer and wider with the distance; the last ones of the prefix shrink to nothing.
-    float count = p[0].turn.w, total = p[0].extra.w;
+    float count = p[0].turn.w * (wisp ? 0.5 : 1.0), total = p[0].extra.w;
     float edge = min(0.12 * count, total - count) + 1.0;
     float kept = saturate((count - float(iid)) / edge);
     // 1.3: at the following distance a strand is about a pixel; thinner reads as bristle.
     float radius = float(in.radius) / 255.0 * 0.0026 * p[0].root.w * p[0].halo.w * kept
-                   * (1.0 - 0.45 * wisp) * (in.part == 0 ? 1.0 : 1.3);
+                   * (1.0 - 0.45 * tuft) * (wisp ? 4.0 : 1.0) * (in.part == 0 ? 1.0 : 1.3);
+    // No wisp facing the eye (it would only haze him and cost pixels), none over the face.
+    if (wisp && (contour < 0.05 || (in.part == 0 && min(distance(root, g.eyes[0].xyz), distance(root, g.eyes[4].xyz)) < 0.075))) {
+        radius = 0.0;
+    }
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
     float lateral = id == 4 ? 0.0 : ((id & 1) ? 1.0 : -1.0);
-    float3 offset = side * (radius * lateral * (1.0 - 0.75 * pow(at_u, 1.4)));
+    float3 offset = side * (radius * lateral * (1.0 - (wisp ? 0.45 * at_u : 0.75 * pow(at_u, 1.4))));
     world += offset;
     before += offset;
 
@@ -2388,6 +2400,8 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     uchar4 info = uchar4(in.info);
     float dark = mix(float(info.y) / 255.0, 1.0, 0.75);
     float shade = mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)) / mix(dark, 1.0, 0.741);
+    // Darker at the root, lighter at the tip: the strands shade one another.
+    shade *= mix(0.76, 1.16, at_u);
     float3 albedo = c.rgb * c.rgb * shade;
     albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.56 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
     // The normal of the skin lights the strand; a little of its own side rounds it.
@@ -2397,10 +2411,40 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float gain = (1.0 + 0.3 * (c.a - 0.5)) * (0.93 + 0.14 * at_u);
     // Light through the coat: the tips on the outline carry it.
     float3 shine = albedo * (pompli_glow(base + along, n, world, p[0], g, u) * gain
-                             + float3(1.0, 0.70, 0.40) * (0.20 * contour * at_u * p[0].light.w));
+                             + float3(1.0, 0.70, 0.40) * (0.30 * contour * at_u * p[0].light.w));
     o.glow = half3(shine);
+    fibre = float4(lateral, at_u, contour, float(in.phase));
     return o;
 }
+
+vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance_id]],
+                                      const device PompliStrand *v [[buffer(0)]], POMPLI_INPUTS) {
+    float4 unused;
+    return pompli_strand(id, iid, v, u, p, g, false, unused);
+}
+
+struct PompliWisp {
+    float4 position [[position]];
+    float3 world, current, previous;
+    half3 normal, albedo, glow;
+    float4 fibre;
+};
+vertex PompliWisp pompli_wisp_vertex(uint id [[vertex_id]], uint iid [[instance_id]],
+                                     const device PompliStrand *v [[buffer(0)]], POMPLI_INPUTS) {
+    float4 fibre;
+    PompliOut o = pompli_strand(id, iid, v, u, p, g, true, fibre);
+    PompliWisp w;
+    w.position = o.position;
+    w.world = o.world;
+    w.current = o.current;
+    w.previous = o.previous;
+    w.normal = o.normal;
+    w.albedo = o.albedo;
+    w.glow = o.glow;
+    w.fibre = fibre;
+    return w;
+}
+
 
 // Kinds: 0 eye, 1 glint, 2 lips, 3 tongue, 4 squeezed eye, 5 sweat, 6 star, 7 "Z", 8 glint of a drop.
 vertex PompliOut pompli_face_vertex(uint id [[vertex_id]], const device PompliFace *v [[buffer(0)]], POMPLI_INPUTS,
@@ -2533,6 +2577,32 @@ fragment Surface pompli_fragment(POMPLI_PIXEL) {
 fragment Surface pompli_fade_fragment(POMPLI_PIXEL) {
     if (faded(p->extra.x, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
     return pompli_surface(in, u, p, near, far, noise, area, sky, volume);
+}
+
+// Blended over the coat and the sky, depth tested, not written, unsorted (near-equal tints).
+fragment float4 pompli_wisp_fragment(PompliWisp in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+    constant PompliPose *p [[buffer(10)]], constant float4 &area [[buffer(5)]],
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]],
+    texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]]) {
+    // Fine fibres traced across the ribbon, fading to the tip; faint where he faces the eye.
+    float lateral = in.fibre.x, along = in.fibre.y, contour = in.fibre.z;
+    float x = lateral * 1.5 + in.fibre.w * 0.173 + 0.45 * sin(along * 3.0 + in.fibre.w);
+    float thread_ = 1.0 - abs(fract(x) * 2.0 - 1.0);
+    float a = 0.42 * thread_ * thread_ * (1.0 - lateral * lateral) * (1.0 - 0.85 * along * along)
+        * mix(0.25, 1.0, smoothstep(0.05, 0.6, contour)) * p->extra.x;
+    PompliOut o;
+    o.position = in.position;
+    o.world = in.world;
+    o.current = in.current;
+    o.previous = in.previous;
+    o.normal = in.normal;
+    o.albedo = in.albedo;
+    o.glow = in.glow;
+    o.gloss = 0.0h;
+    // Light through the cloud.
+    float3 color = pompli_surface(o, u, p, near, far, noise, area, sky, volume).color.rgb
+        + float3(1.0, 0.66, 0.34) * (0.8 * contour * along * p->light.w);
+    return float4(color * a, a);
 }
 
 struct PompliQuad {

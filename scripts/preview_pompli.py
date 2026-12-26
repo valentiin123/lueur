@@ -89,8 +89,11 @@ void main() {
     v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain;
 }"""
 
-strand = block("vertex PompliOut pompli_strand_vertex")
+# The coat and the wisps share `pompli_strand` (§10); older shaders only have the vertex.
+CLOUD = "static PompliOut pompli_strand(" in MSL
+strand = block("static PompliOut pompli_strand(" if CLOUD else "vertex PompliOut pompli_strand_vertex")
 STRAND = HEAD + """in vec3 a_root, a_mid, a_tip; in vec2 a_normal; in vec4 a_bytes, a_color, a_info;   // bytes: part, phase, radius
+uniform bool wisp; out vec4 v_fibre;
 """ + COMMON + """
 void main() {
     int id = gl_VertexID, iid = gl_InstanceID;
@@ -102,9 +105,9 @@ void main() {
     float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
     vec3 base, before;
 """ + glsl(strand[strand.index("if (in.part == 0)"):strand.index("before = pompli_world(before + along")]).replace(
-    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace("float(in.phase)", "a_bytes.y").replace("(int(in.phase) & 7u) == 0u", "(int(a_bytes.y) & 7) == 0") + """
+    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace("float(in.phase)", "a_bytes.y").replace("int(in.phase) & 7u) == 0u", "int(a_bytes.y) & 7) == 0") + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace("(in.part == 0 ?", "(int(a_bytes.x) == 0 ?").replace(
-    "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
+    "float(iid)", "float(iid)").replace("in.part", "int(a_bytes.x)").replace("id & 1", "(id & 1) != 0") + """
 """ + emit("world") + """
     if (kept <= 0.0) gl_Position = vec4(0, 0, -2, 1);
     vec4 c = a_color / 255.0;
@@ -112,8 +115,9 @@ void main() {
 """ + glsl(strand[strand.index("float dark ="):strand.index("o.glow =")]).replace("o.normal =", "v_normal =").replace(
     "o.albedo =", "v_albedo =").replace("half3(", "vec3(").replace("o.glow", "v_glow") + """
     v_gloss = 0.0;
-""" + ("    v_glow = shine;\n}" if "shine" in strand else
-       "    v_glow = vec3(albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain);\n}") + ""
+""" + ("    v_glow = shine;" if "shine" in strand else
+       "    v_glow = vec3(albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain);") + (
+    "\n    v_fibre = vec4(lateral, at_u, contour, a_bytes.y);" if CLOUD else "") + "\n}"
 
 face = block("vertex PompliOut pompli_face_vertex")
 FACE = HEAD + """in vec3 a_position, a_normal, a_to, a_to_normal, a_shape_a, a_shape_b; in vec4 a_info;
@@ -165,6 +169,16 @@ void main() {
     }
     color = vec4(c, 1.0);
 }""".replace("PART_", str(PART))
+
+
+def wisp_pixel():
+    """`pompli_wisp_fragment` on top of the preview's light."""
+    f = block("fragment float4 pompli_wisp_fragment")
+    alpha = glsl(f[f.index("float lateral ="):f.index("PompliOut o;")]).replace("in.fibre", "v_fibre").replace("p->extra.x", "1.0")
+    through = re.search(r"\+ float3\(([^)]*)\) \* \(([0-9.]+) \* contour", f)
+    return PIXEL.replace("out vec4 color;", "in vec4 v_fibre;\nout vec4 color;").replace(
+        "color = vec4(c, 1.0);", alpha + f"c += vec3({through[1]}) * ({through[2]} * contour * along);\n"
+        "    color = vec4(c * a, a);")
 
 
 def scene(vp, eye, size, q, light, backdrop=None):
@@ -348,9 +362,14 @@ def main():
     target = ctx.texture((size, size), 4, dtype="f4")
     msaa = ctx.framebuffer([ctx.renderbuffer((size, size), 4, samples=4, dtype="f4")], ctx.depth_renderbuffer((size, size), samples=4))
     fbo = ctx.framebuffer([target])
+    cloud, fragments = None, {}
+    if CLOUD:
+        cloud = ctx.program(vertex_shader=STRAND, fragment_shader=wisp_pixel())
+        cloud["wisp"].value = True
+        progs = progs + [cloud]
     for name in (args[2].split(",") if len(args) > 2 else shots):
         q = shots[name].reshape(20, 4)
-        vp, eye = camera(dist, az, 8)
+        vp, eye = camera(dist, az, 8, fov=math.radians(float(opt["fov"])) if "fov" in opt else None)
         # core `level`: what the game draws at this distance.
         count = int(opt.get("strands", len(strands) * min(max((3.2 / dist) ** 1.3, 0.12), 1.0)))
         q[1, 3] = count
@@ -385,6 +404,20 @@ def main():
                                   "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1)},
                 instanced=True)
         h.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=count)
+        if CLOUD:                    # `drawWisps`: half the prefix, blended, depth not written
+            wisps = vao(ctx, cloud, {"a_root": strands["root"], "a_mid": strands["mid"], "a_tip": strands["tip"],
+                        "a_normal": strands["normal"], "a_color": strands["color"], "a_info": strands["info"],
+                        "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1)},
+                        instanced=True)
+            ctx.enable(moderngl.BLEND)
+            ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA
+            msaa.depth_mask = False
+            query = ctx.query(samples=True)
+            with query:
+                wisps.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=(count + 1) // 2)
+            fragments[name] = query.samples // 4
+            msaa.depth_mask = True
+            ctx.disable(moderngl.BLEND)
         ctx.copy_framebuffer(fbo, msaa)
         raw = np.frombuffer(target.read(), "f4").reshape(size, size, 4)[::-1]
         cover = raw[..., 3:]
@@ -392,7 +425,7 @@ def main():
         Image.fromarray((cover[..., 0] * 255).astype(np.uint8)).save(out / f"{name}-a.png")
         stats[name] = float(cover.sum())
         Image.fromarray((neutral(img * 1.15) * 255).astype(np.uint8)).save(out / f"{name}.png")
-        print(f"{name} {stats[name]:.0f}px", end=" ")
+        print(f"{name} {stats[name]:.0f}px" + (f" +{fragments[name]}frag" if CLOUD else ""), end=" ")
 
 
 if __name__ == "__main__":
