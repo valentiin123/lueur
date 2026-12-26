@@ -196,6 +196,27 @@ struct Rule {
     reach: f32,
 }
 
+/// What every cell of a frame is culled against.
+struct Cull<'a> {
+    rules: &'a [Rule],
+    volumes: [&'a Frustum; 4],
+    eye: V3,
+    k: f32,
+    tier: usize,
+    update_far: bool,
+}
+
+/// What culling counts, over all cells.
+#[derive(Default)]
+struct Sums {
+    near_triangles: u32,
+    /// Triangles of the casters of the far cascade alone.
+    far_only: u32,
+    /// What the scanned kit adds in view over the plants it replaces.
+    added_vertices: f32,
+    added_triangles: f32,
+}
+
 /// Everything the plant lists depend on. Same key, same lists.
 #[derive(Clone, Copy, PartialEq)]
 struct ViewKey {
@@ -726,7 +747,7 @@ impl Planner {
                 }),
             }
         }));
-        let (mut triangles, mut near_triangles, mut scanned) = (0, 0, 0);
+        let (mut triangles, mut scanned) = (0, 0);
         let [mut main, mut near, mut far] = std::mem::take(&mut self.lists);
         // In view, scanned meshes mid hand-over are kept apart from the whole
         // ones, which are then drawn without any test per pixel: two lists a
@@ -737,165 +758,16 @@ impl Planner {
             list.resize_with(buckets * 2, Vec::new);
         }
         far.resize_with(buckets, Vec::new);
-        let mut far_only = 0;
-        // What the scanned kit adds in view over the plants it replaces.
-        let (mut added_vertices, mut added_triangles) = (0.0f32, 0.0f32);
+        let mut sums = Sums::default();
+        let frame = Cull { rules: &rules, volumes, eye, k, tier, update_far };
         let mut green = 0;
         for (layer, around) in self.around.iter().enumerate() {
             for &(i, j) in &around.keys {
                 let cell = &self.cells[&(layer as u32, i, j)];
-                let class = |v: &Frustum| v.classify(cell.centre, cell.radius);
-                let view = class(frustum);
-                let near_class = class(near_box);
-                let far_class = if update_far { class(far_box) } else { OUT };
-                let out = view == OUT && near_class == OUT && far_class == OUT;
-                let inner_class = if out { OUT } else { class(inner_box) };
-                #[cfg(test)]
-                let (out, view, near_class, far_class, inner_class) = if self.every_cell {
-                    (false, CUT, CUT, CUT, CUT)
-                } else {
-                    (out, view, near_class, far_class, inner_class)
-                };
-                if out {
-                    continue;
-                }
-                // No shadow box reaches this cell: nothing in it casts, this frame.
-                let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
-                let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
-                for (index, plant) in cell.plants.iter().enumerate() {
-                    if (plant.flags & TIER) as usize > tier {
-                        continue;
-                    }
-                    let s = u32::from(plant.species);
-                    let rule = &rules[s as usize];
-                    let old = (plant.old != NONE).then(|| u32::from(plant.old));
-                    // No shadow at all: none reaches the cell, no caster mesh
-                    // of its own, or a kind that casts none.
-                    let uncast = shadowless || plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
-                    // Neither seen nor casting.
-                    if uncast && view == OUT {
-                        continue;
-                    }
-                    let (radius, size) = (plant.radius, plant.size);
-                    // `hypot`, without its library call.
-                    let (dx, dz) = (f64::from(plant.centre[0] - eye[0]), f64::from(plant.centre[2] - eye[2]));
-                    let d = (dx * dx + dz * dz).sqrt() as f32;
-                    // Too far to draw a level and nothing to cast.
-                    if uncast && d >= rule.reach && old.is_none_or(|o| d >= rules[o as usize].reach) {
-                        continue;
-                    }
-                    let p = &cell.props[index];
-                    let info = &self.species[s as usize];
-                    let slot = |s: u32, lod: u32| (s * flora::LODS + lod) as usize;
-                    let kit = s >= SPECIES;
-                    let rock = plant.flags & ROCK != 0;
-                    // A stone under a pixel and a half across cannot be seen:
-                    // it thins out there instead of costing triangles.
-                    let tiny = info.radius * size * 750.0;
-                    let speck = rock && d > tiny;
-                    let seen_at = if speck { d.max(TREE_END * k * (0.85 + (d - tiny) / tiny * 0.75)) } else { d };
-                    debug_assert!(radius >= 0.0);
-                    if meets(view, frustum, plant) {
-                        if kit {
-                            // The plant that stood there, at the same distance.
-                            if let Some(old) = old {
-                                for (lod, _) in Self::levels(rules[old as usize].limits, seen_at, 0.85).into_iter().flatten() {
-                                    added_vertices -= self.species[old as usize].vertices[lod as usize] as f32;
-                                    added_triangles -= self.species[old as usize].triangles[lod as usize] as f32;
-                                }
-                            }
-                        }
-                        for (lod, share) in Self::levels(rule.limits, seen_at, rule.soft).into_iter().flatten() {
-                            if kit {
-                                let (drawn_as, level) = match old.filter(|_| rock && lod == 3) {
-                                    Some(old) => (old, 2),
-                                    None => (s, lod),
-                                };
-                                added_vertices += self.species[drawn_as as usize].vertices[level as usize] as f32;
-                                added_triangles += self.species[drawn_as as usize].triangles[level as usize] as f32;
-                            }
-                            let mut drawn = leaving(*p, share, rule.soft < 0.8 && lod as usize + 1 == rule.limits.1);
-                            match old.filter(|_| rock && kit && lod == 3) {
-                                Some(old) => {
-                                    let mut far = scaled(drawn, 1.0 / fit(&self.species, old, s));
-                                    far.info[0] = old as f32;
-                                    main[slot(old, 2) * 2].push(far);
-                                }
-                                None => main[slot(s, lod) * 2 + usize::from(share != 1.0)].push(drawn),
-                            }
-                        }
-                    }
-                    if uncast {
-                        continue;
-                    }
-                    // Both cascades hold every caster of their box, seen or
-                    // not: the shader blends one into the other.
-                    let low = old == Some(4) || old == Some(9);
-                    let close = if low || d <= 45.0 * k { 1 } else { 2 };
-                    // Past 14 m a scanned plant casts with the mesh it replaces:
-                    // shadows must not cost more vertices than without the kit.
-                    // Both cast from 12.6 to 15.4 m, on complementary patterns
-                    // of the shadow map: the shape changes a few texels at a time.
-                    let gone = match old {
-                        Some(_) if kit => ((d - 14.0 * k * 0.9) / (14.0 * k * 0.2)).clamp(0.0, 1.0),
-                        _ => 0.0,
-                    };
-                    // The mesh of the plant itself, then its stand-in.
-                    let casts = [
-                        (gone < 1.0).then(|| (s, rule.near_kit.flatten().unwrap_or(close), None, 1.0 - gone)),
-                        old.filter(|_| gone > 0.0).map(|o| (o, close, Some(o), if gone < 1.0 { -(1.0 - gone) } else { 1.0 })),
-                    ];
-                    let inner = meets(inner_class, inner_box, plant);
-                    for (near_species, near_lod, stand_in, share) in casts.into_iter().flatten() {
-                    if inner {
-                        near_triangles += self.species[near_species as usize].triangles[near_lod as usize];
-                    }
-                    if meets(near_class, near_box, plant) {
-                        // What is drawn: a stand-in has the size of the plant it
-                        // replaces back, and its box is tested at that size.
-                        let mut caster = match stand_in {
-                            Some(o) => {
-                                let mut c = scaled(*p, 1.0 / fit(&self.species, o, s));
-                                c.info[0] = o as f32;
-                                c
-                            }
-                            None => *p,
-                        };
-                        caster.info[2] = share;
-                        // Out of the list, not out of the budget: a plant whose
-                        // sphere reaches the map and whose box does not.
-                        let outside = near_class != IN && near_species < SPECIES && {
-                            let ends = self.species[near_species as usize].boxes[near_lod as usize];
-                            !caster_meets(near_box, &caster, ends)
-                        };
-                        #[cfg(test)]
-                        let outside = outside && !self.every_caster;
-                        if !outside {
-                            near[slot(near_species, near_lod) * 2 + usize::from(share != 1.0)].push(caster);
-                        }
-                    }
-                    }
-                    let Some(old) = old else { continue };
-                    if !update_far {
-                        continue;
-                    }
-                    if inner || (!(speck && d > tiny * 1.2) && meets(far_class, far_box, plant)) {
-                        let lod = if inner { close } else if old == 4 { 2 } else if low { 1 } else { 3 };
-                        let cast = if kit {
-                            let mut c = scaled(*p, 1.0 / fit(&self.species, old, s));
-                            c.info[0] = old as f32;
-                            c
-                        } else {
-                            *p
-                        };
-                        if !inner {
-                            far_only += self.species[old as usize].triangles[lod as usize];
-                        }
-                        far[slot(old, lod)].push(cast);
-                    }
-                }
+                self.cull_cell(cell, &frame, &mut main, &mut near, &mut far, &mut sums);
             }
         }
+        let Sums { near_triangles, far_only, added_vertices, added_triangles } = sums;
         for (pass, (list, out)) in [(&mut main, &mut plan.props), (&mut near, &mut plan.near_shadow), (&mut far, &mut plan.far_shadow)]
             .into_iter()
             .enumerate()
@@ -932,6 +804,164 @@ impl Planner {
         (self.memo.green, self.memo.added_vertices, self.memo.added_triangles) = (green, added_vertices, added_triangles);
         self.lists = [main, near, far];
         self.rules = rules;
+    }
+
+    /// The plants of one cell, into the lists. Kept out of `plants`: folded
+    /// into it, the loop per plant runs short of registers.
+    #[inline(never)]
+    fn cull_cell(&self, cell: &Cell, frame: &Cull, main: &mut [Vec<Prop>], near: &mut [Vec<Prop>], far: &mut [Vec<Prop>], sums: &mut Sums) {
+        let &Cull { rules, volumes, eye, k, tier, update_far } = frame;
+        let [frustum, near_box, far_box, inner_box] = volumes;
+        let class = |v: &Frustum| v.classify(cell.centre, cell.radius);
+        let view = class(frustum);
+        let near_class = class(near_box);
+        let far_class = if update_far { class(far_box) } else { OUT };
+        let out = view == OUT && near_class == OUT && far_class == OUT;
+        let inner_class = if out { OUT } else { class(inner_box) };
+        #[cfg(test)]
+        let (out, view, near_class, far_class, inner_class) = if self.every_cell {
+            (false, CUT, CUT, CUT, CUT)
+        } else {
+            (out, view, near_class, far_class, inner_class)
+        };
+        if out {
+            return;
+        }
+        // No shadow box reaches this cell: nothing in it casts, this frame.
+        let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
+        let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
+        for (index, plant) in cell.plants.iter().enumerate() {
+            if (plant.flags & TIER) as usize > tier {
+                continue;
+            }
+            let s = u32::from(plant.species);
+            let rule = &rules[s as usize];
+            let old = (plant.old != NONE).then(|| u32::from(plant.old));
+            // No shadow at all: none reaches the cell, no caster mesh
+            // of its own, or a kind that casts none.
+            let uncast = shadowless || plant.flags & UNCAST != 0 || (old.is_none() && rule.near_kit == Some(None));
+            // Neither seen nor casting.
+            if uncast && view == OUT {
+                continue;
+            }
+            let (radius, size) = (plant.radius, plant.size);
+            // `hypot`, without its library call.
+            let (dx, dz) = (f64::from(plant.centre[0] - eye[0]), f64::from(plant.centre[2] - eye[2]));
+            let d = (dx * dx + dz * dz).sqrt() as f32;
+            // Too far to draw a level and nothing to cast.
+            if uncast && d >= rule.reach && old.is_none_or(|o| d >= rules[o as usize].reach) {
+                continue;
+            }
+            let p = &cell.props[index];
+            let info = &self.species[s as usize];
+            let slot = |s: u32, lod: u32| (s * flora::LODS + lod) as usize;
+            let kit = s >= SPECIES;
+            let rock = plant.flags & ROCK != 0;
+            // A stone under a pixel and a half across cannot be seen:
+            // it thins out there instead of costing triangles.
+            let tiny = info.radius * size * 750.0;
+            let speck = rock && d > tiny;
+            let seen_at = if speck { d.max(TREE_END * k * (0.85 + (d - tiny) / tiny * 0.75)) } else { d };
+            debug_assert!(radius >= 0.0);
+            if meets(view, frustum, plant) {
+                if kit {
+                    // The plant that stood there, at the same distance.
+                    if let Some(old) = old {
+                        for (lod, _) in Self::levels(rules[old as usize].limits, seen_at, 0.85).into_iter().flatten() {
+                            sums.added_vertices -= self.species[old as usize].vertices[lod as usize] as f32;
+                            sums.added_triangles -= self.species[old as usize].triangles[lod as usize] as f32;
+                        }
+                    }
+                }
+                for (lod, share) in Self::levels(rule.limits, seen_at, rule.soft).into_iter().flatten() {
+                    if kit {
+                        let (drawn_as, level) = match old.filter(|_| rock && lod == 3) {
+                            Some(old) => (old, 2),
+                            None => (s, lod),
+                        };
+                        sums.added_vertices += self.species[drawn_as as usize].vertices[level as usize] as f32;
+                        sums.added_triangles += self.species[drawn_as as usize].triangles[level as usize] as f32;
+                    }
+                    let mut drawn = leaving(*p, share, rule.soft < 0.8 && lod as usize + 1 == rule.limits.1);
+                    match old.filter(|_| rock && kit && lod == 3) {
+                        Some(old) => {
+                            let mut far = scaled(drawn, 1.0 / fit(&self.species, old, s));
+                            far.info[0] = old as f32;
+                            main[slot(old, 2) * 2].push(far);
+                        }
+                        None => main[slot(s, lod) * 2 + usize::from(share != 1.0)].push(drawn),
+                    }
+                }
+            }
+            if uncast {
+                continue;
+            }
+            // Both cascades hold every caster of their box, seen or
+            // not: the shader blends one into the other.
+            let low = old == Some(4) || old == Some(9);
+            let close = if low || d <= 45.0 * k { 1 } else { 2 };
+            // Past 14 m a scanned plant casts with the mesh it replaces:
+            // shadows must not cost more vertices than without the kit.
+            // Both cast from 12.6 to 15.4 m, on complementary patterns
+            // of the shadow map: the shape changes a few texels at a time.
+            let gone = match old {
+                Some(_) if kit => ((d - 14.0 * k * 0.9) / (14.0 * k * 0.2)).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
+            // The mesh of the plant itself, then its stand-in.
+            let casts = [
+                (gone < 1.0).then(|| (s, rule.near_kit.flatten().unwrap_or(close), None, 1.0 - gone)),
+                old.filter(|_| gone > 0.0).map(|o| (o, close, Some(o), if gone < 1.0 { -(1.0 - gone) } else { 1.0 })),
+            ];
+            let inner = meets(inner_class, inner_box, plant);
+            for (near_species, near_lod, stand_in, share) in casts.into_iter().flatten() {
+            if inner {
+                sums.near_triangles += self.species[near_species as usize].triangles[near_lod as usize];
+            }
+            if meets(near_class, near_box, plant) {
+                // What is drawn: a stand-in has the size of the plant it
+                // replaces back, and its box is tested at that size.
+                let mut caster = match stand_in {
+                    Some(o) => {
+                        let mut c = scaled(*p, 1.0 / fit(&self.species, o, s));
+                        c.info[0] = o as f32;
+                        c
+                    }
+                    None => *p,
+                };
+                caster.info[2] = share;
+                // Out of the list, not out of the budget: a plant whose
+                // sphere reaches the map and whose box does not.
+                let outside = near_class != IN && near_species < SPECIES && {
+                    let ends = self.species[near_species as usize].boxes[near_lod as usize];
+                    !caster_meets(near_box, &caster, ends)
+                };
+                #[cfg(test)]
+                let outside = outside && !self.every_caster;
+                if !outside {
+                    near[slot(near_species, near_lod) * 2 + usize::from(share != 1.0)].push(caster);
+                }
+            }
+            }
+            let Some(old) = old else { continue };
+            if !update_far {
+                continue;
+            }
+            if inner || (!(speck && d > tiny * 1.2) && meets(far_class, far_box, plant)) {
+                let lod = if inner { close } else if old == 4 { 2 } else if low { 1 } else { 3 };
+                let cast = if kit {
+                    let mut c = scaled(*p, 1.0 / fit(&self.species, old, s));
+                    c.info[0] = old as f32;
+                    c
+                } else {
+                    *p
+                };
+                if !inner {
+                    sums.far_only += self.species[old as usize].triangles[lod as usize];
+                }
+                far[slot(old, lod)].push(cast);
+            }
+        }
     }
 
     /// Fills `plan` for a camera at `eye` with the given view-projection and

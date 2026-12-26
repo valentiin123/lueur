@@ -164,3 +164,39 @@ mouvement (tous fils, cellules construites comprises) pas plus nombreuses qu'à 
 
 Piste séparée, non retenue ici : le remaniement sur un fil (une fonction par cellule, sommes entières,
 recopie case par case), environ 0,1 ms. Sa cause est à isoler avant de le garder.
+
+## Essai (perf/plantes-un) : le gain du remaniement sur un fil
+
+Écrit **avant** le code.
+
+Profil (`perf`, profil de l'appareil : LTO, 1 unité de code) : `plants` est fondue dans `plan` (56 % des cycles) ;
+20 % des échantillons de `plan` tombent sur des instructions qui lisent ou écrivent la pile. Hypothèse : la boucle
+par plante, fondue dans une très grande fonction, manque de registres. Elle reste à prouver.
+
+Algorithme : inchangé, O(plantes des cellules non rejetées), même ordre, mêmes listes.
+- A : le corps d'une cellule devient une fonction non fondue. Coût ajouté : un appel par cellule retenue.
+- B : A, et les sommes « sommets et triangles ajoutés » en entiers, converties une fois (identiques sous 2^24).
+Aucune mémoire ni allocation de plus. Écarté : fils (déjà rejetés), `unsafe`, réordonner les plantes.
+
+Critère : gardé seulement si le temps processeur baisse sur des passes alternées répétées, avec le profil de
+l'appareil.
+
+### Résultat : A gardé, B écarté
+`cull_cell` (A). VPS 4 cœurs, `nice`, charge 1,8 à 8,5, profil de l'appareil (LTO, 1 unité), **pas iPhone**.
+Temps processeur de l'image du cœur, médiane de 6 paires alternées (meilleur temps par image sur 3 passes) :
+
+| | avant | après |
+|---|---|---|
+| marche, village | 1,36 ms | 1,31 ms (6 paires sur 6) |
+| marche, loin | 1,38 ms | 1,31 ms (6 paires sur 6) |
+
+Gain : environ 0,07 ms (5 %). Instructions exécutées (processus entier) : -5 à -6 %.
+
+Cause : la boucle fondue dans `plan`. La même fonction marquée `#[inline(always)]` perd le gain
+(village 43,6 G d'instructions et 1,37 ms, contre 41,8 G et 1,28 ms ; base 44,1 G et 1,35 ms).
+Le détail côté compilateur (registres) n'est pas établi : la part d'accès à la pile change peu.
+B (sommes entières) : pas de gain en plus (instructions en légère hausse).
+
+Identité : 698 lignes d'empreintes des scènes et 8100 images en mouvement (instances, listes, ombres, nœuds,
+triangles ; instrumentation temporaire du banc, retirée) identiques. `--lib` (125, 1 ignoré) et `cells_alloc`
+réussis, sans LTO. Aucune allocation ajoutée dans le code. Relecture par un autre agent : pas faite.
