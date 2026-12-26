@@ -2473,12 +2473,13 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
     float3 n = normalize(float3(in.normal)), albedo = float3(in.albedo);
     float3 color;
     if (p->extra.y > 0.5) {
-        color = indoor_light(albedo * 0.5, n, 1.0, 0.6);
+        color = indoor_light(albedo * 0.34, n, 1.0, 0.6);
     } else {
         float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
         float lit = turned > 0 ? sun_through(in.world, n, u, near, far, noise) * turned : 0.0;
-        // Half of the scene's light: white fur would burn, and hide its own.
-        float3 half_ = albedo * 0.5;
+        // A third of the scene's light: with half, white fur burnt flat in
+        // daylight (red at 250 top to bottom) and hid its own light.
+        float3 half_ = albedo * 0.34;
         color = light_in(half_, n, lit, 1.0, indirect(in.world, n, volume, area), u)
               + half_ * lamp_light(in.world, n, volume, area);
     }
