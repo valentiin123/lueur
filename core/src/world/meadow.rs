@@ -262,17 +262,23 @@ pub struct Ground {
 
 pub const NODE_QUADS: usize = 32;
 const SIDE: usize = NODE_QUADS + 1;
+/// Width, in quads, of the bands the grid is drawn in.
+const BAND: usize = 6;
 /// Grid plus four skirt edges.
 pub const NODE_VERTICES: usize = SIDE * SIDE + 4 * SIDE;
 
 /// Indices shared by every node.
 pub fn node_indices() -> Vec<u16> {
     let mut out = Vec::new();
-    for j in 0..NODE_QUADS {
-        for i in 0..NODE_QUADS {
-            let a = (j * SIDE + i) as u16;
-            let b = a + SIDE as u16;
-            out.extend([a, b, a + 1, a + 1, b, b + 1]);
+    // Narrow bands, not whole rows: the row above is still in the GPU's vertex
+    // reuse cache, so most vertices are shaded once instead of twice.
+    for x in (0..NODE_QUADS).step_by(BAND) {
+        for j in 0..NODE_QUADS {
+            for i in x..(x + BAND).min(NODE_QUADS) {
+                let a = (j * SIDE + i) as u16;
+                let b = a + SIDE as u16;
+                out.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
         }
     }
     for edge in 0..4 {
@@ -550,6 +556,38 @@ mod tests {
         let i = node_indices();
         assert_eq!(i.len() as u32 / 3, crate::planner::NODE_TRIANGLES);
         assert!(i.iter().all(|&v| (v as usize) < NODE_VERTICES));
+    }
+
+    #[test]
+    fn node_grid_is_the_row_major_one_in_another_order() {
+        let drawn = node_indices();
+        let grid = NODE_QUADS * NODE_QUADS * 6;
+        let triangles = |i: &[u16]| {
+            let mut t: Vec<[u16; 3]> = i.chunks(3).map(|t| [t[0], t[1], t[2]]).collect();
+            t.sort();
+            t
+        };
+        let rows: Vec<u16> = (0..NODE_QUADS * NODE_QUADS)
+            .flat_map(|q| {
+                let a = (q / NODE_QUADS * SIDE + q % NODE_QUADS) as u16;
+                let b = a + SIDE as u16;
+                [a, b, a + 1, a + 1, b, b + 1]
+            })
+            .collect();
+        assert_eq!(triangles(&drawn[..grid]), triangles(&rows));
+        // Shaded vertices with a 16-entry first-in first-out reuse cache.
+        let mut cache = std::collections::VecDeque::new();
+        let mut shaded = 0;
+        for &v in &drawn[..grid] {
+            if !cache.contains(&v) {
+                shaded += 1;
+                cache.push_back(v);
+                if cache.len() > 16 {
+                    cache.pop_front();
+                }
+            }
+        }
+        assert!(shaded < SIDE * SIDE * 6 / 5, "{shaded}");
     }
 
     #[test]

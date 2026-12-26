@@ -260,3 +260,24 @@ niveaux de détail à comparer image contre image), puis les ombres. Le CPU (1,2
 ### Réunion (perf/sommets-4)
 `planner.rs` (bloc des projeteurs proches : la doublure est construite avant le test ; test étendu au kit),
 `core/examples/site.rs` (nouveau), ce document. Aucun Swift ni Metal touché (non compilés).
+
+## perf/sommets-5 : réutilisation des sommets (base 0.18.0)
+
+Compte avant (VPS, 8 vues, paquets de l'IPA 0.18.0, k sommets uniques / défauts d'un cache FIFO de 32) :
+village + feuillage 300 / 343 ; nature feuillage 216 / 216 ; plantes 112 / 112 ; **sol 50 / 98** ; nature pleine 74 / 77 ;
+herbe 364 soumis (avant le rejet GPU des brins, non simulé par l'outil) ; imposteurs 17. Ombres par redessin :
+plantes 357, sol lointain 124, village lointain 114, village proche 63, sol proche 36, nature proche 34.
+Le cache de réutilisation d'Apple n'est pas documenté : ces « défauts » sont un **modèle**, pas une mesure.
+
+### Sol : ordre des quads (écrit avant le code)
+La grille 32 × 32 est tirée par rangées de 33 sommets : la rangée précédente est sortie du cache quand on y
+revient, chaque sommet intérieur est transformé deux fois. Algorithme : mêmes triangles, mêmes trois sommets dans
+le même ordre, tirés par bandes verticales de 6 quads (rangée de 7 sommets). Jupe inchangée, toujours à la fin
+(les 32 × 32 × 6 premiers indices restent la grille sans jupe). Coût : une fois au chargement, O(quads) ; par
+image, rien. Écarté : meshoptimizer (dépendance ou table pour 4 % de mieux) ; bandes de 8 (mauvais à 16
+entrées) ; courbe de Morton (moins bon).
+
+| Défauts par maillage de sol (1 221 sommets) | FIFO 16 / 32 | lots de 32 / 64 / 128 |
+|---|---|---|
+| rangées | 2376 / 2376 | 2520 / 2448 / 1699 |
+| bandes de 6 | 1518 / 1518 | 1823 / 1651 / 1588 |
