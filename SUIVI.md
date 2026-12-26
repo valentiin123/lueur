@@ -35,6 +35,8 @@
 | Caméra : repasser sous les plafonds du robot (fix/camera-5 6206ad4) | plafonds tenus, 32 pièces sur 33 au hasard ; relecture dans la 0.20 | sa-0-b802eb1f |
 | 0.20.0 : caméra, dessin des formes | livrée (c25254c), non essayée sur iPhone ; léger tremblement de caméra à corriger | terminé |
 | Optimisation : démarrage et mémoire (perf/demarrage-relue 94a5129) | livrée en 0.21.0 ; la suite demande des mesures iPhone | terminé |
-| Caméra : léger tremblement (fix/camera-6) | relue, complétée et livrée en 0.21.0 ; non jugé à l'œil sur iPhone | terminé |
+| Caméra : léger tremblement | livré en 0.21.0 (ee642c6), non essayé sur iPhone | terminé |
 | 0.21.0 : tremblement de caméra, démarrage | livrée (ee642c6), non essayée sur iPhone | terminé |
-| Optimisation : calcul par pixel du shader de scène (perf/pixels-scene) | en cours | sa-1-5211410a |
+| Optimisation : calcul par pixel du shader de scène | rien de gardé, pas de gain prouvable (perf/pixels-scene ca7a934) | terminé |
+| Rapports iPhone 0.20.0 : coût de MetalFX temporel (perf/metalfx) | en cours ; Valentin doit comparer temporel et MSAA avec le bouton « Mode » | sa-0-a0852561 |
+| Rapports iPhone 0.20.0 : gel de 278,9 ms et démarrage à 1683 ms (perf/gel) | en cours | sa-1-e70be28a |
