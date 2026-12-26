@@ -6,7 +6,7 @@ Noolum, `com.valentiin.noolum`, 0.18.0 (18), ni signature ni profil. Rien n'est 
 - Pompli v10 remplace le héros provisoire, saut compris. Ombre et lueur sur le sol sous ses pieds, étages compris.
 - Entre deux murs : les bras rentrent, le corps se resserre d'au plus 8 % (0,12 s, sans rebond). Vu à l'aperçu GLSL seulement : contour lisse, bras presque effacés, yeux un peu rapprochés.
 - Pieds d'appui : plus traînés en virage serré (test à 3 rad/s, sous 2 mm).
-- Au jour, Pompli reçoit un tiers de la lumière de scène (la moitié le brûlait).
+- Au jour, Pompli reçoit un tiers de la lumière de scène (la moitié le brûlait), et sa lumière intérieure est à 72 % hors des pièces.
 - Robot : 0 traversée, coincé, piégé, chute ; étape bloquante.
 - Lointain : bande 0,8 à 2,0 fois la distance. Partage des échantillons MSAA retiré (village 3,45 %). Seuil de marche 2,7 %.
 
