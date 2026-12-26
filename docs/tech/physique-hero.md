@@ -53,3 +53,12 @@ Le chemin d'essai du village contourne désormais le coin d'une maison : avec le
 | Caméra, étage : aveugle (plafond 0) | non signalé | 2 |
 
 Rayons : rue 0,36 ; murs des pièces 0,34 ; étages 0,26 ; meubles et passage de porte 0,23. En CI, le mouvement (`ROBOT_MOVES=1`) est bloquant ; le robot complet reste un rapport. Portes de 0,72 m pour un corps de 0,82 m : l'image se resserre ; les élargir à 0,90 m au moins (art/, non fait) supprimerait ce resserrement. Coût de `fit` non mesuré sur iPhone ; pas de relecture par un second agent. Non branché sur le rendu de feat/pompli.
+
+## Coût de la place du corps (perf/018-relue, écrit avant le code)
+
+Mesuré (VPS ARM, village cuit) : `Site::fit` 3,1 µs en moyenne sur des places libres de tout le village, 14,4 µs sous un toit ; le reste de Pompli 1,7 µs. Appelé à chaque image, au plus 5 passes sur les formes.
+
+1. **À l'arrêt, ne rien refaire.** `fit` ne dépend que de `(x, z, pieds, cap)` et le village installé ne change pas : mêmes bits en entrée, réponse gardée. O(1), 16 octets comparés, aucune allocation.
+2. **En marche, rejet avant `hypot`.** Une forme, une pièce ou un cercle dont un seul écart d'axe atteint déjà le rayon est écarté sans racine (`hypot(a, b) >= max(|a|, |b|)`). Même complexité, résultat identique au bit (vérifié par empreinte sur 40 000 places). Profite aussi au pas du marcheur.
+
+Écartés : appeler `fit` à basse fréquence (retard visible dans les portes), grille de voisinage (mémoire et code pour quelques µs).

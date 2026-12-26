@@ -17,10 +17,16 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
     let ground = player.floor_below(world);
     let pompli = h.pompli.get_or_insert_with(|| Box::new(Pompli::default()));
     let foot = player.foot_height();
-    let ([dx, dz], wide) = village::site().map_or(([0.0; 2], 1.0), |v| v.fit(x, z, foot, pompli.heading(), HALF));
+    // No village yet: not kept, so the first one installed is looked at.
+    let room = village::site().map_or([0.0, 0.0, 1.0], |v| {
+        pompli.around.around([x, z, foot, pompli.heading()], |[x, z, foot, heading]| {
+            let ([dx, dz], wide) = v.fit(x, z, foot, heading, HALF);
+            [dx, dz, wide]
+        })
+    });
     let input = Input {
-        room: [dx, dz, wide],
-        at: [x, player.foot_height(), z],
+        room,
+        at: [x, foot, z],
         view_yaw: player.yaw,
         airborne: player.airborne(),
         ground,

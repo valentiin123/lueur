@@ -427,6 +427,22 @@ const TUCKED: f32 = 0.77;
 const TUCK_OUT: f32 = 4.0;
 /// The body itself is never drawn narrower than this.
 const NARROWEST: f32 = 0.92;
+/// The last `Site::fit` of `HALF`. It depends on nothing but where he is and
+/// where he faces, in a village that does not change: standing costs nothing.
+#[derive(Default)]
+pub struct Room(Option<([u32; 4], [f32; 3])>);
+
+impl Room {
+    /// `Input::room` for `[x, z, feet, heading]`; `fit` only when one changed.
+    pub fn around(&mut self, at: [f32; 4], fit: impl FnOnce([f32; 4]) -> [f32; 3]) -> [f32; 3] {
+        let key = at.map(f32::to_bits);
+        match self.0 {
+            Some((was, room)) if was == key => room,
+            _ => self.0.insert((key, fit(at))).1,
+        }
+    }
+}
+
 /// Seconds to follow the room: first order, so nothing overshoots or wobbles.
 const ROOM_EASE: f32 = 0.12;
 
@@ -466,6 +482,7 @@ pub struct Pompli {
     blink: (f32, f32),
     /// `Input::room`, eased.
     room: [f32; 3],
+    pub around: Room,
     pub uniform: Uniform,
     pub previous: Uniform,
 }
@@ -499,6 +516,7 @@ impl Default for Pompli {
             seed: 0x9e37_79b9,
             blink: (1.5, 1.0),
             room: [0.0, 0.0, 1.0],
+            around: Room::default(),
             uniform: Uniform::default(),
             previous: Uniform::default(),
         }
@@ -567,6 +585,11 @@ impl Pompli {
         }
     }
 
+    /// Share of his width he is drawn at (the shader scales model x and y).
+    fn drawn_width(&self) -> f32 {
+        (self.room[2] / TUCKED).clamp(NARROWEST, 1.0)
+    }
+
     fn steps(&mut self, dt: f32, input: &Input, moved: [f32; 2], turned: f32, run_share: f32) {
         let (sin, cos) = self.yaw.sin_cos();
         let dist = moved[0].hypot(moved[1]);
@@ -577,13 +600,15 @@ impl Pompli {
             // or a bearing foot is dragged in a tight turn.
             self.phase = (self.phase + (dist + turned.abs() * HOME * SCALE) / length).fract();
         }
+        // The feet bear where they are drawn, narrowed with the rest of him.
+        let unit = SCALE * self.drawn_width();
         let dir = if dist > 1e-5 { [moved[0] / dist, moved[1] / dist] } else { [sin, cos] };
         for (i, foot) in self.feet.iter_mut().enumerate() {
             let side = if i == 0 { -1.0 } else { 1.0 };
             // Model x is the engine's left-right, model y is backwards.
-            let home = [input.at[0] + cos * side * HOME * SCALE, input.at[1], input.at[2] - sin * side * HOME * SCALE];
+            let home = [input.at[0] + cos * side * HOME * unit, input.at[1], input.at[2] - sin * side * HOME * unit];
             let local = |w: V3| -> V3 {
-                let d: V3 = std::array::from_fn(|c| (w[c] - home[c]) / SCALE);
+                let d: V3 = std::array::from_fn(|c| (w[c] - home[c]) / if c == 1 { SCALE } else { unit });
                 [cos * d[0] - sin * d[2], -(sin * d[0] + cos * d[2]), d[1].clamp(-0.05, 0.05)]
             };
             if input.airborne {
@@ -778,7 +803,7 @@ impl Pompli {
             }
         }
         // Free column: how wide the whole of him is drawn.
-        arms[0][0][3] = (wide / TUCKED).clamp(NARROWEST, 1.0);
+        arms[0][0][3] = self.drawn_width();
         // The two heaviest mouth shapes.
         let (mut a, mut b) = (0, 0);
         let weight = |i: usize| pose[MOUTH + i];
@@ -825,7 +850,8 @@ impl Pompli {
     pub fn sole(&self, i: usize) -> V3 {
         let u = &self.uniform;
         let side = if i == 0 { -1.0 } else { 1.0 };
-        let (x, y) = (side * HOME + u.feet[i][0], u.feet[i][1]);
+        let wide = u.arms[0][0][3];
+        let (x, y) = ((side * HOME + u.feet[i][0]) * wide, u.feet[i][1] * wide);
         let (sin, cos) = (u.turn[0], u.turn[1]);
         [
             u.root[0] + (cos * x - sin * y) * SCALE,
