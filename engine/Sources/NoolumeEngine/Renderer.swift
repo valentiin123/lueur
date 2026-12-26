@@ -209,22 +209,36 @@ public final class Renderer {
         var toneTable: MTLTexture?
         let first = ToneCurve.neutral
         DispatchQueue.global(qos: .userInitiated).async(group: compiling) { toneTable = first.table(device) }
+        // The inhabitants and the hero need neither the village nor the game:
+        // they load beside it. Each file sits beside the village, when it was
+        // cooked (scripts/cook_characters.py, scripts/cook_pompli.py).
+        let sampleCounts = device.supportsTextureSampleCount(4) ? [1, 4] : [1]
+        var cast: Result<Characters?, Error>?
+        var castMs = 0.0
+        DispatchQueue.global(qos: .userInitiated).async(group: compiling) {
+            let start = Date()
+            cast = Result { try url.flatMap {
+                try Characters(device: device, library: library,
+                               url: $0.deletingLastPathComponent().appendingPathComponent("characters.nchr"),
+                               sampleCounts: sampleCounts, inFlight: Renderer.inFlight)
+            } }
+            castMs = -start.timeIntervalSinceNow * 1000
+        }
+        // The hero; without its file the stand-in of `characters` stays.
+        var hero: Result<Pompli?, Error>?
+        var heroMs = 0.0
+        DispatchQueue.global(qos: .userInitiated).async(group: compiling) {
+            let start = Date()
+            hero = Result { try url.flatMap {
+                try Pompli(device: device, library: library,
+                           url: $0.deletingLastPathComponent().appendingPathComponent("pompli.npom"),
+                           sampleCounts: sampleCounts)
+            } }
+            heroMs = -start.timeIntervalSinceNow * 1000
+        }
         // The village goes into the world before the game looks at it.
         village = try url.map { try Village(device: device, url: $0, lap: lap) }
         contact = ContactMap(device: device)
-        // Beside the village, when it was cooked (scripts/cook_characters.py).
-        characters = try url.flatMap {
-            try Characters(device: device, library: library,
-                           url: $0.deletingLastPathComponent().appendingPathComponent("characters.nchr"),
-                           sampleCounts: device.supportsTextureSampleCount(4) ? [1, 4] : [1], inFlight: Renderer.inFlight)
-        }
-        // The hero; without its file the stand-in of `characters` stays.
-        pompli = try url.flatMap {
-            try Pompli(device: device, library: library,
-                       url: $0.deletingLastPathComponent().appendingPathComponent("pompli.npom"),
-                       sampleCounts: device.supportsTextureSampleCount(4) ? [1, 4] : [1])
-        }
-        lap("personnages")
         guard let game = settings.withCString({ noolume_new($0) }) else { throw EngineError("no core") }
         self.game = game
         // The water mirrors the nearest of the village lamps.
@@ -233,7 +247,11 @@ public final class Renderer {
         }
         lap("cœur")
         compiling.wait()
-        lap("attente des pipelines")
+        lap("attente du parallèle")
+        characters = try cast!.get()
+        pompli = try hero!.get()
+        phases.append(("personnages (en parallèle)", castMs))
+        phases.append(("Pompli (en parallèle)", heroMs))
         phases.append(("pipelines (en parallèle)", compileMs))
         let made = try compiled!.get()
         scanned = try loaded?.get()
