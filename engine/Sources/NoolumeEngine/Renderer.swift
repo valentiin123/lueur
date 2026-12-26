@@ -949,7 +949,6 @@ public final class Renderer {
         }
 
         characters?.drawShadows(e, samples: samples, slot: slot, depth: waterDepth)
-        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
 
         e.setRenderPipelineState(set.sky)
         e.setDepthStencilState(skyDepth)
@@ -995,6 +994,9 @@ public final class Renderer {
             e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
         }
+        // Blended, without depth writes, so after the sky and the water: drawn
+        // before them it would be painted over.
+        pompli?.drawGlow(e, samples: samples, depth: waterDepth)
         // MetalFX encodes its own passes: marks around it, ordered by fences,
         // tell its time from the waits before and after.
         let marks = measuring && targets.upscales ? timer : nil

@@ -6,6 +6,7 @@ Noolum 0.19.0 (19). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/p
 - Neuf habitants non humains à leurs routines (`docs/design/habitants.md`), routines recuites sur le village aux portes élargies. Ils poussent doucement le héros (`Site::walk`, glisse le long des murs).
 - Lumière de Pompli progressive au seuil des portes (`pompli-moteur.md`).
 - Portes élargies ; escaliers réels à la cuisson : 0,66 m dans `h_potion`, `h_flower` (ses deux foyers, dont « h_flower_1 »), `h_tower` ; 0,86 m `h_narrow` ; 0,90 m ailleurs. Le héros (0,82 m) reste plus large que les trois premiers.
+- Halo, lueur au sol et ombre de contact de Pompli dessinés après le ciel et l'eau (le ciel recouvrait le halo ; repris de `feat/pompli-fourrure`, sans le reste de la branche).
 - Moteur : un fichier de personnages sans texture ne demande plus une liste vide au cœur (`Cooked.decode`).
 - Visibilité du dépôt : uniquement par `~/.hermes/scripts/lueur_public.py <minutes>`.
 
