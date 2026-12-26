@@ -204,3 +204,28 @@ Même forme, visage et proportions. Lumière et teinte **non fidèles** : RVB cr
 | 3c. fines et lissées | 3a + 3b | triangles × 7 (~460 k au lieu de 66 k) |
 
 Écartés : cartes d'opacité profondes (plusieurs passes ou cibles) ; ombre par pixel (lectures multipliées par le surdessin) ; mèches transparentes triées (tri par image). Limite de 3 : MetalFX temporel n'a qu'un échantillon par pixel ; à l'arrêt son accumulation approche le suréchantillonnage de l'aperçu (4×), en mouvement non.
+
+### Résultat (aperçu GLSL, `scripts/try_fur.py` ; aucun code Metal ni Swift changé ; rien mesuré sur iPhone)
+
+Vue de face, 1000 px, fond et sol de la référence v9. Base = §10 (442d5be). Triangles estimés avec ~12 k de peau et visage.
+
+| essai | triangles | pixels couverts + fragments du voile | pixels changés (> 8/255) | à l'œil |
+|---|---|---|---|---|
+| base | 111 k | 421 k + 696 k | - | feutre |
+| 1. ombre (exp -250/m) | 111 k + passe ~76 k | inchangés | 8 % à -80/m | plus de relief et de brins, un peu sale |
+| 2. transmise (gain 3) | 111 k + même passe | inchangés | 2 % au gain 1 | liseré plus chaud, surtout de dos ; intérieur inchangé |
+| 3a. lissées | ~243 k | 424 k + 817 k | 7 % | indiscernable |
+| 3b. fines ×3 | ~309 k | 429 k + 793 k | 13 % | contour plus fin, brins en pointillés |
+| 3c. fines et lissées | ~706 k | 433 k + 946 k | 14 % | comme 3b |
+| tout (ombre -150/m, gain 3) | ~706 k + passe ~470 k | 433 k + 946 k | non comparé à la base | le plus proche, loin de la référence |
+
+Notes d'un modèle de vision, image seule (bruitées, ± 1 ; pas comparables à celles du §10) : référence 7, base 5,5, ombre 6, transmise 6, fines-lissées 6. **Aucune piste n'approche la référence.** Rien n'est porté dans le moteur. 3b est émulée par des jumelles décalées des mèches cuites, pas par une nouvelle cuisson ; son rendu en mouvement sous MetalFX n'est pas jugé.
+
+### Options restantes (coûts estimés, non mesurés)
+
+| option | gain attendu | coût estimé |
+|---|---|---|
+| garder le rendu actuel, ou retirer le voile (0.18.0 : note 4 contre 4,5 au §10) | aucun / légère perte | 0 / environ 2,4 à 2,7 fois moins de pixels ombrés pour le héros |
+| porter 1 + 2 (sans le voile, ou voile éclairé au sommet) | faible : relief et liseré | 0,5 à 1,5 ms GPU |
+| halo dans le poil en espace écran (flou du contour, demi-résolution) | liseré lumineux de la référence, pas les brins | 0,5 à 1 ms |
+| imposteur précalculé au lancer de rayons (atlas angles × poses) | proche de la référence à pose fixe | très peu de GPU ; dizaines à centaines de Mo ; animations et lumière de scène fortement limitées |
