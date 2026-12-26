@@ -308,3 +308,26 @@ Identité : sol, mêmes triangles, mêmes sommets dans le même ordre (test
 relecture règle 4 à faire. Le village ne change qu'à la prochaine cuisson (`village_parts.py` est dans la clé
 de cache CI) ; cuisson plus longue, non chronométrée. Plantes et nature : déjà à un défaut par sommet.
 `count_vertices.py` corrigé (bit « plante pleine » de `lod`).
+
+## Relecture de 88e1e11, fada177 et du non relu de la 0.19.0 (règle 4, branche perf/019-relue)
+- Sommets-5 : pas de défaut trouvé. `test_village_parts.py` sur le village 0.19 décompressé : 136 334 paires,
+  0 inversée ; témoin sans groupes : 22 820 inversées (échec attendu). Exécuté sur aarch64, pas sur x86_64 (CI).
+- 0.19.0 : poussée par `walk`, lumière au seuil, halo après ciel et eau, teinte, `Cooked.decode` : pas de
+  défaut trouvé à la lecture (Swift et Metal non compilés). `cook_pompli.py` non touché.
+- Tests : `core` 142 réussis, 1 ignoré ; `core/ffi` 4 réussis.
+
+## Ombres recomptées après sommets-5 : rien codé
+8 vues, village 0.19, kit 0.15, cache FIFO de 16 simulé, milliers de sommets par redessin ; ordre de
+sommets-5 approché (sans les groupes coplanaires).
+
+| Ombre | 0.19.0 | sommets-5 | soudée par position et réordonnée |
+|---|---|---|---|
+| Village opaque proche | 73 | 64 | 59 |
+| Village opaque lointaine | 130 | 114 | 107 |
+| Plantes proche | 358 | 357 | 344 |
+
+Piste (algorithme, avant tout code) : à la cuisson, pour les ombres sans fragment, un second tampon d'indices
+où les sommets de même position n'en font qu'un, réordonné par grappe ; O(indices) au cook, rien par image
+côté CPU, mêmes triangles donc même carte. Coût : un tampon d'indices en double (mémoire et application).
+Gain : 5 et 7 k sommets par redessin au village, 13 k sur les plantes, aux seules images de redessin.
+**Presque rien : non codé.** Écarté aussi : niveau de détail d'ombre (silhouette différente).
