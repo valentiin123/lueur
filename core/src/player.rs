@@ -1,7 +1,7 @@
 //! The point the camera follows, moved by the fingers or by the trial path.
 
 use crate::math::{V3, add, scale};
-use crate::world::noise::lerp;
+use crate::world::noise::{lerp, smoothstep};
 use crate::village::{self, ROOM_BOOM};
 use crate::world::terrain::{WATER_LEVEL, World};
 
@@ -43,6 +43,15 @@ const AHEAD: [f32; 4] = [0.05, 0.1, 0.15, 0.2];
 const ARM_SPEED: f32 = 9.0;
 const SHORTEN: f32 = 15.0;
 const EYE_SPEED: f32 = 21.0;
+/// How fast the eye climbs towards ground it is about to be over (m/s), and
+/// how far ahead it looks for it: enough for a 1.2 m terrace.
+const CLIMB: f32 = 4.0;
+const CLIMB_AHEAD: [f32; 6] = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
+/// Indoors, the eye is eased out of what is closer than `EYE_ROOM`, by at
+/// most `NUDGE` m, at `NUDGE_SPEED` m/s.
+const EYE_ROOM: f32 = 0.2;
+const NUDGE: f32 = 0.3;
+const NUDGE_SPEED: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -87,6 +96,8 @@ struct Camera {
     hold: f32,
     /// Offset of the point looked at, ahead of the walker.
     ahead: [f32; 2],
+    /// Smoothed offset of the eye out of walls and ceilings.
+    nudge: V3,
     /// Smoothed height followed.
     anchor: f32,
     focus: V3,
@@ -411,7 +422,12 @@ impl Player {
         // The shortest arm leaves the eye `least` metres from the walker's head,
         // wherever the focus is (ahead of them, or above).
         let upstairs = site.and_then(|v| v.surface(self.x, self.z)).is_some_and(|g| self.height > g + 0.5);
-        let room_least = if upstairs { MIN_ARM_UP } else if free < TIGHT_SWEEP { MIN_ARM_TIGHT } else { MIN_ARM_IN };
+        let room_least = if upstairs { MIN_ARM_UP } else if free < TIGHT_SWEEP {
+            // Not in the doorway: a room's arm until well inside.
+            lerp(MIN_ARM_IN, MIN_ARM_TIGHT, smoothstep(0.75, 1.0, c.inside))
+        } else {
+            MIN_ARM_IN
+        };
         let least = lerp(MIN_ARM, room_least, c.inside);
         let off = [c.focus[0] - head[0], c.focus[1] - head[1], c.focus[2] - head[2]];
         let along = off[0] * back[0] + off[1] * back[1] + off[2] * back[2];
@@ -435,6 +451,20 @@ impl Player {
             }
         }
         c.eye = add(c.focus, scale(back, c.arm));
+        // Speed of the walker and of the turn, from the last step.
+        let motion = c.was.filter(|_| !settle).map(|(was, yaw)| {
+            let v = scale([head[0] - was[0], head[1] - was[1], head[2] - was[2]], 1.0 / dt);
+            let turn = ((self.yaw - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) / dt;
+            (v, turn)
+        });
+        let moving = motion.filter(|(v, turn)| v[0].abs() + v[1].abs() + v[2].abs() > 0.1 || turn.abs() > 0.05);
+        // Where the head and the eye will be `t` seconds on.
+        let later = |offset: V3, v: V3, turn: f32, t: f32| {
+            let next = add(head, scale(v, t));
+            let (sin, cos) = (turn * t).sin_cos();
+            let [x, y, z] = offset;
+            (next, add(next, [x * cos - z * sin, y, x * sin + z * cos]))
+        };
         // Never under the land, which the field only knows inside the village.
         let low = world.height(c.eye[0], c.eye[2]).max(0.0) + 0.35;
         // The highest ground around, less 2 m per metre away: the eye starts
@@ -459,10 +489,28 @@ impl Player {
             Some(_) => f32::MIN,
             None => low,
         };
+        // Ground about to be under the eye: climb towards it beforehand.
+        let floor = match (site, moving) {
+            (Some(v), Some((speed, turn))) if inside == 0.0 => CLIMB_AHEAD.iter().fold(floor, |floor, &t| {
+                let (_, eye) = later(c.offset, speed, turn, t);
+                v.surface(eye[0], eye[2]).map_or(floor, |g| floor.max(g + 0.2 - CLIMB * t))
+            }),
+            _ => floor,
+        };
         // Up quickly but not in one go: a terrace edge is no jump.
         let raise = (floor - c.eye[1]).max(0.0);
         c.raise = if settle { raise } else { raise.min(c.raise + 1.5) };
         c.eye[1] += c.raise;
+        // Indoors, out of the wall or the ceiling the arm left it in.
+        let out = site.filter(|_| c.inside > 0.0).map_or([0.0; 3], |v| {
+            let out = eased_out(v, c.eye, head);
+            scale(out, c.inside)
+        });
+        for k in 0..3 {
+            let most = NUDGE_SPEED * dt;
+            c.nudge[k] = if settle { out[k] } else { c.nudge[k] + ((out[k] - c.nudge[k]) * ease(dt, 0.06)).clamp(-most, most) };
+        }
+        c.eye = add(c.eye, c.nudge);
         // Whatever moved it, the eye never crosses the picture in one step.
         let from = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
         let step = [from[0] - c.offset[0], from[1] - c.offset[1], from[2] - c.offset[2]];
@@ -490,17 +538,11 @@ impl Player {
         let mut blocked = in_the_way(0.3, SEEN_NEAR);
         // About to be: the same test where the motion leads, so that the view
         // is open on arrival (`docs/tech/camera-collisions.md`).
-        if let (false, true, Some((was, yaw))) = (blocked, !settle && (c.cut < 1.0 || c.hold <= dt), c.was) {
-            let v = scale([head[0] - was[0], head[1] - was[1], head[2] - was[2]], 1.0 / dt);
-            let turn = ((self.yaw - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) / dt;
-            if v[0].abs() + v[1].abs() + v[2].abs() > 0.1 || turn.abs() > 0.05 {
-                blocked = AHEAD.iter().any(|&t| {
-                    let next = add(head, scale(v, t));
-                    let (sin, cos) = (turn * t).sin_cos();
-                    let [x, y, z] = c.offset;
-                    gets_in(next, add(next, [x * cos - z * sin, y, x * sin + z * cos]), 0.3, SEEN_NEAR)
-                });
-            }
+        if let (false, true, Some((v, turn))) = (blocked, c.cut < 1.0 || c.hold <= dt, moving) {
+            blocked = AHEAD.iter().any(|&t| {
+                let (next, eye) = later(c.offset, v, turn, t);
+                gets_in(next, eye, 0.3, SEEN_NEAR)
+            });
         }
         c.was = Some((head, self.yaw));
         // Hysteresis: once open, it takes more room to start closing.
@@ -537,6 +579,8 @@ impl Player {
         (self.since_look, self.straight, self.buffer, self.coyote) = (0.0, 0.0, 0.0, COYOTE);
         let inside = village::site().map_or(0.0, |v| v.indoors(self.x, self.z));
         let mut c = Camera { boom: 4.6, anchor: self.height, ..Camera::default() };
+        // Twice: the dive under a ceiling depends on the arm the first finds.
+        self.aim(world, &mut c, inside, 0.0);
         self.aim(world, &mut c, inside, 0.0);
         self.camera = c;
     }
@@ -545,6 +589,43 @@ impl Player {
         let c = &self.camera;
         View { eye: c.eye, target: add(c.eye, scale(c.dir, 5.2)) }
     }
+}
+
+/// How far to move `eye` so that nothing is closer than `EYE_ROOM`, along the
+/// slope of the distance field, without bringing it onto the walker.
+fn eased_out(v: &village::Site, eye: V3, head: V3) -> V3 {
+    let mut p = eye;
+    for _ in 0..2 {
+        let Some(room) = v.clearance(p) else { break };
+        if room >= EYE_ROOM {
+            break;
+        }
+        let slope: V3 = std::array::from_fn(|k| {
+            let mut side = [0.0; 3];
+            side[k] = 0.1;
+            let at = |s: f32| v.clearance(add(p, scale(side, s))).unwrap_or(room);
+            at(1.0) - at(-1.0)
+        });
+        let long = slope.iter().map(|s| s * s).sum::<f32>().sqrt();
+        if long < 1e-4 {
+            break;
+        }
+        p = add(p, scale(slope, (EYE_ROOM - room) / long));
+    }
+    let mut out: V3 = std::array::from_fn(|k| p[k] - eye[k]);
+    let long = out.iter().map(|s| s * s).sum::<f32>().sqrt();
+    if long > NUDGE {
+        out = scale(out, NUDGE / long);
+    }
+    // What would pull it towards a head already close is left out.
+    let from: V3 = std::array::from_fn(|k| eye[k] - head[k]);
+    let far = from.iter().map(|s| s * s).sum::<f32>().sqrt().max(1e-4);
+    let along = (0..3).map(|k| out[k] * from[k]).sum::<f32>() / far;
+    let least = (MIN_ARM_IN + 0.06 - far).min(0.0);
+    if along < least {
+        out = std::array::from_fn(|k| out[k] + from[k] / far * (least - along));
+    }
+    out
 }
 
 /// Whether the sight line passes close enough to geometry to meet it.
