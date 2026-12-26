@@ -76,6 +76,24 @@ Rien ne change à sec : chaque terme vaut 0 et le shader sort sur une seule bran
 
 Remplace, pour les mèches, la grille de la passe 1 (`wet_clump`, motif visible, aspect paille) et `wet_shine`.
 
+### Passe 3 (écrit avant le code) : mèches trempées préparées à la cuisson, séchage par front
+
+La passe 2 déformait les brins secs au vol : paille. Ici la forme mouillée est calculée **à la cuisson** ; le shader ne fait que passer du brin sec au brin trempé. À sec, rien ne change.
+
+**Cuisson** (`cook_pompli.py`, `wet_coat`, aléa séparé : les champs secs restent identiques à l'octet près)
+1. Germes de mèches répartis sur le corps et les bras (espacement ≈ 1,5 cm, plus serré au visage) ; chaque brin rejoint le germe le plus proche. O(brins × germes), une fois.
+2. Axe de la mèche : parti du germe, vers le bas le long de la peau, tourné au hasard (±40°), courbé, longueur 12 à 32 mm (moitié au visage), chaque point reprojeté sur la surface (plaqué).
+3. Brin : milieu réparti en rond autour de l'axe (section ronde), pointe réunie au bout (effilée) ; normale = peau + direction radiale (mèche ronde à la lumière). Yeux et bouche : brins très courts, couchés. Rouge des joues : couché, non rassemblé.
+4. Seuil de séchage par mèche : somme de sinus de la position du germe, égalisée sur [0,08 ; 0,80].
+
+**Format** (`pompli.npom` version 3) : brin de 32 à 40 octets (milieu, pointe 3×i8 chacun au pas de 0,63 mm, normale 2×i8 ; seuil et ombre dans 2 octets jusque-là vides). Fichier et mémoire GPU : **+ 8 × 26 000 = + 208 Ko** (≈ 1,0 → 1,2 Mo).
+
+**Au vol** : `l = smoothstep(seuil − 0,07 ; seuil + 0,07 ; eau retenue de la tranche)` ; milieu, pointe, normale = `mix(sec, trempé, l)`. La peau calcule le même champ de sinus sur sa position au repos. Les zones sèchent donc une à une, en taches, le haut d'abord. Valeurs de la simulation : à 25 s l'eau retenue vaut 0,69 (bas) à 0,46 (haut), à 60 s 0,49 à 0,28, à 100 s 0,21 à 0,02, soit environ 80 %, 45 % puis 10 % de mèches encore trempées.
+
+**Coût GPU** (compté, non mesuré) : remplace le voisin le plus proche sur 8 cases et les distances aux yeux (≈ 150 opérations) par 8 octets lus et ≈ 25 opérations par sommet de mèche ; peau : 3 sinus par sommet mouillé. Mêmes instances, mêmes 5 sommets, même surdessin à peu près (mèches couchées : moins de silhouette). **Devrait coûter moins que la passe 2** ; à sec, inchangé (une branche).
+
+Écartés : mèches séparées en plus des brins secs (deux jeux dessinés pendant le fondu) ; rubans de 7 sommets (+40 % de sommets) ; ombrage par pixel en travers du brin (varying de plus pour toute la fourrure).
+
 ## 4. Variantes écartées
 
 | Variante | Raison |
