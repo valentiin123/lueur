@@ -12,7 +12,7 @@ Aucun menu, texte, bouton, score ni échec. Les habitants ne réagissent à rien
 |---|---|
 | basse | passer dessus |
 | haute (1,85 m) | **sauter** |
-| farouche | elle recule quand on arrive vite ; s'arrêter près d'elle, ou la **toucher** à l'écran (moins de 12 m), et elle vient |
+| farouche | elle recule quand on arrive vite ; s'arrêter près d'elle, ou la **toucher** à l'écran, partie droite (moins de 12 m), et elle vient |
 
 Le toucher qui appelle une lueur fait aussi sauter Pompli (la partie droite reste « sauter ») : aucune règle de commande ne change.
 Première minute : sur la ruelle d'entrée, une basse, une haute, une farouche, puis la première veilleuse.
@@ -21,7 +21,7 @@ Première minute : sur la ruelle d'entrée, une basse, une haute, une farouche, 
 La veilleuse passe d'une braise à un halo d'un tiers par lueur confiée ; les lueurs portées suivent Pompli ; à la fin, la ronde sur la place. Tout est continu : rien n'apparaît ni ne disparaît d'un coup (vol, fondu, montée de lumière). Les halos n'éclairent pas les murs (la lumière des lampes est cuite).
 
 ## Sauvegarde
-Un seul entier 64 bits : version (8 bits), lueurs portées (24), lueurs confiées (24). Écrit dans `UserDefaults` quand il change (quelques dizaines de fois par partie). Une version inconnue repart à zéro. Relancé, le jeu reprend au départ de la ruelle avec ses lueurs.
+Un seul entier 64 bits : lueurs confiées (24 bits), lueurs portées (24), niveau des 8 veilleuses (2 bits chacune). La version est dans la clé `glows.v1` de `UserDefaults` ; écrit quand il change (quelques dizaines de fois par partie). Une valeur incohérente est ignorée. Relancé, le jeu reprend au départ de la ruelle avec ses lueurs.
 
 ## Algorithme et coût
 - Données fixes : 8 veilleuses et 24 lueurs, posées sur des points des trajets des habitants (déjà vérifiés sans mur). Hauteur du sol lue une fois à la création.
@@ -30,6 +30,9 @@ Un seul entier 64 bits : version (8 bits), lueurs portées (24), lueurs confiée
 - Dessin : un appel instancié, au plus 32 carrés additifs (32 octets chacun, 1 Ko par `setVertexBytes`), test de profondeur sans écriture, pas de texture. Taille limitée à 8 % de la distance pour borner le surdessin. GPU non mesuré.
 - Pendant un essai de mesure : ni mise à jour ni dessin, les mesures restent comparables.
 - Écarté : vraies lumières dynamiques (coût par pixel), recuisson du volume des lampes, particules GPU, visée sur les maillages, recherche de chemin.
+
+## État et limites
+Cœur et liaison C testés sur le VPS. **Swift et Metal non compilés** ; rien vu ni mesuré sur iPhone ; non relu par un autre agent. Les places n'ont pas été vérifiées à l'image (seulement sur les trajets) ; une lueur farouche appelée va tout droit et peut traverser un mur ; aucun son.
 
 ## Où l'apprentissage s'accrochera (non codé)
 Au moment où une veilleuse accepte une lueur : activé, elle deviendrait un ouvrage (`apprentissage-tranche1.md`) et ne prendrait la lumière qu'après un rappel réussi. Lueurs, sauvegarde et rendu restent les mêmes ; les événements (prise, don, veilleuse pleine, fin) serviront aussi au son.

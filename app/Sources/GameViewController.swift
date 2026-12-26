@@ -126,6 +126,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         do {
             let renderer = try made.get()
             self.renderer = renderer
+            renderer.glows = true
+            renderer.restoreGlows(UInt64(bitPattern: Int64(UserDefaults.standard.integer(forKey: "glows.v1"))))
+            savedGlows = renderer.glowSave
             if let saved = UserDefaults.standard.object(forKey: "tone") as? Int, let curve = ToneCurve(rawValue: saved) {
                 renderer.tone = curve
             }
@@ -225,6 +228,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         refresh(force: true)
     }
 
+    /// The evening last written (core/src/glow.rs).
+    private var savedGlows: UInt64 = 0
+
     // MARK: touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { send(touches, 0) }
@@ -235,6 +241,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     /// The rules (stick, camera, jump) are in the core, where they are tested.
     private func send(_ touches: Set<UITouch>, _ phase: UInt32) {
         guard let renderer else { return }
+        renderer.points = SIMD2(Float(view.bounds.width), Float(view.bounds.height))
         for touch in touches {
             let point = touch.location(in: view)
             noolume_touch(renderer.game, UInt64(UInt(bitPattern: ObjectIdentifier(touch).hashValue)), phase,
@@ -344,6 +351,11 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         commands.present(drawable)
         commands.commit()
         if let audio { audio.update(noolume_sound(renderer.game, elapsed), dt: elapsed) }
+        // Changes a few dozen times an evening.
+        if renderer.glowSave != savedGlows {
+            savedGlows = renderer.glowSave
+            UserDefaults.standard.set(Int(Int64(bitPattern: savedGlows)), forKey: "glows.v1")
+        }
         // Both waits are left out: the GPU one (in `encode`) and the screen one.
         let busy = (CACurrentMediaTime() - started - waited) * 1000 - info.gpuWaitMs
         let cpu = Float(busy)

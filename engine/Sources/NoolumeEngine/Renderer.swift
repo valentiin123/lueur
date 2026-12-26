@@ -79,13 +79,24 @@ public final class Renderer {
     /// Tests: phase of the hand-over pattern where there is no temporal jitter.
     var ditherPhase: Float = 0
 
+    /// The evening's glows: off for reference images, on in the app.
+    public var glows = false
+    /// Screen size in points, for the finger that touches a glow.
+    public var points = SIMD2<Float>(844, 390)
+    /// What to keep of the evening.
+    public private(set) var glowSave: UInt64 = 0
+    public func restoreGlows(_ saved: UInt64) {
+        glowSave = saved
+        noolume_glow_restore(game, saved)
+    }
+
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
     private struct Pipelines {
         let ground, grass, plant, plantSolid, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
         /// Nil with the shaders of older builds, compared with in the tests.
-        let footprint, drop: MTLRenderPipelineState?
+        let footprint, drop, glow: MTLRenderPipelineState?
         let natureSolid, natureFade, natureLeaf, impostor, halo: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
@@ -415,6 +426,8 @@ public final class Renderer {
                                      : make("print_vertex", "print_fragment", blend: true, premultiplied: true),
                                  drop: library.makeFunction(name: "drop_vertex") == nil ? nil
                                      : make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
+                                 glow: library.makeFunction(name: "glow_vertex") == nil ? nil
+                                     : make("glow_vertex", "glow_fragment", blend: true, add: true),
                                  natureSolid: make("nature_vertex", "nature_fragment"),
                                  natureFade: make("nature_vertex", "nature_fade_fragment"),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
@@ -636,6 +649,15 @@ public final class Renderer {
         _ = lap()
         pompli?.update(game: game, dt: input.dt, uniforms: f.uniforms)
         characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
+        // After the characters: they may have nudged the hero.
+        var light = NoolumeGlowFrame()
+        if glows {
+            var matrix = f.uniforms.current
+            light = withUnsafeBytes(of: &matrix) { m in
+                noolume_glow(game, input.dt, m.bindMemory(to: Float.self).baseAddress, points.x, points.y)
+            }
+            glowSave = light.saved
+        }
         let castMs = lap()
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
@@ -1059,6 +1081,12 @@ public final class Renderer {
             e.setDepthStencilState(waterDepth)
             e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
+        }
+        if light.count > 0, let sprites = light.sprites, let glow = set.glow {
+            e.setRenderPipelineState(glow)
+            e.setDepthStencilState(waterDepth)
+            e.setVertexBytes(sprites, length: Int(light.count) * MemoryLayout<NoolumeGlowSprite>.stride, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(light.count))
         }
         // Blended, without depth writes, so after the sky and the water: drawn
         // before them it would be painted over.
