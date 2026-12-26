@@ -30,3 +30,9 @@ Base : aperçu actuel d'environ 23 000 mèches, 77 000 triangles.
 | Gouttes, filets | imposteurs sans vraie réfraction | 30 à 60 quads, moins de 200 triangles |
 | Flaque | décalque brillant, sans vrai reflet | 1 quad |
 | Ombre entre mèches, translucidité | seulement précalculées ou approchées | 1 octet par mèche |
+
+## Passe 2 (reference-2)
+
+Silhouette plus fine, mèches plus fines, gouttes aux pointes sans filets, flaque et gouttes qui n'ajoutent que des reflets, état humide à 42 s. Le sec est inchangé (écart moyen 0,0, maximum 1/255 avec le rendu `pompli_v10.py`, mêmes matières que la v9). Rendu sur Modal (T4) : Colab a refusé le runtime (`Precondition check failed.`).
+
+Défauts restants : gouttes en perles de verre, certaines semblant flotter ; flaque en film laiteux ; halos autour des yeux et de la bouche ; entaille en haut à gauche de la tête (3/4, 0 s) ; bosse ronde entre les pieds ; sommet un peu cireux à 0 s ; 42 s et 60 s trop proches.

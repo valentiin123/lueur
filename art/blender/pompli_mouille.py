@@ -106,8 +106,8 @@ def N_face(X):
 
 
 def wet_tint(C, w, deep):
-    """White wet fur goes a little darker and cooler, never brown; `deep` (0..1) is the groove of a lock."""
-    k = np.array((0.93, 0.922, 0.915)) * (1 - 0.34 * deep[..., None]) + 0 * deep[..., None]
+    """Wet white stays as light as dry and turns neutral; grooves get a faint cool shade."""
+    k = np.array((0.962, 0.985, 1.02)) * (1 - 0.24 * np.clip(deep, -0.25, 1)[..., None] * np.array((1.15, 1.0, 0.8)))
     out = C.copy()
     out[..., :3] *= 1 + w[..., None] * (k - 1)
     return out
@@ -120,9 +120,9 @@ def wet_hair(ob, bvh, time, rng, arm=False):
     t = np.linspace(0, 1, K)
     face = np.zeros(n) if arm else (smooth(0.14, 0.06, np.abs(root[:, 0])) * smooth(-0.07, -0.12, root[:, 1])
                                     * smooth(0.14, 0.10, np.abs(root[:, 2] - 0.265)))
-    spacing = 0.024 if arm else 0.019 + 0.008 * smooth(0.30, 0.08, root[:, 2])
+    spacing = 0.017 if arm else 0.0145 + 0.006 * smooth(0.30, 0.08, root[:, 2])
     ripple = np.sin(47 * root[:, 0] + 29 * root[:, 2] + 2.0) * np.sin(41 * root[:, 1] - 53 * root[:, 2])
-    spacing = np.broadcast_to(spacing, (n,)) * (1 - 0.6 * face) * np.exp(0.45 * ripple)
+    spacing = np.broadcast_to(spacing, (n,)) * (1 - 0.6 * face) * np.exp(0.8 * ripple)
     idx = pick_locks(root, spacing, rng)
     lr = root[idx]
     squash = np.array((1.0, 1.0, 0.42))                        # tall narrow cells: ropes, not stars
@@ -132,11 +132,11 @@ def wet_hair(ob, bvh, time, rng, arm=False):
     mean = lambda v: np.stack([np.bincount(o, v[:, i], m) / cnt for i in range(v.shape[1])], 1)  # noqa: E731
     reach = np.linalg.norm(P[:, -1] - root, axis=1)
     L = mean(reach[:, None])[:, 0]
-    L = np.clip(L, 0.006, None) * np.clip(rng.lognormal(0, 0.34, m), 0.55, 1.9) * np.where(N_face(lr), 1.0, 1.75)
+    L = np.clip(L, 0.006, None) * np.clip(rng.lognormal(0, 0.45, m), 0.5, 2.2) * np.where(N_face(lr), 1.0, 1.75)
     L *= 0.4 + 0.6 * smooth(0.02, 0.13, lr[:, 2])                  # no splayed fringe on the ground
     _, N = surface(bvh, lr)
     dry = unit(mean(P[:, -1] - root))
-    flow = dry * 0.18 + DOWN * 1.0 + rng.normal(0, 0.13, (m, 3))
+    flow = dry * 0.18 + DOWN * 1.0 + rng.normal(0, 0.3, (m, 3))
     flow -= N * (flow * N).sum(1)[:, None]
     flow = unit(flow)
     hang = smooth(0.05, -0.55, N[:, 2])[:, None]                 # underside: the lock falls straight down
@@ -150,7 +150,7 @@ def wet_hair(ob, bvh, time, rng, arm=False):
              + side[:, None] * (wave[:, None] * np.sin(tt * 4.6))
              + DOWN[None, None] * (0.30 * tt ** 3)))
     # neighbouring locks lean their tips together: bigger points
-    big = pick_locks(lr, np.full(m, 0.055), rng)
+    big = pick_locks(lr, np.full(m, 0.040), rng)
     bo = nearest(lr[big], lr)
     pull = np.where(rng.random(m) < 0.7, 0.55, 0.0)[:, None]
     gap = spine[big][bo][:, -1] - spine[:, -1]
@@ -170,7 +170,7 @@ def wet_hair(ob, bvh, time, rng, arm=False):
     key = o * 6 + rng.integers(0, 6, n)
     kc = np.maximum(np.bincount(key, minlength=m * 6), 1)
     sub = np.stack([np.bincount(key, Q.reshape(n, -1)[:, j], m * 6) / kc for j in range(K * 3)], 1)[key].reshape(n, K, 3)
-    Q += (sub - Q) * (0.55 * smooth(0.0, 0.5, t))[None, :, None]
+    Q += (sub - Q) * (0.72 * smooth(0.0, 0.5, t))[None, :, None]
     # a thin body inside the outer half of each lock, so that the point reads as one wet mass
     rc_max = np.clip(0.17 * np.bincount(o, spacing, m) / cnt, 0.0009, 0.0024) * np.clip(rng.normal(1, 0.18, m), 0.6, 1.4)
     core_r = np.sin(math.pi * t) * t ** 0.5
@@ -187,7 +187,11 @@ def wet_hair(ob, bvh, time, rng, arm=False):
 
     wl = wetness(lr, time)
     w = wl[o]
-    shape = smooth(0.0, 0.75, w) * np.where(stray, 0.3, 1.0) * (1 - 0.5 * face) * (0.7 if arm else 1.0)
+    shape = smooth(0.0, 0.75, w) * np.where(stray, 0.3, 1.0) * (1 - 0.75 * face) * (1 - np.clip(1.2 * P9.blush(root), 0, 0.6) * (not arm))
+    if not arm:
+        ring = np.min([P9.radius_to(root, f) for f in P9.FEAT], axis=0)
+        shape *= 0.5 + 0.5 * smooth(1.2, 2.2, ring)                 # short fur round eyes and mouth stays: no bald ring
+    shape *= np.where(rng.random(n) < 0.22, 0.35, 1.0)               # a slicked under-coat keeps the skin covered
     out = P + (Q - P) * shape[:, None, None]
     # drying fur stays a little tousled
     half = np.clip(4 * w * (1 - w), 0, 1)
@@ -196,22 +200,28 @@ def wet_hair(ob, bvh, time, rng, arm=False):
     flat = out.reshape(-1, 3)
     h = ((flat - loc) * nor).sum(1)
     need = np.tile(0.0006 + 0.0022 * t, n) * np.repeat((w > 0.02), K)
-    cap = np.tile(0.0055 + 0.012 * t ** 3, n) + 0.02 * np.repeat(1 - smooth(0.2, 0.9, w), K)
+    cap = np.tile(0.0028 + 0.008 * t ** 3, n) + 0.02 * np.repeat(1 - smooth(0.2, 0.9, w), K)
     over = np.where((w.repeat(K) > 0.02), np.maximum(h - cap, 0), 0)
     flat -= nor * over[:, None]
     flat += nor * np.where(w.repeat(K) > 0.02, np.maximum(need - h, 0), 0)[:, None]
     out = flat.reshape(n, K, 3)
     out[:, :, 2] = np.maximum(out[:, :, 2], 0.001)
 
-    if not arm:
-        flat = out.reshape(-1, 3)
-        _, nor = surface(bvh, flat)
-        flat -= nor * slim(flat, np.repeat(w, K))[:, None]
-        out = flat.reshape(n, K, 3)
+    flat = out.reshape(-1, 3)
+    _, nor = surface(bvh, flat)
+    flat -= nor * (0.012 * np.repeat(w, K) if arm else slim(flat, np.repeat(w, K)))[:, None]
+    out = flat.reshape(n, K, 3)
     rad = R * (1 + w[:, None] * (0.05 - 0.55 * t[None, :] ** 2))
     groove = np.clip(np.linalg.norm(across, axis=1) / (0.55 * spacing), 0, 1)
     deep = smooth(0.45, 1.0, groove)[:, None] * (1.25 - t[None, :]) + rng.normal(0, 0.10, m)[o][:, None] + rng.normal(0, 0.22, n)[:, None] - 0.30 * np.maximum(np.sin(theta), 0)
     col = wet_tint(C, np.repeat(w[:, None], K, 1), np.clip(deep, -0.25, 1))
+    if not arm:
+        col[..., :3] /= (1 - w * (1 - P9.eye_shade(root)))[:, None, None]      # dry eye shading reads as a ring when wet
+        near = smooth(0.17, 0.11, np.abs(root[:, 0])) * smooth(-0.05, -0.10, root[:, 1]) * smooth(0.16, 0.10, np.abs(root[:, 2] - 0.265))
+        col[..., :3] *= (1 - 0.14 * w * (1 - smooth(1.6, 3.8, ring)))[:, None, None]          # no pale halo
+        more = np.clip(P9.blush(out[:, K // 2]) - P9.blush(root), 0, 1) * w
+        col = P9.tint_blush(col, more, 1.0)
+    col[..., :3] *= 1 + 0.04 * (w[:, None] * smooth(0.22, 0.03, out[..., 2]))[..., None]    # no grey hem
 
     if False:  # solid lock bodies read as flakes, kept off
         add_core(bvh, spine, rc_max[:, None] * core_r[None, :], o, C, wl, cnt)
@@ -224,8 +234,11 @@ def wet_hair(ob, bvh, time, rng, arm=False):
     crv.update_tag()
     # lock tips, for the drops
     tips = np.zeros((m, 3))
-    for k in range(3):
-        tips[:, k] = np.bincount(o, out[:, -1, k], m) / cnt
+    order = np.lexsort((out[:, -1, 2], o))
+    first = order[np.unique(o[order], return_index=True)[1]]        # lowest strand end of each lock
+    tips[o[first]] = out[first, -1]
+    tips = tips[np.bincount(o, minlength=m) > 0]
+    wl = wl[np.bincount(o, minlength=m) > 0]
     return tips, wl
 
 
@@ -253,20 +266,23 @@ def add_core(bvh, spine, radius, o, C, w, cnt):
 def slim(X, w):
     """Inward shift (metres) of the soaked body; none on the face, so eyes and mouth keep their place."""
     face = smooth(0.15, 0.09, np.abs(X[:, 0])) * smooth(-0.06, -0.11, X[:, 1]) * smooth(0.14, 0.09, np.abs(X[:, 2] - 0.265))
-    return 0.011 * w * (1 - face) * smooth(0.02, 0.10, X[:, 2])
+    return 0.033 * w * (1 - face) * smooth(0.02, 0.10, X[:, 2])
 
 
-def wet_skin(ob, time):
+def wet_skin(ob, time, arm=False):
     me = ob.data
     X = np.array([v.co for v in me.vertices])
     w = wetness(X, time)
     nrm = np.array([v.normal for v in me.vertices])
-    me.vertices.foreach_set("co", (X - nrm * slim(X, w)[:, None]).astype(np.float32).ravel())
+    me.vertices.foreach_set("co", (X - nrm * (0.012 * w if arm else slim(X, w))[:, None]).astype(np.float32).ravel())
     att = me.attributes["col"]
     C = np.empty(len(att.data) * 4, np.float32)
     att.data.foreach_get("color", C)
     C = C.reshape(-1, 4)
-    C[:, :3] *= 1 + w[:, None] * (np.array((0.77, 0.78, 0.81)) - 1)     # pinkish skin under the parted fur
+    C[:, :3] *= 1 + w[:, None] * (np.array((0.97, 0.985, 1.01)) - 1)
+    if not arm:
+        C[:, :3] /= (1 - w * (1 - P9.eye_shade(X)))[:, None]
+        near = smooth(0.17, 0.11, np.abs(X[:, 0])) * smooth(-0.05, -0.10, X[:, 1]) * smooth(0.16, 0.10, np.abs(X[:, 2] - 0.265))
     att.data.foreach_set("color", C.astype(np.float32).ravel())
     a = me.attributes.new("wet", "FLOAT", "POINT")
     a.data.foreach_set("value", w.astype(np.float32))
@@ -289,8 +305,8 @@ def wet_material(m):
 
     for node in list(nt.nodes):
         if node.type == "BSDF_HAIR_PRINCIPLED":
-            L(lerp(0.36, 0.17), node.inputs["Roughness"])
-            L(lerp(0.65, 0.35), node.inputs["Radial Roughness"])
+            L(lerp(0.36, 0.13), node.inputs["Roughness"])
+            L(lerp(0.65, 0.28), node.inputs["Radial Roughness"])
             L(lerp(0.0, 0.08), node.inputs["Coat"])
             out = node.outputs[0]
             for link in list(out.links):
@@ -306,26 +322,26 @@ def wet_material(m):
 
 
 def water_material():
-    """Mostly see-through with a Fresnel reflection: reads as water over white fur, not as a grey pellet."""
+    """Clear water over white fur: everything behind shows, reflections are only added (never a grey bead)."""
     m = bpy.data.materials.new("water")
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
     new, L = nt.nodes.new, nt.links.new
-    tr, gl, mix, out = (new(k) for k in ("ShaderNodeBsdfTransparent", "ShaderNodeBsdfGlossy",
-                                        "ShaderNodeMixShader", "ShaderNodeOutputMaterial"))
-    tr.inputs["Color"].default_value = (0.90, 0.95, 1.0, 1)
-    gl.inputs["Roughness"].default_value = 0.03
+    tr, gl, add, out = (new(k) for k in ("ShaderNodeBsdfTransparent", "ShaderNodeBsdfGlossy",
+                                        "ShaderNodeAddShader", "ShaderNodeOutputMaterial"))
+    tr.inputs["Color"].default_value = (0.95, 0.98, 1.0, 1)
+    gl.inputs["Roughness"].default_value = 0.02
     lw = new("ShaderNodeLayerWeight")
     lw.inputs["Blend"].default_value = 0.35
     f = new("ShaderNodeMapRange")
-    f.inputs["To Min"].default_value = 0.03
-    f.inputs["To Max"].default_value = 0.85
+    f.inputs["To Min"].default_value = 0.08
+    f.inputs["To Max"].default_value = 0.9
     L(lw.outputs["Facing"], f.inputs["Value"])
-    L(f.outputs[0], mix.inputs[0])
-    L(tr.outputs[0], mix.inputs[1])
-    L(gl.outputs[0], mix.inputs[2])
-    L(mix.outputs[0], out.inputs[0])
+    L(f.outputs[0], gl.inputs["Color"])
+    L(tr.outputs[0], add.inputs[0])
+    L(gl.outputs[0], add.inputs[1])
+    L(add.outputs[0], out.inputs[0])
     return m
 
 
@@ -363,64 +379,72 @@ def add_water(body_bvh, tips, w, time, mat, rng):
     me = drop_mesh(mat)
     if not GLINT or GLINT[0].users == 0:
         GLINT[:] = [drop_mesh(P9.M_GLINT)]
-    amount = {0: 1.0, 25: 0.38, 60: 0.07}.get(int(time), 0.0)
-    # beads hang from the lowest lock tips and the silhouette
-    _, N = surface(body_bvh, tips)
-    score = w * (smooth(0.2, -0.6, N[:, 2]) + 0.6 * smooth(0.45, 0.95, np.abs(N[:, 0])) + 0.12)
-    n = int(30 * amount)
-    if n and score.sum() > 0:
-        for i in rng.choice(len(tips), min(n, (score > 0).sum()), replace=False, p=score / score.sum()):
-            r = float(np.clip(rng.lognormal(math.log(0.0029), 0.35), 0.0018, 0.0062))
-            put_drop(me, tips[i] + np.array((0, 0, -r * 0.9)) + N[i] * r * 0.4, r)
-    # runnels: chains of small beads sliding down the coat, a fat head at the bottom
-    for k, (x, z, length) in enumerate(((-0.075, 0.405, 0.10), (0.118, 0.345, 0.15), (-0.150, 0.250, 0.12),
-                                         (0.045, 0.150, 0.07), (-0.045, 0.130, 0.05))):
-        if amount < 0.2 or k >= int(round(5 * min(0.7, amount * 1.6))):
-            break
-        hit = body_bvh.ray_cast(Vector((x, -1, z)), Vector((0, 1, 0)))
-        if hit[0] is None:
-            continue
-        p = np.array(hit[0])
-        steps = int(length / 0.004)
-        path, rad = [], []
-        for s in range(steps):
-            loc, nor, _, _ = body_bvh.find_nearest(Vector(p))
-            N1, p = np.array(nor), np.array(loc)
-            g = unit(DOWN - N1 * N1.dot(DOWN))
-            p = p + g * 0.004 + unit(np.cross(N1, g)) * rng.normal(0, 0.0014)
-            u = (s + 1) / steps
-            path.append(p + N1 * 0.0095)
-            rad.append(0.0005 + 0.0024 * u ** 1.6)
-        cu = bpy.data.curves.new("runnel", "CURVE")
-        cu.dimensions, cu.bevel_depth, cu.bevel_resolution = "3D", 1.0, 4
-        sp = cu.splines.new("POLY")
-        sp.points.add(len(path) - 1)
-        for pt, q, r in zip(sp.points, path, rad):
-            pt.co = (*q, 1)
-            pt.radius = float(r)
-        cu.materials.append(mat)
-        bpy.context.scene.collection.objects.link(bpy.data.objects.new("runnel", cu))
-        put_drop(me, path[-1], 0.0055)
-    # a few drops in the air under the arms and belly
-    for _ in range(int(0 * amount)):
-        x = float(rng.choice((-1, 1)) * rng.uniform(0.17, 0.27))
-        put_drop(me, (x, float(rng.uniform(-0.12, 0.02)), float(rng.uniform(0.03, 0.13))), float(rng.uniform(0.0025, 0.0042)))
+    amount = float(np.interp(time, (0, 25, 42, 60, 80), (1.0, 0.45, 0.22, 0.07, 0.0)))
+    loc, N = surface(body_bvh, tips)
+    x, y, z = tips[:, 0], tips[:, 1], tips[:, 2]
+    front = smooth(0.02, -0.06, y)
+    chin = front * smooth(0.11, 0.06, np.abs(x)) * smooth(0.06, 0.02, np.abs(z - 0.155))
+    armend = smooth(0.165, 0.2, np.abs(x)) * smooth(0.2, 0.12, z)
+    hem = smooth(0.11, 0.05, z) * smooth(0.012, 0.025, z)
+    edge = smooth(0.55, 0.15, np.abs(N[:, 1]))                      # silhouette tips: drops stand out there
+    score = w * front.clip(0.15) * (1.5 * chin + 4 * armend + 4 * hem + 2 * edge * smooth(0.3, 0.1, z) + 0.08 * smooth(0.5, 0.9, np.abs(N[:, 0])) + 0.004)
+    n = min(int(85 * amount), int((score > 1e-6).sum()))
+    if n:
+        for i in rng.choice(len(tips), n, replace=False, p=score / score.sum()):
+            r = float(np.clip(rng.lognormal(math.log(0.0033), 0.65), 0.0014, 0.0095))
+            put_drop(me, tips[i] + np.array((0, 0, -1.5 * r)) + N[i] * r * 0.9, r)
+    # small crisp sparks lying along the locks
+    spark = w * front * (0.3 + smooth(-0.2, 0.6, N[:, 2]))
+    k = min(int(12 * amount), int((spark > 1e-6).sum()))
+    if k:
+        for i in rng.choice(len(tips), k, replace=False, p=spark / spark.sum()):
+            g = bpy.data.objects.new("spark", GLINT[0])
+            g.location = tips[i] + np.array((0, 0, 0.006)) + N[i] * 0.004
+            s = float(rng.lognormal(math.log(0.0007), 0.4))
+            g.rotation_euler = (float(rng.normal(0, 0.3)), float(rng.normal(0, 0.35)), 0)
+            g.scale = (s * 0.6, s * 0.6, s * 2.6)
+            bpy.context.scene.collection.objects.link(g)
+
+
+def pool_material():
+    """Floor seen through, plus a mirror share that fades out with the "a" attribute: no edge line, never darker."""
+    m = bpy.data.materials.new("pool")
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    new, L = nt.nodes.new, nt.links.new
+    tr, gl, add, out = (new(k) for k in ("ShaderNodeBsdfTransparent", "ShaderNodeBsdfGlossy",
+                                        "ShaderNodeAddShader", "ShaderNodeOutputMaterial"))
+    att = new("ShaderNodeAttribute")
+    att.attribute_name = "a"
+    gl.inputs["Roughness"].default_value = 0.015
+    L(att.outputs["Color"], gl.inputs["Color"])
+    L(tr.outputs[0], add.inputs[0])
+    L(gl.outputs[0], add.inputs[1])
+    L(add.outputs[0], out.inputs[0])
+    return m
 
 
 def puddle(time, rng):
-    k = {0: 1.0, 25: 0.85, 60: 0.6}.get(int(time))
-    if not k:
+    k = float(np.interp(time, (0, 25, 42, 60, 80), (1.0, 0.85, 0.72, 0.55, 0.0)))
+    if k <= 0:
         return
-    n = 96
-    a = np.linspace(0, 2 * math.pi, n, endpoint=False)
-    r = 1 + 0.13 * np.sin(3 * a + 1) + 0.08 * np.sin(7 * a + 2) + 0.04 * np.sin(13 * a)
-    V = [(float(0.235 * k * q * math.cos(x)), float(0.175 * k * q * math.sin(x)), 0.0008) for x, q in zip(a, r)]
-    m = water_material()
-    mix = next(n for n in m.node_tree.nodes if n.type == 'MAP_RANGE')
-    mix.inputs['To Min'].default_value, mix.inputs['To Max'].default_value = 0.0, 0.18
+    a = np.linspace(0, 2 * math.pi, 128, endpoint=False)
+    r = 1 + 0.09 * np.sin(3 * a + 1) + 0.05 * np.sin(7 * a + 2) + 0.025 * np.sin(13 * a)
+    # (radius share, mirror share): a soft bright meniscus near the edge, then nothing
+    rings = ((0.02, 0.30), (0.45, 0.34), (0.75, 0.38), (0.90, 0.42), (0.955, 0.75), (0.985, 0.25), (1.0, 0.0))
+    n = len(a)
+    V, alpha = [], []
+    for s, v in rings:
+        V += [(float(0.27 * k * s * q * math.cos(t)), float(0.23 * k * s * q * math.sin(t)), 0.0009) for t, q in zip(a, r)]
+        alpha += [v] * n
+    F = [[j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i]
+         for j in range(len(rings) - 1) for i in range(n)]
     me = bpy.data.meshes.new("puddle")
-    me.from_pydata(V, [], [list(range(n))])
-    me.materials.append(m)
+    me.from_pydata(V, [], F)
+    att = me.attributes.new("a", "FLOAT_COLOR", "POINT")
+    att.data.foreach_set("color", np.repeat(np.array(alpha, np.float32), 4) )
+    me.materials.append(pool_material())
     bpy.context.scene.collection.objects.link(bpy.data.objects.new("puddle", me))
 
 
@@ -432,6 +456,7 @@ def main():
     water = water_material()
     keep = set(bpy.data.objects)
     for name in A.times.split(","):
+        P9.setup_render(A.samples, name != "sec")
         time = None if name == "sec" else float(name)
         # wet states use more, finer strands; the dry state keeps the validated v10 coat
         P9.G["n_long"], P9.G["n_under"] = (15000, 80000) if time is None else (26000, 150000)
@@ -449,12 +474,12 @@ def main():
             for a in hero.arms:
                 skin = next(v for v in a.values() if isinstance(v, bpy.types.Object) and v.type == "MESH")
                 t2, w2 = wet_hair(a["hair"], mesh_bvh(skin), time, rng, arm=True)
-                wet_skin(skin, time)
+                wet_skin(skin, time, arm=True)
                 tips, w = np.concatenate((tips, t2)), np.concatenate((w, w2))
             k = float(np.mean(w))
             for x, z, e in ((-0.75, 0.62, 10.0), (0.85, 0.40, 8.0), (0.1, 1.0, 1.5)):
                 li = bpy.data.lights.new("streak", "AREA")
-                li.energy, li.size, li.color = e * k * 0.6, 0.07, (1.0, 0.97, 0.94)
+                li.energy, li.size, li.color = e * k * 0.4, 0.05, (1.0, 0.97, 0.94)
                 lo = bpy.data.objects.new("streak", li)
                 lo.location = (x, -0.55, z)
                 lo.rotation_euler = (Vector((0, 0, 0.26)) - lo.location).to_track_quat("-Z", "Y").to_euler()
