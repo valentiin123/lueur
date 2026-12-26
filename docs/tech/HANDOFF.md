@@ -11,8 +11,11 @@ Noolum 0.19.0 (19). Réunit `perf/018-relue`, `art/habitants-loin-relue`, `fix/p
 - Moteur : un fichier de personnages sans texture ne demande plus une liste vide au cœur (`Cooked.decode`).
 - Visibilité du dépôt : uniquement par `~/.hermes/scripts/lueur_public.py <minutes>`.
 
+## Mesuré en CI (run 51914054472)
+Crâne de Pompli 241,216,189 (0.18 : 247,208,169 ; visé 238,219,194), bas 206,187,164 (visé 211,186,160). Ombres un peu moins rouges que la v9 (190,172,155 contre 202,176,155). Halo : aucune tache sur les images, mais aucune vue ne le montre devant le ciel ou l'eau. Robot complet (VPS) : bras court dehors 21 (plafond 11), saut en tournant dehors 1 (0), pièces géométrie 3880 (3660), bras court en pièce 3107 (3095), mouvement : 1 pièce non visitée sur 33 ; aucun plafond relevé ; 0 traversée, coincé, piégé, chute.
+
 ## Non relu par un second agent (règle 4)
-Résolution des fusions, poussée par `walk`, mélange de lumière au seuil, `Cooked.decode`, ligne d'escalier dans `build.py`.
+Teinte, ordre du halo, Résolution des fusions, poussée par `walk`, mélange de lumière au seuil, `Cooked.decode`, ligne d'escalier dans `build.py`.
 
 ## Non prouvé
 Tout sur iPhone 13 : habitants (aspect, mouvement, chauffe, cadence), relais tramés, seuil des portes, escaliers. Plafonds caméra du robot toujours dépassés, aucun relevé.
