@@ -5,6 +5,7 @@ with the cooked asset and the poses of `core/examples/pompli_poses.rs`.
 The scene light and the tone curve are approximations: not an iPhone capture.
 
   xvfb-run -a python scripts/preview_pompli.py poses.bin outdir [shot,...] [--dist=2.2] [--az=20]
+      [--water=fx.bin:0]   (wet coat; fx.bin from `core/examples/pompli_water.rs`)
 """
 import math
 import re
@@ -36,12 +37,13 @@ def glsl(s):
     s = re.sub(r"constant (\w+) &(\w+) = ", r"\1 \2 = ", s)
     s = re.sub(r"constant (\w+) [&*]", r"\1 ", s)
     s = s.replace("static ", "")
-    for a, b in (("float3x3", "mat3"), ("float2", "vec2"), ("float3", "vec3"), ("float4", "vec4"),
+    for a, b in (("float3x3", "mat3"), ("half2", "vec2"), ("float2", "vec2"), ("float3", "vec3"), ("float4", "vec4"),
                  ("half3", "vec3"), ("half", "float"), ("uint", "int"), ("M_PI_F", "PI"), ("atan2", "atan"), ("fract", "fract")):
         s = re.sub(rf"\b{a}\b", b, s)
     s = re.sub(r"\bsaturate\(", "sat(", s)
     s = re.sub(r"(\d)\.?h\b", r"\1.0", s)
     s = s.replace("half_", "halved")
+    s = re.sub(r"select\(vec2\(-1\), vec2\(1\), ([\w.]+) >= 0\.0\)", r"(step(0.0, \1) * 2.0 - 1.0)", s)
     s = re.sub(r"const float (\w+)\[3\] = \{([^}]*)\}((?:, \w+\[3\] = \{[^}]*\})*);",
                lambda m: "".join(f"const float {n}[3] = float[3]({v});" for n, v in
                                  [(m[1], m[2])] + re.findall(r"(\w+)\[3\] = \{([^}]*)\}", m[3])), s)
@@ -54,15 +56,34 @@ HEAD = """#version 330
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod; };
 struct PompliRig { vec4 eyes[8], mouth, drop, bulge, arms[8]; };
-struct Uniforms { mat4 viewProjection; vec4 eye; };
+struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
+struct WaterFx { vec4 body, state, wet[4], film[4], ripples[16], lamps[6], flow; };
+uniform WaterFx fx;
+out vec2 v_water;
+struct PompliWet { float wet, film, run; };
+const float POMPLI_TOP = 0.482;
 uniform PompliPose p[1];
 uniform PompliRig g;
 uniform Uniforms u;
 out vec3 v_world, v_normal, v_albedo, v_glow;
 out float v_gloss;
 """
+
+
+def wet_helpers():
+    """The wet-coat functions of Scene.metal (before the Pompli section)."""
+    whole = (ROOT / "engine/Shaders/Scene.metal").read_text()
+    a = whole.index("static inline float band_value")
+    b = whole.index("// ---------------------------------------------------------------- village", a)
+    c = whole.index("static PompliWet pompli_wet")
+    text = whole[a:b] + whole[c:whole.index("#define POMPLI_INPUTS", c)]
+    text = text.replace("static inline ", "").replace("constant float4 *bands", "float4 bands[4]")
+    return glsl(text).replace("{ 0.0, 0.0, 0.0 }", "PompliWet(0.0, 0.0, 0.0)")
+
+
 COMMON = "\n".join(glsl(block(s)) for s in ("static float3 pompli_deform", "static float3 pompli_turn", "static float3 pompli_world",
                                                "static float3x3 pompli_arm", "static float3 pompli_glow"))
+COMMON = wet_helpers() + "\n" + COMMON
 
 
 def body(name, marker_from, marker_to):
@@ -85,8 +106,11 @@ void main() {
 """ + body("vertex PompliOut pompli_skin_vertex", "vec3 at, before" if False else "float3 at, before", "float3 world =") + """
 """ + emit("pompli_world(at, p[0])") + """
 """ + body("vertex PompliOut pompli_skin_vertex", "float3 albedo =", "o.normal =") + """
-    v_normal = pompli_turn(turned, p[0]); v_albedo = albedo; v_gloss = 0.0;
-    v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain;
+    v_gloss = 0.0; v_water = vec2(0.0);
+    vec3 world = v_world;
+""" + body("vertex PompliOut pompli_skin_vertex", "float3 rest =", "o.albedo =").replace("info.x", "info.x").replace("o.water", "v_water") + """
+    v_normal = pompli_turn(turned, p[0]); v_albedo = wet_albedo(albedo, w.wet);
+    v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.62, 0.53, 0.47), w.wet) + shine;
 }"""
 
 strand = block("vertex PompliOut pompli_strand_vertex")
@@ -102,7 +126,8 @@ void main() {
     float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
     vec3 base, before;
 """ + glsl(strand[strand.index("if (in.part == 0)"):strand.index("before = pompli_world(before + along")]).replace(
-    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace("float(in.phase)", "a_bytes.y") + """
+    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace(
+    "in.part", "int(a_bytes.x)").replace("float(in.phase)", "a_bytes.y") + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
     "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
 """ + emit("world") + """
@@ -110,9 +135,11 @@ void main() {
     vec4 c = a_color / 255.0;
     ivec4 info = ivec4(a_info);
 """ + glsl(strand[strand.index("float dark ="):strand.index("o.normal =")]).replace("float(info.y)", "float(info.y)") + """
-    v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = albedo; v_gloss = 0.0;
+    v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = wet_albedo(albedo, w.wet) * lockShade; v_gloss = 0.0;
+    v_water = vec2(0.0);
     float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
-    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain;
+""" + glsl(strand[strand.index("float3 shine ="):strand.index("o.glow = half3(albedo")]).replace("o.water", "v_water").replace("float(in.phase)", "a_bytes.y") + """
+    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.62, 0.53, 0.47), w.wet) * lockShade + shine;
 }"""
 
 face = block("vertex PompliOut pompli_face_vertex")
@@ -131,13 +158,15 @@ void main() {
 """ + glsl(face[face.index("const float3 albedos"):face.index("o.albedo =")]) + """
     v_albedo = albedos[kind]; v_glow = emits[kind]; v_normal = pompli_turn(normal, p[0]);
     v_gloss = (kind == 0 || kind == 4 || kind == 5) ? 1.0 : 0.0;
+    v_water = vec2(0.0);
 }"""
 
 # Approximation of the engine's dusk light and neutral tone curve.
 PIXEL = """#version 330
 in vec3 v_world, v_normal, v_albedo, v_glow;
 in float v_gloss;
-struct Uniforms { mat4 viewProjection; vec4 eye; };
+in vec2 v_water;
+struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
 uniform Uniforms u;
 out vec4 color;
 void main() {
@@ -148,6 +177,9 @@ void main() {
         vec3 view = normalize(u.eye.xyz - v_world);
         c += vec3(0.25, 0.22, 0.35) * (0.03 + 0.8 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0));
     }
+    vec3 eye = normalize(u.eye.xyz - v_world);
+    c += vec3(1.0, 0.93, 0.82) * v_water.y * wrap;
+    c += vec3(0.25, 0.22, 0.35) * v_water.x * (0.04 + 0.5 * pow(1.0 - clamp(dot(n, eye), 0.0, 1.0), 5.0));
     color = vec4(c, 1.0);
 }"""
 
@@ -241,6 +273,7 @@ def set_pose(prog, q, rig, vp, eye):
         at += s
     put(prog, "u.viewProjection", vp.T)
     put(prog, "u.eye", np.r_[eye, 0])
+    put(prog, "u.sun", np.r_[np.array((-0.5, 0.45, 0.75)) / np.linalg.norm((-0.5, 0.45, 0.75)), 1.0])
 
 
 def camera(dist, az, el, height=0.36, fov=None):
@@ -263,6 +296,10 @@ def main():
     poses = Path(args[0]).read_bytes()
     shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 80, i + 16).copy()
              for i in range(0, len(poses), 336)}
+    fx = np.zeros((33, 4), "f4")
+    if "water" in opt:   # file:index, from `core/examples/pompli_water.rs`
+        path, at = opt["water"].rsplit(":", 1)
+        fx = np.fromfile(path, "<f4").reshape(-1, 33, 4)[int(at)]
     out = Path(args[1]); out.mkdir(parents=True, exist_ok=True)
     rig, skin, skin_i, strands, face, face_i, shapes, skin_far, dome_far, counts = load()
     ctx = moderngl.create_standalone_context(require=330)
@@ -284,6 +321,10 @@ def main():
         msaa.clear(0.035, 0.04, 0.075, 1.0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
+            at = 0
+            for n, k in (("body", 1), ("state", 1), ("wet", 4), ("film", 4), ("ripples", 16), ("lamps", 6), ("flow", 1)):
+                put(prog, f"fx.{n}", fx[at:at + k])
+                at += k
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
         far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
         q[19] = (far * far * (3 - 2 * far), 127, 0, 0)

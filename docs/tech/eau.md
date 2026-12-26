@@ -3,7 +3,7 @@
 25/12/2026. Répond à « Eau et reflets (très important) » (cahier des charges, fin) et précise le §2 de `plan-rendu-suivant.md`.
 **Tous les coûts GPU sont des estimations non mesurées (A15, 1696×782), fiables au mieux à un facteur 2.**
 
-**État : `core/` testé sur le VPS. Swift et Metal non compilés, jamais vus à l’écran. Relecture par un autre agent (règle 4) non faite.** L’eau, les traces et les gouttes sont dans la passe « scène » : pas de chronomètre séparé.
+**État (26/12) : `core/` testé sur le VPS. Swift et Metal non compilés, jamais vus sur iPhone. Le poil mouillé de Pompli n'a été vu que dans l'aperçu `preview_pompli.py` (GLSL, pas du Metal). Relecture par un autre agent (règle 4) non faite.** L'eau, les traces et les gouttes sont dans la passe « scène » : pas de chronomètre séparé.
 
 ## 1. Où vit quoi
 
@@ -51,8 +51,8 @@ Rien ne change à sec : chaque terme vaut 0 et le shader sort sur une seule bran
 | Effet | Algorithme | Coût (mouillé) |
 |---|---|---|
 | Hauteur | `h = z de la racine au repos / 0,482` (sommet du modèle), mêmes 16 tranches ; bras : hauteur de l'épaule + z local. Le CPU prend 0,723 m (`pompli::HEIGHT`) au lieu de 0,9 m | O(1) par sommet |
-| Mèches collées | la racine au repos tombe dans une cellule de 2,2 cm (modèle) ; la pointe est tirée vers l'axe de la cellule (`∝ eau·t²`), longueur conservée (`wet_clump`), puis pend un peu, vent amorti. Sans cuisson ni lecture en plus | ≈ 25 opérations par sommet |
-| Matière | `wet_albedo` ; la lumière intérieure baisse de 18 % au plus | ≈ 8 |
+| Mèches collées | la racine au repos tombe dans une cellule de 3,4 cm (modèle) ; les brins d'une cellule rejoignent une pointe commune, dans l'axe de la cellule, vers le bas et près de la peau (`∝ eau·t`), longueur conservée (`wet_clump`) ; vent amorti. Sans cuisson ni lecture en plus | ≈ 25 opérations par sommet |
+| Matière | `wet_albedo` ; la lumière intérieure baisse de 38 à 53 % (plus chaude), et jusqu'à 42 % de plus entre deux mèches collées (distance à l'axe de la cellule) | ≈ 8 |
 | Eau qui coule | 48 colonnes autour du corps, une sur deux active : tête brillante et traîne au-dessus, `fract(2h + phase + hachage)`. La phase est intégrée sur le CPU (`0,2 + 0,8·film²` par seconde) : le filet descend, sans saut quand le débit change | ≈ 20 par sommet ; O(16) CPU |
 | Reflets sur le poil | lobe le long du brin (`wet_shine`) pour le soleil (ombré) et les 3 lampes proches ; ciel en incidence rasante, dehors seulement | ≈ 60 par sommet, ≈ 123 000 sommets de près : **+0,2 à +0,6 ms, non mesuré** |
 | Reflet de Pompli dans l'eau | le rayon réfléchi (donc déformé par les rides) contre un ellipsoïde à la place du corps, partie émergée ; silhouette lumineuse floue, pas un reflet détaillé | ≈ 20 par pixel d'eau à moins de 2,5 m |
@@ -79,7 +79,9 @@ Rien ne change à sec : chaque terme vaut 0 et le shader sort sur une seule bran
 
 ## 5. Manques connus
 
-- Le héros n'existe pas dans le moteur : ni son reflet, ni ses poils mouillés, ni son intersection avec la surface.
+- L'aperçu montre un poil mouillé lisible mais encore modéré : les mèches de Pompli font 1,6 cm, elles forment peu de pointes. À juger sur iPhone.
+- Seul ce qui passe sous l'eau se mouille (plus les éclaboussures) : avec 0,5 m de fond au plus et Pompli haut de 0,72 m, le sommet de la tête reste presque sec.
+- Reflet de Pompli : une tache lumineuse à sa place, sans visage ni bras. Aperçu : ni l'eau, ni les traces, ni les gouttes.
 - Berges et maisons ne se reflètent pas réellement (ligne de berges simulée).
 - Le mouillage est le même tout autour du corps à hauteur égale.
 - Ruisseau du village : pas d'immersion, pas de courant.

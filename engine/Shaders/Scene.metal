@@ -1017,6 +1017,19 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     float3 color = body * (0.6 + 1.2 * lit) * (1.0 - left) * (1.0 - mirror) + reflection * 0.82 * mirror;
     float alpha = 1.0 - (1.0 - mirror) * left;
     color += lamp_streaks(in.world, r, fx) * max(fresnel, 0.06) * smoothstep(0.0, 0.05, in.depth);
+    // Pompli shines: the reflected ray against an ellipsoid where his body is.
+    if (length(in.world.xz - fx.body.xz) < 2.5) {
+        float3 radii = float3(0.41, 0.50, 0.41) * fx.body.w;
+        float3 o = (in.world - fx.body.xyz - float3(0.0, 0.48 * fx.body.w, 0.0)) / radii;
+        float3 d = r / radii;
+        float along = -dot(o, d) / dot(d, d);
+        if (along > 0.0) {
+            float cover = (1.0 - smoothstep(0.7, 1.15, length(o + d * along))) * smoothstep(0.0, 0.05, in.depth)
+                        * min(2.0 * fresnel + 0.16, 0.6);
+            color = mix(color, float3(1.05, 0.82, 0.52), cover);
+            alpha = mix(alpha, 1.0, cover);
+        }
+    }
     float spark = pow(saturate(dot(r, u.sun.xyz)), 260.0);
     color += float3(6.5, 3.8, 2.0) * spark * lit;
     // Foam: a lacy line at the shore and a second one a little further out.
@@ -1081,7 +1094,7 @@ fragment float4 print_fragment(PrintOut in [[stage_in]], constant Uniforms &u [[
                                texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
     float ragged = noise.sample(tiled, in.world.xz * 2.3).g - 0.5;
     float inside = 1.0 - smoothstep(0.65, 0.95, length(in.corner) + ragged * 0.7);
-    float wet = sqrt(saturate(in.water)) * inside;
+    float wet = sqrt(saturate((in.water - 0.015) / 0.985)) * inside;
     float3 view = normalize(u.eye.xyz - in.world);
     float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(view.y), 5.0);
     float3 mirrored = float3(-view.x + ragged * 0.1, view.y, -view.z);
@@ -1151,7 +1164,7 @@ static inline float3 wet_clump(float3 root, float3 position, float3 guide, float
 
 // Water fills the gaps of the coat: darker, a little more saturated.
 static inline float3 wet_albedo(float3 albedo, float wet) {
-    return mix(albedo, pow(albedo, float3(1.35)) * 0.75, saturate(wet));
+    return mix(albedo, pow(albedo, float3(1.6)) * 0.66, saturate(wet));
 }
 
 // Highlight along the strand, tighter and stronger when wet, plus beads on the
@@ -2186,6 +2199,7 @@ struct PompliOut {
     float3 current, previous, world;
     half3 normal, albedo, glow;
     half gloss;
+    half2 water;   // wet coat: sky sheen, sun glint
 };
 
 // Squash and stretch at constant volume, lean, feet, roll, hop.
@@ -2249,10 +2263,37 @@ static PompliOut pompli_out(float3 world, float3 before, constant Uniforms &u) {
     o.current = (u.current * float4(world, 1)).xyw;
     o.previous = (u.previous * float4(before, 1)).xyw;
     o.gloss = 0.0;
+    o.water = half2(0.0h);
     return o;
 }
 
-#define POMPLI_INPUTS constant Uniforms &u [[buffer(1)]], constant PompliPose *p [[buffer(10)]], \
+constant float POMPLI_TOP = 0.482;   // pompli::TOP
+
+struct PompliWet { float wet, film, run; };
+
+// Water at a rest point. `run`: a rivulet going down, in one column out of two.
+static PompliWet pompli_wet(float3 rest, float h, float height, constant WaterFx &fx) {
+    PompliWet w = { 0.0, 0.0, 0.0 };
+    if (fx.state.y < 0.002 && fx.state.x <= 0.0) { return w; }
+    if (fx.state.x > 0.0 && height < fx.state.w) { w.wet = 1.0; return w; }
+    w.wet = band_value(fx.wet, h);
+    w.film = band_value(fx.film, h);
+    float column = (atan2(rest.y, rest.x) / (2.0 * M_PI_F) + 0.5) * 48.0 + 0.35 * sin(23.0 * h);
+    float id = floor(column);
+    float chance = fract(sin(id * 12.9898) * 43758.5453);
+    if (chance > 0.5) {
+        float phase = fract(2.0 * h + fx.flow.x + 7.31 * chance);
+        float tail = (1.0 - phase) * (1.0 - phase);
+        w.run = tail * tail * smoothstep(0.0, 0.08, phase) * saturate(3.0 * w.film)
+              * saturate(1.0 - 2.4 * abs(fract(column) - 0.5));
+    }
+    return w;
+}
+
+#define POMPLI_INPUTS constant WaterFx &fx [[buffer(9)]], \
+    POMPLI_SCENE
+
+#define POMPLI_SCENE constant Uniforms &u [[buffer(1)]], constant PompliPose *p [[buffer(10)]], \
     constant PompliRig &g [[buffer(11)]]
 
 // p[0] is this frame, p[1] the previous one.
@@ -2294,8 +2335,18 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     PompliOut o = pompli_out(world, pompli_world(before, p[1]), u);
     float3 albedo = mix(c.rgb * c.rgb, float3(1.0, 0.238, 0.402), saturate(0.55 * p[0].look.w * c.a * float(info.x == 0)));
     o.normal = half3(pompli_turn(turned, p[0]));
-    o.albedo = half3(albedo);
-    o.glow = half3(albedo * pompli_glow(at, turned, world, p[0], g, u) * gain);
+    float3 rest = info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x;
+    PompliWet w = pompli_wet(rest, saturate(rest.z / POMPLI_TOP), world.y, fx);
+    float3 shine = float3(0.0);
+    if (w.wet + w.film > 0.004) {
+        float3 view = normalize(u.eye.xyz - world);
+        float3 nw = pompli_turn(turned, p[0]);
+        float glint = pow(saturate(dot(nw, normalize(view + u.sun.xyz))), mix(16.0, 120.0, w.wet));
+        o.water = half2(0.35 * w.wet + 0.4 * w.run, (0.35 * w.wet + 0.6 * w.run) * glint);
+        shine = float3(0.13, 0.17, 0.22) * w.run;
+    }
+    o.albedo = half3(wet_albedo(albedo, w.wet));
+    o.glow = half3(albedo * pompli_glow(at, turned, world, p[0], g, u) * gain * mix(float3(1.0), float3(0.62, 0.53, 0.47), w.wet) + shine);
     return o;
 }
 
@@ -2345,9 +2396,35 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     off += float3(1.0, 0.25, 0.08) * (wind * gust * long_);
     off.z += 0.3 * wind * sin(5.0 * M_PI_F * time + lag) * long_;
 
+    // Water (core/src/water.rs): the coat is heavier, then gathers in locks.
+    float3 rest = in.part == 0 ? root : g.arms[4 * (in.part - 1)].xyz + root;
+    float height = p[0].root.y + base.z * p[0].root.w;
+    PompliWet w = pompli_wet(rest, saturate(rest.z / POMPLI_TOP), height, fx);
+    off *= 1.0 - 0.7 * w.wet;
+
     // Curve through root, middle and tip.
     float3 along = mid * (4.0 * at_u * (1.0 - at_u)) + tip * (at_u * (2.0 * at_u - 1.0)) + off * pow(at_u, 1.6);
     float3 tangent = mid * (4.0 - 8.0 * at_u) + tip * (4.0 * at_u - 1.0);
+    float lockShade = 1.0;   // the gaps between wet locks are dark
+    if (w.wet > 0.004) {
+        // One lock per 3.4 cm cell of the coat: its strands meet on a common tip,
+        // out of the skin and down, so the fur lies flat in pointed locks.
+        float3 lock = (floor(rest / 0.034) + 0.5) * 0.034 - rest;
+        float3 rest_n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+        if (rest_n.z < 0.0) { rest_n.xy = (1.0 - abs(rest_n.yx)) * select(float2(-1), float2(1), rest_n.xy >= 0.0); }
+        rest_n = normalize(rest_n);
+        lock -= rest_n * dot(lock, rest_n);
+        lockShade = 1.0 - 0.42 * w.wet * smoothstep(0.35, 1.0, length(lock) / 0.017);
+        if (in.part == 0) {
+            float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
+            lock = float3(c * lock.x + s * lock.z, lock.y, -s * lock.x + c * lock.z);
+        } else {
+            lock = pompli_arm(p[0], in.part - 1) * lock;
+        }
+        float3 tipward = normalize(0.45 * n + float3(0.0, 0.0, -0.9));
+        float3 guide = base + lock * sqrt(at_u) + tipward * length(along);
+        along = wet_clump(base, base + along, guide, sqrt(at_u), w.wet) - base;
+    }
     float3 at = base + along;
     at.z = max(at.z, 0.0012);
     float3 world = pompli_world(at, p[0]);
@@ -2357,7 +2434,7 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float count = p[0].turn.w, total = p[0].extra.w;
     float edge = min(0.12 * count, total - count) + 1.0;
     float kept = saturate((count - float(iid)) / edge);
-    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept;
+    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept * (1.0 + 0.9 * w.wet);
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
     float lateral = id == 4 ? 0.0 : ((id & 1) ? 1.0 : -1.0);
     float3 offset = side * (radius * lateral * (1.0 - 0.9 * pow(at_u, 1.4)));
@@ -2375,9 +2452,29 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     // The normal of the skin lights the strand; a little of its own side rounds it.
     float3 normal = pompli_turn(n, p[0]);
     o.normal = half3(normalize(normal + side * (0.35 * lateral)));
-    o.albedo = half3(albedo);
+    o.albedo = half3(wet_albedo(albedo, w.wet) * lockShade);
     float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
-    o.glow = half3(albedo * pompli_glow(base + along, n, world, p[0], g, u) * gain);
+    float3 shine = float3(0.0);
+    if (w.wet + w.film > 0.004) {
+        // The sun (shadowed in the fragment) and the three nearest lamps.
+        float3 view = normalize(u.eye.xyz - world);
+        float3 hair = normalize(pompli_turn(tangent, p[0]));
+        float id = float(in.phase) / 255.0;
+        float facing = saturate(dot(normal, u.sun.xyz) + 0.3);
+        o.water = half2(0.22 * w.wet * w.wet + 0.6 * w.run,
+                        (0.7 * wet_shine(hair, view, u.sun.xyz, at_u, w.wet, w.film, id) + 0.35 * w.run) * facing);
+        float lamps = 0.0;
+        for (int i = 0; i < 3; i++) {
+            float4 lamp = fx.lamps[i];
+            float3 to = lamp.xyz - world;
+            float far = length(to);
+            float reach = saturate(1.0 - far / 6.0);
+            if (lamp.w <= 0.0 || reach <= 0.0) { continue; }
+            lamps += wet_shine(hair, view, to / far, at_u, w.wet, w.film, id) * min(lamp.w, 1.0) * reach * reach;
+        }
+        shine = float3(1.0, 0.72, 0.42) * lamps + float3(0.13, 0.17, 0.22) * w.run;
+    }
+    o.glow = half3(albedo * pompli_glow(base + along, n, world, p[0], g, u) * gain * mix(float3(1.0), float3(0.62, 0.53, 0.47), w.wet) * lockShade + shine);
     return o;
 }
 
@@ -2485,6 +2582,7 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
         float3 half_ = albedo * 0.34;
         color = light_in(half_, n, lit, 1.0, indirect(in.world, n, volume, area), u)
               + half_ * lamp_light(in.world, n, volume, area);
+        color += float3(1.0, 0.93, 0.82) * (float(in.water.y) * lit * u.sun.w);
     }
     if (inside > 0.0) {
         float3 room = indoor_light(albedo * 0.34, n, 1.0, 0.6);
@@ -2495,6 +2593,11 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
         float3 view = normalize(u.eye.xyz - in.world);
         float mirror = 0.03 + 0.8 * pow(1.0 - saturate(dot(n, view)), 5.0);
         color += sky_at(reflect(-view, n), sky, 2.0) * mirror;
+    }
+    if (in.water.x > 0.0h && inside < 1.0) {   // the sky in the wet coat
+        float3 view = normalize(u.eye.xyz - in.world);
+        float mirror = float(in.water.x) * (0.04 + 0.5 * pow(1.0 - saturate(dot(n, view)), 5.0));
+        color += sky_at(reflect(-view, n), sky, 2.0) * mirror * (1.0 - inside);
     }
     Surface s;
     // His own grade, fitted on the Metal pictures of 0.18.0 against the v9

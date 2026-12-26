@@ -102,6 +102,9 @@ final class Pompli {
 
     /// Once per frame, after `noolume_frame` and before `noolume_cast` (which
     /// then leaves the stand-in out).
+    /// This frame's water on him (`NoolumeFrame.water`), set by the renderer.
+    var water = NoolumeWaterFx()
+
     func update(game: OpaquePointer, dt: Float, uniforms: NoolumeUniforms) {
         var eye = uniforms.eye
         withUnsafeBytes(of: &eye) { e in
@@ -113,6 +116,7 @@ final class Pompli {
 
     private func bind(_ e: MTLRenderCommandEncoder) {
         let bytes = 2 * MemoryLayout<NoolumePompli>.stride
+        withUnsafeBytes(of: &water) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 9) }
         pose.withUnsafeBytes {
             e.setVertexBytes($0.baseAddress!, length: bytes, index: 10)
             e.setFragmentBytes($0.baseAddress!, length: bytes, index: 10)
