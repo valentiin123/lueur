@@ -172,6 +172,20 @@ Coût par pas : une vingtaine d'opérations, aucune lecture du champ, aucune all
 
 Écartés : lissage seul plus long (demi-vie 0,15 s : 757, géométrie 3 044) ; jeu mécanique sur la cible (PLAY 6 cm : 820, bras court 3 319, au-dessus du plafond) ; gradient adouci seul (836 à 940) ; ne retirer que la part propre du dégagement (882).
 
+### Résultats (mêmes lieux ; pièces + étages, 186 032 images)
+| Mesure (plafond) | 0.19.0 | 0.20.0 | fix/camera-6 |
+|---|---|---|---|
+| Allers-retours > 1 cm (627) | 627 | 977 | 624 |
+| > 3 cm / > 10 cm | 362 / 35 | 503 / 29 | 366 / 28 |
+| Au plus d'affilée | 2 | 3 | 3 |
+| Retour après un pas immobile (> 1 cm de part et d'autre) | 73 | 89 | 125 |
+| Pièces : géométrie (3 660) | 3 880 | 2 603 | 2 704 |
+| Pièces : héros masqué (2 200) | 1 942 | 1 834 | 1 864 |
+| Pièces : bras court (3 095) | 3 107 | 2 890 | 2 906 |
+| Étage : géométrie (1 597) | 626 | 292 | 318 |
+
+Dehors inchangé aux arrondis près (bras court 4, saut 0). Traversées, immobile, piégé, chute : 0 ; le test robot échoue encore sur la seule pièce non atteinte au hasard (32 sur 33, comme avant). Contreparties : un peu plus de vues dans la géométrie qu'en 0.20.0 (+101), et plus de retours séparés par une image immobile. Les comptes diffèrent un peu de la sonde de la 0.20.0 (566 → 943), non commitée. Non jugé à l'œil, non essayé sur iPhone, pas de relecture par un second agent.
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
