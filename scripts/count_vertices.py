@@ -166,7 +166,7 @@ def main():
                     return []
                 return [("village feuillage" if b & 3 == 1 else "village", village[a], b & 3 == 0 and not b & 4)]
             if a < NATURE:
-                return [("plantes", plants[(a, b)], False)]
+                return [("plantes", plants[(a, b & 3)], False)]
             kit, level = kits[a - NATURE], b & 3
             if level >= len(kit["lods"]):
                 return [("imposteurs", None, False)]
