@@ -122,6 +122,8 @@ pub struct Water {
     /// Which feet touch the ground, once the character reports them.
     down: [bool; 2],
     own_feet: bool,
+    /// Seconds left of the spray of a plunge.
+    spray: f32,
     wading: bool,
     level: f32,
     time: f32,
@@ -158,6 +160,7 @@ impl Water {
             phase: 0.0,
             down: [true; 2],
             own_feet: false,
+            spray: 0.0,
             wading: false,
             level: 0.0,
             time: 0.0,
@@ -268,6 +271,16 @@ impl Water {
             self.ring(x, z, 1.0);
             self.splash(surface, actor.speed, 8 + (actor.speed * 4.0) as usize);
             self.paddled = 0.0;
+            self.spray = 0.5;
+        }
+        // Game choice: the spray of the plunge wets him up to the crown.
+        if self.spray > 0.0 {
+            self.spray -= dt;
+            let ease = (dt * 10.0).min(1.0);
+            for i in 0..BANDS {
+                self.soak[i] += (0.65 - self.soak[i]).max(0.0) * ease;
+                self.film[i] += (0.4 - self.film[i]).max(0.0) * ease;
+            }
         }
         self.paddled += moved;
         self.still += dt;
@@ -528,11 +541,11 @@ mod tests {
     }
 
     #[test]
-    fn immersion_wets_only_what_is_under() {
+    fn immersion_soaks_what_is_under_and_the_plunge_sprays_the_rest() {
         let mut w = Water::new(0.9);
         stand(&mut w, 1.0, -0.45);
         assert!(w.soak[..8].iter().all(|&s| s > 0.99), "{:?}", w.soak);
-        assert!(w.soak[9..].iter().all(|&s| s == 0.0), "{:?}", w.soak);
+        assert!(w.soak[9..].iter().all(|&s| s > 0.55 && s <= 0.66), "{:?}", w.soak);
         assert!((w.fx().state[0] - 0.45).abs() < 1e-6);
     }
 

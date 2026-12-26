@@ -10,7 +10,7 @@ final class Pompli {
     private struct States {
         let skin, strand, face: MTLRenderPipelineState
         let skinFade, strandFade, faceFade: MTLRenderPipelineState
-        let light, shadow: MTLRenderPipelineState
+        let light, shadow, drip: MTLRenderPipelineState
     }
 
     private var states: [Int: States] = [:]
@@ -69,7 +69,7 @@ final class Pompli {
     }
 
     private static func make(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> States {
-        enum Blend { case opaque, add, multiply }
+        enum Blend { case opaque, add, multiply, over }
         func state(_ vertex: String, _ fragment: String, _ blend: Blend = .opaque) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
@@ -81,7 +81,7 @@ final class Pompli {
             if blend != .opaque {
                 let c = d.colorAttachments[0]!
                 c.isBlendingEnabled = true
-                c.sourceRGBBlendFactor = blend == .add ? .one : .zero
+                c.sourceRGBBlendFactor = blend == .multiply ? .zero : .one
                 c.destinationRGBBlendFactor = blend == .add ? .one : .oneMinusSourceAlpha
                 c.sourceAlphaBlendFactor = .zero
                 c.destinationAlphaBlendFactor = .one
@@ -97,7 +97,8 @@ final class Pompli {
             strandFade: state("pompli_strand_vertex", "pompli_fade_fragment"),
             faceFade: state("pompli_face_vertex", "pompli_fade_fragment"),
             light: state("pompli_quad_vertex", "pompli_light_fragment", .add),
-            shadow: state("pompli_quad_vertex", "pompli_shadow_fragment", .multiply))
+            shadow: state("pompli_quad_vertex", "pompli_shadow_fragment", .multiply),
+            drip: state("pompli_drip_vertex", "pompli_drip_fragment", .over))
     }
 
     /// Once per frame, after `noolume_frame` and before `noolume_cast` (which
@@ -188,5 +189,11 @@ final class Pompli {
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1, baseInstance: 2)
         e.setRenderPipelineState(set.light)
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
+        // Drops at the chin, the hands and the belly: nothing to draw when dry.
+        if water.state.1 > 0.002 {
+            rig.withUnsafeBytes { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 11) }
+            e.setRenderPipelineState(set.drip)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 6)
+        }
     }
 }

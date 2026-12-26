@@ -60,7 +60,8 @@ struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
 struct WaterFx { vec4 body, state, wet[4], film[4], ripples[16], lamps[6], flow; };
 uniform WaterFx fx;
 out vec2 v_water;
-struct PompliWet { float wet, film, run; };
+struct PompliWet { float wet, film; };
+struct PompliLock { vec3 seed; float id; };
 const float POMPLI_TOP = 0.482;
 uniform PompliPose p[1];
 uniform PompliRig g;
@@ -78,7 +79,8 @@ def wet_helpers():
     c = whole.index("static PompliWet pompli_wet")
     text = whole[a:b] + whole[c:whole.index("#define POMPLI_INPUTS", c)]
     text = text.replace("static inline ", "").replace("constant float4 *bands", "float4 bands[4]")
-    return glsl(text).replace("{ 0.0, 0.0, 0.0 }", "PompliWet(0.0, 0.0, 0.0)")
+    text = text.replace("{ 0.0, 0.0 }", "PompliWet(0.0, 0.0)").replace("{ x, 0.0 }", "PompliLock(x, 0.0)")
+    return glsl(text)
 
 
 COMMON = "\n".join(glsl(block(s)) for s in ("static float3 pompli_deform", "static float3 pompli_turn", "static float3 pompli_world",
@@ -108,9 +110,9 @@ void main() {
 """ + body("vertex PompliOut pompli_skin_vertex", "float3 albedo =", "o.normal =") + """
     v_gloss = 0.0; v_water = vec2(0.0);
     vec3 world = v_world;
-""" + body("vertex PompliOut pompli_skin_vertex", "float3 rest =", "o.albedo =").replace("info.x", "info.x").replace("o.water", "v_water") + """
-    v_normal = pompli_turn(turned, p[0]); v_albedo = wet_albedo(albedo, w.wet);
-    v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.62, 0.53, 0.47), w.wet) + shine;
+""" + body("vertex PompliOut pompli_skin_vertex", "float3 rest =", "o.albedo =").replace("o.water", "v_water") + """
+    v_normal = pompli_turn(turned, p[0]); v_albedo = albedo * mix(vec3(1.0), vec3(0.70, 0.58, 0.48), soaked);
+    v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.66, 0.55, 0.46), soaked);
 }"""
 
 strand = block("vertex PompliOut pompli_strand_vertex")
@@ -127,19 +129,19 @@ void main() {
     vec3 base, before;
 """ + glsl(strand[strand.index("if (in.part == 0)"):strand.index("before = pompli_world(before + along")]).replace(
     "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace(
-    "in.part", "int(a_bytes.x)").replace("float(in.phase)", "a_bytes.y") + """
+    "in.part", "int(a_bytes.x)").replace("float(in.phase)", "a_bytes.y").replace("float(uchar4(in.info).x)", "a_info.x") + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
     "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
 """ + emit("world") + """
     if (kept <= 0.0) gl_Position = vec4(0, 0, -2, 1);
     vec4 c = a_color / 255.0;
     ivec4 info = ivec4(a_info);
-""" + glsl(strand[strand.index("float dark ="):strand.index("o.normal =")]).replace("float(info.y)", "float(info.y)") + """
-    v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = wet_albedo(albedo, w.wet) * lockShade; v_gloss = 0.0;
+""" + glsl(strand[strand.index("c = mix(c, float4(0.896"):strand.index("o.normal =")]).replace("uchar4 info = uchar4(in.info);", "") + """
+    v_normal = normalize(normal + side * (0.35 * (1.0 - soaked) * lateral)); v_albedo = albedo * mix(vec3(1.0), vec3(0.70, 0.58, 0.48), soaked) * lockShade; v_gloss = 0.0;
     v_water = vec2(0.0);
-    float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
-""" + glsl(strand[strand.index("float3 shine ="):strand.index("o.glow = half3(albedo")]).replace("o.water", "v_water").replace("float(in.phase)", "a_bytes.y") + """
-    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.62, 0.53, 0.47), w.wet) * lockShade + shine;
+    float gain = 2.0 * c.a * mix(0.80 + 0.55 * at_u, 1.0, soaked) / 1.075;
+""" + glsl(strand[strand.index("float3 shine ="):strand.index("o.glow = half3(albedo")]).replace("o.water", "v_water") + """
+    v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain * mix(vec3(1.0), vec3(0.66, 0.55, 0.46), soaked) * lockShade + shine;
 }"""
 
 face = block("vertex PompliOut pompli_face_vertex")
@@ -160,6 +162,27 @@ void main() {
     v_gloss = (kind == 0 || kind == 4 || kind == 5) ? 1.0 : 0.0;
     v_water = vec2(0.0);
 }"""
+
+def drip():
+    s = block("vertex PompliDrip pompli_drip_vertex")
+    s = s[s.index("const float3 places[6]"):s.index("PompliDrip o;")]
+    s = re.sub(r"const float3 places\[6\] = \{(.*?)\};", r"const vec3 places[6] = vec3[6](\1);", s, flags=re.S)
+    return glsl(s).replace("float3(", "vec3(").replace("uint arm", "int arm").replace("int(iid) - 1", "iid - 1").replace(
+        "float(iid)", "float(iid)").replace("(id & 1)", "(id & 1) != 0").replace("(id & 2)", "(id & 2) != 0")
+
+
+DRIP = HEAD.replace("out float v_gloss;", "out vec2 v_at;\nout float v_alpha;") + COMMON + """
+void main() {
+    int id = gl_VertexID, iid = gl_InstanceID;
+""" + drip() + """
+    gl_Position = u.viewProjection * vec4(world, 1.0);
+    v_at = corner; v_alpha = sat(4.0 * water);
+}"""
+BEAD = block("fragment float4 pompli_drip_fragment")
+BEAD = "#version 330\nin vec2 v_at;\nin float v_alpha;\nout vec4 color;\nfloat sat(float x) { return clamp(x, 0.0, 1.0); }\nvoid main() {\n" + glsl(
+    BEAD[BEAD.index("float r ="):BEAD.index("return ")]).replace("in.at", "v_at").replace("in.alpha", "v_alpha") + \
+    "color = vec4(body * inside, cover);\n}"
+
 
 # Approximation of the engine's dusk light and neutral tone curve.
 PIXEL = """#version 330
@@ -327,7 +350,8 @@ def main():
                 at += k
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
         far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
-        q[19] = (far * far * (3 - 2 * far), 127, 0, 0)
+        t = min(max((float(fx[1, 1]) - 0.03) / 0.82, 0.0), 1.0)
+        q[19] = (far * far * (3 - 2 * far), t * t * (3 - 2 * t), 0, 0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
         skin_vao(ctx, progs[0], skin, skin_far if q[19, 0] >= 1 else skin_i).render()
@@ -344,6 +368,17 @@ def main():
                                   "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1)},
                 instanced=True)
         h.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=count)
+        if fx[1, 1] > 0.002:
+            bead = ctx.program(vertex_shader=DRIP, fragment_shader=BEAD)
+            set_pose(bead, q, rig, vp, eye)
+            at = 0
+            for n, k in (("body", 1), ("state", 1), ("wet", 4), ("film", 4), ("ripples", 16), ("lamps", 6), ("flow", 1)):
+                put(bead, f"fx.{n}", fx[at:at + k])
+                at += k
+            ctx.enable(moderngl.BLEND)
+            ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA
+            ctx.vertex_array(bead, []).render(moderngl.TRIANGLE_STRIP, vertices=4, instances=6)
+            ctx.disable(moderngl.BLEND)
         ctx.copy_framebuffer(fbo, msaa)
         img = np.frombuffer(target.read(), "f4").reshape(size, size, 4)[::-1, :, :3]
         # Halo, as `pompli_quad_vertex`: a soft warm disc behind him, only where he is not.

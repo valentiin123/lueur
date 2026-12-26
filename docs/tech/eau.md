@@ -66,8 +66,8 @@ Rien ne change à sec : chaque terme vaut 0 et le shader sort sur une seule bran
 
 | Effet | Algorithme | Coût (mouillé seulement) |
 |---|---|---|
-| Silhouette | `lod.y` = humidité moyenne (CPU) ; dans `pompli_deform`, largeur et profondeur au repos × (1 − 0,10·lod.y) : peau, mèches et visage ensemble. Bras : peau et racines rentrées de 7 mm (modèle) le long de la normale | O(1) par sommet |
-| Mèches | voisin le plus proche sur une grille de 3 cm à germes décalés et pondérés (8 cases) : tailles variées, pas de motif. La pointe et le milieu du brin vont vers une pointe commune, le long de la peau vers le bas (tangente), longueur propre à la mèche, courbure légère ; `mix` avec le brin sec | ≈ 150 opérations par sommet de mèche, ≈ 110 000 sommets : **+0,3 à +0,8 ms, non mesuré** |
+| Silhouette | `lod.y` = humidité moyenne (CPU) ; dans `pompli_deform`, largeur et profondeur au repos × (1 − 0,14·lod.y) : peau, mèches et visage ensemble. Bras : peau et racines rentrées de 7 mm (modèle) le long de la normale | O(1) par sommet |
+| Mèches | voisin le plus proche sur une grille de 3 cm à germes décalés et pondérés (8 cases) : tailles variées, pas de motif. La pointe et le milieu du brin vont vers une pointe commune, le long de la peau vers le bas (tangente), longueur propre à la mèche (10 à 46 mm, surtout courtes), courbure, raies sombres ; les brins du rouge des joues ne se rassemblent presque pas ; `mix` avec le brin sec | ≈ 150 opérations par sommet de mèche, ≈ 110 000 sommets : **+0,3 à +0,8 ms, non mesuré** |
 | Yeux | brin dont le milieu ou la pointe mouillés approcheraient un œil : raccourci en fondu | ≈ 15 |
 | Matière | teinte du brin ramenée vers la moyenne du poil, assombrie chaud ; plus de perle ni de lobe par brin | ≈ 10 |
 | Reflets | une bande fine par mèche, à la position en travers qui renvoie la lumière : continue d'un bout à l'autre ; soleil et 3 lampes ; l'eau qui coule est un passage clair qui descend la mèche | ≈ 40 |
@@ -94,9 +94,9 @@ Remplace, pour les mèches, la grille de la passe 1 (`wet_clump`, motif visible,
 
 ## 5. Manques connus
 
-- L'aperçu montre un poil mouillé lisible mais encore modéré : les mèches de Pompli font 1,6 cm, elles forment peu de pointes. À juger sur iPhone.
-- Seul ce qui passe sous l'eau se mouille (plus les éclaboussures) : avec 0,5 m de fond au plus et Pompli haut de 0,72 m, le sommet de la tête reste presque sec.
-- Reflet de Pompli : une tache lumineuse à sa place, sans visage ni bras. Aperçu : ni l'eau, ni les traces, ni les gouttes.
+- Aperçu passe 2 : plus mince, plus sombre, en mèches, gouttes visibles, mais les mèches restent anguleuses (rubans de 5 sommets) et un regard extérieur y voit encore en partie de la paille (4 à 5 sur 10). À juger sur iPhone.
+- Avec 0,5 m de fond au plus, la tête n'est mouillée que par la gerbe d'entrée (choix de jeu).
+- Reflet de Pompli : une tache lumineuse à sa place, sans visage ni bras. Aperçu : ni l'eau, ni les traces, ni les gouttes en vol (seules les gouttes pendantes).
 - Berges et maisons ne se reflètent pas réellement (ligne de berges simulée).
 - Le mouillage est le même tout autour du corps à hauteur égale.
 - Ruisseau du village : pas d'immersion, pas de courant.

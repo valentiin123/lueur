@@ -39,7 +39,12 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
         h.game.water.foot(i, pompli.grounded(i, input.airborne), pompli.sole(i), player.yaw);
     }
     unsafe {
-        out.write_unaligned(pompli.uniform);
-        out.add(1).write_unaligned(pompli.previous);
+        // `lod.y`: how soaked he is, for the coat to hug the body.
+        let t = ((h.game.water.wetness() - 0.03) / 0.82).clamp(0.0, 1.0);
+        let (mut now, mut before) = (pompli.uniform, pompli.previous);
+        now.lod[1] = t * t * (3.0 - 2.0 * t);
+        before.lod[1] = now.lod[1];
+        out.write_unaligned(now);
+        out.add(1).write_unaligned(before);
     }
 }
