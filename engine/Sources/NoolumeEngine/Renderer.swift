@@ -125,6 +125,8 @@ public final class Renderer {
     private var grassList: [(buffer: MTLBuffer, params: GrassParams, states: Int)] = []
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
+    /// Size of the last image drawn into, for the memory report.
+    private var outputBytes = 0
     /// The first targets, made beside the loading; read after `group`.
     private final class Early {
         let group = DispatchGroup()
@@ -179,6 +181,39 @@ public final class Renderer {
     /// Mean GPU time of each pass since the last reset.
     public var passReport: String {
         (timer.map { $0.report } ?? "temps par passe : non mesurable sur ce GPU") + "\n" + loadReport
+    }
+
+    /// Metal memory by owner. Walks every resource: for the panel, not per frame.
+    public var memoryReport: String {
+        var tally = MemoryTally()
+        if let scanned {
+            var textures: [MTLResource?] = [scanned.impostorAlbedo, scanned.impostorNormal]
+            for a in scanned.arrays + [scanned.ground] {
+                textures += [a.albedo, a.normal, a.orm] as [MTLResource?]
+            }
+            tally.add("textures nature", textures)
+            tally.add("géométrie nature", [scanned.vertices, scanned.indices])
+        }
+        if let village {
+            tally.add("textures village", [village.albedo, village.normal, village.foliage, village.orm, village.light])
+            tally.add("géométrie village", [village.vertices, village.indices, village.halos, village.smoke])
+        }
+        tally.add("personnages", (characters?.resources ?? []) + (pompli?.resources ?? []))
+        tally.add("plantes et indices du sol", plants.resources + [nodeIndices])
+        tally.add("ombres", [shadowNear, shadowFar])
+        tally.add("ciel, bruit, tons, contact", [sky, noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
+        tally.add("nœuds de sol", nodeCache.resources)
+        tally.add("cache d'herbe", grassCache.resources)
+        tally.add("herbe par image", (bladeStates + bladeLists + grassArgs).map { $0 as MTLResource? })
+        tally.add("instances", (instanceBuffers + villageBuffers).map { $0 as MTLResource? })
+        if let targets {
+            tally.add("cibles 3D", [targets.color, targets.resolved, targets.motion, targets.depth])
+            // Counted above when nothing upscales (same texture as `resolved`).
+            tally.add("sortie MetalFX", [targets.image])
+        }
+        // The layer keeps three drawables (`maximumDrawableCount`).
+        tally.add("images d'écran", bytes: outputBytes * 3)
+        return tally.report(total: device.currentAllocatedSize)
     }
 
     /// What the vertex stage of the last frame was given.
@@ -1108,6 +1143,7 @@ public final class Renderer {
         guard let destination = target() else { throw EngineError("no drawable") }
         let last = MTLRenderPassDescriptor()
         last.colorAttachments[0].texture = destination
+        outputBytes = destination.allocatedSize
         last.colorAttachments[0].loadAction = .dontCare
         last.colorAttachments[0].storeAction = .store
         timer?.attach(last, .final, slot: slot)

@@ -57,3 +57,12 @@ final class ContactMap {
         }
     }
 }
+
+extension ContactMap {
+    /// The map in use and the one waiting to replace it, for the memory report.
+    var resources: [MTLResource?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return [texture, ready?.0]
+    }
+}

@@ -147,3 +147,13 @@ final class Characters {
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(frame.blob_count))
     }
 }
+
+extension Characters {
+    /// Geometry, textures and per-frame buffers, for the memory report.
+    var resources: [MTLResource?] {
+        var all: [MTLResource?] = [geometry, white]
+        all += textures.map { $0 as MTLResource? }
+        all += (palettes + shadows).map { $0 as MTLResource? }
+        return all
+    }
+}
