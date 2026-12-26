@@ -186,3 +186,21 @@ Ce qu'il faudrait : un essai à 81 830 mèches (245 490 triangles de poil, fichi
 Relevé à la relecture : le halo de la passe 2 était dessiné avant le ciel, qui le recouvrait ; il passe après (`Renderer.swift`). Le code de cette section n'a pas été relu par un tiers.
 
 `check_pompli_lod.py` (sans le voile) : niveau continu à 4,6 m, 1,43 % des pixels à plus de 4/255 ; à 6 m, 1,49 %.
+
+## 11. Trois pistes restantes (écrit avant le code, 26/12)
+
+### Aperçu GLSL contre rendu Metal (0.18.0, artefact `engine` du run 51895862079, `render/pompli`)
+
+Même forme, visage et proportions. Lumière et teinte **non fidèles** : RVB crâne / flanc gauche / flanc droit, Metal 247,207,169 / 213,177,144 / 215,179,148 ; aperçu 227,193,164 / 205,172,146 / 184,155,133 ; référence v9 238,219,194 / 208,184,163 / 203,181,163. Le Metal est plus chaud et plus clair, crâne brûlé (grain 1,0 contre 3,1), flanc droit bien moins ombré, sans halo visible ; l'aperçu a un poil plus piquant. Décor, caméra et taille du héros diffèrent aussi (MSAA dans les deux cas, pas MetalFX). L'aperçu juge donc la **forme** du poil, pas la couleur ni la lueur finales.
+
+### Algorithmes et coûts (N = 22 024 mèches de 3 triangles ; base = §10, voile compris)
+
+| piste | algorithme | coût ajouté par image (estimé) |
+|---|---|---|
+| 1. ombre entre mèches | carte de profondeur 384² du héros vue du soleil (peau + mèches opaques, sans pixel shader) ; au sommet, 4 lectures, T = exp(-80 · épaisseur en m) ; T ne multiplie que le soleil | +1 passe : ~76 k triangles, ~170 k sommets, 0,1 à 0,3 M fragments de profondeur ; 4 lectures × ~165 k sommets ; 295 Ko ; 0 pixel ombré de plus ; O(sommets) |
+| 2. lumière transmise | même carte ; au sommet, lueur = albédo · soleil · exp(-35 · épaisseur) · (0,35 + 0,65 · max(0, -V·L)⁴) · bord | la passe de 1 (partagée) + environ 10 opérations par sommet ; 0 pixel de plus |
+| 3a. lissées | ruban de 9 sommets (7 triangles) au lieu de 5 | triangles de poil × 2,33 ; sommets × 1,8 ; O(N) |
+| 3b. fines | 3 N mèches, largeur × 0,45 | triangles × 3, sommets × 3, +1,8 Mo ; plus de pixels de bord |
+| 3c. fines et lissées | 3a + 3b | triangles × 7 (~460 k au lieu de 66 k) |
+
+Écartés : cartes d'opacité profondes (plusieurs passes ou cibles) ; ombre par pixel (lectures multipliées par le surdessin) ; mèches transparentes triées (tri par image). Limite de 3 : MetalFX temporel n'a qu'un échantillon par pixel ; à l'arrêt son accumulation approche le suréchantillonnage de l'aperçu (4×), en mouvement non.
