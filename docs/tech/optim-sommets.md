@@ -281,3 +281,30 @@ entrées) ; courbe de Morton (moins bon).
 |---|---|---|
 | rangées | 2376 / 2376 | 2520 / 2448 / 1699 |
 | bandes de 6 | 1518 / 1518 | 1823 / 1651 / 1588 |
+
+### Village : ordre des triangles dans une grappe (écrit avant le code)
+La coupe en grappes garde l'ordre de la source, peu favorable à la réutilisation. À la cuisson seulement
+(`village_parts.py`) : dans chaque grappe (et chaque petit maillage, eau exclue), `meshopt_optimizeVertexCache`,
+puis chaque groupe de triangles coplanaires qui se recouvrent reprend son ordre d'origine dans les places que
+meshoptimizer lui a données. Mêmes triangles, mêmes grappes, mêmes boîtes, mêmes sommets. Coût : O(triangles)
+à la cuisson ; rien par image. Écarté : optimiser avant la coupe (la coupe reforme l'ordre) ; fusionner des
+sommets (identiques < 0,06 %). Préalable à l'identité : `test_village_parts.py`, 0 paire coplanaire inversée.
+
+### Résultats (VPS, 8 vues, k sommets transformés par image selon le modèle de cache ; iPhone non mesuré)
+| Scène | FIFO 16 | FIFO 32 | lots de 32 | lots de 64 |
+|---|---|---|---|---|
+| Village + feuillage | 381 → 325 | 343 → 323 | 378 → 336 | 350 → 329 |
+| Sol (41 nœuds) | 98 → 62 | 98 → 62 | 104 → 75 | 101 → 68 |
+
+Total de la scène (FIFO 32, herbe estimée après rejet) : environ 1 070 k → 1 015 k, soit −5 % ; −7 à −8 % avec
+FIFO 16 ou des lots de 32. Gain en temps **estimé**, 0,2 à 0,5 ms sur les 5,3 à 6,8 ms de « scène sommets ».
+Sol dans les ombres, par redessin, même rapport (−36 % en FIFO) ; village dans les ombres : non compté.
+Le compte de sommets du panneau (maillages soumis) ne change pas : comparer « scène sommets » sur iPhone.
+
+Identité : sol, mêmes triangles, mêmes sommets dans le même ordre (test
+`node_grid_is_the_row_major_one_in_another_order`) ; village, `test_village_parts.py` sur le paquet de l'IPA
+0.18.0, étendu aux petits maillages : 137 646 paires coplanaires, **0 inversée** (sans les groupes : 25 601,
+échec). Restent théoriques les égalités de profondeur sur une arête ou une intersection. Image non comparée ;
+relecture règle 4 à faire. Le village ne change qu'à la prochaine cuisson (`village_parts.py` est dans la clé
+de cache CI) ; cuisson plus longue, non chronométrée. Plantes et nature : déjà à un défaut par sommet.
+`count_vertices.py` corrigé (bit « plante pleine » de `lod`).
