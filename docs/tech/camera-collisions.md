@@ -153,6 +153,25 @@ Code relu, aucune correction. Refait sur le VPS (même village cuit 0.19) : les 
 
 Saut de vue en pièce, mesuré image par image (186 278 images, sonde temporaire non commitée), avant → après : direction au plus 3,4° → 3,4° ; déplacement de l'œil par rapport à la tête au plus 0,35 → 0,35 m (la limite `EYE_SPEED`) ; images au-delà de 0,25 m 1 416 → 1 174. Allers-retours de plus de 1 cm : 566 → 943 (plus de 3 cm : 341 → 490 ; plus de 10 cm : 29 → 29), au plus 3 d'affilée (avant : 2). Pas de tremblement soutenu ; non jugé à l'œil sur iPhone.
 
+## Tremblement de l'œil dedans (fix/camera-6)
+
+Aller-retour : deux pas de suite de l'œil, par rapport à la tête, qui se contredisent (produit scalaire négatif), tous deux de plus de 1 cm. Compté par le robot (`Shake`), pièces et étages, village cuit 0.19, mêmes 4 284 lieux.
+
+### Attribution (chaque ajout de la 0.20 coupé seul, > 1 cm pièces + étages)
+| Coupé | rien | dégagement de l'œil | sol en avance | descente lente | minimum de porte |
+|---|---|---|---|---|---|
+| Allers-retours | 977 | **600** | 977 | 977 | 1 026 |
+
+La 0.19.0 en a 627. La cause est le dégagement de l'œil : sa correction, jusqu'à 2,5 cm par image, contredit le mouvement du bras puis le laisse reprendre. Le couper remet la caméra dans la géométrie (2 603 → 3 873, plafond 3 660) : il reste.
+
+### Algorithme (retenu après essais, écrit avant le code final)
+1. La cible du dégagement est lissée une première fois (demi-vie 0,02 s) avant le lissage existant (0,06 s) : une cible qui change d'un coup ne donne plus un à-coup.
+2. Dedans, si le pas net de l'œil revient sur le pas précédent (`pas · avant < 0`), le dégagement retire cette composante, sans dépasser sa vitesse (1,5 m/s, soit 2,5 cm par image). Il absorbe donc aussi un petit recul venu du bras. Un vrai demi-tour passe à l'image suivante : le pas précédent n'a alors plus de composante qui s'y oppose.
+
+Coût par pas : une vingtaine d'opérations, aucune lecture du champ, aucune allocation, 24 octets d'état (cible lissée, dernier pas). Dehors et GPU : rien.
+
+Écartés : lissage seul plus long (demi-vie 0,15 s : 757, géométrie 3 044) ; jeu mécanique sur la cible (PLAY 6 cm : 820, bras court 3 319, au-dessus du plafond) ; gradient adouci seul (836 à 940) ; ne retirer que la part propre du dégagement (882).
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 
