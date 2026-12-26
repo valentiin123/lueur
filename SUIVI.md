@@ -46,3 +46,4 @@
 | Pompli mouillé | 2e passe (feat/mouille d1d2ad7) pas convaincante, hors 0.23 ; 3e essai avec mèches préparées à la cuisson (feat/mouille-2) | sa-0-a9faa64d |
 | Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
+| **GitHub a désactivé le dépôt (26/12)** : plus de push, de CI ni de passage en public tant que GitHub n’a pas répondu à Valentin ; la 0.23.0 attend (release/0.23, local) | bloqué | Valentin |
