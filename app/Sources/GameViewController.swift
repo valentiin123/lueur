@@ -23,6 +23,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var panelMs = 0.0
     private var slowCommands = 0, lostFrames = 0
     private var frames = 0
+    /// The last frames as the GPU and the screen saw them, for a slow frame.
+    private var history = FrameHistory()
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
     private var info = FrameInfo()
@@ -86,10 +88,15 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             else { throw EngineError("village absent de l'application") }
             guard let nature = Bundle.main.url(forResource: "nature", withExtension: "nnat")
             else { throw EngineError("nature absente de l'application") }
+            // Drawable size of a landscape-only app; a wrong guess only means
+            // the first frame makes its own targets.
+            let bounds = UIScreen.main.bounds.size, scale = UIScreen.main.scale
+            let output = (width: Int(max(bounds.width, bounds.height) * scale),
+                          height: Int(min(bounds.width, bounds.height) * scale))
             // Loaded off the main thread: the launch picture stays up and the
             // app keeps answering while the world is read and compiled.
             DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-                let made = Result { try Renderer(device: device, library: library, settings: settings, village: village, nature: nature) }
+                let made = Result { try Renderer(device: device, library: library, settings: settings, village: village, nature: nature, output: output) }
                 DispatchQueue.main.async { self?.ready(made) }
             }
         } catch {
@@ -306,6 +313,14 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         frames += 1
         let sent = CACurrentMediaTime()
         let sentAt = now - firstDraw
+        let number = frames
+        history.sent(number)
+        #if !targetEnvironment(simulator)
+        drawable.addPresentedHandler { [weak self] shownDrawable in
+            let shown = shownDrawable.presentedTime
+            DispatchQueue.main.async { self?.history.shown(number, after: shown > 0 ? (shown - sent) * 1000 : -1) }
+        }
+        #endif
         commands.addCompletedHandler { [weak self] done in
             // Same time base as CACurrentMediaTime.
             let late = (done.gpuEndTime - sent) * 1000
@@ -313,6 +328,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             let error = done.error?.localizedDescription
             DispatchQueue.main.async {
                 self?.gpuMs = gpu
+                self?.history.done(number, after: late, gpu: Double(gpu))
                 if gpu > 50 || late > 100, let self, self.slowCommands < 100 {
                     self.slowCommands += 1
                     Journal.shared.log(String(format: "GPU lent : exécution %.1f ms, fin %.1f ms après l'envoi, à %.1f s",
@@ -392,6 +408,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         let run = renderer.text(1)
         return (run.isEmpty ? "hors essai" : run) + " · \(fps) i/s demandés"
             + (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · économie d'énergie" : "")
+            + history.text
     }
 
     /// The first 3D frame is done: drop the launch image.
