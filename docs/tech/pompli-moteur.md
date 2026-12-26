@@ -119,3 +119,14 @@ Réglages retenus après rendus, là où ils s'écartent du tableau : largeur de
 Le halo garde le même quad. Les ombres de pied ajoutent environ 3 000 pixels mélangés à 4,6 m (estimation géométrique). Surdessin et temps GPU : non mesurés. `check_pompli_lod.py` : accessoires et dos 0 pixel différent ; niveau continu à 4,6 m : 1,44 % des pixels à plus de 4/255.
 
 Écarts restants vus sur la planche : poil encore plus grenu que la référence, flancs et dos plus gris et moins lumineux, halo faible sur ciel clair et posé derrière lui plutôt que dans le poil, deux pieds encore peu lisibles de profil et en course. Relecture par un agent tiers : non faite.
+
+## 9. Seconde passe (écrit avant le code, 26/12)
+
+| point | algorithme | coût ajouté |
+|---|---|---|
+| ombres ivoire | `pompli_ivory` par pixel visible du héros : la lumière de scène est ramenée vers l'ivoire à luminance égale, plus un appoint chaud du côté opposé au soleil (nul face au soleil) | environ 10 opérations par pixel du héros, aucune lecture de texture |
+| brins moins contrastés, bord en nuage | cuisson : couleur de mèche ramenée vers le dégradé ; sommet : moins d'écart racine/pointe, pointes du contour couchées vers la peau (ne l'élargit pas) | quelques opérations par sommet de mèche |
+| lumière à travers le poil | contre-jour par sommet sur les pointes du contour ; halo de fond réduit dehors | idem ; même quad |
+| racine des bras | cuisson : même teinte et normale fondue vers celle du corps à l'épaule, ombre seulement loin de la racine | 0 |
+
+Retour aux facteurs 0,34 (part de scène) et 0,72 (dehors), `arms[0].w` inchangé, bras au repos à 30° (pas d'élargissement).
