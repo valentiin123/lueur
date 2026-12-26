@@ -6,7 +6,7 @@
 use std::f32::consts::TAU;
 
 use crate::game::HERO_HEIGHT;
-use crate::village::ORIGIN;
+use crate::village::{ORIGIN, Site};
 
 pub const LANTERNS: usize = 8;
 pub const GLOWS: usize = 24;
@@ -34,7 +34,7 @@ const GLOW_AT: [[f32; 2]; GLOWS] = [
 /// Centre of the last dance.
 const SQUARE: [f32; 2] = [0.0, -3.0];
 
-const HEIGHTS: [f32; 3] = [0.5, 1.85, 0.6];
+const HEIGHTS: [f32; 3] = [0.5, 1.6, 0.6];
 const COLOURS: [[f32; 3]; 3] = [[2.6, 1.8, 0.6], [1.4, 2.0, 2.8], [2.8, 1.2, 1.3]];
 const LANTERN_COLOUR: [f32; 3] = [2.4, 1.35, 0.45];
 const LANTERN_HEIGHT: f32 = 2.3;
@@ -48,8 +48,20 @@ const STILL: f32 = 0.3;
 /// Fastest a free glow drifts, m/s.
 const DRIFT: f32 = 4.0;
 const CALL_RANGE: f32 = 12.0;
+/// Height between the hero's feet and a shy glow's ground that it still crosses.
+const LEVEL_WITH: f32 = 0.6;
 /// Screen points around a shy glow that count as touching it.
 const TOUCH: f32 = 44.0;
+
+/// Nothing solid on the straight way from `a` to `b` for someone on `ground`.
+/// `free` widens every obstacle by the hero's radius, so 0.25 m steps miss none.
+pub fn open_way(site: &Site, a: [f32; 3], b: [f32; 3], ground: f32) -> bool {
+    let steps = (flat(a, b) / 0.25).ceil().max(1.0) as u32;
+    (1..=steps).all(|i| {
+        let t = i as f32 / steps as f32;
+        site.free(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, ground)
+    })
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -207,8 +219,9 @@ impl Glows {
         best.1.map(|i| self.glows[i].called = true).is_some()
     }
 
-    /// One frame; returns the events that happened.
-    pub fn update(&mut self, dt: f32, feet: [f32; 3], speed: f32) -> u32 {
+    /// One frame; returns the events that happened. `open(from, to, ground)`
+    /// tells whether nothing solid stands on the straight way at that height.
+    pub fn update(&mut self, dt: f32, feet: [f32; 3], speed: f32, open: impl Fn([f32; 3], [f32; 3], f32) -> bool) -> u32 {
         self.time = (self.time + dt) % 3600.0;
         self.wait = (self.wait - dt).max(0.0);
         let mut events = 0;
@@ -254,17 +267,28 @@ impl Glows {
                         g.called &= held < FULL && away < CALL_RANGE + 2.0;
                         let mut to = [g.home[0], g.home[1] + 0.06 * phase.sin(), g.home[2]];
                         let mut rate = 2.0;
-                        if i % 3 == 2 && held < FULL {
+                        let ground = g.home[1] - HEIGHTS[2];
+                        let mut leaves = false;
+                        // A hero on another floor is out of its way.
+                        if i % 3 == 2 && held < FULL && (feet[1] - ground).abs() < LEVEL_WITH {
                             if g.called || (speed < STILL && away < 4.0) {
                                 to = [feet[0], feet[1] + 0.6, feet[2]];
+                                leaves = true;
                             } else if speed > RUSHING && away < 2.5 {
                                 let d = flat(g.home, feet).max(0.1);
                                 to[0] += (g.home[0] - feet[0]) / d;
                                 to[2] += (g.home[2] - feet[2]) / d;
                                 rate = 6.0;
+                                leaves = true;
                             }
                         }
-                        drift(&mut g.at, to, rate, DRIFT, dt);
+                        let mut at = g.at;
+                        drift(&mut at, to, rate, DRIFT, dt);
+                        // Never through a wall. Home stays in straight sight of
+                        // every place it goes to, so the way back is always open.
+                        if !leaves || (open(g.at, at, ground) && open(g.home, at, ground)) {
+                            g.at = at;
+                        }
                     }
                     g.light += (1.0 - g.light) * ease(3.0, dt);
                 }

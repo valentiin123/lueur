@@ -1,3 +1,7 @@
+# Passation 0.23.0
+
+En cours : réunit `feat/jeu` be733c8 (relue, `docs/design/tranche-jeu.md`) et `perf/memoire-metal` f4ba8cf. Images des places : `testGlowPlaces` (`glow-*.png` dans l'artefact). Sans `feat/mouille`.
+
 # Passation 0.22.0
 
 Réunit `perf/gel` ebabd2b (relue et corrigée, `optim-demarrage.md`, « Relecture ») et `perf/metalfx` 85e1af2 (documents). `com.valentiin.noolum`, 0.22.0 (22), ni signature ni profil. Mode d'affichage par défaut inchangé.

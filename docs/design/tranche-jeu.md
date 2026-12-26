@@ -11,7 +11,7 @@ Aucun menu, texte, bouton, score ni échec. Les habitants ne réagissent à rien
 | Lueur | Geste |
 |---|---|
 | basse | passer dessus |
-| haute (1,85 m) | **sauter** |
+| haute (1,6 m) | **sauter** |
 | farouche | elle recule quand on arrive vite ; s'arrêter près d'elle, ou la **toucher** à l'écran, partie droite (moins de 12 m), et elle vient |
 
 Le toucher qui appelle une lueur fait aussi sauter Pompli (la partie droite reste « sauter ») : aucune règle de commande ne change.
@@ -32,7 +32,7 @@ Un seul entier 64 bits : lueurs confiées (24 bits), lueurs portées (24), nivea
 - Écarté : vraies lumières dynamiques (coût par pixel), recuisson du volume des lampes, particules GPU, visée sur les maillages, recherche de chemin.
 
 ## État et limites
-Cœur et liaison C testés sur le VPS. **Swift et Metal non compilés** ; rien vu ni mesuré sur iPhone ; non relu par un autre agent. Les places n'ont pas été vérifiées à l'image (seulement sur les trajets) ; une lueur farouche appelée va tout droit et peut traverser un mur ; aucun son.
+Relu avant la 0.23. Une lueur farouche ne bouge plus à travers un mur : chaque pas, et la droite depuis sa place, doivent être libres (`Site::clear`), sinon elle attend (≈ 0,15 ms sur le VPS par image où elle bouge) ; elle ne vient pas à un héros d'un autre niveau (plus de 0,6 m). Haute abaissée de 1,85 à 1,6 m : une tape ne monte que de 0,36 m. Les 32 places sont dehors, hors des murs et atteignables à pied (test sur le village cuit). La ronde finale vole en ligne droite et peut traverser des maisons. Rien n'est essayé sur iPhone ; aucun son.
 
 ## Où l'apprentissage s'accrochera (non codé)
 Au moment où une veilleuse accepte une lueur : activé, elle deviendrait un ouvrage (`apprentissage-tranche1.md`) et ne prendrait la lumière qu'après un rappel réussi. Lueurs, sauvegarde et rendu restent les mêmes ; les événements (prise, don, veilleuse pleine, fin) serviront aussi au son.
