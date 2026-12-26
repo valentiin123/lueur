@@ -103,3 +103,19 @@ Constat : la caméra qui suit est à 4,6 m ou plus, donc `level()` ne garde que 
 | pas | une ombre de contact par pied (2 quads d'environ 0,2 m de rayon) qui pâlit quand le pied se lève ; levée 0,070 à 0,095 | 8 sommets, 2 petits quads mélangés | allonger l'appui (glissement) |
 
 Niveaux de détail inchangés : `n(r)` reste continu.
+
+### Résultat (compté ou rendu par l'aperçu GLSL, pas le Metal ; rien n'est mesuré sur iPhone)
+
+Réglages retenus après rendus, là où ils s'écartent du tableau : largeur de mèche × 1,45 (0,0029), bras au repos 37° (au lieu de 30), halo en « par-dessus » fondu sur les 30 premiers cm au-dessus du sol, ombre de contact du corps 0,44.
+
+| poste | avant | après |
+|---|---|---|
+| triangles de près, de face | 77 988 | 77 992 (+4 : deux ombres de pied) |
+| triangles à 4,6 m (calculé) | environ 44 900 | environ 45 000 (+80, dont peau lointaine +76) |
+| pixels couverts par le héros, 4,6 m, hauteur 1170 px | 29 358 | 29 967 (+2,1 %) |
+| idem à 2,2 m | 132 846 | 135 540 (+2,0 %) |
+| `pompli.npom` | 1 002 336 octets | 1 002 800 octets |
+
+Le halo garde le même quad. Les ombres de pied ajoutent environ 3 000 pixels mélangés à 4,6 m (estimation géométrique). Surdessin et temps GPU : non mesurés. `check_pompli_lod.py` : accessoires et dos 0 pixel différent ; niveau continu à 4,6 m : 1,44 % des pixels à plus de 4/255.
+
+Écarts restants vus sur la planche : poil encore plus grenu que la référence, flancs et dos plus gris et moins lumineux, halo faible sur ciel clair et posé derrière lui plutôt que dans le poil, deux pieds encore peu lisibles de profil et en course. Relecture par un agent tiers : non faite.
