@@ -2497,7 +2497,11 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
         color += sky_at(reflect(-view, n), sky, 2.0) * mirror;
     }
     Surface s;
-    s.color = finish(color, in.world, u, sky);
+    // His own grade, fitted on the Metal pictures of 0.18.0 against the v9
+    // render: less red where he is brightest (the crown burnt), less orange
+    // below. Held under 0.7 so that shade is not tinted further.
+    float3 lit3 = finish(color, in.world, u, sky).rgb;
+    s.color = float4(lit3 * float3(1.11, 1.33, 1.66) / (1.0 + 0.43 * max(lit3.r, 0.7)), 1);
     s.motion = motion_of(in.current, in.previous);
     return s;
 }
