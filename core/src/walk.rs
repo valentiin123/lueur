@@ -2,7 +2,7 @@
 //! taken when it is free, so the walker cannot end up inside a shape or shut in
 //! by two of them. No allocation; a step costs a few passes over some 300 boxes.
 
-use super::{Block, INDOOR_RADIUS, PLAYER_RADIUS, Site};
+use super::{Block, DOOR_REACH, INDOOR_RADIUS, PLAYER_RADIUS, STOREY_RADIUS, Site, WALL_RADIUS};
 
 /// Highest rise walked onto without jumping, in the street.
 pub const STEP: f32 = 0.3;
@@ -14,6 +14,9 @@ pub const INNER_STEP: f32 = 0.25;
 const DROP: f32 = INNER_STEP - 0.01;
 /// Furthest a fall is nudged out of a shape it comes down on.
 const PUSH: f32 = 0.2;
+const FIT_PASSES: u32 = 4;
+/// The body is never drawn narrower than this share of its width.
+const NARROWEST: f32 = 0.7;
 /// How far the body is from a box it touches, as the move that separates them.
 /// Corners are round, so a body that meets a door jamb is led into the door.
 fn contact(b: &Block, x: f32, z: f32, radius: f32) -> Option<(f32, f32)> {
@@ -79,6 +82,9 @@ fn overlaps(b: &Block, x: f32, z: f32, radius: f32) -> bool {
 impl Site {
     /// Every upright shape near `(x, z)` at this height, with the radius to keep.
     fn solids(&self, x: f32, z: f32, feet: f32) -> impl Iterator<Item = (&Block, f32)> {
+        // In the way through a door everything is kept at the narrow radius.
+        let door = self.rooms.iter().any(|r| (x - r.door_at[0]).hypot(z - r.door_at[1]) < DOOR_REACH);
+        let (wall, storey) = if door { (INDOOR_RADIUS, INDOOR_RADIUS) } else { (WALL_RADIUS, STOREY_RADIUS) };
         let rooms = self
             .rooms
             .iter()
@@ -86,11 +92,12 @@ impl Site {
             // Walls hold until the storey above takes over, halfway up a flight too.
             .flat_map(move |r| {
                 let walls = r.walls.iter().filter(move |b| b.height[0] < feet + HEIGHT && b.height[1] > feet - 0.05);
-                walls.chain(r.furniture.iter().filter(move |b| level(b, feet)))
-            })
-            .map(|b| (b, INDOOR_RADIUS));
-        // Upper storeys: walls and railings of whoever has their feet in them.
-        let storeys = self.storeys.iter().filter(move |b| feet >= b.height[0] && feet < b.height[1]).map(|b| (b, INDOOR_RADIUS));
+                let furniture = r.furniture.iter().filter(move |b| level(b, feet));
+                walls.map(move |b| (b, wall)).chain(furniture.map(|b| (b, INDOOR_RADIUS)))
+            });
+        // Upper storeys: walls and railings of whoever has their feet in them, or
+        // a step below: a rail beside the last treads is met before, not inside.
+        let storeys = self.storeys.iter().filter(move |b| feet >= b.height[0] - INNER_STEP && feet < b.height[1]).map(move |b| (b, storey));
         let lintels = self.lintels.iter().filter(move |b| level(b, feet)).map(|b| (b, INDOOR_RADIUS));
         self.boxes.iter().filter(move |b| level(b, feet)).map(|b| (b, PLAYER_RADIUS)).chain(rooms).chain(storeys).chain(lintels)
     }
@@ -118,6 +125,73 @@ impl Site {
         floors.chain(rooms).chain(doors).filter(|&c| c >= feet + HEIGHT - 0.05).fold(f32::INFINITY, f32::min)
     }
 
+    /// Where to draw a body wider than the walker's radius so that it stays
+    /// out of what is around: the offset from its axis, and its width (1, or
+    /// less between two shapes closer than it is wide). `half` is its half width
+    /// and half depth, `heading` where it faces. Never moves the walker.
+    pub fn fit(&self, x: f32, z: f32, feet: f32, heading: f32, half: [f32; 2]) -> ([f32; 2], f32) {
+        let (sin, cos) = heading.sin_cos();
+        // Half extent of the body, an ellipse, towards the unit vector (nx, nz).
+        let reach = |nx: f32, nz: f32| (half[0] * (nx * cos - nz * sin)).hypot(half[1] * (nx * sin + nz * cos));
+        let most = half[0].max(half[1]);
+        let (mut px, mut pz, mut wide) = (x, z, 1.0_f32);
+        // What every pass has asked for, along x and along z.
+        let (mut low, mut high) = ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]);
+        for pass in 0..=FIT_PASSES {
+            // The deepest way in from each side: +x, -x, +z, -z.
+            let mut deep = [0.0_f32; 4];
+            wide = 1.0;
+            // `push` is the move that takes a disc of `most` out of one shape.
+            let mut meet = |push: (f32, f32)| {
+                let len = push.0.hypot(push.1);
+                if len < 1e-5 {
+                    return;
+                }
+                let (nx, nz) = (push.0 / len, push.1 / len);
+                let (d, h) = ((most - len).max(0.0), reach(nx, nz));
+                if d < h {
+                    wide = wide.min(d / h);
+                    for (side, v) in [nx, -nx, nz, -nz].into_iter().enumerate() {
+                        deep[side] = deep[side].max((h - d) * v);
+                    }
+                }
+            };
+            for (b, _) in self.solids(px, pz, feet) {
+                if let Some(push) = contact(b, px, pz, most) {
+                    meet(push);
+                }
+            }
+            for &[cx, cz, radius] in &self.circles {
+                let (dx, dz) = (px - cx, pz - cz);
+                let (d, r) = (dx.hypot(dz), radius + most);
+                if d < r && d > 1e-4 && feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 {
+                    meet((dx / d * (r - d), dz / d * (r - d)));
+                }
+            }
+            if !self.at_home(px, pz)
+                && let Some(push) = self.voxel_contact(px, pz, feet, most)
+            {
+                meet(push);
+            }
+            if pass == FIT_PASSES || deep == [0.0; 4] {
+                break;
+            }
+            // As near the axis as both sides allow; halfway if they cannot.
+            let mut at = [px, pz];
+            for (k, (axis, own)) in at.iter_mut().zip([x, z]).enumerate() {
+                if deep[2 * k] > 0.0 {
+                    low[k] = low[k].max(*axis + deep[2 * k]);
+                }
+                if deep[2 * k + 1] > 0.0 {
+                    high[k] = high[k].min(*axis - deep[2 * k + 1]);
+                }
+                *axis = if low[k] > high[k] { (low[k] + high[k]) * 0.5 } else { own.clamp(low[k], high[k]) };
+            }
+            [px, pz] = at;
+        }
+        ([px - x, pz - z], wide.max(NARROWEST))
+    }
+
     /// Whether the walker may be at `(x, z)` with its feet at `feet`.
     pub fn free(&self, x: f32, z: f32, feet: f32) -> bool {
         if self.outside(x, z) > 2.0 {
@@ -134,7 +208,16 @@ impl Site {
 
     /// Free, and for someone on the ground, not off the edge of something high.
     fn allowed(&self, x: f32, z: f32, feet: f32, grounded: bool) -> bool {
-        self.free(x, z, feet) && (!grounded || self.outside(x, z) > 0.0 || self.support(x, z, feet, feet) >= feet - DROP)
+        if !self.free(x, z, feet) {
+            return false;
+        }
+        if !grounded || self.outside(x, z) > 0.0 {
+            return true;
+        }
+        // Free at the height stepped to as well: a rail that starts just above
+        // the last stair is never stepped into (and then pushed through).
+        let to = self.support(x, z, feet, feet);
+        to >= feet - DROP && (to == feet || self.free(x, z, to))
     }
 
     /// `(x, z)` pushed out of the shapes it overlaps.
@@ -424,5 +507,19 @@ mod tests {
         let mut p = at(0.0, 0.5, 0.045);
         go(&s, &mut p, -0.05, 0.0, 100);
         assert!(p.0 > at(-1.15, 0.0, 0.0).0 && p.2 < LEVEL + 0.1, "{p:?}");
+    }
+
+    #[test]
+    fn a_wide_body_is_drawn_clear_of_a_wall_and_squeezes_in_a_door() {
+        let s = two_levels();
+        let half = [0.41, 0.35];
+        // Side on to the west wall (inner face at x = -2), 0.2 m from it.
+        let p = at(-1.8, 1.0, 0.045);
+        let ([dx, dz], wide) = s.fit(p.0, p.1, p.2, 0.0, half);
+        assert!((dx - 0.21).abs() < 0.01 && dz.abs() < 0.01 && wide > 0.99, "{dx} {dz} {wide}");
+        // In the 0.8 m door of the south wall, off its middle.
+        let p = at(0.1, 2.1, 0.0);
+        let ([dx, _], wide) = s.fit(p.0, p.1, p.2, 0.0, half);
+        assert!((dx + 0.1).abs() < 0.02 && (wide - 0.4 / 0.41).abs() < 0.02, "{dx} {wide}");
     }
 }

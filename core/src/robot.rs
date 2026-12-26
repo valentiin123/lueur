@@ -221,6 +221,32 @@ fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, sp
     found
 }
 
+/// Places where the drawn body, an ellipse at two heights, reaches through a
+/// triangle: on the walker's axis, then where `fit` draws it.
+fn body_in_walls(site: &village::Site, oracle: &Oracle, at: &[(f32, f32, f32)]) {
+    let half = crate::character::BODY_HALF;
+    let (mut raw, mut fitted, mut tried, mut narrow) = (0, 0, 0, 1.0_f32);
+    for (n, &(x, z, y)) in at.iter().enumerate() {
+        let heading = (n % 8) as f32 * std::f32::consts::FRAC_PI_4;
+        let (sin, cos) = heading.sin_cos();
+        let ([dx, dz], wide) = site.fit(x, z, y, heading, half);
+        narrow = narrow.min(wide);
+        let enters = |cx: f32, cz: f32, wide: f32| {
+            [0.4, 0.65].iter().any(|up| {
+                (0..16).any(|k| {
+                    let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos();
+                    let (side, ahead) = (c * half[0] * wide, s * half[1] * wide);
+                    oracle.crosses([cx, y + up, cz], [cx + side * cos + ahead * sin, y + up, cz - side * sin + ahead * cos])
+                })
+            })
+        };
+        raw += usize::from(enters(x, z, 1.0));
+        fitted += usize::from(enters(x + dx, z + dz, wide) || oracle.crosses([x, y + 0.55, z], [x + dx, y + 0.55, z + dz]));
+        tried += 1;
+    }
+    println!("ROBOT body in walls: {raw} on the axis, {fitted} drawn, of {tried} places; narrowest {narrow:.2}");
+}
+
 /// Whether walking alone leads from the ground floor of a house, at `(x, z,
 /// y)`, up to its floor at `goal`: cells of 8 cm, sixteen headings.
 fn climbs(w: &World, x: f32, z: f32, y: f32, goal: f32) -> bool {
@@ -321,6 +347,32 @@ fn robot_walks_the_cooked_village() {
 
     // Every room must be joined to the way in by ground the walker may stand
     // on: cells of 8 cm, steps up and down as walked. `ROBOT_REACH=1`: only this.
+    if std::env::var_os("ROBOT_FLOOD").is_some() {
+        let key = |p: (f32, f32, f32)| ((p.0 / 0.07).round() as i32, (p.1 / 0.07).round() as i32, (p.2 / 0.15).round() as i32);
+        let start = (village::ORIGIN.0 + 0.2, village::ORIGIN.1 + 21.0, village::LEVEL);
+        let start = (start.0, start.1, site.support(start.0, start.1, start.2, start.2));
+        let mut seen = std::collections::HashSet::from([key(start)]);
+        let mut queue = vec![start];
+        let mut got = vec![false; site.volume_count()];
+        while let Some((x, z, y)) = queue.pop() {
+            for (n, g) in got.iter_mut().enumerate() {
+                *g |= site.in_volume(n, x, y, z);
+            }
+            for k in 0..8 {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let (nx, nz) = site.walk(x, z, y, c * 0.08, s * 0.08);
+                let next = (nx, nz, site.support(nx, nz, y, y));
+                if site.outside(nx, nz) == 0.0 && seen.insert(key(next)) {
+                    queue.push(next);
+                }
+            }
+        }
+        for n in (0..got.len()).filter(|&n| !got[n]) {
+            println!("FLOOD shut {}", site.volume_name(n));
+        }
+        println!("FLOOD {} of {} cells {}", got.iter().filter(|g| **g).count(), got.len(), seen.len());
+        return;
+    }
     if std::env::var_os("ROBOT_REACH").is_some() {
         let shut = unreached(site, &w);
         for &i in &shut {
@@ -465,6 +517,7 @@ fn robot_walks_the_cooked_village() {
             assert!(at.len() < 200_000);
         }
     }
+    body_in_walls(site, &oracle, &at);
     t.cells = at.len();
     t.rooms = rooms;
     for (i, _) in entered.iter().enumerate().filter(|e| !e.1) {
@@ -538,10 +591,13 @@ fn robot_walks_the_cooked_village() {
     found.sort_by_key(|s| s.0);
     let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
     println!("ROBOT moves {t:?}");
+    // Movement alone, blocking in CI: nothing gone through, nobody held.
     if std::env::var("ROBOT_MOVES").is_ok() {
+        let faults = [t.stuck, t.trapped, t.fell, t.through_wall, t.through_wall_jumping];
+        assert!(faults == [0; 5], "ROBOT stuck, trapped, fell, through wall, jumping: {faults:?}");
         return;
     }
-    for (name, v, most) in [("stuck", t.stuck, 0), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 6), ("through wall jumping", t.through_wall_jumping, 23), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
+    for (name, v, most) in [("stuck", t.stuck, 0), ("trapped", t.trapped, 0), ("fell", t.fell, 0), ("through wall", t.through_wall, 0), ("through wall jumping", t.through_wall_jumping, 0), ("rooms not entered", t.rooms - t.rooms_entered, 0)] {
         if v > most {
             moves.push(format!("moves {name}: {v} > {most}"));
         }
