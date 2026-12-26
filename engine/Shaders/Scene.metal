@@ -2205,7 +2205,7 @@ fragment float4 blob_fragment(BlobOut in [[stage_in]]) {
 // art/blender/pompli_v10_anim.py is a function of the rest position, evaluated
 // here for the skin, the strands and the face. Model frame: Z up, face on -Y.
 struct PompliPose {
-    float4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra;
+    float4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod;
 };
 struct PompliRig {
     float4 eyes[8], mouth, drop, bulge, arms[8];    // eyes: (centre, ew) (right, eh) look up, per eye
@@ -2292,6 +2292,16 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     float3 x = float3(in.position);
     float3 n = float3(char4(in.normal).xyz) / 127.0;
     uchar4 info = uchar4(in.info);
+    float4 c = float4(uchar4(in.color)) / 255.0;
+    float shadow = float(info.y) / 255.0;
+    float fold = p[0].lod.x;
+    if (fold > 0.0) {   // slide onto the vertex of the far mesh
+        PompliSkin to = v[uint(info.z) | uint(info.w) << 8];
+        x = mix(x, float3(to.position), fold);
+        n = mix(n, float3(char4(to.normal).xyz) / 127.0, fold);
+        c = mix(c, float4(uchar4(to.color)) / 255.0, fold);
+        shadow = mix(shadow, float(uchar4(to.info).y) / 255.0, fold);
+    }
     float3 at, before, turned;
     float gain = 1.0;
     if (info.x == 0) {
@@ -2302,7 +2312,7 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
         turned = normalize(n / float3(wide, wide, p[0].shape.x));
         float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
         turned.xz = float2(c * turned.x + s * turned.z, -s * turned.x + c * turned.z);
-        gain = 1.0 - 0.30 * float(info.y) / 255.0;
+        gain = 1.0 - 0.30 * shadow;
     } else {
         uint arm = info.x - 1;
         float3 shoulder = g.arms[4 * arm].xyz;
@@ -2313,7 +2323,6 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     }
     float3 world = pompli_world(at, p[0]);
     PompliOut o = pompli_out(world, pompli_world(before, p[1]), u);
-    float4 c = float4(uchar4(in.color)) / 255.0;
     float3 albedo = mix(c.rgb * c.rgb, float3(1.0, 0.238, 0.402), saturate(0.55 * p[0].look.w * c.a * float(info.x == 0)));
     o.normal = half3(pompli_turn(turned, p[0]));
     o.albedo = half3(albedo);
@@ -2412,6 +2421,12 @@ vertex PompliOut pompli_face_vertex(uint id [[vertex_id]], const device PompliFa
     float3 n = float3(char4(in.normal).xyz) / 127.0;
     uchar4 info = uchar4(in.info);
     uint kind = info.x, index = info.y;
+    float fold = p[0].lod.x;
+    if (fold > 0.0) {   // the eye domes slide like the skin; the rest points at itself
+        PompliFace to = v[uint(info.z) | uint(info.w) << 8];
+        x = mix(x, float3(to.position), fold);
+        n = mix(n, float3(char4(to.normal).xyz) / 127.0, fold);
+    }
     float3 at[2], normal = n;
     bool shown = true;
     for (int f = 0; f < 2; f++) {

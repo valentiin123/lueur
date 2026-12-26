@@ -5,6 +5,7 @@ Numpy only: the Blender modules are replaced by stubs, and the geometry function
 reference renders are called as they are, so the shape and the groom stay the validated ones.
 Layout: docs/tech/pompli-moteur.md. Model frame of the sources: Z up, the face looks along -Y.
 """
+import heapq
 import math
 import struct
 import sys
@@ -141,6 +142,136 @@ def skin():
     return np.concatenate(verts), np.concatenate(tris).astype("<u2")
 
 
+# ---------------------------------------------------------------- far level
+# Half-edge collapse (quadric error): every vertex gets the vertex it folds onto. The shader
+# slides it there with the distance; fully slid, the short index list draws the same triangles.
+LOD_DEVIATION = 0.0008   # model units, furthest a removed point may end from the far mesh
+
+
+def point_triangles(p, a, b, c):
+    """Distance from point p to each triangle (a, b, c)."""
+    ab, ac, ap = b - a, c - a, p - a
+    n = np.cross(ab, ac)
+    n2 = np.maximum((n * n).sum(1), 1e-30)
+    w = (np.cross(ab, ap) * n).sum(1) / n2
+    v = (np.cross(ap, ac) * n).sum(1) / n2
+    inside = (v >= 0) & (w >= 0) & (v + w <= 1)
+    best = np.where(inside, np.abs((ap * n).sum(1)) / np.sqrt(n2), np.inf)
+    for x, y in ((a, b), (b, c), (c, a)):
+        e = y - x
+        t = np.clip(((p - x) * e).sum(1) / np.maximum((e * e).sum(1), 1e-30), 0, 1)
+        best = np.minimum(best, np.linalg.norm(p - x - e * t[:, None], axis=1))
+    return best
+
+
+def shade_at(p, corners, values):
+    """What a triangle shows at p: its corner values, linearly (p brought onto it)."""
+    a, b, c = corners
+    ab, ac = b - a, c - a
+    w = np.linalg.lstsq(np.stack((ab, ac), 1), p - a, rcond=None)[0]
+    w = np.clip(np.r_[1 - w.sum(), w], 0, 1)
+    return (w / w.sum()) @ values
+
+
+def collapse(V, T, paint=None, tolerance=None):
+    """Returns (target of each vertex, far triangles in the order of T)."""
+    V = V.astype(float)
+    tris = [list(t) for t in T]
+    around = [set() for _ in V]
+    for k, t in enumerate(tris):
+        for i in t:
+            around[i].add(k)
+    target = np.arange(len(V))
+    held = [[] for _ in tris]                  # removed points nearest to each face
+    Q = np.zeros((len(V), 4, 4))
+    for t in tris:
+        a, b, c = V[t]
+        n = np.cross(b - a, c - a)
+        n /= max(np.linalg.norm(n), 1e-30)
+        q = np.outer(np.r_[n, -n @ a], np.r_[n, -n @ a])
+        for i in t:
+            Q[i] += q
+
+    def ring(i):
+        return {j for k in around[i] for j in tris[k]} - {i}
+
+    def cost(u, v):
+        h = np.r_[V[v], 1]
+        return h @ (Q[u] + Q[v]) @ h + 1e-9 * ((V[u] - V[v]) ** 2).sum()
+
+    heap = [(cost(u, v), u, v) for u in range(len(V)) for v in sorted(ring(u))]
+    heapq.heapify(heap)
+    while heap:
+        c, u, v = heapq.heappop(heap)
+        if target[u] != u or target[v] != v or v not in ring(u):
+            continue
+        now = cost(u, v)
+        if now > c * 1.0001 + 1e-15:
+            heapq.heappush(heap, (now, u, v))
+            continue
+        shared = around[u] & around[v]
+        if len(shared) != 2 or len(ring(u) & ring(v)) != 2 or len(ring(v)) < 4:
+            continue                             # the closed surface would break
+        moved = [k for k in around[u] - shared]
+        new = np.array([[v if i == u else i for i in tris[k]] for k in moved])
+        old = np.array([tris[k] for k in moved])
+        n0 = np.cross(V[old[:, 1]] - V[old[:, 0]], V[old[:, 2]] - V[old[:, 0]])
+        n1 = np.cross(V[new[:, 1]] - V[new[:, 0]], V[new[:, 2]] - V[new[:, 0]])
+        if ((n0 * n1).sum(1) <= 0.6 * np.linalg.norm(n0, axis=1) * np.linalg.norm(n1, axis=1)).any():
+            continue                             # a face would fold over
+        changed = moved + list(shared)           # only these faces go away
+        near = moved + list({k for i in ring(u) for k in around[i]} - set(changed))
+        faces = np.concatenate((new, np.array([tris[k] for k in near[len(moved):]]).reshape(-1, 3)))
+        A, B, C = V[faces[:, 0]], V[faces[:, 1]], V[faces[:, 2]]
+        lost = [u] + [i for k in changed for i in held[k]]
+        away = [point_triangles(V[i], A, B, C) for i in lost]
+        if any(d.min() > LOD_DEVIATION for d in away):
+            continue
+        # Colours are per vertex: the far mesh must paint what the removed points did.
+        if paint is not None and any(
+                (np.abs(shade_at(V[i], V[faces[d.argmin()]], paint[faces[d.argmin()]]) - paint[i]) > tolerance).any()
+                for i, d in zip(lost, away)):
+            continue
+        for k in changed:
+            held[k] = []
+        for i, d in zip(lost, away):
+            held[near[d.argmin()]].append(i)
+        for k in shared:
+            for i in tris[k]:
+                around[i].discard(k)
+            tris[k] = None
+        for k in list(around[u]):
+            tris[k] = [v if i == u else i for i in tris[k]]
+            around[v].add(k)
+        around[u] = set()
+        Q[v] += Q[u]
+        target[u] = v
+        for w in ring(v):
+            heapq.heappush(heap, (cost(w, v), w, v))
+            heapq.heappush(heap, (cost(v, w), v, w))
+    for i in range(len(V)):
+        j = i
+        while target[j] != j:
+            j = target[j]
+        target[i] = j
+    far = np.array([t for t in tris if t is not None], int)
+    # What the shader draws when fully slid must be exactly the far list.
+    slid = target[T]
+    slid = slid[(slid[:, 0] != slid[:, 1]) & (slid[:, 1] != slid[:, 2]) & (slid[:, 0] != slid[:, 2])]
+    assert np.array_equal(slid, far)
+    return target, far
+
+
+def deviation(V, far):
+    A, B, C = V[far[:, 0]], V[far[:, 1]], V[far[:, 2]]
+    return max(point_triangles(p, A, B, C).min() for p in V.astype(float))
+
+
+def with_targets(records_, target):
+    records_["info"][:, 2] = target & 255
+    records_["info"][:, 3] = target >> 8
+
+
 # ---------------------------------------------------------------- strands
 def strand_records(P, C, R, B, part, normal):
     root, mid, tip = P[:, 0], P[:, 3], P[:, -1]
@@ -259,6 +390,10 @@ def face():
     return np.concatenate(verts), np.concatenate(tris).astype("<u2"), morphs, drop_at
 
 
+# Index ranges of the face, in this order: what is hidden is not sent (core `pompli::groups`).
+GROUPS = ((2, 3), (0,), (1,), (4,), (5, 8), (6,), (7,))   # mouth, eyes, glints, chevrons, drops, stars, Z
+
+
 def meta(drop_at):
     """64 floats shared with the shaders (PompliRig in Scene.metal)."""
     out = []
@@ -277,17 +412,40 @@ def main(path):
     fur = strands()
     face_v, face_i, morphs, drop_at = face()
     m = meta(drop_at)
-    parts = [skin_v.tobytes(), skin_i.tobytes(), fur.tobytes(), face_v.tobytes(), face_i.tobytes(), morphs.tobytes()]
-    head = struct.pack("<4s7I", b"NPOM", 1, len(skin_v), skin_i.size, len(fur), len(face_v), face_i.size,
-                       morphs.shape[1])
-    blob = bytearray(head + struct.pack("<I", len(m)) + m.tobytes())
+    V = skin_v["position"].astype(float)
+    # Colour, blush (6/255) and the shade under the face (25/255).
+    paint = np.c_[skin_v["color"], skin_v["info"][:, 1]] / 255.0
+    target, skin_far = collapse(V, skin_i.astype(int), paint, np.array((6, 6, 6, 6, 25)) / 255.0)
+    with_targets(skin_v, target)
+    skin_dev = deviation(V, skin_far)
+    kind = face_v["info"][:, 0]
+    group = np.array([next(g for g, kinds in enumerate(GROUPS) if k in kinds) for k in kind])
+    order = np.argsort(group[face_i[:, 0]], kind="stable")
+    face_i = face_i[order]
+    counts = [3 * int((group[face_i[:, 0]] == g).sum()) for g in range(len(GROUPS))]
+    dome = face_i[group[face_i[:, 0]] == 1].astype(int)
+    used = np.unique(dome)
+    local = np.searchsorted(used, dome)
+    X = face_v["position"][used].astype(float)
+    target, far = collapse(X, local)
+    full = np.arange(len(face_v))
+    full[used] = used[target]
+    with_targets(face_v, full)
+    dome_far = used[far].astype("<u2")
+    skin_far = skin_far.astype("<u2")
+    parts = [skin_v.tobytes(), skin_i.tobytes(), fur.tobytes(), face_v.tobytes(), face_i.tobytes(), morphs.tobytes(),
+             skin_far.tobytes(), dome_far.tobytes()]
+    head = struct.pack("<4s17I", b"NPOM", 2, len(skin_v), skin_i.size, len(fur), len(face_v), face_i.size,
+                       morphs.shape[1], len(m), skin_far.size, dome_far.size, *counts)
+    blob = bytearray(head + m.tobytes())
     for p in parts:
         blob += b"\0" * (-len(blob) % 16)
         blob += p
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(blob)
-    print(f"{path.name}: {len(blob)} octets ; peau {skin_i.size // 3} tri, {len(fur)} mèches ({3 * len(fur)} tri), "
-          f"visage et accessoires {face_i.size // 3} tri, meta {len(m)}")
+    print(f"{path.name}: {len(blob)} octets ; peau {skin_i.size // 3} tri (loin {len(skin_far)}, écart {1000 * skin_dev:.2f} mm), "
+          f"{len(fur)} mèches ({3 * len(fur)} tri), visage {face_i.size // 3} tri {[c // 3 for c in counts]} "
+          f"(yeux loin {len(dome_far)}, écart {1000 * deviation(X, far):.2f} mm)")
 
 
 if __name__ == "__main__":

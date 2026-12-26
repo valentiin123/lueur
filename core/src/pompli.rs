@@ -400,6 +400,8 @@ pub struct Uniform {
     pub halo: [f32; 4],
     /// Presence (dithered away close to the eye), indoors, height over the ground.
     pub extra: [f32; 4],
+    /// x: how far skin and eyes are folded onto their far mesh (0..1); y: face groups to draw.
+    pub lod: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -769,7 +771,13 @@ impl Pompli {
             halo: [pose[LIGHT_DZ], pose[LIGHT_SIZE], input.ground, widen],
             // Gone at 0.45 m from the eye to his middle, whole from 0.9 m.
             extra: [smooth((middle - 0.45) / 0.45), input.indoor, (input.at[1] - input.ground).max(0.0), strands as f32],
+            lod: [fold(distance), 0.0, 0.0, 0.0],
         };
+        let mut next = next;
+        let head = [input.at[0], input.at[1] + 0.25 * SCALE, input.at[2]];
+        let to: V3 = std::array::from_fn(|c| eye[c] - head[c]);
+        let away = (sin * to[0] + cos * to[2]) / to.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+        next.lod[1] = f32::from(groups(&next, away));
         self.previous = if teleport { next } else { self.uniform };
         self.uniform = next;
     }
@@ -796,6 +804,35 @@ impl Pompli {
 pub fn level(distance: f32, strands: u32) -> (f32, f32) {
     let share = (3.2 / distance.max(0.1)).powf(1.3).clamp(0.12, 1.0);
     (share * strands as f32, share.sqrt().recip())
+}
+
+/// Nearest distance where the far skin is within half a pixel of the full one
+/// (0.8 mm x SCALE, iPhone 13, 52 degrees), and where the slide ends: before
+/// the closest the following camera stands (boom of 4.6 m, `player.rs`).
+pub const FOLD: (f32, f32) = (2.9, 4.4);
+
+pub fn fold(distance: f32) -> f32 {
+    smooth((distance - FOLD.0) / (FOLD.1 - FOLD.0))
+}
+
+/// Below this cosine between his front and the eye, the head hides the whole face.
+pub const BEHIND: f32 = -0.75;
+
+/// Face groups worth sending (bits: mouth, eyes, glints, chevrons, drops, stars,
+/// Z), by the very tests of `pompli_face_vertex`: the rest would be thrown away.
+pub fn groups(u: &Uniform, away: f32) -> u8 {
+    let squeezed = u.props[3] > 0.5;
+    let front = away > BEHIND;
+    let shown = [
+        front,
+        front && !squeezed,
+        front && !squeezed && u.face[0] <= 0.45,
+        front && squeezed,
+        u.props[0] >= 0.05,
+        u.props[2] >= 0.05,
+        u.props[1] >= 0.05,
+    ];
+    shown.iter().enumerate().fold(0, |mask, (i, &on)| mask | (u8::from(on) << i))
 }
 
 /// `Rb · rotation_between(rest, dir) · frame(rest) · Rz`, rows (model frame, Z up).

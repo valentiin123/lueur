@@ -52,7 +52,7 @@ def glsl(s):
 HEAD = """#version 330
 #define PI 3.14159265358979
 float sat(float x) { return clamp(x, 0.0, 1.0); }
-struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra; };
+struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod; };
 struct PompliRig { vec4 eyes[8], mouth, drop, bulge, arms[8]; };
 struct Uniforms { mat4 viewProjection; vec4 eye; };
 uniform PompliPose p[1];
@@ -75,14 +75,15 @@ def emit(world):
     return f"v_world = {world}; gl_Position = u.viewProjection * vec4(v_world, 1.0);"
 
 
-SKIN = HEAD + """in vec3 a_position, a_normal; in vec4 a_color, a_info;
+SKIN = HEAD + """in vec3 a_position, a_normal, a_to, a_to_normal; in vec4 a_color, a_info, a_to_color, a_to_info;
 """ + COMMON + """
 void main() {
-    vec3 x = a_position, n = a_normal;
+    vec3 x = mix(a_position, a_to, p[0].lod.x), n = mix(a_normal, a_to_normal, p[0].lod.x);
     ivec4 info = ivec4(a_info);
+    vec4 c = mix(a_color, a_to_color, p[0].lod.x) / 255.0;
+    float shadow = mix(a_info.y, a_to_info.y, p[0].lod.x) / 255.0;
 """ + body("vertex PompliOut pompli_skin_vertex", "vec3 at, before" if False else "float3 at, before", "float3 world =") + """
 """ + emit("pompli_world(at, p[0])") + """
-    vec4 c = a_color / 255.0;
 """ + body("vertex PompliOut pompli_skin_vertex", "float3 albedo =", "o.normal =") + """
     v_normal = pompli_turn(turned, p[0]); v_albedo = albedo; v_gloss = 0.0;
     v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain;
@@ -115,10 +116,10 @@ void main() {
 }"""
 
 face = block("vertex PompliOut pompli_face_vertex")
-FACE = HEAD + """in vec3 a_position, a_normal, a_shape_a, a_shape_b; in vec4 a_info;
+FACE = HEAD + """in vec3 a_position, a_normal, a_to, a_to_normal, a_shape_a, a_shape_b; in vec4 a_info;
 """ + COMMON + """
 void main() {
-    vec3 x = a_position, n = a_normal;
+    vec3 x = mix(a_position, a_to, p[0].lod.x), n = mix(a_normal, a_to_normal, p[0].lod.x);
     int kind = int(a_info.x), index = int(a_info.y);
     vec3 at[2], normal = n;
     bool shown = true;
@@ -167,9 +168,11 @@ def neutral(c):
 
 def load():
     data = (ROOT / "game/assets/hero/pompli.npom").read_bytes()
-    _, _, skin, skin_i, strands, face_n, face_i, shape, meta = struct.unpack_from("<4s8I", data)
-    end = 36 + 4 * meta
-    rig = np.frombuffer(data, "<f4", meta, 36)
+    words = struct.unpack_from("<4s17I", data)
+    _, version, skin, skin_i, strands, face_n, face_i, shape, meta, skin_far, dome_far = words[:11]
+    assert version == 2
+    end = 72 + 4 * meta
+    rig = np.frombuffer(data, "<f4", meta, 72)
 
     def part(dtype, count):
         nonlocal end
@@ -177,13 +180,36 @@ def load():
         end = start + np.dtype(dtype).itemsize * count
         return np.frombuffer(data, dtype, count, start)
 
-    sys.path.insert(0, str(ROOT / "scripts"))
     skin_t = [("position", "<f4", 3), ("normal", "i1", 4), ("color", "u1", 4), ("info", "u1", 4)]
     strand_t = [("root", "<i2", 3), ("part", "<u2"), ("mid", "<i2", 3), ("tip", "<i2", 3), ("normal", "i1", 2),
                 ("phase", "u1"), ("radius", "u1"), ("color", "u1", 4), ("info", "u1", 4)]
     face_t = [("position", "<f4", 3), ("normal", "i1", 4), ("info", "u1", 4), ("morph", "<u4")]
-    return (rig, part(skin_t, skin), part("<u2", skin_i), part(strand_t, strands), part(face_t, face_n),
-            part("<u2", face_i), part("<f4", 13 * shape * 3).reshape(13, shape, 3))
+    out = (rig, part(skin_t, skin), part("<u2", skin_i), part(strand_t, strands), part(face_t, face_n),
+           part("<u2", face_i), part("<f4", 13 * shape * 3).reshape(13, shape, 3))
+    return out + (part("<u2", skin_far), part("<u2", dome_far), words[11:])
+
+
+def targets(v):
+    """Attributes of the vertex each one folds onto."""
+    t = v["info"][:, 2].astype(int) | v["info"][:, 3].astype(int) << 8
+    return {"a_to": v["position"][t], "a_to_normal": v["normal"][t, :3] / 127.0}, t
+
+
+def skin_vao(ctx, prog, skin, index):
+    to, t = targets(skin)
+    return vao(ctx, prog, {"a_position": skin["position"], "a_normal": skin["normal"][:, :3] / 127.0,
+                           "a_color": skin["color"], "a_info": skin["info"], "a_to_color": skin["color"][t],
+                           "a_to_info": skin["info"][t], **to}, index)
+
+
+def face_index(face_i, dome_far, counts, mask, far):
+    """What the engine sends of the face (Pompli.swift)."""
+    out, first = [face_i[:0]], 0
+    for group, length in enumerate(counts):
+        if mask >> group & 1:
+            out.append(dome_far if group == 1 and far else face_i[first:first + length])
+        first += length
+    return np.concatenate(out)
 
 
 def vao(ctx, prog, arrays, index=None, instanced=False):
@@ -203,8 +229,8 @@ def put(prog, name, value):
 
 
 def set_pose(prog, q, rig, vp, eye):
-    names = ["root", "turn", "shape", "body", "feet", "arms", "face", "look", "props", "mouth", "light", "halo", "extra"]
-    sizes = [1, 1, 1, 1, 2, 6, 1, 1, 1, 1, 1, 1, 1]
+    names = ["root", "turn", "shape", "body", "feet", "arms", "face", "look", "props", "mouth", "light", "halo", "extra", "lod"]
+    sizes = [1, 1, 1, 1, 2, 6, 1, 1, 1, 1, 1, 1, 1, 1]
     at = 0
     for n, s in zip(names, sizes):
         put(prog, f"p[0].{n}", q[at:at + s])
@@ -235,17 +261,17 @@ def main():
     opt = dict(a[2:].split("=") for a in sys.argv[1:] if a.startswith("--"))
     size, dist, az = int(opt.get("size", 700)), float(opt.get("dist", 2.6)), float(opt.get("az", 18))
     poses = Path(args[0]).read_bytes()
-    shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 76, i + 16).copy()
-             for i in range(0, len(poses), 320)}
+    shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 80, i + 16).copy()
+             for i in range(0, len(poses), 336)}
     out = Path(args[1]); out.mkdir(parents=True, exist_ok=True)
-    rig, skin, skin_i, strands, face, face_i, shapes = load()
+    rig, skin, skin_i, strands, face, face_i, shapes, skin_far, dome_far, counts = load()
     ctx = moderngl.create_standalone_context(require=330)
     progs = [ctx.program(vertex_shader=s, fragment_shader=PIXEL) for s in (SKIN, STRAND, FACE)]
     target = ctx.texture((size, size), 4, dtype="f4")
     msaa = ctx.framebuffer([ctx.renderbuffer((size, size), 4, samples=4, dtype="f4")], ctx.depth_renderbuffer((size, size), samples=4))
     fbo = ctx.framebuffer([target])
     for name in (args[2].split(",") if len(args) > 2 else shots):
-        q = shots[name].reshape(19, 4)
+        q = shots[name].reshape(20, 4)
         vp, eye = camera(dist, az, 8)
         count = int(opt.get("strands", len(strands)))
         q[1, 3] = count
@@ -258,16 +284,19 @@ def main():
         msaa.clear(0.035, 0.04, 0.075, 1.0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
-        s = vao(ctx, progs[0], {"a_position": skin["position"], "a_normal": skin["normal"][:, :3] / 127.0,
-                                  "a_color": skin["color"], "a_info": skin["info"]}, skin_i)
-        s.render()
+        # The pose was taken at the camera of the example: level of this camera, as core `fold`.
+        far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
+        q[19] = (far * far * (3 - 2 * far), 127, 0, 0)
+        for prog in progs:
+            set_pose(prog, q, rig, vp, eye)
+        skin_vao(ctx, progs[0], skin, skin_far if q[19, 0] >= 1 else skin_i).render()
         a, b = int(q[15, 0]), int(q[15, 1])
         kind = face["info"][:, 0]
         mouth = (kind == 2) | (kind == 3)
         sa, sb = np.zeros((len(face), 3)), np.zeros((len(face), 3))
         sa[mouth], sb[mouth] = shapes[a][face["morph"][mouth]], shapes[b][face["morph"][mouth]]
         f = vao(ctx, progs[2], {"a_position": face["position"], "a_normal": face["normal"][:, :3] / 127.0,
-                                  "a_shape_a": sa, "a_shape_b": sb, "a_info": face["info"]}, face_i)
+                                  "a_shape_a": sa, "a_shape_b": sb, "a_info": face["info"], **targets(face)[0]}, face_i)
         f.render()
         h = vao(ctx, progs[1], {"a_root": strands["root"], "a_mid": strands["mid"], "a_tip": strands["tip"],
                                   "a_normal": strands["normal"], "a_color": strands["color"], "a_info": strands["info"],

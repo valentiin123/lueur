@@ -16,7 +16,9 @@ final class Pompli {
     private var states: [Int: States] = [:]
     private let geometry: MTLBuffer
     private let skinVertices, skinIndices, strands, faceVertices, faceIndices, morphs: Int
-    private let skinCount, faceCount: Int
+    private let skinCount, skinFar, skinFarIndices, domeFar, domeFarIndices: Int
+    /// Indices of each face group, in the order of the file (core `pompli::groups`).
+    private let groups: [Int]
     private var strandCount: UInt32
     private var shapeSize: UInt32
     private var rig: [Float]
@@ -31,17 +33,19 @@ final class Pompli {
         func word(_ at: Int) -> Int {
             data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: at, as: UInt32.self)) }
         }
-        guard data.count > 36, data.prefix(4) == Data("NPOM".utf8), word(4) == 1 else {
+        guard data.count > 72, data.prefix(4) == Data("NPOM".utf8), word(4) == 2 else {
             throw EngineError("Pompli : fichier illisible")
         }
         let (skin, skinIndex, strandTotal) = (word(8), word(12), word(16))
         let (face, faceIndex, shape, meta) = (word(20), word(24), word(28), word(32))
-        guard meta == 76, data.count > 36 + 4 * meta else { throw EngineError("Pompli : gréement illisible") }
+        (skinFar, domeFar) = (word(36), word(40))
+        groups = (0..<7).map { word(44 + 4 * $0) }
+        guard meta == 76, data.count > 72 + 4 * meta else { throw EngineError("Pompli : gréement illisible") }
         rig = data.withUnsafeBytes { raw in
-            (0..<meta).map { raw.loadUnaligned(fromByteOffset: 36 + 4 * $0, as: Float.self) }
+            (0..<meta).map { raw.loadUnaligned(fromByteOffset: 72 + 4 * $0, as: Float.self) }
         }
         // Each part starts on 16 bytes: the file goes to the GPU as it is.
-        var end = 36 + 4 * meta
+        var end = 72 + 4 * meta
         func part(_ bytes: Int) -> Int {
             let start = (end + 15) / 16 * 16
             end = start + bytes
@@ -53,11 +57,13 @@ final class Pompli {
         faceVertices = part(24 * face)
         faceIndices = part(2 * faceIndex)
         morphs = part(12 * 13 * shape)
+        skinFarIndices = part(2 * skinFar)
+        domeFarIndices = part(2 * domeFar)
         guard end <= data.count, let buffer = data.withUnsafeBytes({
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
         }) else { throw EngineError("Pompli : géométrie") }
         geometry = buffer
-        (skinCount, faceCount) = (skinIndex, faceIndex)
+        skinCount = skinIndex
         (strandCount, shapeSize) = (UInt32(strandTotal), UInt32(shape))
         for samples in sampleCounts { states[samples] = try Pompli.make(device, library, samples: samples) }
     }
@@ -123,24 +129,50 @@ final class Pompli {
         bind(e)
         rig.withUnsafeBytes { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 11) }
 
+        // Folded all the way (`lod.x`), the short lists draw the same triangles.
+        let far = p.lod.0 >= 1
         e.setRenderPipelineState(near ? set.skinFade : set.skin)
         e.setVertexBuffer(geometry, offset: skinVertices, index: 0)
-        e.drawIndexedPrimitives(type: .triangle, indexCount: skinCount, indexType: .uint16,
-                                indexBuffer: geometry, indexBufferOffset: skinIndices)
+        let skinDrawn = far ? skinFar : skinCount
+        e.drawIndexedPrimitives(type: .triangle, indexCount: skinDrawn, indexType: .uint16,
+                                indexBuffer: geometry, indexBufferOffset: far ? skinFarIndices : skinIndices)
 
         e.setRenderPipelineState(near ? set.faceFade : set.face)
         e.setVertexBuffer(geometry, offset: faceVertices, index: 0)
         e.setVertexBuffer(geometry, offset: morphs, index: 12)
         e.setVertexBytes(&shapeSize, length: 4, index: 13)
-        e.drawIndexedPrimitives(type: .triangle, indexCount: faceCount, indexType: .uint16,
-                                indexBuffer: geometry, indexBufferOffset: faceIndices)
+        // Neighbouring groups go in one draw; hidden ones are not sent.
+        let mask = Int(p.lod.1)
+        var first = 0, start = 0, count = 0, faceDrawn = 0
+        func flush() {
+            guard count > 0 else { return }
+            e.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: .uint16,
+                                    indexBuffer: geometry, indexBufferOffset: faceIndices + 2 * start)
+            faceDrawn += count
+            count = 0
+        }
+        for (group, length) in groups.enumerated() {
+            if mask >> group & 1 == 0 {
+                flush()
+            } else if group == 1 && far {
+                flush()
+                e.drawIndexedPrimitives(type: .triangle, indexCount: domeFar, indexType: .uint16,
+                                        indexBuffer: geometry, indexBufferOffset: domeFarIndices)
+                faceDrawn += domeFar
+            } else {
+                if count == 0 { start = first }
+                count += length
+            }
+            first += length
+        }
+        flush()
 
         // `turn.w`: strands kept at this distance (the shader thins the last ones).
         let kept = min(Int(p.turn.3.rounded(.up)), Int(strandCount))
         e.setRenderPipelineState(near ? set.strandFade : set.strand)
         e.setVertexBuffer(geometry, offset: strands, index: 0)
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 5, instanceCount: max(kept, 1))
-        return (skinCount + faceCount) / 3 + 3 * kept
+        return (skinDrawn + faceDrawn) / 3 + 3 * kept
     }
 
     /// Contact shadow, warm pool and halo, after every opaque surface.
