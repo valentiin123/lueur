@@ -10,6 +10,7 @@ import numpy as np
 
 import homes
 import houses
+import joinery
 import kit
 from kit import Piece
 from mesh import THATCH, linear, rot_y, rot_z
@@ -296,7 +297,10 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     up = type(room).__new__(type(room))
     up.__dict__.update(p=Piece(), hx=hx, hz=hz, height=head + 0.045 + 0.02, holes=holes, blocks=[],
                        door=(0.0, 99.0, 0.1, 0.1, 0.0), rng=rng, hung=[], high=[], missed=[])
-    quilt, col, pieces, pictures = upstairs_list(name, k)
+    quilt, _, pieces, pictures = upstairs_list(name, k)
+    who = joinery.household(name, k)
+    layer, col = joinery.wall_finish(who)
+    shown = []
     p = up.p
     wood = linear("#a87c58")
     for a, b, c, d in cut_cells(-hx, hx, -hz, hz, got["holes"]):
@@ -317,18 +321,21 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
             if abs(math.remainder(h[5] - yaw, math.tau)) < 0.1:
                 local = rot_y(-yaw) @ [h[0], 0, h[1]]
                 cuts.append((-float(local[0]), h[2] - (y - 0.045), h[3], h[4]))  # the wall starts at the storey
+        shown.append(cuts)
         q = Piece()
-        houses.wall(q.o, -half, half, 0.0, top, cuts, kit.PLASTER, linear(col), 0, damp=False)
+        houses.wall(q.o, -half, half, 0.0, top, cuts, layer, col, 0, damp=False)
+        joinery.dress(q, rng, who, half, top, cuts)
         q.o.box((2 * half, 0.07, 0.018), (0, 0.08, 0.009), PLANK, linear(kit.BEAM), 0.006, skip=("-z",))
         p.stamp(q, rot_y(yaw) @ [0, 0, out], yaw + math.pi)
     if volume.get("cap"):
-        lining = vault(p, volume, top, hx, hz, linear(col))
+        lining = vault(p, volume, top, hx, hz, col)
     else:
         p.o.quad((-hx, top, -hz), (hx, top, -hz), (hx, top, hz), (-hx, top, hz), PLANK, linear("#a37c59"), 0.45,
                  normal=(0, -1, 0))
         for i in range(max(2, int(2 * hx / 0.7)) + 1):
             x = -hx + 0.05 + i * (2 * hx - 0.1) / max(2, int(2 * hx / 0.7))
             p.o.box((0.085, 0.08, 2 * hz), (x, top - 0.04, 0), PLANK, linear(kit.BEAM), 0.012, skip=("+y",))
+    shell = len(p.o.parts), len(p.f.parts)
     railing(p, got["rails"], 0.045)
     fit = homes.Fitter(up)
     fit.taken = [list(r) for r in got["holes"] + got["rails"] + [got["arrive"]]]
@@ -347,6 +354,13 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
         print("upstairs: no room for %s" % ", ".join(up.missed))
     for i in range(pictures):
         fit.hang(lambda q, r, at: homes.painting(q, r, at), 0.34, 0.92)
+    # furniture only: the floor and the walls would fill every spot
+    things = Piece()
+    things.o.parts, things.f.parts = p.o.parts[shell[0]:], p.f.parts[shell[1]:]
+    del p.o.parts[shell[0]:], p.f.parts[shell[1]:]
+    joinery.decorate(things, random.Random(k + 41), who, hx, hz, top, shown, got["holes"] + got["rails"], lamps=False)
+    p.o.parts += things.o.parts
+    p.f.parts += things.f.parts
     up.rug(rng, 0.1, 0.1, min(0.5, hx * 0.45), min(0.34, hz * 0.35), [quilt, "#e8cfa0", quilt])
     if volume.get("cap"):
         up.height = lining(0.2, 0.15) + 0.02      # the cord goes up to the lining
