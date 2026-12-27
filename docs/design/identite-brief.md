@@ -1,0 +1,25 @@
+# Identité visuelle de Noolum : consignes de l'équipe (tour 1)
+
+## Demande de Valentin (27/12)
+Une identité visuelle et graphique complète, interface comprise. Une vingtaine d'agents en groupes de 2 qui proposent, débattent, refont. Beaucoup de propositions à la fin, avec l'avis de chacun. Il tient beaucoup à un résultat de qualité.
+
+## Ce qu'il a dit avant
+- Monde ouvert 3D mignon, au crépuscule ; héros Pompli, petit animal blanc fantastique (pas un doudou), modèle validé : `~/drive-lueur/02-art/rendus/pompli-v10/` et `pompli-v9/` (ne pas le redessiner).
+- Une identité de jeu complète, un beau design, un univers à part. Lancé directement dans le jeu : pas de menus, pas de boutons sauf nécessité.
+- Le jeu doit se comprendre sans notice (il n'a pas compris les « lueurs » actuelles).
+- Plus tard : import de cours (PDF, texte, image), interaction avec les habitants animaux, sprint, zones (forêt, etc.), iPhone 13/16 et iPad.
+- Goût : premium et fini, pas de traits ni de typos maigres, pas d'éléments décoratifs en plus, rien qui copie un jeu, une marque ou un personnage existant.
+
+## À lire (lecture seule, aucune opération git, aucune écriture dans ~/lueur)
+`docs/design/direction-artistique.md`, `docs/design/gdd.md`, la fin de `docs/00-cahier-des-charges.md`. Captures du jeu : `engine/Tests/reference/iphone.png`, `ipad.png`.
+
+## Travail
+Chaque groupe a une direction. Membre A (marque) : logo « Noolum » dessiné, icône d'app, palette, typographie, écran de démarrage. Membre B (jeu) : interface en jeu sans menus sur une vraie capture (gestes, sprint, signes d'interaction, progression, compréhension sans texte, import de cours), iPhone et iPad.
+Les deux s'écrivent : `notes-a.md` et `notes-b.md` dans le dossier du groupe ; relire celles du partenaire en cours de route et aligner la direction.
+
+## Livrables
+Dans `~/drive-lueur/04-identite/tour1/groupe-NN/` : 1 planche PNG par membre (HTML/SVG rendu en PNG sur le VPS), les sources, et dans ses notes : l'idée en 3 phrases, ses choix, ses deux plus gros défauts. Au moins deux versions successives : regarder chaque rendu (une image à la fois), critiquer, refaire. Polices sous licence OFL seulement, noter lesquelles.
+Aucun GPU, aucune dépense, pas de git, pas de partage public. Sorties d'outils de 20 lignes au plus. Machine partagée : rendus légers, aucun processus restant.
+
+## Ensuite
+Tour 2 : chaque groupe critique les autres et améliore le sien. Tour 3 : sélection de plusieurs propositions abouties pour Valentin, avec les désaccords. Un jury ne prédit pas son avis : c'est lui qui tranche.
