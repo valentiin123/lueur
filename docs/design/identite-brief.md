@@ -26,3 +26,5 @@ Tour 2 : chaque groupe critique les autres et améliore le sien. Tour 3 : sélec
 
 ## Ajout du 27/12
 Les habitants seront des Pomplis de couleurs différentes, chacun avec son nom et son métier (le héros reste blanc). L'identité doit pouvoir les accueillir.
+
+Le nom est **Noolum**, décidé par Valentin : ne pas reposer la question (« Noolume » dans les anciens documents est périmé).

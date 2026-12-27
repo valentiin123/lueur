@@ -58,7 +58,7 @@
 | Demande | État | Agent |
 |---|---|---|
 | Visage plus grand, lumière légèrement plus forte | en cours (release/0.24) | deleg_79cb292e |
-| Identité visuelle et interface, équipe de 20 avec débat | tour 1 en cours ; puis critiques croisées et sélection (docs/design/identite-brief.md) | deleg_13d48556, deleg_894659ca |
+| Identité visuelle et interface, équipe de 20 avec débat | tour 1 : groupes 1 à 5 rendus, 6 à 10 en cours ; puis critiques croisées et sélection | deleg_894659ca |
 | Caméra plus proche et orientable, surtout dans les maisons | en cours | deleg_79cb292e |
 | Sprint | en cours | deleg_79cb292e |
 | Réactions liées à des situations concrètes | en cours | deleg_79cb292e |
