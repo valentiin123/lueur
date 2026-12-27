@@ -246,7 +246,9 @@ final class RenderTests: XCTestCase {
         var report = ""
         var failures: [String] = []
         var missed: [String] = []
-        for (name, x, z, frames) in [("village", Float(-11.8), Float(66), 48), ("fields", Float(-6), Float(90), 32)] {
+        // 0.24: the camera follows 0.6 m closer; the walker starts 0.6 m further
+        // so that the eye passes the same places as before (same threshold).
+        for (name, x, z, frames) in [("village", Float(-11.8), Float(66.6), 48), ("fields", Float(-6), Float(90.6), 32)] {
             func picture(_ n: Int) throws -> Image {
                 try renderer.still(width: 422, height: 195, at: (x, z - Float(n) * 0.25, 0, -0.08)).0
             }
