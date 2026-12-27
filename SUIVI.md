@@ -50,5 +50,5 @@
 | Optimisation : plants() sur un fil (b6c81c9) ; plusieurs fils rejeté | relue et ajoutée à release/0.23 (non compilée pour iPhone) | terminé |
 | Mails sur le blocage GitHub (hotmail, supprimés compris) ; puis dépôt laissé public : contenu vérifié, licence la plus restrictive, indexation limitée | en cours | assistant |
 | Mails sur le blocage : aucun trouvé. Dépôt public : historique et journaux vérifiés, artefacts supprimés, licence tous droits réservés, garde pre-push | fait ; reste l’adresse hotmail du 1er commit (choix de Valentin) | assistant |
-| 0.23.0 : jeu des lueurs et eau sur le poil, IPA hors artefacts publics | livrée (c0c596e), non essayée sur iPhone | terminé |
-| Optimisation : coût à sec de l’eau sur le poil (perf/mouille-sec) | en cours | agent |
+| 0.23.0 : jeu des lueurs et eau sur le poil | livrée (c0c596e), non essayée sur iPhone ; anciens caches de compilation supprimés | terminé |
+| Optimisation : coût à sec de l’eau sur le poil (perf/mouille-sec) | gain négligeable, rien gardé | terminé |
