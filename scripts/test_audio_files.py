@@ -17,8 +17,8 @@ class Sounds(unittest.TestCase):
     def test_lock_covers_the_app(self):
         swift = (ROOT / "app/Sources/Audio.swift").read_text()
         locked = set(json.loads(files.LOCK.read_text())["files"])
-        for stem in ("bed", "harmony", "melody", "pulse"):
-            self.assertIn(f"mus_hearth_{stem}.m4a", locked)
+        for zone in ("village", "forest", "water", "night"):
+            self.assertIn(f"mus_{zone}.m4a", locked)
         for name in ("wind", "stream", "fire", "crickets"):
             self.assertIn(f"amb_{name}.m4a", locked)
         banks = re.findall(r'"(\w+)"', swift.split("static let banks = [")[1].split("]")[0])

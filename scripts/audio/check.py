@@ -29,7 +29,7 @@ def lufs(a):
 
 
 def main(folder):
-    failed, total, mix, peaks = [], 0, 0, []
+    failed, total, loudest, peaks = [], 0, 0, []
     for path in sorted(folder.glob("*.m4a")):
         kind = path.name.split("_")[0]
         a = read(path, 2 if kind == "mus" else 1)
@@ -52,9 +52,9 @@ def main(folder):
             if seam > max(usual, 0.002):
                 failed.append(f"{path.name}: seam")
             if kind == "mus":
-                mix = mix + w
-    if not np.isscalar(mix):
-        print(f"music, all stems: peak {db(np.abs(mix).max()):.1f} dBFS, {lufs(mix):.1f} LUFS")
+                # Equal-power crossfades: the loudest it gets is two themes at 0.71.
+                loudest = max(loudest, np.abs(w).max() * 2 ** 0.5)
+    print(f"two themes mid-crossfade, app gain 0.7: peak under {db(loudest * 0.7):.1f} dBFS")
     print(f"{len(peaks)} files, {total / 1e6:.2f} MB, highest peak {max(peaks):.1f} dBFS")
     print("\n".join("FAIL " + f for f in failed) or "OK")
     return bool(failed)
