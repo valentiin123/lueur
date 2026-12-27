@@ -279,3 +279,7 @@ Coût. CPU : quelques dizaines d'opérations par pas, aucune allocation, des bal
 | Sol de la pièce visible à l'écran | 8,1 % | 74,8 % |
 | Plus grand pas de l'œil par image, en tournant / à la porte | 0,27 / 0,27 m | 0,19 / 0,26 m |
 La visibilité est calculée dans le champ de distance avec une copie de la découpe en Rust, pas sur une image. Seuil du test pour le sol : 70 %.
+
+Robot (mêmes mesures qu'avant, 58 811 lieux) : pièces, œil dans la géométrie 3 991 (main) → 697 ; allers-retours de plus de 1 cm dedans 15 (fix/camera-6 : 624) ; sauts en tournant et en marchant 0. « Héros masqué » dedans compte désormais les murs que le shader efface (11 661 / 11 778) : les deux plafonds dedans sont retirés du robot, `indoor_view` juge la visibilité. La découpe de pièce n'est pas vérifiée contre les triangles. Le robot échoue encore sur la pièce non atteinte au hasard (32 sur 33), déjà notée avant.
+
+Limites : seule la pièce où se tient Pompli s'ouvre (pas tous les étages à la fois) ; au-delà d'un côté ouvert, le village proche (jusqu'à 5 m après la pièce), dehors compris, est effacé aussi. Relecture par un second agent à faire. Avec `release/0.24` (distance × 0,87) : fusion sans conflit, test réussi (bras 4,2 m, sol 72,4 %) ; son commentaire « Indoors: `ROOM_BOOM` » devient faux.
