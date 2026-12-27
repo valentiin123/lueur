@@ -1,0 +1,231 @@
+{
+ "version": 1,
+ "note": "Source des couleurs du village. hex = albédo sRGB de la fourrure ; albedo_lineaire = le même en linéaire. Fourrure : multiplier la couleur de chaque mèche et de la peau du héros par albedo_lineaire / blanc_heros.",
+ "blanc_heros": [
+  0.905,
+  0.892,
+  0.882
+ ],
+ "lueur": {
+  "intensite_relative_au_heros": 0.35,
+  "teinte": "blanc tiède (1.0, 0.93, 0.85), pas l'orange du héros, pour garder la couleur"
+ },
+ "habitants": [
+  {
+   "id": "mielle",
+   "routine": "brioche",
+   "nom": "Mielle",
+   "couleur": "abricot",
+   "hex": "#F6A766",
+   "albedo_lineaire": [
+    0.9216,
+    0.3864,
+    0.1329
+   ],
+   "caractere": "généreuse, chantonne, goûte tout avant les autres",
+   "metier": "boulangère",
+   "lieu": "établi et porte de la boulangerie, ruelle ouest",
+   "accessoire": "toque blanche de travers",
+   "journee": {
+    "matin": "pétrit à l'établi",
+    "midi": "sort la fournée à la porte",
+    "apres_midi": "prépare le levain",
+    "crepuscule": "pose les dernières miches au frais",
+    "nuit": "dort près du four"
+   },
+   "sortie": "un matin sur trois, va cueillir des baies à la lisière de la forêt"
+  },
+  {
+   "id": "ondelin",
+   "routine": "sillage",
+   "nom": "Ondelin",
+   "couleur": "bleu pervenche",
+   "hex": "#7C9FF0",
+   "albedo_lineaire": [
+    0.2016,
+    0.3467,
+    0.8714
+   ],
+   "caractere": "calme, rêveur, parle à l'eau",
+   "metier": "pêcheur",
+   "lieu": "deux coins de la rive nord",
+   "accessoire": "bob bleu nuit",
+   "journee": {
+    "matin": "lance la ligne au premier coin",
+    "midi": "somnole canne en main",
+    "apres_midi": "change de coin",
+    "crepuscule": "relève la ligne, compte les reflets",
+    "nuit": "répare ses fils"
+   },
+   "sortie": "remonte la rivière jusqu'à l'amont et revient le soir"
+  },
+  {
+   "id": "veillou",
+   "routine": "falot",
+   "nom": "Veillou",
+   "couleur": "violet lilas",
+   "hex": "#B184E6",
+   "albedo_lineaire": [
+    0.4397,
+    0.2307,
+    0.7913
+   ],
+   "caractere": "discret, attentionné, un peu lunaire",
+   "metier": "allumeur de lampadaires",
+   "lieu": "tour des lampadaires autour de la place",
+   "accessoire": "bonnet de nuit pointu à pompon",
+   "journee": {
+    "matin": "dort tard",
+    "midi": "nettoie les verres des lampes",
+    "apres_midi": "taille les mèches",
+    "crepuscule": "allume les lampadaires un à un",
+    "nuit": "fait sa ronde"
+   },
+   "sortie": "va allumer la lanterne du carrefour, sur le chemin hors du village"
+  },
+  {
+   "id": "ramille",
+   "routine": "mousse",
+   "nom": "Ramille",
+   "couleur": "vert tendre",
+   "hex": "#8FD173",
+   "albedo_lineaire": [
+    0.2747,
+    0.6376,
+    0.1714
+   ],
+   "caractere": "patient, doux, donne un nom à chaque légume",
+   "metier": "jardinier",
+   "lieu": "rangs du potager",
+   "accessoire": "pousse à deux feuilles sur la tête",
+   "journee": {
+    "matin": "arrose les rangs",
+    "midi": "désherbe",
+    "apres_midi": "sème",
+    "crepuscule": "arrose encore",
+    "nuit": "écoute pousser, puis dort"
+   },
+   "sortie": "ramasse des graines dans la prairie"
+  },
+  {
+   "id": "timbrelin",
+   "routine": "pli",
+   "nom": "Timbrelin",
+   "couleur": "rouge corail",
+   "hex": "#F06468",
+   "albedo_lineaire": [
+    0.8714,
+    0.1274,
+    0.1384
+   ],
+   "caractere": "pressé, joyeux, n'oublie jamais un nom",
+   "metier": "facteur",
+   "lieu": "boîtes et portes, ruelle est et pont",
+   "accessoire": "sacoche en cuir avec une lettre qui dépasse",
+   "journee": {
+    "matin": "trie le courrier",
+    "midi": "première tournée",
+    "apres_midi": "porte à porte, ruelle est",
+    "crepuscule": "relève les boîtes au pont",
+    "nuit": "lit les cartes reçues, pour lui"
+   },
+   "sortie": "porte le courrier au relais au bout de la route"
+  },
+  {
+   "id": "houpin",
+   "routine": "brosse",
+   "nom": "Houpin",
+   "couleur": "caramel cacao",
+   "hex": "#A8745A",
+   "albedo_lineaire": [
+    0.3916,
+    0.1746,
+    0.1022
+   ],
+   "caractere": "bougon mais tendre, maniaque des feuilles",
+   "metier": "balayeur",
+   "lieu": "devant le grand arbre",
+   "accessoire": "foulard à carreaux noué devant",
+   "journee": {
+    "matin": "balaie le pied de l'arbre",
+    "midi": "fait un tas",
+    "apres_midi": "le vent l'a défait : recommence",
+    "crepuscule": "balaie la place",
+    "nuit": "ronfle"
+   },
+   "sortie": "va chercher des brindilles en forêt pour refaire son balai"
+  },
+  {
+   "id": "bulline",
+   "routine": "clapotis",
+   "nom": "Bulline",
+   "couleur": "rose dragée",
+   "hex": "#F794C6",
+   "albedo_lineaire": [
+    0.9301,
+    0.2961,
+    0.5647
+   ],
+   "caractere": "bavarde, rieuse, éclabousse",
+   "metier": "lavandière",
+   "lieu": "rive ouest et fil à linge",
+   "accessoire": "pince à linge géante dans le poil",
+   "journee": {
+    "matin": "lave à la rive",
+    "midi": "étend le linge",
+    "apres_midi": "bat les draps",
+    "crepuscule": "décroche et plie",
+    "nuit": "fait des bulles"
+   },
+   "sortie": "descend au gué en aval, où l'eau est la plus claire"
+  },
+  {
+   "id": "epautin",
+   "routine": "farine",
+   "nom": "Épautin",
+   "couleur": "jaune blé",
+   "hex": "#F4D452",
+   "albedo_lineaire": [
+    0.9047,
+    0.6584,
+    0.0844
+   ],
+   "caractere": "costaud, simple, éternue dans la farine",
+   "metier": "meunier",
+   "lieu": "du moulin au tas de bois",
+   "accessoire": "épi de blé sur le côté de la tête",
+   "journee": {
+    "matin": "surveille la meule",
+    "midi": "porte les sacs",
+    "apres_midi": "fend le petit bois",
+    "crepuscule": "livre la farine à Mielle",
+    "nuit": "dort sur les sacs"
+   },
+   "sortie": "va aux champs sur la colline surveiller le blé"
+  },
+  {
+   "id": "tinteline",
+   "routine": "tictac",
+   "nom": "Tinteline",
+   "couleur": "turquoise",
+   "hex": "#4ECDC0",
+   "albedo_lineaire": [
+    0.0762,
+    0.6105,
+    0.5271
+   ],
+   "caractere": "précise, curieuse, toujours cinq minutes d'avance",
+   "metier": "horlogère",
+   "lieu": "pied de la tour, sur la terrasse",
+   "accessoire": "grosses lunettes rondes dorées",
+   "journee": {
+    "matin": "remonte l'horloge",
+    "midi": "répare à l'établi",
+    "apres_midi": "règle les pendules",
+    "crepuscule": "sonne l'heure du soir",
+    "nuit": "regarde les étoiles"
+   },
+   "sortie": "monte sur la colline comparer l'horloge au soleil"
+  }
+ ]
+}
