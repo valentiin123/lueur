@@ -82,7 +82,8 @@ def lining(q, rng, who, half, holes, foot=0.085, high=0.52):
                 _quad(q, a + i * w + 0.004, a + (i + 1) * w - 0.004, foot, high, 0.012, PLANK, col * rng.uniform(0.86, 1.12))
             _quad(q, a, b, foot, high, 0.006, PLANK, col * 0.45)
     elif kind == "panels":
-        for a, b in spans(-half, half, holes, foot, high):
+        # short of the corners, where the rails of two walls would share a plane
+        for a, b in spans(-half + 0.019, half - 0.019, holes, foot, high):
             _quad(q, a, b, foot, high, 0.008, PLANK, col * 0.8)
             n = max(1, round((b - a) / 0.42))
             w = (b - a) / n
