@@ -67,5 +67,5 @@
 | Musique par zone, progressive | en cours | deleg_79cb292e |
 | Carte par zones, forêt, animaux (monstres la nuit à terme) | en cours | deleg_79cb292e |
 | Logique d'interaction avec les villageois (conception) | en cours | deleg_79cb292e |
-| Optimisation et performance | en cours | deleg_79cb292e |
+| Optimisation et performance | perf/gpu-027 (8ad3c50) : eau et ombre lointaine, gains estimés petits ; à relire (suite de tests entière comprise), compiler et réunir avec la 0.24 | à relire après la vague en cours |
 | Village de Pomplis (couleurs, noms, identités, tâches) | conception rendue (art/village-pomplis cd6b127), intégré non compilé (feat/village-pomplis e7c5b2b) ; réunion avec l’allègement en cours (feat/village-pomplis-2) | sa-0-a120e881 |
