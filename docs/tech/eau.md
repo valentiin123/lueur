@@ -66,6 +66,16 @@ Demande du 26/12 : le poil v10 ne change pas de forme ; le mouillé n'est que de
 
 GPU estimé +0,1 à +0,4 ms (non mesuré). Aucune allocation par image. Écartés : amincissement, mèches collées, teinte (refusés) ; texture de mouillage (UV, une passe de plus) ; gouttes par pixel dans le shader du poil (coût sur tout le personnage).
 
+### Passe 5 : « un peu plus marqué » (écrit avant le code)
+Un seul réglage, `Tuning::look` (`WaterFx.flow.z`, 0 = rien, 1 = livré, 1,5 = fort) : reflets, gouttes, contraste. À sec inchangé ; mèches, positions et albédo intacts.
+
+| Effet | Algorithme | Coût (mouillé) |
+|---|---|---|
+| Reflets continus | lobes sur la normale de la peau (soleil, lampes) et bande d'horizon froide : voisins éclairés ensemble, plus de brin brillant au hasard | par sommet, un `pow` de plus |
+| Limite | transition entre deux tranches resserrée (40 % d'une tranche) ; pas de liseré (il voilait tout le bas au séchage) | par sommet |
+| Zone et creux | lumière propre × jusqu'à (0,64 ; 0,72 ; 0,84), surtout vers les racines : neutre froid | une multiplication |
+| Gouttes | rayon 0,45 à 2 (cube : peu de grosses), pendues sous la pointe, corps plus transparent | inchangé en nombre |
+
 ## 4. Variantes écartées
 
 | Variante | Raison |

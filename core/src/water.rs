@@ -36,11 +36,13 @@ pub struct Tuning {
     pub step_share: f32,
     /// Seconds for a full footprint to dry.
     pub print_life: f32,
+    /// How strongly water shows on the coat: 0 none, 1 as shipped.
+    pub look: f32,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { drain: 1.4, hold: 0.6, release: 0.06, dry: 1.0 / 100.0, critical: 0.35, drop: 0.05, step_share: 0.18, print_life: 45.0 }
+        Self { drain: 1.4, hold: 0.6, release: 0.06, dry: 1.0 / 100.0, critical: 0.35, drop: 0.05, step_share: 0.18, print_life: 45.0, look: 1.0 }
     }
 }
 
@@ -72,7 +74,7 @@ pub struct WaterFx {
     pub ripples: [[f32; 4]; RIPPLES],
     /// Nearest lamps: position, strength (0: none).
     pub lamps: [[f32; 4]; LAMPS],
-    /// x: phase of the rivulets, 0..1; y: 1 when any water is on the coat.
+    /// x: phase of the rivulets, 0..1; y: 1 when any water is on the coat; z: `Tuning::look`.
     pub flow: [f32; 4],
     /// Splash marks: direction x, y in the model, height 0..1, water (0: none).
     pub spots: [[f32; 4]; SPOTS],
@@ -538,7 +540,7 @@ impl Water {
             film: four(&self.film),
             ripples: self.rings,
             lamps: self.near,
-            flow: [self.phase, f32::from(u8::from(self.on_coat())), 0.0, 0.0],
+            flow: [self.phase, f32::from(u8::from(self.on_coat())), self.tuning.look, 0.0],
             spots: self.spots,
         }
     }

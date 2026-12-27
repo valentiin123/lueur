@@ -2269,8 +2269,9 @@ static float2 pompli_water(float3 rest, constant WaterFx &fx) {
     float noise = pompli_noise(rest);
     float t = clamp(saturate(rest.z / 0.482 + 0.05 * noise) * 16.0 - 0.5, 0.0, 15.0);
     int i = int(t), j = min(i + 1, 15);
-    float wet = smoothstep(0.02, 0.75, mix(fx.wet[i / 4][i % 4], fx.wet[j / 4][j % 4], t - float(i)));
-    float run = smoothstep(0.02, 0.35, mix(fx.film[i / 4][i % 4], fx.film[j / 4][j % 4], t - float(i)));
+    float step_ = smoothstep(0.3, 0.7, t - float(i));   // a short edge: the line reads from afar
+    float wet = smoothstep(0.02, 0.75, mix(fx.wet[i / 4][i % 4], fx.wet[j / 4][j % 4], step_));
+    float run = smoothstep(0.02, 0.35, mix(fx.film[i / 4][i % 4], fx.film[j / 4][j % 4], step_));
     for (int k = 0; k < 8; k++) {
         float4 spot = fx.spots[k];
         if (spot.w > 0.004) {
@@ -2283,39 +2284,46 @@ static float2 pompli_water(float3 rest, constant WaterFx &fx) {
     return float2(wet, run);
 }
 
-// Narrow lobe along a fibre (Kajiya-Kay).
-static float pompli_lobe(float3 tangent, float3 view, float3 to) {
-    float c = dot(tangent, normalize(view + to));
-    return pow(saturate(1.0 - c * c), 40.0);
-}
-
 struct PompliSheen { float glint; float3 spark; };
 
-static PompliSheen pompli_sheen(float3 rest, float3 world, float3 tangent, float3 normal, float tip, float id,
+static PompliSheen pompli_sheen(float3 rest, float3 world, float3 normal, float tip,
                                float2 water, float3 eye, float3 sun, constant WaterFx &fx) {
     PompliSheen o;
     float3 view = normalize(eye - world);
-    // One strand in twelve catches the light much more: the glitter of water.
-    float bright = (0.11 + 0.62 * step(0.917, id)) * smoothstep(0.1, 1.0, tip);
-    o.glint = water.x * bright * pompli_lobe(tangent, view, sun) * saturate(dot(normal, sun) + 0.4);
+    float look = fx.flow.z;
+    // Mirrored by the skin under the strands, not by each strand: neighbours
+    // light up together, in broad unbroken sheets rather than grains.
+    float reach = 0.75 + 0.25 * tip;
+    float facing = saturate(dot(normal, view));
+    float to_sun = saturate(dot(normal, normalize(view + sun)));
+    o.glint = look * water.x * reach * (0.07 * pow(to_sun, 10.0) + 0.15 * pow(to_sun, 48.0));
     float3 spark = float3(0.0);
     for (int k = 0; k < 3; k++) {
         float4 lamp = fx.lamps[k];
         float3 to = lamp.xyz - world;
         float d2 = dot(to, to) + 0.0001;
         to /= sqrt(d2);
-        spark += float3(1.0, 0.72, 0.42) * (lamp.w * pompli_lobe(tangent, view, to) * saturate(dot(normal, to) + 0.4)
-                                            / (1.0 + 0.6 * d2));
+        spark += float3(1.0, 0.90, 0.78) * (lamp.w * pow(saturate(dot(normal, normalize(view + to))), 32.0) / (1.0 + 0.6 * d2));
     }
-    spark *= water.x * bright * 0.25;
+    spark *= 0.30;
+    // The horizon mirrored all around him.
+    float band = (dot(normal, view) * 2.0) * normal.y - view.y;
+    band = exp(-(band - 0.05) * (band - 0.05) * 22.0);
+    spark += float3(0.20, 0.25, 0.34) * (band * (1.0 - 0.85 * facing));
+    spark *= water.x * reach;
+    // The face stays calm: short strands radiating from it would read as frost.
+    float face = 1.0 - smoothstep(0.7, 1.15, length(float2(rest.x / 0.15, (rest.z - 0.27) / 0.12))) ;
+    float calm = 1.0 - 0.8 * face * step(rest.y, -0.08);
+    spark *= look * calm;
+    o.glint *= calm;
     // Rivulets: thin meandering lanes, a bright head with its trail above.
     float lane = atan2(rest.y, rest.x) * (24.0 / (2.0 * M_PI_F)) + 0.45 * sin(rest.z * 55.0);
     float column = floor(lane);
     float seed = fract(sin(column * 12.9898) * 43758.5453);
     float across = 1.0 - smoothstep(0.15, 0.5, abs(fract(lane) - 0.5));
     float q = 1.0 - fract(rest.z * 4.5 + fx.flow.x + seed * 7.0);
-    float stream = water.y * across * step(seed, 0.5) * q * q * q * q * q;
-    o.spark = spark + float3(0.46, 0.58, 0.82) * (stream * (0.6 + 0.4 * tip));
+    float stream = water.y * (1.0 - smoothstep(0.24, 0.36, rest.z)) * across * step(seed, 0.5) * q * q * q * q * q;
+    o.spark = spark + float3(0.46, 0.58, 0.82) * (stream * look * 0.55);
     return o;
 }
 
@@ -2365,7 +2373,7 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     o.glow = half3(albedo * pompli_glow(at, turned, world, p[0], g, u) * gain);
     if (fx.flow.y > 0.0) {   // the skin under the strands only mirrors the sky
         float3 rest = info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x;
-        o.wet = half(pompli_water(rest, fx).x);
+        o.wet = half(pompli_water(rest, fx).x * fx.flow.z);
     }
     return o;
 }
@@ -2473,13 +2481,13 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
         float3 rest = in.part == 0 ? root : g.arms[4 * (in.part - 1)].xyz + root;
         float2 water = pompli_water(rest, fx);
         if (water.x + water.y > 0.0) {
-            float id = fract(float(iid) * 0.6180339);
-            PompliSheen sheen = pompli_sheen(rest, world, normalize(pompli_turn(tangent, p[0])), normalize(normal), at_u, id,
-                                             water, u.eye.xyz, u.sun.xyz, fx);
-            o.wet = half(water.x);
+            PompliSheen sheen = pompli_sheen(rest, world, normalize(normal), at_u, water, u.eye.xyz, u.sun.xyz, fx);
+            o.wet = half(water.x * fx.flow.z);
             o.glint = half(sheen.glint);
             o.spark = half3(sheen.spark);
-            o.glow *= half(1.0 + 0.12 * water.x * at_u);   // a little light through the wet tips
+            // A little light through the wet tips, a cool neutral shade in the hollows.
+            float hollow = saturate(fx.flow.z * water.x) * (1.0 - 0.2 * smoothstep(0.0, 0.85, at_u));
+            o.glow *= half3(1.0 - float3(0.36, 0.28, 0.16) * hollow);
         }
     }
     return o;
@@ -2600,11 +2608,11 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
         if (inside < 1.0) {
             float3 view = normalize(u.eye.xyz - in.world);
             float facing = saturate(dot(n, view));
-            float mirror = 0.015 + 0.22 * pow(1.0 - facing, 5.0);
+            float mirror = 0.02 + 0.30 * pow(1.0 - facing, 4.0);
             float3 up = reflect(-view, n);
             color += sky_at(float3(up.x, abs(up.y), up.z), sky, 2.0) * (mirror * float(in.wet) * (1.0 - inside));
             if (in.glint > 0.0h) {
-                color += float3(2.90, 2.10, 1.50) * (float(in.glint) * sun_through(in.world, n, u, near, far, noise) * (1.0 - inside));
+                color += float3(2.20, 2.30, 2.50) * (float(in.glint) * sun_through(in.world, n, u, near, far, noise) * (1.0 - inside));
             }
         }
     }
@@ -2740,11 +2748,11 @@ vertex PompliBead pompli_bead_vertex(uint id [[vertex_id]], uint iid [[instance_
     float3 at = curve.base + curve.tip + curve.off;
     at.z = max(at.z, 0.0012);
     float3 world = pompli_world(at, p[0]);
-    float stretch = 1.15, size = 0.55 + 0.75 * falls;
+    float stretch = 1.25, size = 0.45 + 1.55 * falls * falls * falls;
     if (runs) {
         world = pompli_world(pompli_deform(path, p[0], g), p[0]);
         stretch = 1.8 + 1.6 * cycle;
-        size = 1.2;
+        size = 0.7 + 0.8 * hang;
     } else if (falls < 0.25 && water.y > 0.0) {
         float c = fract(fx.state.z * 0.6 + hang * 5.0);
         float drop = max(c - 0.35, 0.0) / 0.65;    // swells first, then lets go
@@ -2753,7 +2761,8 @@ vertex PompliBead pompli_bead_vertex(uint id [[vertex_id]], uint iid [[instance_
         stretch += 1.6 * drop;
     }
     if (fx.state.x > 0.0 && world.y < fx.state.w) { kept = 0.0; }   // under water
-    float radius = 0.0046 * p[0].root.w / 1.5 * size * kept;
+    float radius = 0.0050 * p[0].root.w / 1.5 * size * kept * min(fx.flow.z, 1.5);
+    if (!runs) { world.y -= 0.8 * radius * stretch; }   // hangs under the tip
     float3 view = normalize(u.eye.xyz - world);
     float3 right = normalize(cross(float3(0, 1, 0), view));
     float3 up = cross(view, right);
@@ -2770,8 +2779,8 @@ static float4 pompli_bead_color(float2 at) {
     float rim = smoothstep(0.45, 0.95, r);
     float glint = 1.0 - smoothstep(0.08, 0.34, length(at - float2(-0.3, 0.35)));
     float low = 1.0 - smoothstep(0.1, 0.6, length(at - float2(0.15, -0.45)));
-    float alpha = (0.08 + 0.24 * rim) * inside;
-    float3 color = float3(0.55, 0.68, 0.92) * alpha + float3(0.34, 0.36, 0.40) * (low * inside)
+    float alpha = (0.05 + 0.34 * rim * rim) * inside;
+    float3 color = float3(0.40, 0.52, 0.76) * alpha + float3(0.30, 0.33, 0.38) * (low * inside)
                  + float3(1.3, 1.28, 1.22) * (glint * inside);
     return float4(color, alpha);
 }
