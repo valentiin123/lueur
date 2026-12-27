@@ -58,7 +58,7 @@
 | Demande | État | Agent |
 |---|---|---|
 | Visage plus grand, lumière légèrement plus forte | en cours (release/0.24) | deleg_79cb292e |
-| Identité visuelle et interface, équipe de 20 avec débat | tour 1 rendu (10 groupes) ; tour 2 en cours (critiques croisées) ; puis sélection pour Valentin | agents |
+| Identité visuelle et interface, équipe de 20 avec débat | tours 1 et 2 rendus ; tour 3 en cours (défauts visibles, votes et désaccords), puis présentation à Valentin | agents |
 | Caméra plus proche et orientable, surtout dans les maisons | en cours | deleg_79cb292e |
 | Sprint | en cours | deleg_79cb292e |
 | Réactions liées à des situations concrètes | en cours | deleg_79cb292e |
@@ -67,5 +67,5 @@
 | Musique par zone, progressive | en cours | deleg_79cb292e |
 | Carte par zones, forêt, animaux (monstres la nuit à terme) | en cours | deleg_79cb292e |
 | Logique d'interaction avec les villageois (conception) | en cours | deleg_79cb292e |
-| Optimisation et performance | en cours | deleg_79cb292e |
-| Village de Pomplis (couleurs, noms, identités, tâches, sorties) à la place des neuf créatures ; montures plus tard | en cours : conception, intégration (feat/village-pomplis), coût d’un groupe (perf/pompli-foule) | agents |
+| Optimisation et performance | perf/gpu-027 (8ad3c50) : eau et ombre lointaine, gains estimés petits ; à relire (suite de tests entière comprise), compiler et réunir avec la 0.24 | à relire après la vague en cours |
+| Village de Pomplis (couleurs, noms, identités, tâches) | conception rendue (art/village-pomplis cd6b127), intégré non compilé (feat/village-pomplis e7c5b2b) ; réunion avec l’allègement en cours (feat/village-pomplis-2) | sa-0-a120e881 |
