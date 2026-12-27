@@ -105,3 +105,18 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Pompli mouillé, nouvelle direction** (26/12) : le rendu mouillé ne convient pas. Il veut un effet simple et physique : garder le personnage de base et seulement ajouter la réaction de l'eau sur son corps et ses poils, sans le déformer ; l'effet peut ne toucher qu'une partie du corps si elle seule est dans l'eau. Remplace les mèches trempées, l'amincissement et les références Blender.
 - **Pompli mouillé, dosage** (27/12) : effet à marquer un peu plus. Toujours sans déformer le poil, blanc et propre.
 - **Dépôt public** (27/12) : le dépôt reste public, à condition de vérifier qu’il ne contient rien d’important, avec la licence la plus restrictive possible et une indexation limitée au maximum. Aucun mail sur le blocage trouvé (Hotmail, Gmail, iCloud).
+
+## Retour du 27/12 sur la 0.23.0 (ses demandes, reformulées au plus près)
+- **Visage de Pompli** (rapide) : yeux un peu plus grands, et tout le visage avec (sourire, expressions, petits détails), afin de le rendre un peu plus mignon.
+- **Lumière de Pompli** : légèrement plus lumineux, comme une constante ajoutée à toutes ses variations (saut, effets). La hausse reste légère, sans excès, mais visible.
+- **Identité visuelle et graphique** complète, interface comprise : une équipe d'une vingtaine d'agents (groupes de 2) qui proposent, débattent, refont ; beaucoup de propositions à la fin, avec l'avis de chacun.
+- **Caméra** : un peu plus proche de Pompli, pas collée. Pouvoir vraiment la tourner, surtout dans les bâtiments : voir le personnage et toute la maison.
+- **Sprint** à gérer.
+- **Réactions** incohérentes : il réagit à l'arrêt sans raison. Des réactions liées à des situations concrètes, différentes selon la situation.
+- **Village** : vérifier chaque élément. Sur une petite maison, des briques flottent sans le mur autour. Intérieurs : même matière que les murs, pas construits ; ajouter des détails partout, un univers complet.
+- **Jeu** : le but du jeu n'a pas du tout été compris ; les petites choses qui volent, il n'en voit pas l'intérêt, à rehausser.
+- **Musique** (ElevenLabs) qui colle au jeu et change progressivement selon la zone (forêt, etc.). Il n'en a pas entendu (son peut-être pas monté).
+- **Carte** : différentes zones (forêt, etc.) dans la zone définie, toute la carte ; des animaux ; à terme des monstres la nuit qui attaquent, et d'autres parties. D'abord ce village.
+- **Villageois** : pouvoir interagir avec eux, plus tard (après l'identité visuelle) ; réfléchir dès maintenant à la logique.
+- **Optimisation et performance** : beaucoup travailler ; plusieurs versions à tester. La 0.23 fonctionne très bien, pas de vrai problème de chauffe. Effet mouillé jugé correct.
+- **Organisation** : autant de sous-agents que nécessaire, en parallèle (jusqu'à 1000 au total), la consommation n'est pas un problème.

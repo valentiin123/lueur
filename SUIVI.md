@@ -52,3 +52,19 @@
 | Mails sur le blocage : aucun trouvé. Dépôt public : historique et journaux vérifiés, artefacts supprimés, licence tous droits réservés, garde pre-push | fait ; reste l’adresse hotmail du 1er commit (choix de Valentin) | assistant |
 | 0.23.0 : jeu des lueurs et eau sur le poil | livrée (c0c596e), non essayée sur iPhone ; anciens caches de compilation supprimés | terminé |
 | Optimisation : coût à sec de l’eau sur le poil (perf/mouille-sec) | gain négligeable, rien gardé | terminé |
+
+## Vague du 27/12, après la 0.23.0
+
+| Demande | État | Agent |
+|---|---|---|
+| Visage plus grand, lumière légèrement plus forte | à lancer (prioritaire) | |
+| Identité visuelle et interface, équipe de 20 avec débat | à lancer | |
+| Caméra plus proche et orientable, surtout dans les maisons | à lancer | |
+| Sprint | à lancer | |
+| Réactions liées à des situations concrètes | à lancer | |
+| Briques qui flottent, chaque élément du village, intérieurs détaillés | à lancer | |
+| Jeu incompris : revoir le but et les lueurs | à lancer | |
+| Musique par zone, progressive | à lancer | |
+| Carte par zones, forêt, animaux (monstres la nuit à terme) | à lancer | |
+| Logique d'interaction avec les villageois (conception) | à lancer | |
+| Optimisation et performance | à lancer | |
