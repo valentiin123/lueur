@@ -47,25 +47,49 @@ pub const VILLAGERS: [Villager; 9] = [
 
 pub const COUNT: usize = VILLAGERS.len();
 
-/// Full coat at this distance or nearer, then `(NEAR / d)^FALL` of it.
-const NEAR: f32 = 1.8;
+// Levels of detail of the village (the hero keeps his own, `pompli::level`).
+/// Every strand up to here, metres for a figure of the hero's size.
+pub const NEAR: f32 = 3.2;
+/// Beyond, the share of strands falls as `(NEAR / d)^FALL`, down to `FLOOR`.
 const FALL: f32 = 1.6;
-/// The thinnest coat.
-const THINNEST: f32 = 0.04;
-/// Coats of all nine together, in full coats: beyond, all thin alike.
-pub const BUDGET: f32 = 0.7;
+pub const FLOOR: f32 = 0.06;
+/// Strands left out for distance widen the others by `wanted^-COVER` (the hero:
+/// 0.5, which thins the coat far away). Those the budget takes, close by, widen
+/// them by the square root only: wider looks bristly.
+pub const COVER: f32 = 0.8;
+/// Over these distances the strands flatten to one triangle each (`lod.z`).
+const FLAT: (f32, f32) = (12.0, 16.0);
+/// Most strands for the nine together (the hero apart).
+pub const BUDGET: f32 = 45_000.0;
+/// Sphere round a villager, his halo and his pool of light: middle height, radius.
+const MIDDLE: f32 = 0.36;
+const REACH: f32 = 1.2;
 
-/// Share of the coat a villager asks for at `distance`: continuous.
-pub fn wanted(distance: f32) -> f32 {
-    (NEAR / distance.max(0.1)).powf(FALL).clamp(THINNEST, 1.0)
+/// How far a villager of `scale` looks: the hero's distance for the same size on screen.
+fn apparent(distance: f32, scale: f32) -> f32 {
+    distance * SCALE / scale
 }
 
-/// Shares granted. Counted over all nine, seen or not, so that turning the
-/// camera changes nothing and nothing jumps.
-pub fn shares(distances: &[f32; COUNT]) -> [f32; COUNT] {
+/// Share of the coat wanted at `distance` (apparent): continuous.
+pub fn wanted(distance: f32) -> f32 {
+    (NEAR / distance.max(0.1)).powf(FALL).clamp(FLOOR, 1.0)
+}
+
+/// How far the strands are flattened at `distance` (apparent), 0 to 1.
+pub fn flat(distance: f32) -> f32 {
+    let t = ((distance - FLAT.0) / (FLAT.1 - FLAT.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Shares granted out of `strands` each. Over `BUDGET`, what is above the floor
+/// shrinks by one factor for all. Counted over all nine, seen or not, so that
+/// turning the camera changes nothing and nothing jumps.
+pub fn shares(distances: &[f32; COUNT], strands: u32) -> [f32; COUNT] {
     let asked = distances.map(wanted);
-    let k = (BUDGET / asked.iter().sum::<f32>()).min(1.0);
-    asked.map(|a| a * k)
+    let above: f32 = asked.iter().map(|a| a - FLOOR).sum();
+    let left = BUDGET / strands.max(1) as f32 - FLOOR * COUNT as f32;
+    let k = (left.max(0.0) / above.max(1e-6)).min(1.0);
+    asked.map(|a| FLOOR + (a - FLOOR) * k)
 }
 
 struct Folk {
@@ -139,16 +163,16 @@ impl Crowd {
                 _ => None,
             };
             f.pompli.script = Some(Script { heading: f.walker.yaw, busy });
-            *d = (0..3).map(|k| (f.at[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
+            let away = (0..3).map(|k| (f.at[k] - eye[k]).powi(2)).sum::<f32>().sqrt();
+            *d = apparent(away, f.villager.scale);
         }
-        let shares = shares(&distances);
+        let shares = shares(&distances, strands);
         let mut seen_by: [(f32, usize); COUNT] = [(0.0, 0); COUNT];
         let mut n = 0;
         for (i, f) in self.folk.iter_mut().enumerate() {
             let scale = f.villager.scale;
-            // Him and the pool of light round his feet.
-            let centre = [f.at[0], f.at[1] + 0.25 * scale, f.at[2]];
-            if !seen(view_projection, centre, 0.65 * scale) {
+            let centre = [f.at[0], f.at[1] + MIDDLE, f.at[2]];
+            if !seen(view_projection, centre, REACH) {
                 f.pompli.forget();
                 continue;
             }
@@ -165,12 +189,12 @@ impl Crowd {
                 room,
             };
             f.pompli.update(dt, &input, eye, strands);
-            // Its own level of detail, instead of the hero's. A smaller figure
-            // folds onto the far skin sooner.
-            let (count, widen) = (shares[i] * strands as f32, shares[i].sqrt().recip());
-            let fold = pompli::fold(distances[i] * SCALE / scale);
+            // Its own level of detail, instead of the hero's.
+            let asked = wanted(distances[i]);
+            let (count, widen) = (shares[i] * strands as f32, asked.powf(-COVER) * (asked / shares[i]).sqrt());
+            let (fold, flat) = (pompli::fold(distances[i]), flat(distances[i]));
             for u in [&mut f.pompli.uniform, &mut f.pompli.previous] {
-                (u.turn[3], u.halo[3], u.lod[0]) = (count, widen, fold);
+                (u.turn[3], u.halo[3], u.lod[0], u.lod[2]) = (count, widen, fold, flat);
             }
             // Nearest first: the depth test then spares the pixels behind.
             let mut k = n;

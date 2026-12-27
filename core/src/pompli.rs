@@ -1002,7 +1002,8 @@ impl Pompli {
             // Gone at 0.45 m from the eye to his middle, whole from 0.9 m.
             extra: [smooth((middle - 0.45) / 0.45), input.indoor, (input.at[1] - input.ground).max(0.0), strands as f32],
             lod: [fold(distance), 0.0, 0.0, 0.0],
-            coat: [self.coat[0], self.coat[1], self.coat[2], 0.0],
+            // w: 1 for a villager, whose halo and pool are warm white, not the hero's orange.
+            coat: [self.coat[0], self.coat[1], self.coat[2], f32::from(u8::from(self.script.is_some()))],
         };
         let mut next = next;
         let head = [input.at[0], input.at[1] + 0.25 * self.scale, input.at[2]];

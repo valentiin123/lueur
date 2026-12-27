@@ -4,9 +4,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lueur_core::math::{look_at, mul, perspective_reversed};
-use lueur_core::pompli::Uniform;
+use lueur_core::pompli::{HALF, SCALE, Uniform};
 use lueur_core::routines::ROUTINES;
-use lueur_core::villagers::{Around, BUDGET, COUNT, Crowd, VILLAGERS, shares};
+use lueur_core::villagers::{Around, BUDGET, COUNT, Crowd, FLOOR, VILLAGERS, flat, shares, wanted};
 
 struct Counting;
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -74,18 +74,34 @@ fn the_table_is_the_design_file() {
     }
 }
 
+const STRANDS: u32 = 22_024;
+
 #[test]
 fn coats_thin_without_a_jump_and_within_the_budget() {
-    let mut d = [3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0];
-    let mut last = shares(&d);
+    let mut d = [3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0];
+    let close: f32 = shares(&d, STRANDS).iter().sum();
+    assert!((close * STRANDS as f32 - BUDGET).abs() < 1.0, "{close}");
+    let mut last = shares(&d, STRANDS);
     for n in 0..4000 {
-        d[0] = 0.5 + n as f32 * 0.005;
-        let now = shares(&d);
-        assert!(now.iter().sum::<f32>() <= BUDGET + 1e-4);
+        d[0] = 0.5 + n as f32 * 0.01;
+        let now = shares(&d, STRANDS);
+        assert!(now.iter().sum::<f32>() * STRANDS as f32 <= BUDGET + 1.0);
+        assert!(now.iter().all(|&s| (FLOOR..=1.0).contains(&s)));
         if n > 0 {
-            assert!(now.iter().zip(last).all(|(a, b)| (a - b).abs() < 0.02), "{n}: {now:?} {last:?}");
+            assert!(now.iter().zip(last).all(|(a, b)| (a - b).abs() < 0.01), "{n}: {now:?} {last:?}");
+            let (before, here) = (d[0] - 0.01, d[0]);
+            assert!((wanted(here) - wanted(before)).abs() < 0.01 && (flat(here) - flat(before)).abs() < 0.005);
         }
         last = now;
+    }
+}
+
+/// Two villagers cannot cross: their routes keep their drawn half widths apart.
+#[test]
+fn every_route_is_as_wide_as_its_pompli() {
+    for v in &VILLAGERS {
+        let r = ROUTINES.iter().find(|r| r.name == v.routine).unwrap();
+        assert!(r.radius >= HALF[0] * v.scale / SCALE, "{}: {}", v.name, r.radius);
     }
 }
 
@@ -110,6 +126,7 @@ fn ten_minutes_of_village_life() {
             at[i] = place;
             assert_eq!(p.uniform.root[3], v.scale);
             assert_eq!(p.uniform.coat[..3], v.coat);
+            assert_eq!(p.uniform.coat[3], 1.0, "{}: warm white halo", v.name);
             for foot in 0..2 {
                 let now = p.bearing(foot).then(|| p.sole(foot));
                 if let (Some(a), Some(b)) = (soles[i][foot], now) {

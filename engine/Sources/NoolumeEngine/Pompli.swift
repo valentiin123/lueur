@@ -31,6 +31,8 @@ final class Pompli {
     private static let villagers = 9
     private var crowd = [NoolumePompli](repeating: NoolumePompli(), count: 2 * Pompli.villagers)
     private var crowdCount = 0
+    /// The villagers are dry: only the hero has been in the water.
+    private var dry = NoolumeWaterFx()
 
     /// nil when the asset or the shaders are missing (host tests, older builds).
     init?(device: MTLDevice, library: MTLLibrary, url: URL, sampleCounts: [Int]) throws {
@@ -134,8 +136,11 @@ final class Pompli {
     /// Pose of the hero (`villager` nil) or of a villager; the water is the hero's alone.
     private func bind(_ e: MTLRenderCommandEncoder, villager: Int?) {
         let bytes = 2 * MemoryLayout<NoolumePompli>.stride
-        var wet = villager == nil ? water : NoolumeWaterFx()
-        e.setVertexBytes(&wet, length: MemoryLayout<NoolumeWaterFx>.stride, index: 9)
+        if villager == nil {
+            e.setVertexBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 9)
+        } else {
+            e.setVertexBytes(&dry, length: MemoryLayout<NoolumeWaterFx>.stride, index: 9)
+        }
         let poses = villager == nil ? pose[0..<2] : crowd[(2 * villager!)..<(2 * villager! + 2)]
         poses.withUnsafeBytes {
             e.setVertexBytes($0.baseAddress!, length: bytes, index: 10)
@@ -201,8 +206,10 @@ final class Pompli {
         let kept = min(Int(p.turn.3.rounded(.up)), Int(strandCount))
         e.setRenderPipelineState(near ? set.strandFade : set.strand)
         e.setVertexBuffer(geometry, offset: strands, index: 0)
-        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 5, instanceCount: max(kept, 1))
-        return (skinDrawn + faceDrawn) / 3 + 3 * kept
+        // Flattened all the way (`lod.z`), three corners draw the same ribbon.
+        let corners = p.lod.2 >= 1 ? 3 : 5
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: corners, instanceCount: max(kept, 1))
+        return (skinDrawn + faceDrawn) / 3 + (corners - 2) * kept
     }
 
     /// Contact shadow, warm pool and halo, after every opaque surface.

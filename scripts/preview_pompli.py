@@ -108,20 +108,20 @@ void main() {
     vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
     if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * (step(0.0, n.xy) * 2.0 - 1.0); }
     n = normalize(n);
-    float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
+""" + glsl(strand[strand.index("float thin ="):strand.index("PompliCurve curve")]) + """
     vec3 base, before;
     PompliCurve curve = pompli_curve(root, mid, tip, n, int(a_bytes.x), a_bytes.y, p[0], p[0], g);
     base = curve.base; before = curve.before; n = curve.n; mid = curve.mid; tip = curve.tip;
     vec3 off = curve.off;
 """ + glsl(strand[strand.index("// Curve through root"):strand.index("before = pompli_world(before + along")]) + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
-    "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
+    "float(iid)", "float(iid)").replace("corner & 1", "(corner & 1) != 0") + """
 """ + emit("world") + """
     if (kept <= 0.0) gl_Position = vec4(0, 0, -2, 1);
     vec4 c = a_color / 255.0;
     ivec4 info = ivec4(a_info);
 """ + glsl(strand[strand.index("float dark ="):strand.index("o.normal =")]).replace("float(info.y)", "float(info.y)") + """
-    v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = albedo; v_gloss = 0.0;
+    v_normal = normalize(normal + side * lean); v_albedo = albedo; v_gloss = 0.0;
     float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
     v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain;
     v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0);

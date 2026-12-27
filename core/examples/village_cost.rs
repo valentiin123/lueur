@@ -1,9 +1,7 @@
-// Probe: what the village costs from a few viewpoints, creatures then Pomplis.
-//   cargo run --release --example village_cost -- old_characters.nchr pompli.npom
-use std::sync::Arc;
+// Probe: what the village of Pomplis costs from a few viewpoints.
+//   cargo run --release --example village_cost [-- poses.bin]
 use std::time::Instant;
 
-use lueur_core::character::{Cast, HeroState, Library};
 use lueur_core::math::{look_at, mul, perspective_reversed};
 use lueur_core::pompli::Uniform;
 use lueur_core::villagers::{Around, COUNT, Crowd};
@@ -23,9 +21,7 @@ impl Around for Flat {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let file = std::fs::read(args.next().expect("characters.nchr")).expect("read");
-    let library = Arc::new(Library::parse(&lueur_core::pack::load(&file).expect("pack")).expect("library"));
-    let npom = std::fs::read(args.next().expect("pompli.npom")).expect("read");
+    let npom = include_bytes!("../../game/assets/hero/pompli.npom");
     let word = |i: usize| u32::from_le_bytes(npom[4 * i..4 * i + 4].try_into().unwrap());
     // Header of `cook_pompli.py`: see Pompli.swift.
     let (skin, strands, far, dome_far) = (word(3), word(4), word(9), word(10));
@@ -39,31 +35,13 @@ fn main() {
         ("de haut", [0.0, 14.0, -20.0], [-2.0, 0.0, 6.0]),
         ("de pres", [-3.6, 1.0, 14.2], [-1.3, 0.3, 14.6]),
     ];
-    let hero = HeroState { at: [0.0; 3], view_yaw: 0.0, airborne: false, ground: 0.0 };
-    println!("view | creatures: seen, triangles, draws | Pomplis: seen, triangles, draws");
+    println!("view | seen, strands, strand vertices, triangles, draws");
     for (name, eye, to) in views {
         let view = mul(&perspective_reversed(0.9, 2.16, 0.1, 500.0), &look_at(eye, to));
-        let mut cast = Cast::new(library.clone(), Some([0.0, 0.0]));
-        cast.hide_hero = true;
-        cast.update(0.0, &hero, eye, &view, &|_, _| 0.0, &|_, _| 0.0);
         let mut crowd = Crowd::new([0.0, 0.0]);
         let mut out = [[Uniform::default(); 2]; COUNT];
         let n = crowd.update(1.0 / 60.0, eye, &view, strands, &Flat, &mut out);
-        // Creatures: residents only, told by their palettes; animals left out.
-        let names: Vec<&str> = cast.positions().map(|p| p.0).collect();
-        let mut palettes = Vec::new();
-        let mut at = 0u32;
-        for actor in &names {
-            let m = library.models.iter().find(|m| m.name == *actor).unwrap();
-            if !["hero", "cat", "dog", "duck"].contains(actor) {
-                palettes.push(at);
-            }
-            at += m.bones.len() as u32;
-        }
-        let creature: Vec<_> = cast.draws.iter().filter(|d| palettes.contains(&d.palette)).collect();
-        let creatures = palettes.iter().filter(|&&p| creature.iter().any(|d| d.palette == p)).count();
-        let creature_tris: u32 = creature.iter().map(|d| d.index_count / 3).sum();
-        let (mut tris, mut draws) = (0, 0);
+        let (mut tris, mut draws, mut fur, mut corners) = (0, 0, 0, 0);
         for [u, _] in &out[..n] {
             let folded = u.lod[0] >= 1.0;
             let mask = u.lod[1] as u32;
@@ -78,11 +56,14 @@ fn main() {
                     open = false;
                 }
             }
-            tris += (if folded { far } else { skin } + face) / 3 + 3 * u.turn[3].ceil() as u32;
+            // Flattened strands (`lod.z` 1): three corners, one triangle.
+            let (kept, per) = (u.turn[3].ceil() as u32, if u.lod[2] >= 1.0 { 3 } else { 5 });
+            (fur, corners) = (fur + kept, corners + per * kept);
+            tris += (if folded { far } else { skin } + face) / 3 + (per - 2) * kept;
             // Skin, face runs, coat, shadow, halo and pool.
             draws += 4 + runs;
         }
-        println!("{name} | {creatures}, {creature_tris}, {} | {n}, {tris}, {draws}", creature.len());
+        println!("{name} | {n}, {fur}, {corners}, {tris}, {draws}");
     }
 
     // CPU of a frame, everyone in view.
@@ -98,7 +79,7 @@ fn main() {
     }
     println!("Crowd::update {:.1} us per frame", start.elapsed().as_secs_f64() * 1e6 / f64::from(frames));
 
-    // Third argument: one pose of each villager at work, for `preview_pompli.py`.
+    // Argument: one pose of each villager at work, for `preview_pompli.py`.
     let Some(path) = args.next() else { return };
     let mut crowd = Crowd::new([0.0, 0.0]);
     let (mut since, mut shot) = ([0u32; COUNT], [None; COUNT]);

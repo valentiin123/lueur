@@ -2478,7 +2478,11 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0.0); }
     n = normalize(n);
 
-    float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
+    // `lod.z` (habitants far away): the ribbon flattens onto its chord. At 1 only
+    // corners 0, 1 and the tip are sent (3 vertices), which draw the same triangle.
+    float thin = p[0].lod.z;
+    uint corner = thin >= 1.0 && id == 2 ? 4 : id;
+    float at_u = corner < 2 ? 0.0 : (corner < 4 ? 0.5 : 1.0);
     PompliCurve curve = pompli_curve(root, mid, tip, n, int(in.part), float(in.phase), p[0], p[1], g);
     float3 base = curve.base, before = curve.before, off = curve.off;
     n = curve.n;
@@ -2488,6 +2492,11 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     // Curve through root, middle and tip.
     float3 along = mid * (4.0 * at_u * (1.0 - at_u)) + tip * (at_u * (2.0 * at_u - 1.0)) + off * pow(at_u, 1.6);
     float3 tangent = mid * (4.0 - 8.0 * at_u) + tip * (4.0 * at_u - 1.0);
+    if (thin > 0.0) {
+        float3 chord = tip + off;
+        along = mix(along, chord * at_u, thin);
+        tangent = mix(tangent, chord, thin);
+    }
     float3 at = base + along;
     at.z = max(at.z, 0.0012);
     float3 world = pompli_world(at, p[0]);
@@ -2497,10 +2506,11 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float count = p[0].turn.w, total = p[0].extra.w;
     float edge = min(0.12 * count, total - count) + 1.0;
     float kept = saturate((count - float(iid)) / edge);
-    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept;
+    float radius = float(in.radius) / 255.0 * 0.002 * p[0].root.w * p[0].halo.w * kept * (1.0 + 0.16 * thin);   // same area once flat
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
-    float lateral = id == 4 ? 0.0 : ((id & 1) ? 1.0 : -1.0);
-    float3 offset = side * (radius * lateral * (1.0 - 0.9 * pow(at_u, 1.4)));
+    float lateral = corner == 4 ? 0.0 : ((corner & 1) ? 1.0 : -1.0);
+    float taper = mix(1.0 - 0.9 * pow(at_u, 1.4), 1.0 - at_u, thin);
+    float3 offset = side * (radius * lateral * taper);
     world += offset;
     before += offset;
 
@@ -2509,13 +2519,14 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float4 c = float4(uchar4(in.color)) / 255.0;
     uchar4 info = uchar4(in.info);
     float dark = float(info.y) / 255.0;
-    float shade = mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)) / mix(dark, 1.0, 0.741);
+    float shade = mix(mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)), mix(dark, 1.0, at_u), thin) / mix(dark, 1.0, 0.741);
+    float lean = 0.35 * lateral * (1.0 - thin * at_u);
     float3 albedo = c.rgb * c.rgb * shade;
     albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.62 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
     albedo *= p[0].coat.rgb;   // white for the hero
     // The normal of the skin lights the strand; a little of its own side rounds it.
     float3 normal = pompli_turn(n, p[0]);
-    o.normal = half3(normalize(normal + side * (0.35 * lateral)));
+    o.normal = half3(normalize(normal + side * lean));
     o.albedo = half3(albedo);
     float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
     o.glow = half3(albedo * pompli_glow(base + along, n, world, p[0], g, u) * gain);
@@ -2705,6 +2716,8 @@ vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance
     float height = p->extra.z, scale = p->root.w;
     float near = saturate(1.0 - height / (0.9 * scale));
     float3 ground = float3(p->root.x, p->halo.z, p->root.z);
+    // The hero's orange; warm white for a villager (`village-pomplis.json`, `lueur`).
+    float3 tone = mix(float3(1.0, 0.62, 0.32), float3(1.0, 0.93, 0.85), p->coat.w);
     float3 world;
     PompliQuad o;
     if (kind == 0) {
@@ -2713,11 +2726,11 @@ vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance
         float3 right = normalize(cross(float3(0, 1, 0), away));
         float3 up = cross(away, right);
         world = middle + away * (0.25 * scale) + (right * corner.x + up * corner.y) * (0.55 * scale);
-        o.color = float4(float3(1.0, 0.62, 0.32) * (0.22 * p->light.w * p->extra.x), 0.55 / 0.245);
+        o.color = float4(tone * (0.22 * p->light.w * p->extra.x), 0.55 / 0.245);
     } else {
         float radius = (kind == 1 ? 0.60 : 0.30 * (0.65 + 0.35 * near)) * scale;
         world = ground + float3(corner.x, 0.0, corner.y) * radius + float3(0.0, kind == 1 ? 0.012 : 0.018, 0.0);
-        o.color = kind == 1 ? float4(float3(1.0, 0.62, 0.32) * (0.10 * p->light.w * near), 2.2)
+        o.color = kind == 1 ? float4(tone * (0.10 * p->light.w * near), 2.2)
                             : float4(0.0, 0.0, 0.0, 0.55 * near * p->extra.x);
     }
     o.color.rgb *= p->coat.rgb;   // black for the shadow: unchanged

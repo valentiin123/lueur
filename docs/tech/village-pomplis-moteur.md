@@ -9,10 +9,14 @@ Données : `docs/design/village-pomplis.json` (noms, métiers, couleurs), repris
 2. Hors champ : ni pose ni dessin. En vue : un `Pompli` du héros en mode `script` (cap donné
    par la routine, geste du métier au poste, pas d'humeurs). Les pieds s'ancrent au sol et la
    phase avance avec la distance, y compris en tournant sur place.
-3. Niveau de détail par instance, continu : part de fourrure `(1,8 / d)^1,6` (plancher 4 %),
-   somme des neuf ramenée à 0,7 fourrure complète ; peau repliée selon `d × 1,5 / taille`.
+3. Niveaux par instance, continus, à la distance apparente `d × 1,5 / taille` : part de mèches
+   `(3,2 / d)^1,6` (plancher 6 %), élargies de `part^-0,8` au loin ; la somme des neuf est ramenée
+   à 45 000 mèches par un facteur commun sur ce qui dépasse le plancher (les mèches retirées par ce
+   plafond n'élargissent les autres que de la racine) ; ruban aplati en un triangle (`lod.z`) entre
+   12 et 16 m ; peau repliée. Sphère d'élimination de 1,2 m (halo et lueur au sol compris).
 4. Du plus proche au plus lointain. Un maillage, une fourrure (`pompli.npom`, ceux du héros) ;
-   par habitant, deux poses de 336 octets avec `coat` (le héros : blanc). Lueur à 55 %.
+   par habitant, deux poses de 336 octets avec `coat` (le héros : blanc). Lueur à 55 %, halo et sol
+   en blanc tiède (`coat.w` = 1).
 
 Coût GPU par habitant en vue : peau, visage, mèches instanciées, puis ombre, halo et lueur au
 sol (3 quads mélangés). Par sommet : une multiplication de plus (`coat`).
@@ -20,33 +24,45 @@ sol (3 quads mélangés). Par sommet : une multiplication de plus (`coat`).
 Écartés : un maillage ou une fourrure par couleur (mémoire) ; les neuf au détail du héros
 (environ 700 000 triangles) ; un seul tirage instancié pour tous (tous les shaders à réindexer).
 
+## Plafond de mèches (aperçu GLSL à 3 m, pas Metal)
+
+| neuf à 3 m | part par habitant | sommets de mèches | triangles de mèches | aspect |
+|---|---|---|---|---|
+| 15 417 (ancien) | 8 % | 77 085 | 46 251 | rêche, contour en piques |
+| 30 000 | 15 % | 150 000 | 90 000 | limite |
+| **45 000 (retenu)** | 23 % | 225 000 | 135 000 | proche, un peu plus fibreux que plein |
+| 60 000 | 30 % | 300 000 | 180 000 | très proche |
+
+Le coût GPU **monte** près des habitants (téléphone qui chauffe : à mesurer sur iPhone). Pour le
+baisser : `BUDGET` dans `villagers.rs`.
+
 ## Compté (sol plat, caméras de `core/examples/village_cost.rs`, VPS ARM ; iPhone non mesuré)
 
-| vue (habitants) | créatures : triangles / appels | Pomplis : triangles / appels |
-|---|---|---|
-| départ (8) | 35 625 / 32 | 52 684 / 47 |
-| place (3) | 15 495 / 12 | 19 788 / 18 |
-| ruelle (2) | 13 225 / 8 | 17 353 / 14 |
-| rive (3) | 23 466 / 13 | 28 188 / 18 |
-| de haut (8) | 21 163 / 30 | 47 224 / 47 |
-| de près (2) | 25 168 / 10 | 35 585 / 12 |
+| vue | habitants | sommets de mèches | triangles | appels |
+|---|---|---|---|---|
+| départ | 8 → 8 | 44 340 → 77 716 | 52 684 → 66 364 | 47 → 47 |
+| place | 3 → 3 | 16 450 → 29 751 | 19 788 → 26 711 | 18 → 18 |
+| ruelle | 2 → 3 | 16 675 → 50 010 | 17 353 → 41 028 | 14 → 21 |
+| rive | 3 → 3 | 30 450 → 56 770 | 28 188 → 43 980 | 18 → 18 |
+| de haut | 8 → 9 | 35 240 → 35 694 | 47 224 → 41 652 | 47 → 54 |
+| de près | 2 → 2 | 33 325 → 86 035 | 35 585 → 67 211 | 12 → 12 |
 
-- Triangles et appels **montent**. Le remplissage des halos n'est pas mesuré.
-- CPU : 46,6 µs (ancienne troupe) contre 7,8 µs (héros provisoire, animaux) + 8,9 à 18,3 µs (village, selon la charge du VPS).
-- `characters.nchr` : 3 240 005 -> 1 043 955 octets ; géométrie 7,7 -> 3,2 Mo. `pompli.npom` inchangé.
+- Un habitant de plus en vue dans deux cas : son halo et sa lueur au sol ne sont plus coupés au bord.
+- Mémoire : inchangée (même maillage, même fourrure, deux poses de 336 octets par habitant).
+- CPU : `Crowd::update` 8 à 17 µs selon la charge du VPS (14 µs avant) ; aucune allocation.
+- Le remplissage (halos, mèches élargies) n'est pas mesuré.
+
+## Trajets
+
+Rayons des neuf portés à la demi-largeur du Pompli, bras compris (0,32 à 0,36 m) : deux trajets
+restent distants de la somme des rayons, ils ne se traversent pas. Contre les murs, le trajet garde
+l'ancienne marge (`WALL`, `bake_routines.py`) : là, il rentre les bras.
 
 ## Reste
 
 - Accessoires, journée par phases et sorties hors village (dans le design) : non faits.
-- Trajets calculés pour les rayons des anciennes créatures (0,22 à 0,28 m) : deux Pomplis, plus
-  larges, pourraient se frôler.
-- Aperçu : `village_cost old.nchr pompli.npom poses.bin` puis `scripts/preview_pompli.py`.
-- À faire relire (règle 4) : `villagers.rs`, `Pompli.swift`, `Scene.metal`.
-
-## Conflits avec `perf/pompli-foule` (lu non commité le 27/12)
-
-Mêmes endroits : `Pompli.swift` (`bind`, `draw`, `drawGlow`), `core/ffi/src/pompli.rs`,
-`noolume_core.h`, `Scene.metal` (albédo des mèches), `preview_pompli.py` ; `seen` rendu
-`pub(crate)` des deux côtés (identique). Fusion proposée : garder ses `draw`/`quads` par paire
-de poses et son `pompli_crowd::prepare` (élimination, mèches, `lod.z`) sur les poses de
-`Crowd::update`, retirer alors `wanted`/`shares` d'ici ; garder `coat`, `script` et les gestes.
+- Aperçu : `village_cost poses.bin` puis `scripts/preview_pompli.py`.
+- `perf/pompli-foule` est reprise ici (plafond, élargissement, triangle unique, élimination) : ne
+  pas la fusionner.
+- À faire relire (règle 4) : les changements de cette fusion (`villagers.rs`, `Pompli.swift`,
+  `Scene.metal`). **Swift et Metal : non compilés.**
