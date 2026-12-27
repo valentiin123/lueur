@@ -286,10 +286,11 @@ def gutters(p, rng, width, depth, eave, rise, wall_half, jetty=0.0, floor=GROUND
         for i in range(int(2 * over / 0.45) + 1):
             z = -over + 0.08 + i * 0.45
             if z < over:
-                p.o.box((0.014, 0.1, 0.022), (x - s * 0.02, y0 + 0.015, z), kit.METAL, dark)
+                p.o.box((0.014, 0.07, 0.022), (x - s * 0.02, y0 - 0.025, z), kit.METAL, dark)  # under the tiles
     s = rng.choice([-1, 1])
     z = over - 0.34
-    foot = s * (wall_half + 0.07)
+    # a second storey without overhang still has its stone band to go round
+    foot = s * (wall_half + (0.11 if not jetty and floor < y0 - 0.45 else 0.07))
     upper = s * (wall_half + jetty + 0.1)
     path = [(s * (half + 0.025), y0 - 0.03, z), (s * (half - 0.02), y0 - 0.15, z), (upper, y0 - 0.32, z)]
     if jetty and floor < y0 - 0.45:
@@ -315,38 +316,61 @@ def quoins(p, rng, w, d, top):
                 k += 1
 
 
-def bare_bricks(p, rng, x, y, z):
+def on_face(holes, x, y, w, h):
+    """True when a `w` x `h` relief centred on (x, y) clears every `holes` = (cx, y, w, h)."""
+    return all(abs(x - cx) >= (hw + w) / 2 + 0.05 or y + h / 2 <= hy - 0.06 or y - h / 2 >= hy + hh + 0.08
+               for cx, hy, hw, hh in holes)
+
+
+def bare_bricks(p, rng, x, y, z, holes=()):
     """Where the render has fallen the bricks show, each in relief."""
     for row in range(5):
         n = [2, 3, 4, 3, 2][row] - rng.randrange(0, 2)
         for i in range(max(1, n)):
-            p.o.box((0.125, 0.05, 0.016), (x + (i - (n - 1) / 2) * 0.135 + (row % 2) * 0.03, y + row * 0.062, z - 0.004), BRICK,
-                    kit.tint(rng.choice(["#d9886a", "#c9725a", "#e39a78"]), rng, 0.12), 0.01)
+            at = (x + (i - (n - 1) / 2) * 0.135 + (row % 2) * 0.03, y + row * 0.062, z - 0.004)
+            colour = kit.tint(rng.choice(["#d9886a", "#c9725a", "#e39a78"]), rng, 0.12)  # drawn even if not laid
+            if on_face(holes, at[0], at[1], 0.125, 0.05):
+                p.o.box((0.125, 0.05, 0.016), at, BRICK, colour, 0.01)
 
 
-def brick_wall_life(q, rng, width, top):
+def brick_wall_life(q, rng, width, top, holes=()):
     """Breaks up a bare brick face: proud and burnt bricks, a niche shelf with
     pots, a hung wreath or tools, a climbing plant."""
     for _ in range(int(width * 22)):
         x, y = rng.uniform(-width / 2 + 0.1, width / 2 - 0.1), rng.uniform(0.5, top - 0.06)
-        q.o.box((0.12, 0.05, 0.018), (x, round(y / 0.0625) * 0.0625, 0.004), BRICK,
-                kit.tint(rng.choice(["#cf8a72", "#dca088", "#bd8272", "#d29276", "#e0ae92"]), rng, 0.1),
-                0.008, skip=("-z",))
+        y = round(y / 0.0625) * 0.0625
+        colour = kit.tint(rng.choice(["#cf8a72", "#dca088", "#bd8272", "#d29276", "#e0ae92"]), rng, 0.1)
+        if on_face(holes, x, y, 0.12, 0.05):
+            q.o.box((0.12, 0.05, 0.018), (x, y, 0.004), BRICK, colour, 0.008, skip=("-z",))
     y = 0.95 + rng.uniform(-0.05, 0.1)
-    q.o.box((width * 0.55, 0.045, 0.17), (0, y, 0.085), PLANK, linear(kit.WOOD), 0.012, skip=("-z",))
+    # what would cross a window or the door is drawn aside: the dice stay as they were
+    to = q if on_face(holes, 0.0, y + 0.08, width * 0.55, 0.3) else Piece()
+    to.o.box((width * 0.55, 0.045, 0.17), (0, y, 0.085), PLANK, linear(kit.WOOD), 0.012, skip=("-z",))
     for s in (-1, 1):
-        q.o.box((0.035, 0.12, 0.12), (s * width * 0.2, y - 0.08, 0.06), PLANK, linear(kit.BEAM), 0.008)
+        to.o.box((0.035, 0.12, 0.12), (s * width * 0.2, y - 0.08, 0.06), PLANK, linear(kit.BEAM), 0.008)
     for k in range(3):
-        kit.pot(q, rng, ((k - 1) * width * 0.17, y + 0.022, 0.09), 0.62, 0)
+        kit.pot(to, rng, ((k - 1) * width * 0.17, y + 0.022, 0.09), 0.62, 0)
+    to = q if on_face(holes, 0.0, top - 0.22, 0.42, 0.42) else Piece()
     ring = [(math.cos(a) * 0.15, top - 0.22 + math.sin(a) * 0.15, 0.035) for a in np.linspace(0, math.tau, 13)]
-    q.o.tube(ring, 0.022, PLANK, linear("#8d6a4c"), 5)
+    to.o.tube(ring, 0.022, PLANK, linear("#8d6a4c"), 5)
     for k in range(10):
         a = k * math.tau / 10
-        flora.blob(q.f, rng, (math.cos(a) * 0.15, top - 0.22 + math.sin(a) * 0.15, 0.05), (0.05, 0.05, 0.03), 9, 0.055)
+        flora.blob(to.f, rng, (math.cos(a) * 0.15, top - 0.22 + math.sin(a) * 0.15, 0.05), (0.05, 0.05, 0.03), 9, 0.055)
     flora.ivy(q, rng, (rng.choice([-1, 1]) * (width / 2 - 0.2), 0.02, 0.0), 0.0, 0.55, top * 0.95, 0, "#ffd45e")
 
 
-def volume(p, rng, spec, lod=0, inside=None):
+def buried(boxes, turn, at, yaw, cx, out, y, hw):
+    """True when a window (half width `hw`, shutters counted) of a volume, on its
+    face `yaw`, runs into one of the other `boxes` of the house."""
+    for i in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        q = rot_y(turn) @ (rot_y(yaw) @ [cx + i * hw, 0, out + 0.05])
+        if any(abs(q[0] + at[0] - x) < w / 2 and abs(q[2] + at[1] - z) < d / 2 and y < eave + 0.3
+               for x, z, w, d, eave in boxes):
+            return True
+    return False
+
+
+def volume(p, rng, spec, lod=0, inside=None, others=()):
     """One gabled body: walls with openings, timbering, roof. With `inside`
     (a dict), the door leaf goes apart and the ground floor openings are listed."""
     w, d, floors = spec["w"], spec["d"], spec.get("floors", 2)
@@ -403,16 +427,30 @@ def volume(p, rng, spec, lod=0, inside=None):
                        for x0, x1, z0, z1 in spec.get("stair", ()))
         keep = [i for i, h in enumerate(holes) if inside is None or not on_stair(h[0], h[2] / 2)]
         holes, extra = [holes[i] for i in keep], [extra[i] for i in keep]
+
+        def hidden_by_wing(hole, kw, face):
+            hw = hole[2] if kw.get("shutters") else hole[2] / 2
+            return buried(others, spec.get("turn", 0.0), spec.get("at", (0, 0)), yaw, hole[0], face, hole[1], hw)
+
+        # a window another volume runs through is drawn aside: the dice stay as they were
+        lost = [hidden_by_wing(h, kw, out) for h, kw in zip(holes, extra)]
+        drawn_at = list(zip(holes, extra, lost))  # in the old order: plants follow it
+        holes = [h for h, gone in zip(holes, lost) if not gone]
+        extra = [kw for kw, gone in zip(extra, lost) if not gone]
         cut = holes
         if inside is not None:
             inside["holes"] += [(cx, out, y, w, h, yaw) for cx, y, w, h in holes]
             if is_front and dx is not None:
                 cut = holes + [(dx, 0.0, dw, dh)]
         wall(q.o, -width / 2, width / 2, 0, g, cut if lod == 0 else [], material, wc * 0.93, lod)
-        for hole, kw in zip(holes, extra):
-            opening(q, rng, *hole, wc * 0.93, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
+        for hole, kw, gone in drawn_at:
+            opening(Piece() if gone else q, rng, *hole, wc * 0.93, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
+        # what the face has cut out of it, for the reliefs laid on it
+        openings = [(cx, y, w + (w if kw.get("shutters") else 0.0), h) for (cx, y, w, h), kw in zip(holes, extra)]
+        if dx is not None:
+            openings.append((dx, 0.0, dw, dh))
         if material == BRICK and lod == 0:
-            brick_wall_life(q, rng, width, g)
+            brick_wall_life(q, rng, width, g, openings)
         # stone plinth
         spans = [(-width / 2 - 0.05, width / 2 + 0.05)]
         if dx is not None:
@@ -423,7 +461,7 @@ def volume(p, rng, spec, lod=0, inside=None):
         if lod == 0 and material == PLASTER and width > 1.8:
             bx = rng.choice([-1, 1]) * (width / 2 - 0.3)
             if dx is None or abs(bx - dx) > 0.7:
-                bare_bricks(q, rng, bx, rng.uniform(0.52, 0.6), 0.006)
+                bare_bricks(q, rng, bx, rng.uniform(0.52, 0.6), 0.006, openings)
         if is_front and dx is not None and lod == 0:
             dw = spec.get("door_size", (kit.DOOR_W, 1.18))[0]
             for i in range(3):  # worn threshold: slabs dished where feet pass
@@ -464,11 +502,13 @@ def volume(p, rng, spec, lod=0, inside=None):
                 holes.append((cx, g + 0.42, 0.52 if big else 0.44, 0.62 if big else 0.54))
                 extra.append(dict(shutters=None if (timber and width > 2.9) else shutters,
                                   box=big and rng.random() < 0.7, arch=rng.random() < 0.3))
+            lost = [hidden_by_wing(h, kw, out) for h, kw in zip(holes, extra)]
             if inside is not None:
-                inside["upper"] += [(cx, out, y, w, h, yaw) for cx, y, w, h in holes]
-            wall(q.o, -width / 2, width / 2, g, eave, holes if lod == 0 else [], PLASTER, wc, lod, damp=False)
-            for hole, kw in zip(holes, extra):
-                opening(q, rng, *hole, wc, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
+                inside["upper"] += [(cx, out, y, w, h, yaw) for (cx, y, w, h), gone in zip(holes, lost) if not gone]
+            wall(q.o, -width / 2, width / 2, g, eave, [h for h, gone in zip(holes, lost) if not gone] if lod == 0 else [],
+                 PLASTER, wc, lod, damp=False)
+            for hole, kw, gone in zip(holes, extra, lost):
+                opening(Piece() if gone else q, rng, *hole, wc, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
             # a moulded stone string course where the upper storey starts
             q.o.box((width + 0.06, 0.09, 0.1), (0, g + 0.015, 0), kit.STONE, linear("#d6cab4"), 0.022 if lod == 0 else 0)
             if lod == 0:
@@ -576,7 +616,9 @@ def build(spec, lod=0):
         q = Piece()
         inside = {"holes": [], "upper": []} if spec.get("interior") and k == 0 else None
         with planting(rng, states[k], True) if states else contextlib.nullcontext():
-            volume(q, rng, dict(v, stair=spec.get("stair", ()), turn=v.get("yaw", 0.0)) if k == 0 else v, lod, inside)
+            volume(q, rng, dict(v, stair=spec.get("stair", ()), turn=v.get("yaw", 0.0)) if k == 0 else
+                   dict(v, turn=v.get("yaw", 0.0)), lod, inside,
+                   [b for j, b in enumerate(footprints(spec)) if j != k])
         x, z = v.get("at", (0, 0))
         turn = v.get("yaw", 0.0)
         p.stamp(q, (x, 0, z), turn)

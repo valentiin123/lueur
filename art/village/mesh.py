@@ -333,6 +333,10 @@ class Mesh:
         d = norm(d)
         up = np.where(np.abs(d[:, 1:2]) > 0.93, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]]))
         x = norm(np.cross(up, d))
+        for i in range(1, len(x)):  # carried along the path: a bend never twists the tube
+            carried = x[i - 1] - d[i] * (x[i - 1] @ d[i])
+            if carried @ carried > 0.04:
+                x[i] = carried / np.linalg.norm(carried)
         y = np.cross(d, x)
         ang = np.linspace(0, math.tau, sides + 1)
         nrm = x[:, None, :] * np.cos(ang)[None, :, None] + y[:, None, :] * np.sin(ang)[None, :, None]
