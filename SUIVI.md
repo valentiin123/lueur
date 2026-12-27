@@ -48,3 +48,4 @@
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
 | **GitHub a désactivé le dépôt (26/12)** : plus de push, de CI ni de passage en public tant que GitHub n’a pas répondu à Valentin ; la 0.23.0 attend (release/0.23, local) | bloqué | Valentin |
 | Optimisation : plants() sur un fil (b6c81c9) ; plusieurs fils rejeté | relue et ajoutée à release/0.23 (non compilée pour iPhone) | terminé |
+| Mails sur le blocage GitHub (hotmail, supprimés compris) ; puis dépôt laissé public : contenu vérifié, licence la plus restrictive, indexation limitée | en cours | assistant |
