@@ -8,6 +8,8 @@ use crate::world::terrain::{WATER_LEVEL, World};
 /// Lowest ground the player walks on: it wades half a metre deep, no more.
 pub const WADE: f32 = -0.5;
 
+/// The one zoom setting of the walking camera (1 is 0.23.0).
+const CAMERA_DISTANCE: f32 = 0.87;
 /// Speed (m/s) of the slide out of a slot.
 const SLIDE: f32 = 4.0;
 const RADIANS: f32 = std::f32::consts::PI / 180.0;
@@ -363,8 +365,9 @@ impl Player {
             self.yaw = (self.yaw + (turn * ease(dt, 1.2)).clamp(-most, most)).rem_euclid(std::f32::consts::TAU);
         }
         let mut c = self.camera;
-        // Distance: 4.6 m still, 5 running, 5.6 sprinting.
-        let boom = if pace <= speed { 4.6 + 0.4 * pace / speed.max(0.1) } else { 5.0 + 0.6 * ((pace / speed - 1.0) / 0.45).min(1.0) };
+        // Distance outdoors: 4.6 m still, 5 running, 5.6 sprinting, all brought
+        // closer by `CAMERA_DISTANCE`. Indoors: `ROOM_BOOM`.
+        let boom = CAMERA_DISTANCE * if pace <= speed { 4.6 + 0.4 * pace / speed.max(0.1) } else { 5.0 + 0.6 * ((pace / speed - 1.0) / 0.45).min(1.0) };
         c.boom += (boom - c.boom) * ease(dt, 0.4);
         let lead = if inside > 0.0 { 0.0 } else { 0.25 / (pace * 0.25).max(1.0) };
         for k in 0..2 {
@@ -601,7 +604,7 @@ impl Player {
         self.height = support(world, self.x, self.z, y);
         (self.since_look, self.straight, self.buffer, self.coyote) = (0.0, 0.0, 0.0, COYOTE);
         let inside = village::site().map_or(0.0, |v| v.indoors(self.x, self.z));
-        let mut c = Camera { boom: 4.6, anchor: self.height, ..Camera::default() };
+        let mut c = Camera { boom: 4.6 * CAMERA_DISTANCE, anchor: self.height, ..Camera::default() };
         // Twice: the dive under a ceiling depends on the arm the first finds.
         self.aim(world, &mut c, inside, 0.0);
         self.aim(world, &mut c, inside, 0.0);

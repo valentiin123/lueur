@@ -9,6 +9,15 @@ type V3 = [f32; 3];
 
 /// Model metres to world metres.
 pub const SCALE: f32 = 1.5;
+// His look, one setting each (1 and 0 give back 0.23.0).
+/// Eyes and their glints.
+pub const EYE_SCALE: f32 = 1.14;
+/// Every mouth shape.
+pub const MOUTH_SCALE: f32 = 1.12;
+/// The blush, over what each mood asks for.
+pub const CHEEKS: f32 = 1.2;
+/// Added to his own light in every state: coat, halo and pool on the ground.
+pub const GLOW_LIFT: f32 = 0.15;
 /// Top of the model at rest (`pompli.npom`); `POMPLI_TOP` in Scene.metal.
 pub const TOP: f32 = 0.482;
 /// Standing height in the world, metres.
@@ -831,11 +840,11 @@ impl Pompli {
             body: [pose[HOP], pose[SPLAY], pose[HAIR_LAG] + self.pos[8], pose[HAIR_SIDE]],
             feet: [foot(0, pose[HAIR_BACK]), foot(1, pose[WIND])],
             arms,
-            face: [pose[BLINK].clamp(0.0, 1.0), pose[LID_CURVE], pose[LID_TILT], pose[EYE_SIZE]],
-            look: [pose[GAZE_X], pose[GAZE_Y], pose[EYE_ASYM], pose[BLUSH]],
+            face: [pose[BLINK].clamp(0.0, 1.0), pose[LID_CURVE], pose[LID_TILT], pose[EYE_SIZE] * EYE_SCALE],
+            look: [pose[GAZE_X], pose[GAZE_Y], pose[EYE_ASYM], pose[BLUSH] * CHEEKS],
             props: [pose[SWEAT], pose[ZZZ], pose[SPARK], pose[CHEVRON]],
-            mouth: [a as f32, b as f32, share, pose[MOUTH_SIZE]],
-            light: [pose[TINT], pose[TINT + 1], pose[TINT + 2], pose[LIGHT]],
+            mouth: [a as f32, b as f32, share, pose[MOUTH_SIZE] * MOUTH_SCALE],
+            light: [pose[TINT], pose[TINT + 1], pose[TINT + 2], pose[LIGHT] + GLOW_LIFT],
             halo: [pose[LIGHT_DZ], pose[LIGHT_SIZE], input.ground, widen],
             // Gone at 0.45 m from the eye to his middle, whole from 0.9 m.
             extra: [smooth((middle - 0.45) / 0.45), input.indoor, (input.at[1] - input.ground).max(0.0), strands as f32],
