@@ -131,7 +131,12 @@ final class GrassCache {
 /// Terrain node meshes. Few change from one frame to the next.
 final class NodeCache {
     struct Key: Hashable { let x, z, size: Float }
-    struct Node { let buffer: MTLBuffer; let low: Float; var used: Int; var flags: UInt32 = 0 }
+    /// `water`: indices stored after the vertices, for the quads where water can
+    /// show; -1 when the whole grid must be drawn.
+    struct Node { let buffer: MTLBuffer; let low: Float; var used: Int; var water: Int; var flags: UInt32 = 0 }
+    static let vertexBytes = Int(NOOLUME_NODE_VERTICES) * MemoryLayout<NoolumeGround>.stride
+    /// What the vertices leave free in their three 16 KB pages.
+    static let waterRoom = (49_152 - vertexBytes) / 2
 
     private let device: MTLDevice
     private var nodes: [Key: Node] = [:]
@@ -148,12 +153,18 @@ final class NodeCache {
             let out = out
             DispatchQueue.concurrentPerform(iterations: missing.count) { i in
                 let key = missing[i]
-                let length = Int(NOOLUME_NODE_VERTICES) * MemoryLayout<NoolumeGround>.stride
+                let length = Self.vertexBytes + Self.waterRoom * 2
                 guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else { return }
                 var low: Float = 0
-                noolume_node(UInt32(NOOLUME_SEED), key.x, key.z, key.size,
-                             buffer.contents().assumingMemoryBound(to: NoolumeGround.self), &low)
-                out[i] = Node(buffer: buffer, low: low, used: frame)
+                let vertices = buffer.contents().assumingMemoryBound(to: NoolumeGround.self)
+                noolume_node(UInt32(NOOLUME_SEED), key.x, key.z, key.size, vertices, &low)
+                var water = 0
+                if low < 0.05 {
+                    let indices = (buffer.contents() + Self.vertexBytes).assumingMemoryBound(to: UInt16.self)
+                    let count = noolume_node_water(vertices, indices, UInt32(Self.waterRoom))
+                    water = count == .max ? -1 : Int(count)
+                }
+                out[i] = Node(buffer: buffer, low: low, used: frame, water: water)
             }
         }
         for (key, node) in zip(missing, made) { if let node { nodes[key] = node } }

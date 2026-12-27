@@ -129,6 +129,8 @@ uint32_t noolume_blade_capacity(uint32_t level);
 uint32_t noolume_blades(uint32_t seed, int32_t cx, int32_t cz, uint32_t level, NoolumeBlade *out);
 void noolume_node(uint32_t seed, float x, float z, float size, NoolumeGround *out, float *low);
 uint32_t noolume_node_indices(uint16_t *out);
+// The quads of a node where water can show; UINT32_MAX when over `room`.
+uint32_t noolume_node_water(const NoolumeGround *vertices, uint16_t *out, uint32_t room);
 NoolumePlantData noolume_plant(uint32_t species, uint32_t lod);
 void noolume_plant_free(NoolumePlant *owner);
 void noolume_contact(uint32_t seed, float x, float z, float size, uint32_t n, uint8_t *out);

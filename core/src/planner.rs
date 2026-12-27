@@ -97,10 +97,11 @@ impl Plan {
     }
 }
 
-/// Bits of `Node::quads` in a plan: in view, and caster of the near cascade.
-/// A node with neither only casts in the far cascade.
+/// Bits of `Node::quads` in a plan: in view, caster of the near cascade, caster
+/// of the far one. A node can be listed with none: seen by its tall sphere only.
 pub const NODE_SEEN: u32 = 1;
 pub const NODE_NEAR: u32 = 2;
+pub const NODE_FAR: u32 = 4;
 
 /// Distances (tier factor 1) where the last trees and the last small plants
 /// have thinned out. The cells are loaded a little further.
@@ -1016,12 +1017,16 @@ impl Planner {
             // Once its mesh exists, the real box tells whether it shows at all,
             // and whether it reaches the near shadow map.
             let near = inside(&near_box);
-            let bounds = if seen || near { meadow::node_bounds(world, &node) } else { None };
+            let far = inside(&far_box);
+            let bounds = if seen || near || far { meadow::node_bounds(world, &node) } else { None };
             let shows = seen && bounds.is_none_or(|(low, high)| in_view(&frustum, eye, node, low, high));
             culled += if seen && !shows { NODE_TRIANGLES } else { 0 };
             let casts = near && bounds.is_none_or(|(low, high)| in_shadow(&near_box, node, low, high));
-            let flags = u32::from(shows) * NODE_SEEN + u32::from(casts) * NODE_NEAR;
-            if seen || inside(&far_box) {
+            // Same test for the far map: outside its box, the GPU would clip
+            // every triangle of the node after shading its vertices.
+            let casts_far = far && bounds.is_none_or(|(low, high)| in_shadow(&far_box, node, low, high));
+            let flags = u32::from(shows) * NODE_SEEN + u32::from(casts) * NODE_NEAR + u32::from(casts_far) * NODE_FAR;
+            if seen || far {
                 node.quads = flags;
                 plan.nodes.push(node);
                 plan.triangles += if seen { NODE_TRIANGLES } else { 0 };
@@ -1328,6 +1333,41 @@ pub(super) mod tests {
         }
         println!("near cascade: {kept} nodes kept, {dropped} dropped by their box");
         assert!(left > 100 && kept > 0 && dropped > 0, "{left} {kept} {dropped}");
+    }
+
+    #[test]
+    fn a_node_left_out_of_the_far_cascade_casts_nothing_in_it() {
+        let mut planner = Planner::new();
+        let (mut kept, mut left) = (0, 0);
+        for turn in 0..16 {
+            let yaw = turn as f32 * 0.4;
+            let eye = [6.0 + turn as f32 * 7.0, 9.0, 11.0];
+            let at = [eye[0] + yaw.sin() * 10.0, 6.0, eye[2] - yaw.cos() * 10.0];
+            let vp = mul(&perspective_reversed(1.0, 2.16, 0.15, 6000.0), &look_at(eye, at));
+            let light = mul(&orthographic(90.0, 1.0, 900.0), &look_at([eye[0] - 300.0, eye[1] + 200.0, eye[2] + 40.0], eye));
+            let mut plan = Plan::default();
+            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            let meshes: Vec<_> = plan.nodes.iter().map(|n| meadow::node_mesh(&W, n.x, n.z, n.size).0).collect();
+            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            assert_eq!(meshes.len(), plan.nodes.len());
+            for (node, mesh) in plan.nodes.iter().zip(&meshes) {
+                if node.quads & NODE_FAR != 0 {
+                    kept += 1;
+                    continue;
+                }
+                // Every vertex, at both ends of the morph, beyond one same plane.
+                let clip: Vec<_> = mesh
+                    .iter()
+                    .flat_map(|v| [v.position[1], v.coarse_height].map(|y| crate::math::apply(&light, [v.position[0], y, v.position[2]])))
+                    .collect();
+                let beyond = |f: fn(&[f32; 4]) -> bool| clip.iter().all(f);
+                assert!(beyond(|c| c[0] < -c[3]) || beyond(|c| c[0] > c[3]) || beyond(|c| c[1] < -c[3])
+                    || beyond(|c| c[1] > c[3]) || beyond(|c| c[2] < 0.0) || beyond(|c| c[2] > c[3]), "turn {turn}, {node:?}");
+                left += 1;
+            }
+        }
+        println!("far cascade: {kept} nodes kept, {left} left out");
+        assert!(kept > 0 && left > 0, "{kept} {left}");
     }
 
     #[test]
