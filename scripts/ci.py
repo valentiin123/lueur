@@ -7,7 +7,7 @@ Visibility is never changed here.
 
 usage: ci.py <output directory> [record] [no-simulator] [nature-only] [ref=<branch>] [run=<id>]
 `run=<id>` only waits for and downloads a run dispatched earlier.
-After 9 minutes it stops with exit code 3: call again with `run=<id>`.
+After 9 minutes (CI_WAIT seconds) it stops with exit code 3: call again with `run=<id>`.
 The GitHub token is read from GITHUB_PERSONAL_ACCESS_TOKEN (environment or
 ~/.hermes/.env) and never printed.
 """
@@ -98,7 +98,7 @@ def main():
         print("run", run["id"], run["head_sha"][:7], "expected", head[:7], flush=True)
     start = time.monotonic()
     while run["status"] != "completed":
-        if time.monotonic() - start > 540:
+        if time.monotonic() - start > float(os.environ.get("CI_WAIT", "540")):
             print("still running, resume with run=" + str(run["id"]))
             sys.exit(3)
         time.sleep(15)
