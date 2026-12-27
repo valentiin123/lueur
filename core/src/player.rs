@@ -11,6 +11,8 @@ pub const WADE: f32 = -0.5;
 /// Speed (m/s) of the slide out of a slot.
 const SLIDE: f32 = 4.0;
 const RADIANS: f32 = std::f32::consts::PI / 180.0;
+/// Room kept from a trunk of the wood.
+const TRUNK_ROOM: f32 = 0.3;
 /// Simulation step: longer frames are cut into these.
 const TICK: f32 = 1.0 / 60.0;
 /// Jump 1.1 m in 0.32 s (`docs/design/camera-mouvement.md` §3).
@@ -292,6 +294,11 @@ impl Player {
                 self.x = nx;
             } else if dry(self.x, nz) {
                 self.z = nz;
+            }
+            // Round the trunks of the wood, sliding along them.
+            let (tx, tz) = crate::world::forest::trunks(world).push(self.x, self.z, TRUNK_ROOM);
+            if (tx, tz) != (self.x, self.z) && world.height(tx, tz) >= WADE {
+                (self.x, self.z) = (tx, tz);
             }
         }
     }

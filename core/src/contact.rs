@@ -8,10 +8,11 @@ use crate::world::noise::{noise, smoothstep};
 use crate::world::terrain::World;
 
 /// Paths from the village into the meadow, world coordinates.
-const PATHS: [&[(f32, f32)]; 3] = [
+const PATHS: [&[(f32, f32)]; 4] = [
     &[(-12.0, 50.0), (-10.0, 60.0), (-2.0, 68.0), (10.0, 74.0), (22.0, 86.0)],
     &[(-2.0, 22.0), (5.0, 15.0), (9.0, 5.0), (7.0, -6.0), (-1.0, -14.0)],
     &[(-28.0, 27.0), (-38.0, 16.0), (-36.0, 0.0), (-28.0, -16.0), (-25.0, -36.0)],
+    &crate::world::forest::TRAIL,
 ];
 
 /// Whether a point is on one of the trodden paths.
