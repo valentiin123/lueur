@@ -1337,6 +1337,9 @@ pub(super) mod tests {
 
     #[test]
     fn a_node_left_out_of_the_far_cascade_casts_nothing_in_it() {
+        // A world of its own: the boxes published here must not reach the tests
+        // that start without any.
+        let world = World { seed: 11 };
         let mut planner = Planner::new();
         let (mut kept, mut left) = (0, 0);
         for turn in 0..16 {
@@ -1346,9 +1349,9 @@ pub(super) mod tests {
             let vp = mul(&perspective_reversed(1.0, 2.16, 0.15, 6000.0), &look_at(eye, at));
             let light = mul(&orthographic(90.0, 1.0, 900.0), &look_at([eye[0] - 300.0, eye[1] + 200.0, eye[2] + 40.0], eye));
             let mut plan = Plan::default();
-            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
-            let meshes: Vec<_> = plan.nodes.iter().map(|n| meadow::node_mesh(&W, n.x, n.z, n.size).0).collect();
-            planner.plan(&W, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            planner.plan(&world, &mut plan, 1, eye, &vp, &light, &light, &light, true);
+            let meshes: Vec<_> = plan.nodes.iter().map(|n| meadow::node_mesh(&world, n.x, n.z, n.size).0).collect();
+            planner.plan(&world, &mut plan, 1, eye, &vp, &light, &light, &light, true);
             assert_eq!(meshes.len(), plan.nodes.len());
             for (node, mesh) in plan.nodes.iter().zip(&meshes) {
                 if node.quads & NODE_FAR != 0 {

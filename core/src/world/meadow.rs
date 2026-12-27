@@ -588,7 +588,7 @@ mod tests {
         let (mut dry, mut wet) = (0, 0);
         for j in -4..4 {
             for i in -4..4 {
-                let (mesh, ..) = node_mesh(&W, i as f32 * 32.0, j as f32 * 32.0, 32.0);
+                let (mesh, ..) = node_vertices(&W, i as f32 * 32.0, j as f32 * 32.0, 32.0);
                 let n = water_indices(&grid, &mesh, &mut out).unwrap();
                 let mut kept = out[..n].chunks(6).peekable();
                 for quad in grid[..out.len()].chunks(6) {

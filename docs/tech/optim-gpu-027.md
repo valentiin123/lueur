@@ -49,6 +49,26 @@ ombre lointaine 0,1 à 0,3 ms aux seules images de redessin. C'est petit devant 
 | Résolution ou filtre des ombres | — | inchangés (image) ; le cache existe déjà |
 | MetalFX temporel, 9 ms | 0 ms | voir `perf.md`, capture 0.20.0 |
 
-## Reste
-CI (compilation Swift, images de référence aux vues `lake` et du ruisseau), relecture par un autre agent
-(règle 4), capture iPhone : « scène sommets » et « ombre lointaine ».
+## Preuves d'identité
+
+- Eau : `water_keeps_every_quad_that_reaches_it_in_order` (64 nœuds) : tout quad écarté a ses coins au-dessus
+  de l'eau aux deux bouts de la transition ; les quads gardés restent dans l'ordre de la grille ; un tampon trop
+  court est signalé. Que le sol cache alors l'eau est un raisonnement (voir plus haut), pas une image comparée.
+  Non couvert : un sol coupé par le plan proche de la caméra (œil à moins de la distance de coupe du sol).
+- Ombre lointaine : `a_node_left_out_of_the_far_cascade_casts_nothing_in_it` (16 vues) : 741 nœuds gardés,
+  725 écartés, tous leurs sommets (deux bouts de la transition) au-delà d'un même plan de la boîte.
+
+## Tests (VPS)
+
+- `cargo test --release --lib` dans `core/`, sans LTO : 139 réussis, 1 échec, 1 ignoré. L'échec venait du
+  nouveau test lointain, qui publiait des boîtes avant le test de l'ombre proche ; il a sa propre graine depuis.
+- `core/ffi` : 5 réussis.
+- Après correction (tests seuls changés) : `planner::` et `world::meadow`, un seul fil, 35 réussis, 1 ignoré ;
+  `cells_alloc` 1 réussi. La suite entière n'a pas été relancée.
+## Non compilé, à relire
+
+- **Swift non compilé** : `Caches.swift` (`Node.water`, indices à la suite des sommets), `Renderer.swift`
+  (tirage de l'eau, sol par cascade). Aucun shader modifié.
+- Relecture par un agent qui n'a pas écrit le code (règle 4) : à faire, Rust et Swift.
+- CI : compilation et images, vues `lake` et ruisseau. iPhone : « scène sommets » et « ombre lointaine ».
+- Les comptes viennent d'une sonde non commitée ; les deux vues de forêt n'ont pas été comptées.
