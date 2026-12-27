@@ -6,11 +6,11 @@ Remplace les neuf créatures (27/12). Même forme et même fourrure que le héro
 
 | Nom | Couleur (sRGB) | Caractère | Métier, lieu (routine reprise) | Accessoire |
 |---|---|---|---|---|
-| Mielle | abricot `#F6A766` | généreuse, chantonne, goûte tout avant les autres | boulangère : établi et porte de la boulangerie, ruelle ouest (`brioche`) | toque blanche de travers |
+| Mielle | abricot `#FAB578` | généreuse, chantonne, goûte tout avant les autres | boulangère : établi et porte de la boulangerie, ruelle ouest (`brioche`) | toque blanche de travers |
 | Ondelin | bleu pervenche `#7C9FF0` | calme, rêveur, parle à l'eau | pêcheur : deux coins de la rive nord (`sillage`) | bob bleu nuit |
-| Veillou | violet lilas `#B184E6` | discret, attentionné, un peu lunaire | allumeur de lampadaires : tour des lampadaires autour de la place (`falot`) | bonnet de nuit pointu à pompon |
+| Veillou | violet lilas `#BC92EE` | discret, attentionné, un peu lunaire | allumeur de lampadaires : tour des lampadaires autour de la place (`falot`) | bonnet de nuit pointu à pompon |
 | Ramille | vert tendre `#8FD173` | patient, doux, donne un nom à chaque légume | jardinier : rangs du potager (`mousse`) | pousse à deux feuilles sur la tête |
-| Timbrelin | rouge corail `#F06468` | pressé, joyeux, n'oublie jamais un nom | facteur : boîtes et portes, ruelle est et pont (`pli`) | sacoche en cuir avec une lettre qui dépasse |
+| Timbrelin | rouge corail `#F57064` | pressé, joyeux, n'oublie jamais un nom | facteur : boîtes et portes, ruelle est et pont (`pli`) | sacoche en cuir avec une lettre qui dépasse |
 | Houpin | caramel cacao `#A8745A` | bougon mais tendre, maniaque des feuilles | balayeur : devant le grand arbre (`brosse`) | foulard à carreaux noué devant |
 | Bulline | rose dragée `#F794C6` | bavarde, rieuse, éclabousse | lavandière : rive ouest et fil à linge (`clapotis`) | pince à linge géante dans le poil |
 | Épautin | jaune blé `#F4D452` | costaud, simple, éternue dans la farine | meunier : du moulin au tas de bois (`farine`) | épi de blé sur le côté de la tête |
@@ -49,7 +49,7 @@ Règles : une ou deux sorties à la fois au plus, le village ne se vide jamais ;
 ## Lisibilité au crépuscule
 
 - Neuf teintes réparties autour du cercle, clartés différentes, chacune doublée d'un accessoire. Écart minimal calculé entre deux habitants sous lumière bleutée approchée : ΔE2000 = 12 (ondelin / veillou). Calcul, pas une mesure sur iPhone.
-- Lueur intérieure à 35 % de celle du héros, blanc tiède : l'orange du héros mangerait les bleus et les violets, et lui doit rester le plus lumineux.
+- Lueur intérieure à 55 % de celle du héros, blanc tiède : l'orange du héros mangerait les bleus et les violets, et lui doit rester le plus lumineux.
 
 ## Montures (conception seulement)
 
@@ -72,3 +72,9 @@ Aucune n'est modélisée ni codée. Même famille que les Pomplis (corps rond, m
 - `routine` donne la clé existante de `scripts/bake_routines.py` : trajets et durées sont repris tels quels.
 - Couleur : `couleur_mèche = couleur_héros × albedo_lineaire / blanc_heros`, dégradé, touffes et ombrage inchangés.
 - La journée par phases et les sorties demandent du code nouveau ; la première version peut garder la boucle actuelle.
+
+## Planches
+
+Rendus Cycles du modèle validé (v10), script `art/blender/village_pomplis.py` : Drive `02-art/rendus/village-pomplis/` (ligne des neuf, grille 3 × 3, comparaison avec Pompli, crépuscule et jour, images une à une). Lumière et exposition propres à ces planches : ni le moteur Metal ni l'iPhone ne sont mesurés.
+
+Reste faible : accessoires plus lisses que la fourrure et posés dessus ; pince à linge et épi peu lisibles en petit ; foulard coupé net sur les côtés.
