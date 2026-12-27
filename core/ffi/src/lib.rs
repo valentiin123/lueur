@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(size_of::<flora::Vertex>(), 32);
         assert_eq!(size_of::<Sample>(), 20);
         assert_eq!(size_of::<Hitch>(), 20);
-        assert_eq!(size_of::<WaterFx>(), 512);
+        assert_eq!(size_of::<WaterFx>(), 656);
         assert_eq!(size_of::<Print>(), 32);
         assert_eq!(size_of::<Drop>(), 32);
         assert_eq!(NODE_VERTICES, 1221);

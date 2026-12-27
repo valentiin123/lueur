@@ -58,9 +58,11 @@ Demande du 26/12 : le poil v10 ne change pas de forme ; le mouillé n'est que de
 | Zone | hauteur au repos de la racine / 0,482 + bruit fixe ±0,05 (bord irrégulier), mouillage interpolé entre les 16 tranches ; 8 taches d'éclaboussure (direction, hauteur ≤ 0,58, eau) qui rétrécissent en séchant | O(1) + 8 par sommet |
 | Reflets | lobe le long du brin (soleil ombré, 3 lampes), ciel en incidence rasante, éclats sur 1 brin sur 7 ; seulement ajoutés : l'albédo n'est pas touché (ni brun, ni assombri) | par sommet ; une addition par pixel |
 | Translucidité | lumière intérieure +10 % vers la pointe | par sommet |
-| Ruissellement | 36 couloirs autour du corps, un passage clair qui descend (phase intégrée sur le CPU) | par sommet |
+| Ruissellement | 24 couloirs autour du corps, un passage clair qui descend (phase intégrée sur le CPU) ; 1 bille sur 7 glisse sur le profil du corps (8 points de largeur et profondeur) | par sommet |
 | Gouttes | 1 brin sur 24 porte une bille à sa pointe (≈ 900 quads, ≈ 3 700 sommets, profondeur sans écriture) ; 1 sur 4 s'en détache et tombe tant que le film coule ; rien sous la surface | quelques milliers de pixels |
 | Séchage | la simulation existante (haut d'abord) ; tous les termes sont continus en l'eau | O(16) CPU |
+
+**Vu seulement dans l'aperçu GLSL (pas du Metal ; Swift et Metal non compilés).** Test `scripts/check_pompli_wet.py` : 60 rendus mouillés identiques au sec, bit pour bit (positions et albédo). Faible : poil très blanc, les reflets peuvent lire comme du givre ; billes uniformes ; le visuel paraît sec vers 90 s après un bain complet ; en jeu (0,5 m de fond) la tête reste sèche.
 
 GPU estimé +0,1 à +0,4 ms (non mesuré). Aucune allocation par image. Écartés : amincissement, mèches collées, teinte (refusés) ; texture de mouillage (UV, une passe de plus) ; gouttes par pixel dans le shader du poil (coût sur tout le personnage).
 

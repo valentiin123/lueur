@@ -5,6 +5,7 @@ with the cooked asset and the poses of `core/examples/pompli_poses.rs`.
 The scene light and the tone curve are approximations: not an iPhone capture.
 
   xvfb-run -a python scripts/preview_pompli.py poses.bin outdir [shot,...] [--dist=2.2] [--az=20]
+  ... --water=FILE  `core/examples/pompli_water.rs`: one picture per water state
 """
 import math
 import re
@@ -54,15 +55,21 @@ HEAD = """#version 330
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod; };
 struct PompliRig { vec4 eyes[8], mouth, drop, bulge, arms[8]; };
-struct Uniforms { mat4 viewProjection; vec4 eye; };
+struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
+struct WaterFx { vec4 body, state, wet[4], film[4], ripples[16], lamps[6], flow, spots[8]; };
+uniform WaterFx fx;
 uniform PompliPose p[1];
 uniform PompliRig g;
 uniform Uniforms u;
 out vec3 v_world, v_normal, v_albedo, v_glow;
-out float v_gloss;
+out float v_gloss, v_wet, v_glint;
+out vec3 v_spark;
 """
 COMMON = "\n".join(glsl(block(s)) for s in ("static float3 pompli_deform", "static float3 pompli_turn", "static float3 pompli_world",
-                                               "static float3x3 pompli_arm", "static float3 pompli_glow"))
+                                               "static float3x3 pompli_arm", "static float3 pompli_glow",
+                                               "static float pompli_noise", "static float2 pompli_water", "static float pompli_lobe"))
+COMMON += "\n" + glsl(block("struct PompliSheen")) + ";\n" + glsl(block("static PompliSheen pompli_sheen"))
+COMMON += "\n" + glsl(block("struct PompliCurve")) + ";\n" + glsl(block("static PompliCurve pompli_curve"))
 
 
 def body(name, marker_from, marker_to):
@@ -87,6 +94,8 @@ void main() {
 """ + body("vertex PompliOut pompli_skin_vertex", "float3 albedo =", "o.normal =") + """
     v_normal = pompli_turn(turned, p[0]); v_albedo = albedo; v_gloss = 0.0;
     v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain;
+    v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0);
+    if (fx.flow.y > 0.0) v_wet = pompli_water(info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x, fx).x;
 }"""
 
 strand = block("vertex PompliOut pompli_strand_vertex")
@@ -101,8 +110,10 @@ void main() {
     n = normalize(n);
     float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
     vec3 base, before;
-""" + glsl(strand[strand.index("if (in.part == 0)"):strand.index("before = pompli_world(before + along")]).replace(
-    "in.part", "int(a_bytes.x)").replace("p[1]", "p[0]").replace("uint arm", "int arm").replace("float(in.phase)", "a_bytes.y") + """
+    PompliCurve curve = pompli_curve(root, mid, tip, n, int(a_bytes.x), a_bytes.y, p[0], p[0], g);
+    base = curve.base; before = curve.before; n = curve.n; mid = curve.mid; tip = curve.tip;
+    vec3 off = curve.off;
+""" + glsl(strand[strand.index("// Curve through root"):strand.index("before = pompli_world(before + along")]) + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
     "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
 """ + emit("world") + """
@@ -113,6 +124,17 @@ void main() {
     v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = albedo; v_gloss = 0.0;
     float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
     v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain;
+    v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0);
+    if (fx.flow.y > 0.0) {
+        vec3 rest = int(a_bytes.x) == 0 ? root : g.arms[4 * (int(a_bytes.x) - 1)].xyz + root;
+        vec2 water = pompli_water(rest, fx);
+        if (water.x + water.y > 0.0) {
+            PompliSheen sheen = pompli_sheen(rest, v_world, normalize(pompli_turn(tangent, p[0])), normalize(normal), at_u,
+                                             fract(float(iid) * 0.6180339), water, u.eye.xyz, u.sun.xyz, fx);
+            v_wet = water.x; v_glint = sheen.glint; v_spark = sheen.spark;
+            v_glow *= 1.0 + 0.12 * water.x * at_u;
+        }
+    }
 }"""
 
 face = block("vertex PompliOut pompli_face_vertex")
@@ -131,13 +153,15 @@ void main() {
 """ + glsl(face[face.index("const float3 albedos"):face.index("o.albedo =")]) + """
     v_albedo = albedos[kind]; v_glow = emits[kind]; v_normal = pompli_turn(normal, p[0]);
     v_gloss = (kind == 0 || kind == 4 || kind == 5) ? 1.0 : 0.0;
+    v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0);
 }"""
 
 # Approximation of the engine's dusk light and neutral tone curve.
 PIXEL = """#version 330
 in vec3 v_world, v_normal, v_albedo, v_glow;
-in float v_gloss;
-struct Uniforms { mat4 viewProjection; vec4 eye; };
+in float v_gloss, v_wet, v_glint;
+in vec3 v_spark;
+struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
 uniform Uniforms u;
 out vec4 color;
 void main() {
@@ -148,8 +172,67 @@ void main() {
         vec3 view = normalize(u.eye.xyz - v_world);
         c += vec3(0.25, 0.22, 0.35) * (0.03 + 0.8 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0));
     }
+    if (v_wet > 0.0 || any(greaterThan(v_spark, vec3(0.0)))) {
+        vec3 view = normalize(u.eye.xyz - v_world);
+        float mirror = 0.015 + 0.22 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
+        c += v_spark + vec3(0.30, 0.34, 0.55) * mirror * v_wet + vec3(2.90, 2.10, 1.50) * v_glint;
+    }
     color = vec4(c, 1.0);
 }"""
+
+# The water drops: the engine's bead code.
+bead = block("vertex PompliBead pompli_bead_vertex")
+BEAD = HEAD.replace("out float v_gloss, v_wet, v_glint;\nout vec3 v_spark;", "out vec2 at_quad;") + """
+in vec3 a_root, a_mid, a_tip; in vec2 a_normal; in vec4 a_bytes;
+""" + COMMON + glsl(block("static float2 pompli_girth")).replace(
+    "const vec2 girth[8] = {", "const vec2 girth[8] = vec2[8](").replace("};", ");", 1) + """
+void main() {
+    int id = gl_VertexID, iid = gl_InstanceID, strand = iid * 24;
+    vec3 root = a_root * (0.6 / 32767.0);
+    vec3 rest = int(a_bytes.x) == 0 ? root : g.arms[4 * (int(a_bytes.x) - 1)].xyz + root;
+""" + glsl(bead[bead.index("float2 water ="):bead.index("PompliBead o;")]) + """
+    at_quad = vec2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
+    if (kept <= 0.0) { gl_Position = vec4(0, 0, -2, 1); return; }
+""" + glsl(bead[bead.index("float3 mid ="):bead.index("o.position = kept")].replace("float2(char2(in.normal))", "a_normal").replace(
+    "float3(short3(in.mid))", "a_mid").replace("float3(short3(in.tip))", "a_tip").replace("int(in.part)", "int(a_bytes.x)").replace(
+    "float(in.phase)", "a_bytes.y").replace("p[1]", "p[0]").replace("o.at", "at_quad")) + """
+    gl_Position = kept > 0.0 ? u.viewProjection * vec4(world, 1.0) : vec4(0, 0, -2, 1);
+}"""
+BEAD_PIXEL = "#version 330\nin vec2 at_quad; out vec4 color;\n" + glsl(
+    block("static float4 pompli_bead_color")) + "\nvoid main() { color = pompli_bead_color(at_quad); }"
+
+# A flat translucent sheet where the water stands (not the engine's water).
+SHEET = """#version 330
+uniform mat4 vp; uniform float level; out vec2 q;
+void main() { q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    gl_Position = vp * vec4(q.x * 0.75, level, q.y * 0.6, 1.0); }"""
+SHEET_PIXEL = """#version 330
+in vec2 q; out vec4 color;
+void main() { float a = 0.6 * (1.0 - smoothstep(0.6, 1.0, length(q)));
+    float ring = pow(0.5 + 0.5 * sin(length(q * vec2(0.75, 0.6)) * 90.0), 8.0);
+    color = vec4(vec3(0.03, 0.09, 0.14) + ring * 0.05, a); }"""
+
+
+# `flow.y` in the floats of `WaterFx`.
+WET_FLAG = 4 * (2 + 4 + 4 + 16 + 6) + 1
+
+
+def water_states(path):
+    """name (16 bytes) + `WaterFx` (164 floats), repeated."""
+    data = Path(path).read_bytes()
+    return [(data[i:i + 16].rstrip(b"\0").decode(), np.frombuffer(data, "<f4", 164, i + 16)) for i in range(0, len(data), 672)]
+
+
+def set_water(prog, w):
+    at = 0
+    for name, n in (("body", 1), ("state", 1), ("wet", 4), ("film", 4), ("ripples", 16), ("lamps", 6), ("flow", 1), ("spots", 8)):
+        if n == 1:
+            put(prog, f"fx.{name}", w[at:at + 4])
+        else:
+            put(prog, f"fx.{name}", w[at:at + 4 * n])
+        at += 4 * n
+    put(prog, "u.sun", np.r_[np.array((-0.5, 0.45, 0.75)) / np.linalg.norm((-0.5, 0.45, 0.75)), 1.0])
+
 
 
 def neutral(c):
@@ -270,8 +353,12 @@ def main():
     target = ctx.texture((size, size), 4, dtype="f4")
     msaa = ctx.framebuffer([ctx.renderbuffer((size, size), 4, samples=4, dtype="f4")], ctx.depth_renderbuffer((size, size), samples=4))
     fbo = ctx.framebuffer([target])
-    for name in (args[2].split(",") if len(args) > 2 else shots):
-        q = shots[name].reshape(20, 4)
+    bead_prog = ctx.program(vertex_shader=BEAD, fragment_shader=BEAD_PIXEL)
+    sheet = ctx.program(vertex_shader=SHEET, fragment_shader=SHEET_PIXEL)
+    frames = water_states(opt["water"]) if "water" in opt else [("", np.zeros(164, "f4"))]
+    names = args[2].split(",") if len(args) > 2 else list(shots)
+    for name, state, w in [(n, s, w) for n in names for s, w in frames]:
+        q = shots[name].copy().reshape(20, 4)
         vp, eye = camera(dist, az, 8)
         count = int(opt.get("strands", len(strands)))
         q[1, 3] = count
@@ -284,6 +371,8 @@ def main():
         msaa.clear(0.035, 0.04, 0.075, 1.0)
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
+        for prog in progs + [bead_prog]:
+            set_water(prog, w)
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
         far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
         q[19] = (far * far * (3 - 2 * far), 127, 0, 0)
@@ -303,6 +392,26 @@ def main():
                                   "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1)},
                 instanced=True)
         h.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=count)
+        if w[WET_FLAG] > 0:
+            set_pose(bead_prog, q, rig, vp, eye)
+            picked = strands[: count // 24 * 24 : 24]
+            beads = vao(ctx, bead_prog, {"a_root": picked["root"], "a_mid": picked["mid"], "a_tip": picked["tip"],
+                        "a_normal": picked["normal"], "a_bytes": np.stack((picked["part"], picked["phase"], picked["radius"]), 1)},
+                        instanced=True)
+            ctx.enable(moderngl.BLEND)
+            ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA
+            msaa.depth_mask = False
+            beads.render(moderngl.TRIANGLE_STRIP, vertices=4, instances=len(picked))
+            msaa.depth_mask = True
+            ctx.disable(moderngl.BLEND)
+        # Feet at 0: the water stands `state.x` metres up.
+        if w[4] > 0:
+            ctx.enable(moderngl.BLEND)
+            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+            put(sheet, "vp", vp.T)
+            sheet["level"].value = float(w[4])
+            ctx.vertex_array(sheet, []).render(moderngl.TRIANGLE_STRIP, vertices=4)
+            ctx.disable(moderngl.BLEND)
         ctx.copy_framebuffer(fbo, msaa)
         img = np.frombuffer(target.read(), "f4").reshape(size, size, 4)[::-1, :, :3]
         # Halo, as `pompli_quad_vertex`: a soft warm disc behind him, only where he is not.
@@ -314,8 +423,8 @@ def main():
         sky = np.all(np.abs(img - (0.035, 0.04, 0.075)) < 0.002, -1)[..., None]
         halo = np.exp(-(rad * 0.55 / 0.245) ** 2) * np.clip(4 * (1 - rad), 0, 1)
         img = img + sky * halo[..., None] * np.array((1.0, 0.62, 0.32)) * 0.22 * q[16, 3]
-        Image.fromarray((neutral(img) * 255).astype(np.uint8)).save(out / f"{name}.png")
-        print(name, end=" ")
+        Image.fromarray((neutral(img) * 255).astype(np.uint8)).save(out / f"{state or name}.png")
+    print(len(names) * len(frames), "pictures")
 
 
 if __name__ == "__main__":
