@@ -43,8 +43,12 @@
 | 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone | terminé |
 | Optimisation : triangles du village (6766d42) | rien de gardé, pas de gain notable | terminé |
 | Vrai jeu : première tranche « les lueurs du soir » (feat/jeu be733c8) | codée ; relecture et livraison dans la 0.23 ; 4 choix à valider par Valentin | sa-0-00014521 |
-| Pompli mouillé | 2e référence Blender (art/pompli-mouille 1562b20) montrée ; attend l’avis de Valentin, rien dans le moteur | Valentin |
+| Pompli mouillé : effet plus marqué et allégé (perf/mouille-relue c37aa78) | relu, tests cœur et FFI réussis, Swift et Metal non compilés ; attend le choix de Valentin (dose 1,5 ou ombre froide) | Valentin |
 | Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
 | **GitHub a désactivé le dépôt (26/12)** : plus de push, de CI ni de passage en public tant que GitHub n’a pas répondu à Valentin ; la 0.23.0 attend (release/0.23, local) | bloqué | Valentin |
-| Optimisation : plants() sur un fil (perf/plantes-un 86f5189) ; plusieurs fils rejeté | environ 0,07 ms gagné sur VPS ; relecture en cours, à prendre dans la 0.23 | sa-0-ed936b5c |
+| Optimisation : plants() sur un fil (b6c81c9) ; plusieurs fils rejeté | relue et ajoutée à release/0.23 (non compilée pour iPhone) | terminé |
+| Mails sur le blocage GitHub (hotmail, supprimés compris) ; puis dépôt laissé public : contenu vérifié, licence la plus restrictive, indexation limitée | en cours | assistant |
+| Mails sur le blocage : aucun trouvé. Dépôt public : historique et journaux vérifiés, artefacts supprimés, licence tous droits réservés, garde pre-push | fait ; reste l’adresse hotmail du 1er commit (choix de Valentin) | assistant |
+| 0.23.0 : jeu des lueurs et eau sur le poil, IPA hors artefacts publics | en cours | agent |
+| Optimisation : coût à sec de l’eau sur le poil (perf/mouille-sec) | en cours | agent |
