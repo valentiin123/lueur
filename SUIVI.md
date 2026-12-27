@@ -43,7 +43,7 @@
 | 0.22.0 : démarrage et diagnostic du gel | livrée (b0d3b10), non essayée sur iPhone | terminé |
 | Optimisation : triangles du village (6766d42) | rien de gardé, pas de gain notable | terminé |
 | Vrai jeu : première tranche « les lueurs du soir » (feat/jeu be733c8) | codée ; relecture et livraison dans la 0.23 ; 4 choix à valider par Valentin | sa-0-00014521 |
-| Pompli mouillé : réaction de l’eau sur le poil, sans déformation, seulement sur la partie trempée | en cours (feat/mouille-3) ; relecture et optimisation ensuite | agent |
+| Pompli mouillé : réaction de l’eau sur le poil, sans déformation (feat/mouille-3 90eb507) | aperçus montrés, attend l’avis de Valentin ; relecture et optimisation en cours (perf/mouille-relue) | sa-0-73b57d2c |
 | Optimisation : mémoire Metal (perf/memoire-metal) | ventilation ajoutée, aucun gain ; 130 à 140 Mo non attribués, à relever sur iPhone ; prise par la 0.23 | terminé |
 | Optimisation : lueurs et halos (perf/jeu) | en cours | sa-1-8fb692e1 |
 | **GitHub a désactivé le dépôt (26/12)** : plus de push, de CI ni de passage en public tant que GitHub n’a pas répondu à Valentin ; la 0.23.0 attend (release/0.23, local) | bloqué | Valentin |
