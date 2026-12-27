@@ -200,3 +200,8 @@ final class Pompli {
         }
     }
 }
+
+extension Pompli {
+    /// For the memory report.
+    var resources: [MTLResource?] { [geometry] }
+}

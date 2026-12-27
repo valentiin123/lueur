@@ -79,13 +79,24 @@ public final class Renderer {
     /// Tests: phase of the hand-over pattern where there is no temporal jitter.
     var ditherPhase: Float = 0
 
+    /// The evening's glows: off for reference images, on in the app.
+    public var glows = false
+    /// Screen size in points, for the finger that touches a glow.
+    public var points = SIMD2<Float>(844, 390)
+    /// What to keep of the evening.
+    public private(set) var glowSave: UInt64 = 0
+    public func restoreGlows(_ saved: UInt64) {
+        glowSave = saved
+        noolume_glow_restore(game, saved)
+    }
+
     private let library: MTLLibrary
     private let queue: MTLCommandQueue
     private struct Pipelines {
         let ground, grass, plant, plantSolid, water, sky: MTLRenderPipelineState
         let village, villageFade, villageLeaf, villageWater, smoke: MTLRenderPipelineState
         /// Nil with the shaders of older builds, compared with in the tests.
-        let footprint, drop: MTLRenderPipelineState?
+        let footprint, drop, glow: MTLRenderPipelineState?
         let natureSolid, natureFade, natureLeaf, impostor, halo: MTLRenderPipelineState
     }
     private var pipelines: [Int: Pipelines] = [:]
@@ -114,6 +125,8 @@ public final class Renderer {
     private var grassList: [(buffer: MTLBuffer, params: GrassParams, states: Int)] = []
     private let semaphore = DispatchSemaphore(value: inFlight)
     private var targets: Targets?
+    /// Size of the last image drawn into, for the memory report.
+    private var outputBytes = 0
     /// The first targets, made beside the loading; read after `group`.
     private final class Early {
         let group = DispatchGroup()
@@ -168,6 +181,39 @@ public final class Renderer {
     /// Mean GPU time of each pass since the last reset.
     public var passReport: String {
         (timer.map { $0.report } ?? "temps par passe : non mesurable sur ce GPU") + "\n" + loadReport
+    }
+
+    /// Metal memory by owner. Walks every resource: for the panel, not per frame.
+    public var memoryReport: String {
+        var tally = MemoryTally()
+        if let scanned {
+            var textures: [MTLResource?] = [scanned.impostorAlbedo, scanned.impostorNormal]
+            for a in scanned.arrays + [scanned.ground] {
+                textures += [a.albedo, a.normal, a.orm] as [MTLResource?]
+            }
+            tally.add("textures nature", textures)
+            tally.add("géométrie nature", [scanned.vertices, scanned.indices])
+        }
+        if let village {
+            tally.add("textures village", [village.albedo, village.normal, village.foliage, village.orm, village.light])
+            tally.add("géométrie village", [village.vertices, village.indices, village.halos, village.smoke])
+        }
+        tally.add("personnages", (characters?.resources ?? []) + (pompli?.resources ?? []))
+        tally.add("plantes et indices du sol", plants.resources + [nodeIndices])
+        tally.add("ombres", [shadowNear, shadowFar])
+        tally.add("ciel, bruit, tons, contact", [sky, noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
+        tally.add("nœuds de sol", nodeCache.resources)
+        tally.add("cache d'herbe", grassCache.resources)
+        tally.add("herbe par image", (bladeStates + bladeLists + grassArgs).map { $0 as MTLResource? })
+        tally.add("instances", (instanceBuffers + villageBuffers).map { $0 as MTLResource? })
+        if let targets {
+            tally.add("cibles 3D", [targets.color, targets.resolved, targets.motion, targets.depth])
+            // Counted above when nothing upscales (same texture as `resolved`).
+            tally.add("sortie MetalFX", [targets.image])
+        }
+        // The layer keeps three drawables (`maximumDrawableCount`).
+        tally.add("images d'écran", bytes: outputBytes * 3)
+        return tally.report(total: device.currentAllocatedSize)
     }
 
     /// What the vertex stage of the last frame was given.
@@ -415,6 +461,8 @@ public final class Renderer {
                                      : make("print_vertex", "print_fragment", blend: true, premultiplied: true),
                                  drop: library.makeFunction(name: "drop_vertex") == nil ? nil
                                      : make("drop_vertex", "drop_fragment", blend: true, premultiplied: true),
+                                 glow: library.makeFunction(name: "glow_vertex") == nil ? nil
+                                     : make("glow_vertex", "glow_fragment", blend: true, add: true),
                                  natureSolid: make("nature_vertex", "nature_fragment"),
                                  natureFade: make("nature_vertex", "nature_fade_fragment"),
                                  natureLeaf: make("nature_vertex", "nature_leaf_fragment", leaf: true),
@@ -637,6 +685,15 @@ public final class Renderer {
         pompli?.water = f.water
         pompli?.update(game: game, dt: input.dt, uniforms: f.uniforms)
         characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
+        // After the characters: they may have nudged the hero.
+        var light = NoolumeGlowFrame()
+        if glows {
+            var matrix = f.uniforms.current
+            light = withUnsafeBytes(of: &matrix) { m in
+                noolume_glow(game, input.dt, m.bindMemory(to: Float.self).baseAddress, points.x, points.y)
+            }
+            glowSave = light.saved
+        }
         let castMs = lap()
         let villageDraws = UnsafeBufferPointer(start: f.village, count: Int(f.village_count))
         load = [0, 0, 0, 0, 0]
@@ -1061,6 +1118,12 @@ public final class Renderer {
             e.setVertexBytes(drops, length: Int(f.drop_count) * MemoryLayout<NoolumeDrop>.stride, index: 0)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(f.drop_count))
         }
+        if light.count > 0, let sprites = light.sprites, let glow = set.glow {
+            e.setRenderPipelineState(glow)
+            e.setDepthStencilState(waterDepth)
+            e.setVertexBytes(sprites, length: Int(light.count) * MemoryLayout<NoolumeGlowSprite>.stride, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Int(light.count))
+        }
         // Blended, without depth writes, so after the sky and the water: drawn
         // before them it would be painted over.
         pompli?.drawGlow(e, samples: samples, depth: waterDepth)
@@ -1081,6 +1144,7 @@ public final class Renderer {
         guard let destination = target() else { throw EngineError("no drawable") }
         let last = MTLRenderPassDescriptor()
         last.colorAttachments[0].texture = destination
+        outputBytes = destination.allocatedSize
         last.colorAttachments[0].loadAction = .dontCare
         last.colorAttachments[0].storeAction = .store
         timer?.attach(last, .final, slot: slot)

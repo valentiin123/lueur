@@ -6,6 +6,7 @@
 //! `noolume_plant` are pure and may run on any thread.
 
 mod cast;
+mod glow;
 mod sound;
 mod pompli;
 
@@ -175,6 +176,9 @@ pub struct Handle {
     pompli: Option<Box<lueur_core::pompli::Pompli>>,
     /// How far the stick was pushed in the last frame.
     push: f32,
+    /// Boxed once, when the village is there.
+    glows: Option<Box<lueur_core::glow::Glows>>,
+    glow_saved: u64,
 }
 
 impl Handle {
@@ -208,7 +212,7 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, push: 0.0 }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, push: 0.0, glows: None, glow_saved: 0 }))
 }
 
 #[repr(C)]
@@ -577,6 +581,8 @@ mod tests {
         assert_eq!(size_of::<WaterFx>(), 656);
         assert_eq!(size_of::<Print>(), 32);
         assert_eq!(size_of::<Drop>(), 32);
+        assert_eq!(size_of::<lueur_core::glow::Sprite>(), 32);
+        assert_eq!(size_of::<glow::GlowFrame>(), 24);
         assert_eq!(NODE_VERTICES, 1221);
     }
 
