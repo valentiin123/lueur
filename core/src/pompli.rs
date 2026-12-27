@@ -17,7 +17,7 @@ pub const MOUTH_SCALE: f32 = 1.12;
 /// The blush, over what each mood asks for.
 pub const CHEEKS: f32 = 1.2;
 /// Added to his own light in every state: coat, halo and pool on the ground.
-pub const GLOW_LIFT: f32 = 0.15;
+pub const GLOW_LIFT: f32 = 0.30;
 /// Top of the model at rest (`pompli.npom`); `POMPLI_TOP` in Scene.metal.
 pub const TOP: f32 = 0.482;
 /// Standing height in the world, metres.
