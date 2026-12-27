@@ -58,7 +58,7 @@
 | Demande | État | Agent |
 |---|---|---|
 | Visage plus grand, lumière légèrement plus forte | en cours (release/0.24) | deleg_79cb292e |
-| Identité visuelle et interface, équipe de 20 avec débat | tour 1 rendu (10 groupes) ; tour 2 en cours (critiques croisées) ; puis sélection pour Valentin | agents |
+| Identité visuelle et interface, équipe de 20 avec débat | tours 1 et 2 rendus ; tour 3 en cours (défauts visibles, votes et désaccords), puis présentation à Valentin | agents |
 | Caméra plus proche et orientable, surtout dans les maisons | en cours | deleg_79cb292e |
 | Sprint | en cours | deleg_79cb292e |
 | Réactions liées à des situations concrètes | en cours | deleg_79cb292e |
