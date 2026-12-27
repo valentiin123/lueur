@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::world::noise::smoothstep;
 use crate::math::V3;
-use crate::residents::{Walker, turn};
+use crate::residents::{Walker, angle, turn};
 use crate::routines::ROUTINES;
 
 pub const MAX_BONES: usize = 32;
@@ -604,7 +604,21 @@ struct Actor {
     posed: bool,
 }
 
+/// An inhabitant who stops to show something to the hero.
+#[derive(Clone, Copy)]
+struct Cue {
+    actor: usize,
+    /// What is shown, world (x, z).
+    about: [f32; 2],
+    age: f32,
+    left: f32,
+}
+
+/// How far from what is shown an inhabitant may be to take it on.
+const CUE_REACH: f32 = 8.0;
+
 pub struct Cast {
+    cue: Option<Cue>,
     library: Arc<Library>,
     actors: Vec<Actor>,
     /// Matrices of this frame, then the same of the previous one.
@@ -669,6 +683,7 @@ impl Cast {
         let draws = actors.iter().map(|a| library.models[a.model].lods.iter().map(Vec::len).sum::<usize>()).sum();
         let blobs = actors.len();
         Self {
+            cue: None,
             library,
             actors,
             palette: vec![0.0; matrices * 24],
@@ -697,6 +712,25 @@ impl Cast {
             }
         }
         (x, z)
+    }
+
+    /// Asks `owner`, or else the inhabitant nearest to `about` (world x, z), to
+    /// stop for `seconds`, face the hero, then turn to it and reach out, over
+    /// again. Asking again for the same thing keeps the same inhabitant.
+    pub fn cue(&mut self, owner: &str, about: [f32; 2], seconds: f32) {
+        if let Some(cue) = self.cue.as_mut().filter(|c| c.about == about) {
+            cue.left = cue.left.max(seconds);
+            return;
+        }
+        let far = |a: &Actor| (a.at[0] - about[0]).hypot(a.at[2] - about[1]);
+        let other = |a: &Actor| a.walker.is_some_and(|w| w.routine.name != owner);
+        let chosen = self
+            .actors
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.walker.is_some() && self.library.models[a.model].role == Role::Resident && far(a) < CUE_REACH)
+            .min_by(|a, b| other(a.1).cmp(&other(b.1)).then(far(a.1).total_cmp(&far(b.1))));
+        self.cue = chosen.map(|(actor, _)| Cue { actor, about, age: 0.0, left: seconds });
     }
 
     pub fn library(&self) -> &Library {
@@ -779,10 +813,30 @@ impl Cast {
     /// The routines run for everyone, seen or not, so that nobody is ever
     /// found somewhere it could not have walked to.
     fn drive_others(&mut self, dt: f32, ground: &dyn Fn(f32, f32) -> f32) {
-        for actor in &mut self.actors {
+        if let Some(cue) = self.cue.as_mut() {
+            (cue.age, cue.left) = (cue.age + dt, cue.left - dt);
+        }
+        self.cue = self.cue.filter(|c| c.left > 0.0);
+        let hero = self.last;
+        for (i, actor) in self.actors.iter_mut().enumerate() {
             let Some(walker) = actor.walker.as_mut() else { continue };
             let model = &self.library.models[actor.model];
-            let (target, cadence) = walker.advance(model.walk_speed * actor.scale, dt);
+            let cue = self.cue.filter(|c| c.actor == i);
+            let (target, cadence) = match (cue, hero) {
+                // It stays where it is on its route and only turns.
+                (Some(cue), Some(hero)) => {
+                    let showing = cue.age % 4.0 >= 1.8;
+                    let [x, z] = if showing { cue.about } else { [hero[0], hero[2]] };
+                    let yaw = (x - actor.at[0]).atan2(z - actor.at[2]);
+                    walker.yaw = turn(walker.yaw, yaw, 4.0 * dt);
+                    if angle(walker.yaw, yaw).abs() > 0.1 {
+                        (Anim::Walk, 0.5)
+                    } else {
+                        (if showing { Anim::Tend } else { Anim::Idle }, 1.0)
+                    }
+                }
+                _ => walker.advance(model.walk_speed * actor.scale, dt),
+            };
             let mut rate = [1.0; ANIMS];
             // Fading out of the walk, the feet stay where they are.
             rate[Anim::Walk as usize] = if target == Anim::Walk { cadence } else { 0.0 };

@@ -205,6 +205,18 @@ impl Player {
         self.held = held;
     }
 
+    /// Turns the camera gently towards `to`, only for a walker standing still
+    /// whose camera has been left alone.
+    pub fn glance(&mut self, to: V3, dt: f32) {
+        let (dx, dz) = (to[0] - self.x, to[2] - self.z);
+        if self.since_look < 1.5 || self.speed() > 0.3 || dx.hypot(dz) < 1.0 {
+            return;
+        }
+        let turn = crate::residents::angle(self.yaw, dx.atan2(-dz));
+        let most = 35.0 * RADIANS * dt;
+        self.yaw = (self.yaw + (turn * ease(dt, 0.6)).clamp(-most, most)).rem_euclid(std::f32::consts::TAU);
+    }
+
     /// `stick`: right and forward, each -1..1. `look`: yaw and pitch radians.
     /// `speed`: the running speed.
     pub fn step(&mut self, world: &World, dt: f32, stick: [f32; 2], look: [f32; 2], speed: f32) {
