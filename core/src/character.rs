@@ -627,7 +627,7 @@ pub struct Cast {
 
 /// Side planes of the frustum of a column-major view-projection: enough to
 /// leave out what is beside or behind the eye.
-fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
+pub(crate) fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
     let w = row(3);
     [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)].iter().all(|&(i, s)| {

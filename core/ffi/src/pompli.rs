@@ -43,3 +43,32 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
         out.add(1).write_unaligned(pompli.previous);
     }
 }
+
+/// Village Pomplis (`lueur_core::pompli_crowd`): culling and levels of detail.
+///
+/// # Safety
+/// `view_projection` holds 16 floats, `eye` 3; `members` holds `count` pairs of
+/// `NoolumePompli` (now, previous) and `out` has room for as many, apart.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_pompli_crowd(
+    view_projection: *const f32,
+    eye: *const f32,
+    strands: u32,
+    members: *const Uniform,
+    count: u32,
+    out: *mut Uniform,
+) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    let n = count as usize;
+    unsafe {
+        lueur_core::pompli_crowd::prepare(
+            &view_projection.cast::<[f32; 16]>().read_unaligned(),
+            eye.cast::<[f32; 3]>().read_unaligned(),
+            strands,
+            std::slice::from_raw_parts(members.cast(), n),
+            std::slice::from_raw_parts_mut(out.cast(), n),
+        ) as u32
+    }
+}

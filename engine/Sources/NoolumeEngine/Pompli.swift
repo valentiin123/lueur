@@ -118,23 +118,44 @@ final class Pompli {
         }
     }
 
-    private func bind(_ e: MTLRenderCommandEncoder) {
+    /// The inhabitants are dry: only the hero has been in the water.
+    private var dry = NoolumeWaterFx()
+
+    /// `pair`: this frame's pose then the previous one's.
+    private func bind(_ e: MTLRenderCommandEncoder, _ pair: UnsafePointer<NoolumePompli>, wet: Bool) {
         let bytes = 2 * MemoryLayout<NoolumePompli>.stride
-        e.setVertexBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 9)
-        pose.withUnsafeBytes {
-            e.setVertexBytes($0.baseAddress!, length: bytes, index: 10)
-            e.setFragmentBytes($0.baseAddress!, length: bytes, index: 10)
+        if wet {
+            e.setVertexBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 9)
+        } else {
+            e.setVertexBytes(&dry, length: MemoryLayout<NoolumeWaterFx>.stride, index: 9)
         }
+        e.setVertexBytes(pair, length: bytes, index: 10)
+        e.setFragmentBytes(pair, length: bytes, index: 10)
     }
 
     /// With the scene's textures and uniforms bound, opaque depth state set.
     /// Returns the triangles drawn.
     func draw(_ e: MTLRenderCommandEncoder, samples: Int) -> Int {
-        let p = pose[0]
+        pose.withUnsafeBufferPointer { draw(e, samples: samples, $0.baseAddress!, wet: true) }
+    }
+
+    /// Village Pomplis, as `noolume_pompli_crowd` wrote them (pairs). Shared
+    /// geometry and pipelines; per inhabitant, its pose and its draws.
+    func drawCrowd(_ e: MTLRenderCommandEncoder, samples: Int, _ crowd: UnsafeBufferPointer<NoolumePompli>) -> Int {
+        guard let base = crowd.baseAddress else { return 0 }
+        var triangles = 0
+        for i in stride(from: 0, to: crowd.count - 1, by: 2) {
+            triangles += draw(e, samples: samples, base + i, wet: false)
+        }
+        return triangles
+    }
+
+    private func draw(_ e: MTLRenderCommandEncoder, samples: Int, _ pair: UnsafePointer<NoolumePompli>, wet: Bool) -> Int {
+        let p = pair.pointee
         guard let set = states[samples], p.extra.0 > 0 else { return 0 }
         let near = p.extra.0 < 1
         e.setCullMode(.none)
-        bind(e)
+        bind(e, pair, wet: wet)
         rig.withUnsafeBytes { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 11) }
 
         // Folded all the way (`lod.x`), the short lists draw the same triangles.
@@ -179,19 +200,17 @@ final class Pompli {
         let kept = min(Int(p.turn.3.rounded(.up)), Int(strandCount))
         e.setRenderPipelineState(near ? set.strandFade : set.strand)
         e.setVertexBuffer(geometry, offset: strands, index: 0)
-        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 5, instanceCount: max(kept, 1))
-        return (skinDrawn + faceDrawn) / 3 + 3 * kept
+        // Flattened all the way (`lod.z`), three corners draw the same ribbon.
+        let corners = p.lod.2 >= 1 ? 3 : 5
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: corners, instanceCount: max(kept, 1))
+        return (skinDrawn + faceDrawn) / 3 + (corners - 2) * kept
     }
 
     /// Contact shadow, warm pool and halo, after every opaque surface.
     func drawGlow(_ e: MTLRenderCommandEncoder, samples: Int, depth: MTLDepthStencilState) {
         guard let set = states[samples], pose[0].extra.0 > 0 else { return }
         e.setDepthStencilState(depth)
-        bind(e)
-        e.setRenderPipelineState(set.shadow)
-        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1, baseInstance: 2)
-        e.setRenderPipelineState(set.light)
-        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
+        pose.withUnsafeBufferPointer { quads(e, set, $0.baseAddress!, wet: true) }
         // Drops at the tips of the strands: not even sent when he is dry.
         let beads = min(Int(pose[0].turn.3), Int(strandCount)) / 24
         if let bead = set.bead, water.flow.1 > 0 && beads > 0 {
@@ -201,6 +220,22 @@ final class Pompli {
             e.setRenderPipelineState(bead)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: beads)
         }
+    }
+
+    /// Contact shadows, pools and halos of the village Pomplis, with `drawGlow`.
+    func drawCrowdGlow(_ e: MTLRenderCommandEncoder, samples: Int, depth: MTLDepthStencilState,
+                       _ crowd: UnsafeBufferPointer<NoolumePompli>) {
+        guard let set = states[samples], let base = crowd.baseAddress else { return }
+        e.setDepthStencilState(depth)
+        for i in stride(from: 0, to: crowd.count - 1, by: 2) { quads(e, set, base + i, wet: false) }
+    }
+
+    private func quads(_ e: MTLRenderCommandEncoder, _ set: States, _ pair: UnsafePointer<NoolumePompli>, wet: Bool) {
+        bind(e, pair, wet: wet)
+        e.setRenderPipelineState(set.shadow)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1, baseInstance: 2)
+        e.setRenderPipelineState(set.light)
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
     }
 }
 

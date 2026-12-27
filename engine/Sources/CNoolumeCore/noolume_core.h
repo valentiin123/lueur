@@ -184,3 +184,6 @@ typedef struct {
 
 // Writes this frame's pose to out[0] and the previous one to out[1].
 void noolume_pompli(NoolumeGame *game, float dt, const float *eye, uint32_t strands, NoolumePompli *out);
+// Village Pomplis: `members` and `out` hold `count` pairs (now, previous). Returns the pairs to draw.
+uint32_t noolume_pompli_crowd(const float *view_projection, const float *eye, uint32_t strands,
+                              const NoolumePompli *members, uint32_t count, NoolumePompli *out);
