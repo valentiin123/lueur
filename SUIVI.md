@@ -57,14 +57,15 @@
 
 | Demande | État | Agent |
 |---|---|---|
-| Visage plus grand, lumière légèrement plus forte | à lancer (prioritaire) | |
-| Identité visuelle et interface, équipe de 20 avec débat | à lancer | |
-| Caméra plus proche et orientable, surtout dans les maisons | à lancer | |
-| Sprint | à lancer | |
-| Réactions liées à des situations concrètes | à lancer | |
-| Briques qui flottent, chaque élément du village, intérieurs détaillés | à lancer | |
-| Jeu incompris : revoir le but et les lueurs | à lancer | |
-| Musique par zone, progressive | à lancer | |
-| Carte par zones, forêt, animaux (monstres la nuit à terme) | à lancer | |
-| Logique d'interaction avec les villageois (conception) | à lancer | |
-| Optimisation et performance | à lancer | |
+| Visage plus grand, lumière légèrement plus forte | en cours (release/0.24) | deleg_79cb292e |
+| Identité visuelle et interface, équipe de 20 avec débat | 3 tours faits, 20 planches et avis sur le Drive (04-identite/tour3) ; attend le choix de Valentin | Valentin |
+| Caméra plus proche et orientable, surtout dans les maisons | en cours | deleg_79cb292e |
+| Sprint | en cours | deleg_79cb292e |
+| Réactions liées à des situations concrètes | en cours | deleg_79cb292e |
+| Briques qui flottent, chaque élément du village, intérieurs détaillés | en cours | deleg_79cb292e |
+| Jeu incompris : revoir le but et les lueurs | en cours | deleg_79cb292e |
+| Musique par zone, progressive | en cours | deleg_79cb292e |
+| Carte par zones, forêt, animaux (monstres la nuit à terme) | en cours | deleg_79cb292e |
+| Logique d'interaction avec les villageois (conception) | en cours | deleg_79cb292e |
+| Optimisation et performance | perf/gpu-027 (8ad3c50) : eau et ombre lointaine, gains estimés petits ; à relire (suite de tests entière comprise), compiler et réunir avec la 0.24 | à relire après la vague en cours |
+| Village de Pomplis (couleurs, noms, identités, tâches) | un seul système (feat/village-pomplis-2 b893aca), 45 000 mèches pour neuf, non compilé ; à relire, puis réunir avec la 0.24 ; surveiller la chauffe | à relire |
