@@ -2327,27 +2327,37 @@ struct PompliSheen { float glint; float3 spark; };
 static PompliSheen pompli_sheen(float3 rest, float3 world, float3 tangent, float3 normal, float tip, float id,
                                float2 water, float3 eye, float3 sun, constant WaterFx &fx) {
     PompliSheen o;
-    float3 view = normalize(eye - world);
     // One strand in twelve catches the light much more: the glitter of water.
     float bright = (0.11 + 0.62 * step(0.917, id)) * smoothstep(0.1, 1.0, tip);
-    o.glint = water.x * bright * pompli_lobe(tangent, view, sun) * saturate(dot(normal, sun) + 0.4);
+    // Both lobes are scaled by this: exactly zero at the root, or with no water held.
+    float held = water.x * bright;
+    o.glint = 0.0;
     float3 spark = float3(0.0);
-    for (int k = 0; k < 3; k++) {
-        float4 lamp = fx.lamps[k];
-        float3 to = lamp.xyz - world;
-        float d2 = dot(to, to) + 0.0001;
-        to /= sqrt(d2);
-        spark += float3(1.0, 0.72, 0.42) * (lamp.w * pompli_lobe(tangent, view, to) * saturate(dot(normal, to) + 0.4)
-                                            / (1.0 + 0.6 * d2));
+    if (held > 0.0) {
+        float3 view = normalize(eye - world);
+        o.glint = water.x * bright * pompli_lobe(tangent, view, sun) * saturate(dot(normal, sun) + 0.4);
+        for (int k = 0; k < 3; k++) {
+            float4 lamp = fx.lamps[k];
+            if (lamp.w > 0.0) {
+                float3 to = lamp.xyz - world;
+                float d2 = dot(to, to) + 0.0001;
+                to /= sqrt(d2);
+                spark += float3(1.0, 0.72, 0.42) * (lamp.w * pompli_lobe(tangent, view, to) * saturate(dot(normal, to) + 0.4)
+                                                    / (1.0 + 0.6 * d2));
+            }
+        }
+        spark *= water.x * bright * 0.25;
     }
-    spark *= water.x * bright * 0.25;
     // Rivulets: thin meandering lanes, a bright head with its trail above.
-    float lane = atan2(rest.y, rest.x) * (24.0 / (2.0 * M_PI_F)) + 0.45 * sin(rest.z * 55.0);
-    float column = floor(lane);
-    float seed = fract(sin(column * 12.9898) * 43758.5453);
-    float across = 1.0 - smoothstep(0.15, 0.5, abs(fract(lane) - 0.5));
-    float q = 1.0 - fract(rest.z * 4.5 + fx.flow.x + seed * 7.0);
-    float stream = water.y * across * step(seed, 0.5) * q * q * q * q * q;
+    float stream = 0.0;
+    if (water.y > 0.0) {
+        float lane = atan2(rest.y, rest.x) * (24.0 / (2.0 * M_PI_F)) + 0.45 * sin(rest.z * 55.0);
+        float column = floor(lane);
+        float seed = fract(sin(column * 12.9898) * 43758.5453);
+        float across = 1.0 - smoothstep(0.15, 0.5, abs(fract(lane) - 0.5));
+        float q = 1.0 - fract(rest.z * 4.5 + fx.flow.x + seed * 7.0);
+        stream = water.y * across * step(seed, 0.5) * q * q * q * q * q;
+    }
     o.spark = spark + float3(0.46, 0.58, 0.82) * (stream * (0.6 + 0.4 * tip));
     return o;
 }
@@ -2614,9 +2624,11 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
     // `extra.y` ramps across a doorway (0 to 1 over 0.65 m): the two lights are
     // mixed there, and only there are both computed.
     float inside = saturate(p->extra.y);
+    float through = -1.0;   // the sun's shadow here, read at most once
     if (inside < 1.0) {
         float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
-        float lit = turned > 0 ? sun_through(in.world, n, u, near, far, noise) * turned : 0.0;
+        if (turned > 0) { through = sun_through(in.world, n, u, near, far, noise); }
+        float lit = turned > 0 ? through * turned : 0.0;
         // A third of the scene's light: with half, white fur burnt flat in
         // daylight (red at 250 top to bottom) and hid its own light.
         float3 half_ = albedo * 0.34;
@@ -2637,7 +2649,8 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
             float3 up = reflect(-view, n);
             color += sky_at(float3(up.x, abs(up.y), up.z), sky, 2.0) * (mirror * float(in.wet) * (1.0 - inside));
             if (in.glint > 0.0h) {
-                color += float3(2.90, 2.10, 1.50) * (float(in.glint) * sun_through(in.world, n, u, near, far, noise) * (1.0 - inside));
+                if (through < 0.0) { through = sun_through(in.world, n, u, near, far, noise); }
+                color += float3(2.90, 2.10, 1.50) * (float(in.glint) * through * (1.0 - inside));
             }
         }
     }

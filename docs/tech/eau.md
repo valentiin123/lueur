@@ -66,6 +66,19 @@ Demande du 26/12 : le poil v10 ne change pas de forme ; le mouillé n'est que de
 
 GPU estimé +0,1 à +0,4 ms (non mesuré). Aucune allocation par image. Écartés : amincissement, mèches collées, teinte (refusés) ; texture de mouillage (UV, une passe de plus) ; gouttes par pixel dans le shader du poil (coût sur tout le personnage).
 
+### Pompli mouillé, coût réduit à aspect identique (écrit avant le code)
+On ne saute que des termes exactement nuls, ou déjà calculés.
+
+| Où | Avant | Après |
+|---|---|---|
+| Sommet, lobes (soleil + 3 lampes) | 5 sommets par brin | 3 : à la racine (`tip` = 0) l'éclat vaut 0 ; rien non plus si l'eau retenue est nulle ; lampe de force 0 sautée |
+| Sommet, ruissellement (`atan2`, 2 `sin`) | toujours | seulement si l'eau court (> 0) |
+| Pixel, ombre du soleil (`sun_through`) | 2 fois sur un brin mouillé éclairé | 1 fois : la valeur de l'éclairage direct est reprise |
+
+Coût restant : même ordre (O(1) + 8 taches par sommet). Gain **estimé**, non mesuré : surtout la lecture d'ombre par pixel mouillé. CPU : la passe 3 ajoute O(16 + 8) par image, gain possible négligeable, rien changé. Écartés : reflet du ciel par sommet, seuil sur l'éclat (changent l'image).
+
+Vérifié (aperçu GLSL, pas le Metal) : 16 états avant/après (dont une lampe allumée), 0 pixel différent ; l'aperçu n'exécute pas la lecture d'ombre, dont l'identité vient de la relecture seule. La bande grise de `passe4/1_mi_corps.png` est le disque d'eau de l'aperçu (disparaît sans lui), pas le shader. Reste à sec : 3 sorties de sommet de plus et 656 o envoyés par liaison.
+
 ## 4. Variantes écartées
 
 | Variante | Raison |
