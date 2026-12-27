@@ -120,3 +120,5 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Villageois** : pouvoir interagir avec eux, plus tard (après l'identité visuelle) ; réfléchir dès maintenant à la logique.
 - **Optimisation et performance** : beaucoup travailler ; plusieurs versions à tester. La 0.23 fonctionne très bien, pas de vrai problème de chauffe. Effet mouillé jugé correct.
 - **Organisation** : autant de sous-agents que nécessaire, en parallèle (jusqu'à 1000 au total), la consommation n'est pas un problème.
+
+- **Habitants = des Pomplis** (27/12) : il ne veut plus des petits personnages actuels du village, mais un village rempli de Pomplis de couleurs différentes ; chaque habitant a sa couleur, son nom, sa propre identité et ses tâches. Tout un petit village de ces personnages, qui peuvent aussi sortir parfois. Plus tard, peut-être des animaux qu’ils puissent monter (chevaux, etc.), et à terme d’autres choses ; à implémenter. Remplace les neuf créatures. Pompli (le héros) reste blanc.

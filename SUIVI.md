@@ -68,3 +68,4 @@
 | Carte par zones, forêt, animaux (monstres la nuit à terme) | en cours | deleg_79cb292e |
 | Logique d'interaction avec les villageois (conception) | en cours | deleg_79cb292e |
 | Optimisation et performance | en cours | deleg_79cb292e |
+| Village de Pomplis (couleurs, noms, identités, tâches, sorties) à la place des neuf créatures ; montures plus tard | en cours : conception, intégration (feat/village-pomplis), coût d’un groupe (perf/pompli-foule) | agents |

@@ -23,3 +23,6 @@ Aucun GPU, aucune dépense, pas de git, pas de partage public. Sorties d'outils 
 
 ## Ensuite
 Tour 2 : chaque groupe critique les autres et améliore le sien. Tour 3 : sélection de plusieurs propositions abouties pour Valentin, avec les désaccords. Un jury ne prédit pas son avis : c'est lui qui tranche.
+
+## Ajout du 27/12
+Les habitants seront des Pomplis de couleurs différentes, chacun avec son nom et son métier (le héros reste blanc). L'identité doit pouvoir les accueillir.
