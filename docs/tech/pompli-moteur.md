@@ -34,6 +34,8 @@ Formule v9 par sommet, rien par pixel pour elle. Le soleil, son ombre, le ciel e
 
 **Teinte (0.19)** : en fin de `pompli_surface`, couleur × (1,11 ; 1,33 ; 1,66) / (1 + 0,43 × max(rouge, 0,7)), en linéaire avant la courbe de tons. Ajusté sur les images Metal de la CI (crâne 247,208,169 -> visé 238,219,194, référence v9). Coût : un max, une division, trois multiplications par pixel de Pompli. Écarté : retoucher la lumière de la scène (change tout le décor), l'aperçu GLSL comme juge.
 
+**Allure (0.24)** : réglages uniques en tête de `core/src/pompli.rs` (`EYE_SCALE`, `MOUTH_SCALE`, `CHEEKS`, `GLOW_LIFT`), appliqués à la pose écrite chaque image ; `GLOW_LIFT` s'ajoute à `light.w`, donc au poil, au halo et à la lueur au sol, dans tous les états. Coût : quatre opérations CPU par image, O(1), rien de plus par sommet ou pixel. Caméra dehors : `CAMERA_DISTANCE` (`player.rs`), 4,6 → 4,0 m à l'arrêt ; Pompli couvre environ 30 % de pixels en plus et dessine environ 20 % de mèches en plus (`level`, calculé ; non mesuré sur iPhone). Écarté : réduire le champ (le fichier de réglages déjà écrit sur l'iPhone garderait 52°).
+
 ## 5. Coût par image (compté à la cuisson ; rien n'est mesuré sur iPhone)
 
 | poste | avant (héros provisoire) | Pompli à 3,2 m ou moins | Pompli à 6 m |
