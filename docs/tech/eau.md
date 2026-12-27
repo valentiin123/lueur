@@ -89,6 +89,15 @@ Coût restant : même ordre (O(1) + 8 taches par sommet). Gain **estimé**, non 
 
 La bande grise de `passe4/1_mi_corps.png` est le disque d'eau de l'aperçu (disparaît sans lui), pas le shader. Reste à sec : 3 sorties de sommet de plus et 656 o envoyés par liaison. L'aperçu (GLSL) n'exécute pas la lecture d'ombre : son identité vient de la relecture seule.
 
+### Coût à sec : variantes de pipeline, étudiées et non codées (27/12)
+**Algorithme envisagé** : une constante de fonction `wet_on` retire `wet`, `glint`, `spark` de `PompliOut` et leur code ; choix O(1) par image selon `WaterFx.flow.y`. Le visage, jamais mouillé, partage le fragment : il peut prendre la variante sèche sans pipeline de plus. Les 656 o restent liés pour les variantes mouillées et les gouttes.
+
+**Pipelines et démarrage** : peau et mèches, opaque et fondu, × 2 nombres d'échantillons = **8 pipelines de plus** (Pompli : 18 → 26). Créés comme les autres, à l'init : démarrage rallongé au premier lancement après installation ou mise à jour (**estimé** 10 à 50 ms par pipeline non mis en cache, non mesuré). Créés en arrière-plan avec repli sur l'actuel : démarrage inchangé, mais compilation au lancement et code d'état en plus.
+
+**Gain à sec, estimé, non mesuré** : 5 `half` = 10 o × ≈ 123 000 sommets ≈ 1,2 Mo par image, ≈ 150 Mo/s écrits puis relus à 60 i/s, soit < 1 % de la bande passante, de l'ordre de 15 mW (à 100 pJ/o, hypothèse). Par pixel de Pompli, 4 valeurs interpolées et un test. Les 656 o sont liés 2 fois par image : ≈ 80 Ko/s côté CPU.
+
+**Décision : négligeable devant la chauffe, pas de code.** À reconsidérer seulement si une capture iPhone montre l'étage sommets limité par ces sorties. Image inchangée, puisque rien ne change.
+
 ## 4. Variantes écartées
 
 | Variante | Raison |
