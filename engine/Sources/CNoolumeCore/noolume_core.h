@@ -40,6 +40,7 @@ typedef struct { uint32_t mesh, flags, first, count, index_first, index_count; }
 // Water on the character, core/src/water.rs. Feet first in wet and film.
 typedef struct {
     float body[4], state[4], wet[4][4], film[4][4], ripples[16][4], lamps[6][4];
+    float flow[4], spots[8][4];
 } NoolumeWaterFx;
 typedef struct { float at[4], look[4]; } NoolumePrint;
 typedef struct { float at[4], motion[4]; } NoolumeDrop;

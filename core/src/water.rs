@@ -9,6 +9,9 @@ pub const PRINTS: usize = 48;
 pub const DROPS: usize = 96;
 pub const RIPPLES: usize = 16;
 pub const LAMPS: usize = 6;
+pub const SPOTS: usize = 8;
+/// Splashes never reach the face.
+const SPOT_TOP: f32 = 0.58;
 
 const BAND: f32 = 1.0 / BANDS as f32;
 /// Seconds a ring stays visible.
@@ -33,11 +36,13 @@ pub struct Tuning {
     pub step_share: f32,
     /// Seconds for a full footprint to dry.
     pub print_life: f32,
+    /// How strongly water shows on the coat: 0 none, 1 as shipped.
+    pub look: f32,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { drain: 1.4, hold: 0.6, release: 0.06, dry: 1.0 / 100.0, critical: 0.35, drop: 0.05, step_share: 0.18, print_life: 45.0 }
+        Self { drain: 1.4, hold: 0.6, release: 0.06, dry: 1.0 / 100.0, critical: 0.35, drop: 0.05, step_share: 0.18, print_life: 45.0, look: 1.0 }
     }
 }
 
@@ -69,6 +74,10 @@ pub struct WaterFx {
     pub ripples: [[f32; 4]; RIPPLES],
     /// Nearest lamps: position, strength (0: none).
     pub lamps: [[f32; 4]; LAMPS],
+    /// x: phase of the rivulets, 0..1; y: 1 when any water is on the coat; z: `Tuning::look`.
+    pub flow: [f32; 4],
+    /// Splash marks: direction x, y in the model, height 0..1, water (0: none).
+    pub spots: [[f32; 4]; SPOTS],
 }
 
 #[repr(C)]
@@ -115,6 +124,16 @@ pub struct Water {
     paddled: f32,
     still: f32,
     last: Option<[f32; 3]>,
+    /// Phase of the running water, integrated so that it never jumps.
+    phase: f32,
+    /// Which feet touch the ground, once the character reports them.
+    down: [bool; 2],
+    own_feet: bool,
+    /// Splashes on the coat above the line: direction x, y (model), height 0..1, water.
+    spots: [[f32; 4]; SPOTS],
+    /// Share of the height under water.
+    immersed: f32,
+    next_spot: usize,
     wading: bool,
     level: f32,
     time: f32,
@@ -148,6 +167,12 @@ impl Water {
             paddled: 0.0,
             still: 0.0,
             last: None,
+            phase: 0.0,
+            down: [true; 2],
+            own_feet: false,
+            spots: [[0.0; 4]; SPOTS],
+            next_spot: 0,
+            immersed: 0.0,
             wading: false,
             level: 0.0,
             time: 0.0,
@@ -183,6 +208,24 @@ impl Water {
 
     pub fn wetness(&self) -> f32 {
         self.soak.iter().sum::<f32>() * BAND
+    }
+
+    fn on_coat(&self) -> bool {
+        self.soak.iter().chain(&self.film).any(|&w| w > 0.004) || self.spots.iter().any(|s| s[3] > 0.004)
+    }
+
+    /// `count` small marks just above the water line.
+    fn spatter(&mut self, count: usize) {
+        let line = self.immersed;
+        for _ in 0..count {
+            let angle = self.random() * std::f32::consts::TAU;
+            let h = line + 0.03 + 0.17 * self.random();
+            if h > SPOT_TOP {
+                continue;
+            }
+            self.spots[self.next_spot] = [angle.cos(), angle.sin(), h, 0.7 + 0.3 * self.random()];
+            self.next_spot = (self.next_spot + 1) % SPOTS;
+        }
     }
 
     /// Footprints still visible.
@@ -234,6 +277,11 @@ impl Water {
         self.dry(dt, depth / self.height, actor.speed, lamp);
         self.drip(actor, depth);
         self.fall(dt, actor.water);
+        let film = self.film.iter().sum::<f32>() * BAND;
+        self.phase = (self.phase + dt * (0.2 + 0.8 * film * film)).fract();
+        for s in &mut self.spots {
+            s[3] = (s[3] - dt * self.tuning.dry * 1.5).max(0.0);
+        }
         for m in &mut self.marks {
             m.wet = (m.wet - dt / self.tuning.print_life).max(0.0);
         }
@@ -243,9 +291,11 @@ impl Water {
     fn in_water(&mut self, dt: f32, actor: Actor, depth: f32, moved: f32) {
         let [x, _, z] = actor.at;
         let immersed = depth / self.height;
+        self.immersed = immersed;
         for i in 0..BANDS {
             let part = ((immersed - i as f32 * BAND) / BAND).clamp(0.0, 1.0);
-            self.soak[i] = self.soak[i].max(part);
+            // The coat drinks in about 0.3 s, not within one frame.
+            self.soak[i] += (part - self.soak[i]).max(0.0) * (dt * 10.0).min(1.0);
             self.film[i] = self.film[i].max(part);
         }
         self.feet = 1.0;
@@ -255,6 +305,7 @@ impl Water {
             self.ring(x, z, 1.0);
             self.splash(surface, actor.speed, 8 + (actor.speed * 4.0) as usize);
             self.paddled = 0.0;
+            self.spatter(5);
         }
         self.paddled += moved;
         self.still += dt;
@@ -280,29 +331,47 @@ impl Water {
     }
 
     fn walk(&mut self, actor: Actor, moved: f32) {
+        if self.own_feet {
+            return;
+        }
         self.walked += moved;
         let stride = 0.32 * self.height;
         if self.walked < stride {
             return;
         }
         self.walked %= stride;
-        // Slope along the walk, from the previous stride (none when too steep
+        let right = [actor.yaw.cos(), actor.yaw.sin()];
+        let side = if self.next_mark.is_multiple_of(2) { -1.0 } else { 1.0 };
+        let apart = side * 0.11 * self.height;
+        let [x, y, z] = actor.at;
+        self.print([x + right[0] * apart, y, z + right[1] * apart], actor.yaw, stride);
+    }
+
+    /// One foot of the character, every frame: a print is left where it comes
+    /// down on dry ground. From the first call on, strides are not guessed.
+    pub fn foot(&mut self, side: usize, down: bool, sole: [f32; 3], yaw: f32) {
+        self.own_feet = true;
+        let landed = down && !self.down[side & 1];
+        self.down[side & 1] = down;
+        if landed && sole[1] >= self.level - 0.01 {
+            self.print(sole, yaw, 0.32 * self.height);
+        }
+    }
+
+    fn print(&mut self, at: [f32; 3], yaw: f32, stride: f32) {
+        // Slope along the walk, from the previous print (none when too steep
         // to be one: first stride, teleport, stair).
-        let rise = (actor.at[1] - self.stride_y) / stride;
+        let rise = (at[1] - self.stride_y) / stride;
         let pitch = if rise.abs() < 0.6 { rise } else { 0.0 };
-        self.stride_y = actor.at[1];
+        self.stride_y = at[1];
         let water = self.feet.min(self.last_print).min(1.0);
         if water < 0.02 {
             return;
         }
         self.last_print = water;
         self.feet *= 1.0 - self.tuning.step_share;
-        let right = [actor.yaw.cos(), actor.yaw.sin()];
-        let side = if self.next_mark.is_multiple_of(2) { -1.0 } else { 1.0 };
-        let apart = side * 0.11 * self.height;
-        let [x, y, z] = actor.at;
         self.marks[self.next_mark] = Mark {
-            at: [x + right[0] * apart, y, z + right[1] * apart, actor.yaw],
+            at: [at[0], at[1], at[2], yaw],
             size: 0.09 * self.height * (0.45 + 0.55 * water.sqrt()),
             wet: water,
             pitch,
@@ -366,7 +435,7 @@ impl Water {
             self.pool -= self.tuning.drop;
             let angle = self.random() * std::f32::consts::TAU;
             let low = self.random();
-            let around = (0.20 + 0.12 * low) * self.height;
+            let around = (0.43 - 0.08 * low) * self.height;
             let at = [
                 actor.at[0] + angle.cos() * around,
                 actor.at[1] + (0.06 + 0.3 * low) * self.height,
@@ -384,7 +453,7 @@ impl Water {
             let out = 0.3 + 0.5 * self.random() + 0.08 * speed;
             let up = 0.7 + 0.9 * self.random() + 0.1 * speed;
             let radius = 0.006 + 0.008 * self.random();
-            let start = [at[0] + angle.cos() * 0.18 * self.height, at[1] + 0.01, at[2] + angle.sin() * 0.18 * self.height];
+            let start = [at[0] + angle.cos() * 0.42 * self.height, at[1] + 0.01, at[2] + angle.sin() * 0.42 * self.height];
             self.throw(start, [angle.cos() * out, up, angle.sin() * out], radius, at[1]);
         }
     }
@@ -471,6 +540,8 @@ impl Water {
             film: four(&self.film),
             ripples: self.rings,
             lamps: self.near,
+            flow: [self.phase, f32::from(u8::from(self.on_coat())), self.tuning.look, 0.0],
+            spots: self.spots,
         }
     }
 }
@@ -496,12 +567,35 @@ mod tests {
     }
 
     #[test]
-    fn immersion_wets_only_what_is_under() {
+    fn immersion_wets_only_what_is_under_and_a_few_splashes() {
         let mut w = Water::new(0.9);
         stand(&mut w, 1.0, -0.45);
         assert!(w.soak[..8].iter().all(|&s| s > 0.99), "{:?}", w.soak);
         assert!(w.soak[9..].iter().all(|&s| s == 0.0), "{:?}", w.soak);
         assert!((w.fx().state[0] - 0.45).abs() < 1e-6);
+        let spots = w.fx().spots;
+        assert!(spots.iter().any(|s| s[3] > 0.0));
+        assert!(spots.iter().all(|s| s[2] <= SPOT_TOP));
+    }
+
+    #[test]
+    fn the_coat_dries_from_the_top_without_a_jump() {
+        let mut w = Water::new(0.72);
+        stand(&mut w, 2.0, -0.6);
+        let mut last = *w.soak();
+        let mut dried = [u32::MAX; BANDS];
+        for frame in 0..60 * 400 {
+            w.step(1.0 / 60.0, at(0.0, 0.0, 0.0));
+            for i in 0..BANDS {
+                assert!((w.soak()[i] - last[i]).abs() < 0.02, "band {i}");
+                if w.soak()[i] < 0.05 && dried[i] == u32::MAX {
+                    dried[i] = frame;
+                }
+            }
+            last = *w.soak();
+        }
+        assert!(dried[13] < dried[2], "{dried:?}");
+        assert_eq!(w.fx().flow[1], 0.0);
     }
 
     #[test]
@@ -612,6 +706,40 @@ mod tests {
         assert!(w.prints().last().is_none_or(|p| p.look[0] < before[0]));
         stand(&mut w, 60.0, 0.1);
         assert!(w.prints().is_empty());
+    }
+
+    #[test]
+    fn prints_follow_the_feet_that_land() {
+        let mut w = Water::new(0.72);
+        stand(&mut w, 1.0, -0.4);
+        w.step(1.0 / 60.0, at(2.0, 0.0, 1.0));
+        w.foot(0, false, [2.0, 0.0, 0.0], 0.0);
+        w.foot(0, true, [2.0, 0.0, 0.1], 0.0);
+        w.foot(0, true, [2.0, 0.0, 0.1], 0.0); // still down: nothing more
+        w.foot(1, false, [2.0, 0.0, 0.0], 0.0);
+        w.foot(1, true, [2.2, 0.0, 0.3], 0.0);
+        w.step(1.0 / 60.0, at(2.9, 0.0, 1.0)); // no guessed stride any more
+        let p = w.prints();
+        assert_eq!(p.len(), 2);
+        assert_eq!([p[0].at[0], p[0].at[2], p[1].at[0], p[1].at[2]], [2.0, 0.1, 2.2, 0.3]);
+        assert!(p[1].look[1] < p[0].look[1]);
+    }
+
+    #[test]
+    fn the_coat_soaks_and_the_rivulets_run_without_a_jump() {
+        let mut w = Water::new(0.72);
+        w.step(1.0 / 60.0, at(0.0, -0.4, 0.0));
+        assert!(w.soak()[0] > 0.0 && w.soak()[0] < 0.5);
+        stand(&mut w, 1.0, -0.4);
+        assert!(w.soak()[0] > 0.99);
+        let mut last = w.fx().flow[0];
+        for _ in 0..600 {
+            w.step(1.0 / 60.0, at(0.0, 0.0, 0.0));
+            let now = w.fx().flow[0];
+            let moved = (now - last).rem_euclid(1.0);
+            assert!(moved > 0.0 && moved <= 1.0 / 60.0 + 1e-5);
+            last = now;
+        }
     }
 
     #[test]

@@ -682,6 +682,7 @@ public final class Renderer {
             if let source = f.village_instances { villageBuffers[slot]?.contents().copyMemory(from: source, byteCount: villageBytes) }
         }
         _ = lap()
+        pompli?.water = f.water
         pompli?.update(game: game, dt: input.dt, uniforms: f.uniforms)
         characters?.update(game: game, dt: input.dt, uniforms: f.uniforms, slot: slot)
         // After the characters: they may have nudged the hero.
