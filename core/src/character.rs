@@ -52,7 +52,7 @@ fn fur_indices(count: u32, distance: f32) -> u32 {
     kept.clamp(strands / 4, strands) * STRAND
 }
 /// Room the hero takes when it walks into an inhabitant.
-const HERO_RADIUS: f32 = 0.2;
+pub(crate) const HERO_RADIUS: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anim {
@@ -615,6 +615,9 @@ pub struct Cast {
     pub blobs: Vec<[f32; 4]>,
     /// Set when Pompli is drawn in the stand-in's place (`pompli.rs`).
     pub hide_hero: bool,
+    /// Set when the villagers are Pomplis (`villagers.rs`): the creatures cooked
+    /// in an older file are neither drawn nor in the way.
+    pub hide_residents: bool,
     last: Option<V3>,
     speed: f32,
     /// Village origin, where the routines' coordinates start.
@@ -627,7 +630,7 @@ pub struct Cast {
 
 /// Side planes of the frustum of a column-major view-projection: enough to
 /// leave out what is beside or behind the eye.
-fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
+pub(crate) fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
     let w = row(3);
     [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)].iter().all(|&(i, s)| {
@@ -676,6 +679,7 @@ impl Cast {
             draws: Vec::with_capacity(draws),
             blobs: Vec::with_capacity(blobs),
             hide_hero: false,
+            hide_residents: false,
             last: None,
             speed: 0.0,
             origin: origin.unwrap_or_default(),
@@ -690,6 +694,9 @@ impl Cast {
     pub fn push(&self, mut x: f32, y: f32, mut z: f32) -> (f32, f32) {
         for actor in &self.actors {
             let Some(walker) = &actor.walker else { continue };
+            if self.hide_residents && self.library.models[actor.model].role == Role::Resident {
+                continue;
+            }
             let (dx, dz) = (x - actor.at[0], z - actor.at[2]);
             let (d, r) = (dx.hypot(dz), walker.routine.radius + HERO_RADIUS);
             if d < r && d > 1e-4 && (y - actor.at[1]).abs() < 1.0 {
@@ -811,7 +818,7 @@ impl Cast {
         self.blobs.clear();
         for actor in &mut self.actors {
             let model = &self.library.models[actor.model];
-            if self.hide_hero && model.role == Role::Hero {
+            if self.hide_hero && model.role == Role::Hero || self.hide_residents && model.role == Role::Resident {
                 continue;
             }
             let height = model.height * actor.scale;

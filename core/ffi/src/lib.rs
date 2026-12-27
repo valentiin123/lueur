@@ -174,6 +174,8 @@ pub struct Handle {
     touches: lueur_core::touch::Touches,
     sound: lueur_core::sound::Sound,
     pompli: Option<Box<lueur_core::pompli::Pompli>>,
+    /// The villagers, once the engine asks for them (`pompli.rs`).
+    crowd: Option<Box<lueur_core::villagers::Crowd>>,
     /// How far the stick was pushed in the last frame.
     push: f32,
     /// Boxed once, when the village is there.
@@ -212,7 +214,7 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, push: 0.0, glows: None, glow_saved: 0 }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, crowd: None, push: 0.0, glows: None, glow_saved: 0 }))
 }
 
 #[repr(C)]

@@ -2203,7 +2203,7 @@ fragment float4 blob_fragment(BlobOut in [[stage_in]]) {
 // art/blender/pompli_v10_anim.py is a function of the rest position, evaluated
 // here for the skin, the strands and the face. Model frame: Z up, face on -Y.
 struct PompliPose {
-    float4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod;
+    float4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod, coat;
 };
 struct PompliRig {
     float4 eyes[8], mouth, drop, bulge, arms[8];    // eyes: (centre, ew) (right, eh) look up, per eye
@@ -2408,6 +2408,7 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
     float3 world = pompli_world(at, p[0]);
     PompliOut o = pompli_out(world, pompli_world(before, p[1]), u);
     float3 albedo = mix(c.rgb * c.rgb, float3(1.0, 0.238, 0.402), saturate(0.55 * p[0].look.w * c.a * float(info.x == 0)));
+    albedo *= p[0].coat.rgb;   // white for the hero
     o.normal = half3(pompli_turn(turned, p[0]));
     o.albedo = half3(albedo);
     o.glow = half3(albedo * pompli_glow(at, turned, world, p[0], g, u) * gain);
@@ -2511,6 +2512,7 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float shade = mix(dark, 1.0, smoothstep(0.0, 1.0, at_u / 0.75)) / mix(dark, 1.0, 0.741);
     float3 albedo = c.rgb * c.rgb * shade;
     albedo = mix(albedo, float3(1.0, 0.238, 0.402), clamp(0.62 * p[0].look.w * float(info.x) / 255.0, 0.0, 0.9));
+    albedo *= p[0].coat.rgb;   // white for the hero
     // The normal of the skin lights the strand; a little of its own side rounds it.
     float3 normal = pompli_turn(n, p[0]);
     o.normal = half3(normalize(normal + side * (0.35 * lateral)));
@@ -2718,6 +2720,7 @@ vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance
         o.color = kind == 1 ? float4(float3(1.0, 0.62, 0.32) * (0.10 * p->light.w * near), 2.2)
                             : float4(0.0, 0.0, 0.0, 0.55 * near * p->extra.x);
     }
+    o.color.rgb *= p->coat.rgb;   // black for the shadow: unchanged
     o.at = corner;
     o.position = u.viewProjection * float4(world, 1);
     return o;

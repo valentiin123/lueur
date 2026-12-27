@@ -53,7 +53,7 @@ def glsl(s):
 HEAD = """#version 330
 #define PI 3.14159265358979
 float sat(float x) { return clamp(x, 0.0, 1.0); }
-struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod; };
+struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod, coat; };
 struct PompliRig { vec4 eyes[8], mouth, drop, bulge, arms[8]; };
 struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
 struct WaterFx { vec4 body, state, wet[4], film[4], ripples[16], lamps[6], flow, spots[8]; };
@@ -312,8 +312,8 @@ def put(prog, name, value):
 
 
 def set_pose(prog, q, rig, vp, eye):
-    names = ["root", "turn", "shape", "body", "feet", "arms", "face", "look", "props", "mouth", "light", "halo", "extra", "lod"]
-    sizes = [1, 1, 1, 1, 2, 6, 1, 1, 1, 1, 1, 1, 1, 1]
+    names = ["root", "turn", "shape", "body", "feet", "arms", "face", "look", "props", "mouth", "light", "halo", "extra", "lod", "coat"]
+    sizes = [1, 1, 1, 1, 2, 6, 1, 1, 1, 1, 1, 1, 1, 1, 1]
     at = 0
     for n, s in zip(names, sizes):
         put(prog, f"p[0].{n}", q[at:at + s])
@@ -344,8 +344,8 @@ def main():
     opt = dict(a[2:].split("=") for a in sys.argv[1:] if a.startswith("--"))
     size, dist, az = int(opt.get("size", 700)), float(opt.get("dist", 2.6)), float(opt.get("az", 18))
     poses = Path(args[0]).read_bytes()
-    shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 80, i + 16).copy()
-             for i in range(0, len(poses), 336)}
+    shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 84, i + 16).copy()
+             for i in range(0, len(poses), 352)}
     out = Path(args[1]); out.mkdir(parents=True, exist_ok=True)
     rig, skin, skin_i, strands, face, face_i, shapes, skin_far, dome_far, counts = load()
     ctx = moderngl.create_standalone_context(require=330)
@@ -358,7 +358,7 @@ def main():
     frames = water_states(opt["water"]) if "water" in opt else [("", np.zeros(164, "f4"))]
     names = args[2].split(",") if len(args) > 2 else list(shots)
     for name, state, w in [(n, s, w) for n in names for s, w in frames]:
-        q = shots[name].copy().reshape(20, 4)
+        q = shots[name].copy().reshape(21, 4)
         vp, eye = camera(dist, az, 8)
         count = int(opt.get("strands", len(strands)))
         q[1, 3] = count
@@ -422,7 +422,7 @@ def main():
         rad = np.hypot(xx - cx, yy - cy) / (0.825 / dist / t * size / 2)
         sky = np.all(np.abs(img - (0.035, 0.04, 0.075)) < 0.002, -1)[..., None]
         halo = np.exp(-(rad * 0.55 / 0.245) ** 2) * np.clip(4 * (1 - rad), 0, 1)
-        img = img + sky * halo[..., None] * np.array((1.0, 0.62, 0.32)) * 0.22 * q[16, 3]
+        img = img + sky * halo[..., None] * np.array((1.0, 0.62, 0.32)) * q[20, :3] * 0.22 * q[16, 3]
         Image.fromarray((neutral(img) * 255).astype(np.uint8)).save(out / f"{state or name}.png")
     print(len(names) * len(frames), "pictures")
 

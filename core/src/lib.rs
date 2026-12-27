@@ -4,6 +4,7 @@ pub mod character;
 pub mod contact;
 mod gait;
 pub mod pompli;
+pub mod villagers;
 pub mod game;
 pub mod glow;
 pub mod math;
