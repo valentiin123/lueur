@@ -28,3 +28,11 @@ Tour 2 : chaque groupe critique les autres et améliore le sien. Tour 3 : sélec
 Les habitants seront des Pomplis de couleurs différentes, chacun avec son nom et son métier (le héros reste blanc). L'identité doit pouvoir les accueillir.
 
 Le nom est **Noolum**, décidé par Valentin : ne pas reposer la question (« Noolume » dans les anciens documents est périmé).
+
+## Tour 2 : critiques croisées, puis refonte
+- Planches du tour 1 : `tour1/groupe-NN/planche-a.png` (marque) et `planche-b.png` (interface), NN de 01 à 10. `tour1/` en lecture seule.
+- Chaque membre regarde les 9 planches des autres groupes dans sa spécialité, une image à la fois, puis écrit `tour2/groupe-NN/critique-a.md` (ou `-b`) : une force et un défaut par planche, son top 3 motivé (jamais la sienne), et ce sur quoi il n'est pas d'accord avec la solution la plus répandue.
+- Puis il refait sa planche dans `tour2/groupe-NN/planche-a.png` (ou `-b`) : ses défauts corrigés, alignée avec son partenaire (lire ses notes). Chaque groupe garde sa direction, sans fusion avec les autres.
+- À intégrer : les habitants sont des Pomplis de couleurs (plus de chat ni de lapin). Lire si présents, sans fetch ni autre opération git : `git -C ~/lueur show origin/art/village-pomplis:docs/design/village-pomplis.md` et `git -C ~/lueur show origin/feat/jeu-2:docs/design/jeu-v2.md`.
+- Polices : comparer avec Fraunces et Atkinson de la direction artistique, et justifier un autre choix.
+- Rendu : les sessions `browser_exec` échouent ici (libasound) ; Chromium en ligne de commande sans écran, bibliothèque extraite sous `$TMPDIR`, sans installation système.
