@@ -8,6 +8,11 @@ use crate::world::terrain::{WATER_LEVEL, World};
 /// Lowest ground the player walks on: it wades half a metre deep, no more.
 pub const WADE: f32 = -0.5;
 
+/// Sprint: share of the running speed, and how fast it builds beyond it, m/s².
+pub const SPRINT: f32 = 1.6;
+const SPRINT_PICKUP: f32 = 6.0;
+/// Run-up speed a wall must stop to count as a knock, m/s.
+const BUMP: f32 = 3.0;
 /// Speed (m/s) of the slide out of a slot.
 const SLIDE: f32 = 4.0;
 const RADIANS: f32 = std::f32::consts::PI / 180.0;
@@ -75,7 +80,9 @@ pub struct Player {
     /// Heading the stick is read in: kept while the camera turns by itself.
     heading: f32,
     since_look: f32,
-    straight: f32,
+    sprint: bool,
+    /// Ran into a wall since `take_bump`.
+    bumped: bool,
     camera: Camera,
     /// Where the walker is sliding to, out of a slot they jumped into.
     way_out: Option<(f32, f32)>,
@@ -98,6 +105,8 @@ struct Camera {
     /// How far the view is cut open, 0 to 1, and the seconds it is still held.
     cut: f32,
     hold: f32,
+    /// Smoothed share of the sprint, for the arm and the lens.
+    rush: f32,
     /// Offset of the point looked at, ahead of the walker.
     ahead: [f32; 2],
     /// Smoothed offset of the eye out of walls and ceilings.
@@ -160,7 +169,8 @@ impl Player {
             pressed: false,
             heading: yaw,
             since_look: 0.0,
-            straight: 0.0,
+            sprint: false,
+            bumped: false,
             way_out: None,
             camera: Camera::default(),
         };
@@ -205,6 +215,21 @@ impl Player {
         self.held = held;
     }
 
+    /// The thumb asks to sprint.
+    pub fn sprint(&mut self, on: bool) {
+        self.sprint = on;
+    }
+
+    /// Whether a wall stopped him dead since the last call.
+    pub fn take_bump(&mut self) -> bool {
+        std::mem::take(&mut self.bumped)
+    }
+
+    /// How much of the sprint the camera shows, 0 to 1, none indoors.
+    pub fn rush(&self) -> f32 {
+        self.camera.rush * (1.0 - self.camera.inside)
+    }
+
     /// `stick`: right and forward, each -1..1. `look`: yaw and pitch radians.
     /// `speed`: the running speed.
     pub fn step(&mut self, world: &World, dt: f32, stick: [f32; 2], look: [f32; 2], speed: f32) {
@@ -224,8 +249,7 @@ impl Player {
         if looking || push < 0.05 || self.since_look < 1.5 {
             self.heading = self.yaw;
         }
-        self.straight = if push > 0.95 && !looking && stick[1] > 0.85 { self.straight + dt } else { 0.0 };
-        let pace = if self.straight > 1.5 { speed * 1.45 } else { speed };
+        let pace = if self.sprint && push > 0.95 { speed * SPRINT } else { speed };
         let l = push.max(1.0);
         let f = forward(self.heading);
         let r = [-f[1], f[0]];
@@ -233,9 +257,12 @@ impl Player {
         // Water holds the legs back.
         let deep = (WATER_LEVEL - self.height).clamp(0.0, -WADE) / -WADE;
         let want = want.map(|w| w * (1.0 - 0.45 * deep));
-        // Accelerate at 14 m/s², brake at 20, half of it in the air.
-        let faster = want[0].hypot(want[1]) > self.velocity[0].hypot(self.velocity[1]);
-        let most = if faster { 14.0 } else { 20.0 } * if self.grounded { dt } else { dt * 0.5 };
+        // Accelerate at 14 m/s² up to the run and gently beyond, brake at 20,
+        // half of it in the air.
+        let now = self.velocity[0].hypot(self.velocity[1]);
+        let faster = want[0].hypot(want[1]) > now;
+        let pickup = if now < speed - 0.1 { 14.0 } else { SPRINT_PICKUP };
+        let most = if faster { pickup } else { 20.0 } * if self.grounded { dt } else { dt * 0.5 };
         let gap = [want[0] - self.velocity[0], want[1] - self.velocity[1]];
         let share = (most / gap[0].hypot(gap[1]).max(1e-6)).min(1.0);
         for (v, g) in self.velocity.iter_mut().zip(gap) {
@@ -259,6 +286,11 @@ impl Player {
         self.walk(world, self.velocity[0] * dt, self.velocity[1] * dt);
         // Against a wall, only what was really covered is kept.
         if dt > 1e-4 {
+            let run_up = self.velocity[0].hypot(self.velocity[1]);
+            let covered = (self.x - ox).hypot(self.z - oz) / dt;
+            // The deep water's edge stops him too, but is no wall.
+            let ahead = world.height(ox + self.velocity[0] * 0.2, oz + self.velocity[1] * 0.2) >= WADE;
+            self.bumped |= self.grounded && run_up > BUMP && covered < 0.35 * run_up && ahead;
             self.velocity = [(self.x - ox) / dt, (self.z - oz) / dt];
         }
         let airborne = !self.grounded;
@@ -364,7 +396,9 @@ impl Player {
         }
         let mut c = self.camera;
         // Distance: 4.6 m still, 5 running, 5.6 sprinting.
-        let boom = if pace <= speed { 4.6 + 0.4 * pace / speed.max(0.1) } else { 5.0 + 0.6 * ((pace / speed - 1.0) / 0.45).min(1.0) };
+        let over = ((pace / speed.max(0.1) - 1.0) / (SPRINT - 1.0)).clamp(0.0, 1.0);
+        let boom = if pace <= speed { 4.6 + 0.4 * pace / speed.max(0.1) } else { 5.0 + 0.6 * over };
+        c.rush += (over - c.rush) * ease(dt, 0.25);
         c.boom += (boom - c.boom) * ease(dt, 0.4);
         let lead = if inside > 0.0 { 0.0 } else { 0.25 / (pace * 0.25).max(1.0) };
         for k in 0..2 {
@@ -599,7 +633,8 @@ impl Player {
         (self.velocity, self.rise, self.grounded) = ([0.0; 2], 0.0, true);
         self.way_out = None;
         self.height = support(world, self.x, self.z, y);
-        (self.since_look, self.straight, self.buffer, self.coyote) = (0.0, 0.0, 0.0, COYOTE);
+        (self.since_look, self.buffer, self.coyote) = (0.0, 0.0, COYOTE);
+        (self.sprint, self.bumped) = (false, false);
         let inside = village::site().map_or(0.0, |v| v.indoors(self.x, self.z));
         let mut c = Camera { boom: 4.6, anchor: self.height, ..Camera::default() };
         // Twice: the dive under a ceiling depends on the arm the first finds.
@@ -831,6 +866,30 @@ mod tests {
             p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.0);
         }
         assert!(p.z < -3.0 && p.x.abs() < 1.0, "{} {}", p.x, p.z);
+    }
+
+    #[test]
+    fn the_sprint_builds_up_past_the_run_and_brakes() {
+        let mut p = Player::new(&W);
+        p.place(&W, -40.0, -44.0, 0.0, 0.0);
+        let go = |p: &mut Player, frames: u32, stick: f32| {
+            for _ in 0..frames {
+                p.step(&W, 1.0 / 60.0, [0.0, stick], [0.0, 0.0], 4.2);
+            }
+            p.speed()
+        };
+        // Running straight for long is not a sprint.
+        assert!((go(&mut p, 150, 1.0) - 4.2).abs() < 0.05);
+        assert!(p.rush() < 0.01);
+        p.sprint(true);
+        let soon = go(&mut p, 12, 1.0);
+        assert!(soon > 4.5 && soon < 6.0, "{soon}");
+        assert!((go(&mut p, 90, 1.0) - 4.2 * SPRINT).abs() < 0.05);
+        assert!(p.rush() > 0.9);
+        p.sprint(false);
+        assert!((go(&mut p, 30, 1.0) - 4.2).abs() < 0.05);
+        assert!(go(&mut p, 30, 0.0) < 0.01);
+        assert!(!p.take_bump(), "open ground");
     }
 
     #[test]

@@ -5,6 +5,9 @@
 
 use std::f32::consts::{PI, TAU};
 
+use crate::reactions::{Director, IDLE_AFTER, Situation};
+use crate::world::terrain::WATER_LEVEL;
+
 type V3 = [f32; 3];
 
 /// Model metres to world metres.
@@ -177,6 +180,33 @@ fn run(w: f32, t: f32) -> Pose {
     mouth(&mut p, LAUGHING, 1.0);
     (p[HAIR_BACK], p[WIND], p[BLINK], p[LID_CURVE]) = (-0.26, 0.10, 0.12, -0.3);
     p
+}
+
+/// What the sprint adds to `run`: head down, arms streaming back.
+fn sprint(w: f32, t: f32) -> Pose {
+    let mut p = run(w, t);
+    let (s, c) = w.sin_cos();
+    let air = c.abs().powf(1.3);
+    p[LEAN_Y] = -0.170;
+    p[HOP] = 0.042 * air;
+    p[ROLL] = 0.070 * s;
+    arms(&mut p, [34.0, -72.0 - 26.0 * c, 0.0], [34.0, -72.0 + 26.0 * c, 0.0]);
+    mouth(&mut p, STRAIN, 0.6);
+    (p[HAIR_BACK], p[WIND], p[BLINK], p[LID_CURVE], p[LID_TILT]) = (-0.42, 0.16, 0.20, -0.15, -0.40);
+    p
+}
+
+/// Eyes, mouth, cheeks, props and heart: what a reaction may change on the move.
+fn is_face(channel: usize) -> bool {
+    (BLINK..HAIR_LAG).contains(&channel) || channel >= MOUTH
+}
+
+/// A reaction over `pose`: the face by `w`, the body by `w * stance`, so that
+/// walking feet and hips keep walking.
+fn react_over(pose: &mut Pose, target: &Pose, w: f32, stance: f32) {
+    for (i, (a, b)) in pose.iter_mut().zip(target).enumerate() {
+        *a += (b - *a) * if is_face(i) { w } else { w * stance };
+    }
 }
 
 /// In the air: `t` since the take-off, `rising` from 1 (going up) to 0.
@@ -419,6 +449,10 @@ pub struct Input {
     pub pushing: bool,
     /// 1 under a roof.
     pub indoor: f32,
+    /// Ran head first into a wall since the last frame.
+    pub bump: bool,
+    /// The inhabitant close by, if any.
+    pub resident: Option<u8>,
     /// What is around (`Site::fit` of `HALF`): where to draw him, x and z from
     /// his axis, and the share of his width that fits there.
     pub room: [f32; 3],
@@ -473,15 +507,21 @@ pub struct Pompli {
     time: f32,
     air: f32,
     was_airborne: bool,
-    fallen: f32,
     top: f32,
     /// Seconds since the reception and how hard it was.
     landed: (f32, f32),
     still: f32,
     pushed: f32,
+    director: Director,
+    priority: u8,
+    dozed: bool,
+    in_water: bool,
+    inside: bool,
+    near: Option<u8>,
+    /// Height of the feet at take-off.
+    took_off: f32,
     reaction: Option<(Reaction, f32)>,
     fading: (Reaction, f32, f32),
-    turns: u32,
     seed: u32,
     blink: (f32, f32),
     /// `Input::room`, eased.
@@ -509,14 +549,19 @@ impl Default for Pompli {
             time: 0.0,
             air: 0.0,
             was_airborne: false,
-            fallen: 0.0,
             top: 0.0,
             landed: (1.0, 0.0),
             still: 0.0,
             pushed: 0.0,
+            director: Director::default(),
+            priority: 0,
+            dozed: false,
+            in_water: false,
+            inside: false,
+            near: None,
+            took_off: 0.0,
             reaction: None,
             fading: (Reaction::Joy, 0.0, 0.0),
-            turns: 0,
             seed: 0x9e37_79b9,
             blink: (1.5, 1.0),
             room: [0.0, 0.0, 1.0],
@@ -527,6 +572,11 @@ impl Default for Pompli {
     }
 }
 
+/// How much of the sprint shows at `speed`: none up to the running speed.
+fn sprint_share(speed: f32) -> f32 {
+    smooth((speed - 4.5) / 1.8)
+}
+
 /// Cycles per second of the steps, length of a cycle and share of it on one foot.
 pub fn gait(speed: f32) -> (f32, f32) {
     let cadence = (1.5 + 0.55 * speed).min(3.8);
@@ -535,8 +585,21 @@ pub fn gait(speed: f32) -> (f32, f32) {
 }
 
 impl Pompli {
+    /// Plays `r` at once (previews and tests); the game calls `notice`.
     pub fn react(&mut self, r: Reaction) {
-        self.reaction = Some((r, 0.0));
+        self.start(r, 0);
+    }
+
+    /// Something happened to him or around him.
+    pub fn notice(&mut self, s: Situation) {
+        self.director.notice(s);
+    }
+
+    fn start(&mut self, r: Reaction, priority: u8) {
+        if let Some((old, t)) = self.reaction {
+            self.fading = (old, t, 1.0);
+        }
+        (self.reaction, self.priority) = (Some((r, 0.0)), priority);
     }
 
     /// Where he faces, as `Site::fit` expects it.
@@ -555,37 +618,70 @@ impl Pompli {
         (self.seed >> 8) as f32 / (1u32 << 24) as f32
     }
 
-    /// What he does by himself.
+    /// Reads the situations of this frame and plays what the table says. No
+    /// cause, no reaction.
     fn mood(&mut self, dt: f32, input: &Input, moving: bool, landed: bool) {
         self.still = if moving || input.airborne || input.pushing { 0.0 } else { self.still + dt };
-        self.pushed = if input.pushing && !moving && !input.airborne { self.pushed + dt } else { 0.0 };
+        let against = input.pushing && !moving && !input.airborne;
+        self.pushed = if against { self.pushed + dt } else { 0.0 };
+
         if let Some((r, t)) = &mut self.reaction {
             *t += dt;
             let done = *t >= r.duration();
-            if done || moving && *r != Reaction::Effort || input.airborne || *r == Reaction::Effort && self.pushed == 0.0 {
-                let woken = *r == Reaction::Sleep && !done;
+            let woken = *r == Reaction::Sleep && (moving || input.airborne || input.pushing);
+            if done || woken || input.airborne || *r == Reaction::Effort && !against {
                 self.fading = (*r, *t, 1.0);
                 self.reaction = None;
                 if woken && !input.airborne {
-                    self.react(Reaction::Surprise);
+                    self.start(Reaction::Surprise, 2);
                 }
             }
         }
-        if landed && self.fallen > 2.5 {
-            self.react(Reaction::Surprise);
+
+        // Entering, not being there: with hysteresis at the water's edge.
+        let under = input.at[1] < WATER_LEVEL - if self.in_water { 0.02 } else { 0.08 };
+        if under && !self.in_water {
+            self.director.notice(Situation::Water);
         }
-        if self.pushed > 0.35 && self.reaction.is_none() {
-            self.react(Reaction::Effort);
+        self.in_water = under;
+        let inside = input.indoor > if self.inside { 0.3 } else { 0.7 };
+        if inside && !self.inside {
+            self.director.notice(Situation::Door);
         }
-        if self.still > 45.0 && self.reaction() != Some(Reaction::Sleep) {
-            self.react(Reaction::Sleep);
-        } else if self.reaction.is_none() && self.still > 7.0 * (self.turns + 1) as f32 {
-            const IDLE: [Reaction; 5] = [Reaction::Curious, Reaction::Joy, Reaction::Shy, Reaction::Laugh, Reaction::Proud];
-            self.react(IDLE[self.turns as usize % IDLE.len()]);
-            self.turns += 1;
+        self.inside = inside;
+        if let Some(who) = input.resident.filter(|&who| self.near != Some(who)) {
+            self.director.notice(Situation::Resident(who));
+        }
+        self.near = input.resident;
+        if landed {
+            let drop = self.took_off - input.at[1];
+            if drop >= 2.5 {
+                self.director.notice(Situation::HardFall);
+            } else if drop >= 1.2 {
+                self.director.notice(Situation::Fall);
+            } else if self.top - self.took_off >= 1.0 {
+                self.director.notice(Situation::HighJump);
+            }
+        }
+        if input.bump {
+            self.director.notice(Situation::WallBump);
+        }
+        if against {
+            self.director.notice(Situation::PushWall);
+        } else {
+            self.director.forget(Situation::PushWall);
         }
         if self.still == 0.0 {
-            self.turns = 0;
+            self.dozed = false;
+            self.director.forget(Situation::LongIdle);
+        } else if self.still >= IDLE_AFTER && !self.dozed {
+            self.dozed = true;
+            self.director.notice(Situation::LongIdle);
+        }
+
+        let playing = self.reaction.map(|_| self.priority);
+        if let Some(rule) = self.director.step(dt, input.airborne, playing) {
+            self.start(rule.reaction, rule.priority);
         }
     }
 
@@ -653,7 +749,7 @@ impl Pompli {
                 foot.anchor = None;
                 let s = (p - duty) / (1.0 - duty);
                 let goal = local(ahead);
-                let lift = 0.070 + 0.035 * run_share;
+                let lift = 0.070 + 0.035 * run_share + 0.020 * sprint_share(self.speed);
                 let u = smooth(s);
                 foot.offset = [
                     foot.lifted_from[0] + (goal[0] - foot.lifted_from[0]) * u,
@@ -674,6 +770,9 @@ impl Pompli {
         let moved = if teleport { [0.0; 2] } else { moved };
         if teleport {
             (self.yaw, self.speed, self.rise, self.feet) = (PI - input.view_yaw, 0.0, 0.0, Default::default());
+            // Where he appears is not something he enters.
+            (self.in_water, self.inside, self.near) = (input.at[1] < WATER_LEVEL - 0.08, input.indoor > 0.7, input.resident);
+            self.director.clear();
         }
         self.time = (self.time + dt) % 600.0;
         let share = if teleport { 1.0 } else { 1.0 - (-dt / ROOM_EASE).exp() };
@@ -702,12 +801,11 @@ impl Pompli {
         let landed = self.was_airborne && !input.airborne;
         if input.airborne {
             if !self.was_airborne {
-                (self.air, self.top) = (0.0, input.at[1]);
+                (self.air, self.top, self.took_off) = (0.0, input.at[1], if teleport { input.at[1] } else { from[1] });
             }
             self.air += dt;
             self.top = self.top.max(input.at[1]);
         } else if landed {
-            self.fallen = self.top - input.at[1];
             // A step down is no jump.
             let hard = smooth((self.air - 0.12) / 0.4);
             self.landed = (0.0, hard);
@@ -729,16 +827,22 @@ impl Pompli {
         if walk_share > 0.0 {
             let mut steps = walk(w, self.time);
             blend(&mut steps, &run(w, self.time), run_share);
+            let fast = sprint_share(self.speed);
+            if fast > 0.0 {
+                blend(&mut steps, &sprint(w, self.time), fast);
+            }
             blend(&mut pose, &steps, walk_share);
         }
-        if let Some((r, t)) = self.reaction {
-            let target = r.pose(t);
-            blend(&mut pose, &target, smooth(t / 0.15));
-        } else if self.fading.2 > 0.0 {
+        let stance = 1.0 - walk_share;
+        if self.fading.2 > 0.0 {
             self.fading.1 += dt;
             self.fading.2 = (self.fading.2 - dt / 0.2).max(0.0);
             let target = self.fading.0.pose(self.fading.1);
-            blend(&mut pose, &target, self.fading.2);
+            react_over(&mut pose, &target, self.fading.2, stance);
+        }
+        if let Some((r, t)) = self.reaction {
+            let target = r.pose(t);
+            react_over(&mut pose, &target, smooth(t / 0.15), stance);
         }
         if input.airborne {
             let up = smooth(0.5 + vertical / 8.0);

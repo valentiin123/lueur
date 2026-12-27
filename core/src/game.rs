@@ -378,7 +378,8 @@ impl Game {
 
         let view = self.player.view(&self.world);
         let aspect = input.width as f32 / input.height.max(1) as f32;
-        let fov = self.settings.fov_degrees.to_radians();
+        // The lens opens a little with the sprint.
+        let fov = (self.settings.fov_degrees + 4.0 * self.player.rush()).to_radians();
         // Very wide screens keep the same vertical field; narrow ones (iPad)
         // see a little more height rather than less width.
         let fov = if aspect < 1.7 { 2.0 * ((fov * 0.5).tan() * (1.7 / aspect).sqrt()).atan() } else { fov };

@@ -6,6 +6,10 @@
 const LEFT: f32 = 0.45;
 /// Travel of the stick from the centre.
 const REACH: f32 = 55.0;
+/// Sprint: the thumb pulled this far past `REACH` (as a share of it), until it
+/// comes back under the second.
+const SPRINT_ON: f32 = 1.7;
+const SPRINT_OFF: f32 = 1.35;
 /// A tap: lifted this soon, never this far from where it landed.
 const TAP_TIME: f64 = 0.3;
 const TAP_SLIP: f32 = 18.0;
@@ -40,6 +44,7 @@ pub struct Read {
     pub drag: [f32; 2],
     pub jump: bool,
     pub touched: bool,
+    pub sprint: bool,
 }
 
 #[derive(Default)]
@@ -52,6 +57,7 @@ pub struct Touches {
     asked: bool,
     /// Where the last tap was, for what lies under it.
     tap: Option<[f32; 2]>,
+    sprint: bool,
 }
 
 impl Touches {
@@ -92,6 +98,11 @@ impl Touches {
         }
     }
 
+    /// As of the last `read`.
+    pub fn sprinting(&self) -> bool {
+        self.sprint
+    }
+
     /// The point of the last tap, once.
     pub fn take_tap(&mut self) -> Option<[f32; 2]> {
         self.tap.take()
@@ -116,7 +127,10 @@ impl Touches {
             let long = v[0].hypot(v[1]).max(1.0);
             [v[0] / long, v[1] / long]
         });
+        let pull = self.stick.map_or(0.0, |f| (f.at[0] - f.start[0]).hypot(f.at[1] - f.start[1]) / REACH);
+        self.sprint = pull >= if self.sprint { SPRINT_OFF } else { SPRINT_ON };
         Read {
+            sprint: self.sprint,
             stick,
             drag: std::mem::take(&mut self.drag),
             jump: std::mem::take(&mut self.asked) || self.look.is_some_and(|f| f.jumping) || self.extra.is_some(),
@@ -151,6 +165,20 @@ mod tests {
         let r = t.read(1.1);
         assert!(r.jump && r.touched && r.stick == [0.0, 1.0] && r.drag[1] == 0.0, "{r:?}");
         assert_eq!(t.read(1.12).stick, [0.0, 1.0]);
+    }
+
+    #[test]
+    fn the_sprint_needs_a_long_pull_and_holds_a_little() {
+        let mut t = Touches::default();
+        t.event(1, Began, [100.0, 300.0], W, 0.0);
+        for (y, want) in [(245.0, false), (215.0, false), (200.0, true), (220.0, true), (235.0, false), (215.0, false)] {
+            t.event(1, Moved, [100.0, y], W, 0.1);
+            assert_eq!(t.read(0.1).sprint, want, "{y}");
+        }
+        t.event(1, Moved, [100.0, 100.0], W, 0.2);
+        assert!(t.read(0.2).sprint);
+        t.event(1, Ended, [100.0, 100.0], W, 0.3);
+        assert!(!t.read(0.3).sprint);
     }
 
     #[test]
