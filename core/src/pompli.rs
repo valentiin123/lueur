@@ -9,6 +9,10 @@ type V3 = [f32; 3];
 
 /// Model metres to world metres.
 pub const SCALE: f32 = 1.5;
+/// Top of the model at rest (`pompli.npom`); `POMPLI_TOP` in Scene.metal.
+pub const TOP: f32 = 0.482;
+/// Standing height in the world, metres.
+pub const HEIGHT: f32 = TOP * SCALE;
 const DT: f32 = 1.0 / 480.0;
 const SQUASH: f32 = 0.45;
 const SQ: (f32, f32) = (0.88, 1.09);
@@ -858,6 +862,12 @@ impl Pompli {
             u.root[1] + self.feet[i].offset[2] * SCALE,
             u.root[2] + (-sin * x - cos * y) * SCALE,
         ]
+    }
+
+    /// The foot touches the ground: bearing while walking, or standing.
+    pub fn grounded(&self, i: usize, airborne: bool) -> bool {
+        let still = self.speed <= 0.15 && self.feet[i].offset[2] < 0.004;
+        !airborne && (self.bearing(i) || still)
     }
 
     pub fn bearing(&self, i: usize) -> bool {

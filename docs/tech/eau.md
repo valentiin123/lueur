@@ -50,6 +50,45 @@ Quads instanciés, mélange prémultiplié, test de profondeur sans écriture. T
 - **Matière** : albédo assombri et un peu plus saturé, lobe brillant étroit le long du brin, gouttelettes par hachage sur les pointes les plus chargées [E4]. La saturation et l'exposant sont nos réglages, pas des mesures.
 - Coût estimé pour 23 000 mèches (`POMPLI-FOURRURE.md`) : +0,1 à +0,3 ms.
 
+### Pompli mouillé, passe 3 (écrit avant le code)
+Demande du 26/12 : le poil v10 ne change pas de forme ; le mouillé n'est que de l'ombrage et de l'eau posée dessus, là où l'eau a touché.
+
+| Effet | Algorithme | Coût (mouillé seulement ; à sec une branche uniforme) |
+|---|---|---|
+| Zone | hauteur au repos de la racine / 0,482 + bruit fixe ±0,05 (bord irrégulier), mouillage interpolé entre les 16 tranches ; 8 taches d'éclaboussure (direction, hauteur ≤ 0,58, eau) qui rétrécissent en séchant | O(1) + 8 par sommet |
+| Reflets | lobe le long du brin (soleil ombré, 3 lampes), ciel en incidence rasante, éclats sur 1 brin sur 7 ; seulement ajoutés : l'albédo n'est pas touché (ni brun, ni assombri) | par sommet ; une addition par pixel |
+| Translucidité | lumière intérieure +10 % vers la pointe | par sommet |
+| Ruissellement | 24 couloirs autour du corps, un passage clair qui descend (phase intégrée sur le CPU) ; 1 bille sur 7 glisse sur le profil du corps (8 points de largeur et profondeur) | par sommet |
+| Gouttes | 1 brin sur 24 porte une bille à sa pointe (≈ 900 quads, ≈ 3 700 sommets, profondeur sans écriture) ; 1 sur 4 s'en détache et tombe tant que le film coule ; rien sous la surface | quelques milliers de pixels |
+| Séchage | la simulation existante (haut d'abord) ; tous les termes sont continus en l'eau | O(16) CPU |
+
+**Vu seulement dans l'aperçu GLSL (pas du Metal ; Swift et Metal non compilés).** Test `scripts/check_pompli_wet.py` : 60 rendus mouillés identiques au sec, bit pour bit (positions et albédo). Faible : poil très blanc, les reflets peuvent lire comme du givre ; billes uniformes ; le visuel paraît sec vers 90 s après un bain complet ; en jeu (0,5 m de fond) la tête reste sèche.
+
+GPU estimé +0,1 à +0,4 ms (non mesuré). Aucune allocation par image. Écartés : amincissement, mèches collées, teinte (refusés) ; texture de mouillage (UV, une passe de plus) ; gouttes par pixel dans le shader du poil (coût sur tout le personnage).
+
+### Passe 5 : « un peu plus marqué » (écrit avant le code)
+Un seul réglage, `Tuning::look` (`WaterFx.flow.z`, 0 = rien, 1 = livré, 1,5 = fort) : reflets, gouttes, contraste. À sec inchangé ; mèches, positions et albédo intacts.
+
+| Effet | Algorithme | Coût (mouillé) |
+|---|---|---|
+| Reflets continus | lobes sur la normale de la peau (soleil, lampes) et bande d'horizon froide : voisins éclairés ensemble, plus de brin brillant au hasard | par sommet, un `pow` de plus |
+| Limite | transition entre deux tranches resserrée (40 % d'une tranche) ; pas de liseré (il voilait tout le bas au séchage) | par sommet |
+| Zone et creux | lumière propre × jusqu'à (0,64 ; 0,72 ; 0,84), surtout vers les racines : neutre froid | une multiplication |
+| Gouttes | rayon 0,45 à 2 (cube : peu de grosses), pendues sous la pointe, corps plus transparent | inchangé en nombre |
+
+### Pompli mouillé, coût réduit à aspect identique (écrit avant le code)
+On ne saute que des termes exactement nuls, ou déjà calculés.
+
+| Où | Avant | Après |
+|---|---|---|
+| Sommet, soleil, lampes, horizon | toujours | rien si l'eau retenue est nulle (passe 5 : la racine n'est plus nulle) ; saut des lampes éteintes retiré (1 pixel à 1/255 dans l'aperçu) |
+| Sommet, ruissellement (`atan2`, 2 `sin`) | toujours | seulement si l'eau court et sous la hauteur 0,36 (au-dessus, facteur nul) |
+| Pixel, ombre du soleil (`sun_through`) | 2 fois sur un brin mouillé éclairé | 1 fois : la valeur de l'éclairage direct est reprise |
+
+Coût restant : même ordre (O(1) + 8 taches par sommet). Gain **estimé**, non mesuré : surtout la lecture d'ombre par pixel mouillé. CPU : la passe 3 ajoute O(16 + 8) par image, gain possible négligeable, rien changé. Écartés : reflet du ciel par sommet, seuil sur l'éclat (changent l'image).
+
+La bande grise de `passe4/1_mi_corps.png` est le disque d'eau de l'aperçu (disparaît sans lui), pas le shader. Reste à sec : 3 sorties de sommet de plus et 656 o envoyés par liaison. L'aperçu (GLSL) n'exécute pas la lecture d'ombre : son identité vient de la relecture seule.
+
 ## 4. Variantes écartées
 
 | Variante | Raison |

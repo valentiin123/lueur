@@ -1,3 +1,17 @@
+# Passation 0.23.0
+
+Noolum, `com.valentiin.noolum`, 0.23.0 (23), ni signature ni profil. Réunit `feat/jeu` be733c8 (`docs/design/tranche-jeu.md`), `perf/memoire-metal` f4ba8cf, `perf/plantes-un-relue` b6c81c9, `perf/mouille-relue` c37aa78.
+
+Seul correctif à la compilation de la CI : les gouttes de Pompli sont facultatives avec les shaders de référence (`Pompli.swift`), qui faisaient planter `testSameAsBaselineShaders`.
+
+Run 52115401960 (sans simulateur, 27f2e78) vert, 15 tests de rendu, 0 échec. Les 35 `glow-*.png` (run 52111142760) regardées en planches : lueurs et veilleuses visibles, aucune vue coupée par un mur (petites images : un accroc fin peut échapper) ; `the_cooked_village` confirme les 32 places hors des murs.
+
+Run final 52118455788 (avec simulateurs iPhone et iPad, c0c596e) vert, 15 tests de rendu, 0 échec. IPA `noolum-0.23.0-c0c596e-unsigned.ipa` (Drive `04-builds/`, 116 888 349 octets, taille vérifiée par rclone), dSYM dans `06-sauvegardes/dsym`. Après les runs, sans jeton : aucune release ni aucun artefact accessible.
+
+**Dépôt public permanent** : IPA et dSYM passent par une release brouillon `build-<run>` que `scripts/ci.py` récupère puis supprime ; artefacts à 1 jour, supprimés après téléchargement. Ne jamais publier un brouillon. `ci.py` rend la main après `CI_WAIT` s (540 par défaut, code 3) : reprendre avec `run=<id>`.
+
+Non prouvé sur iPhone 13 : tout. Jeu des lueurs (toucher, sauvegarde, lisibilité), eau sur le poil (aspect, coût), ventilation mémoire (130 à 140 Mo non attribués), gain des plantes, cadence, chauffe.
+
 # Passation 0.22.0
 
 Réunit `perf/gel` ebabd2b (relue et corrigée, `optim-demarrage.md`, « Relecture ») et `perf/metalfx` 85e1af2 (documents). `com.valentiin.noolum`, 0.22.0 (22), ni signature ni profil. Mode d'affichage par défaut inchangé.

@@ -40,6 +40,7 @@ typedef struct { uint32_t mesh, flags, first, count, index_first, index_count; }
 // Water on the character, core/src/water.rs. Feet first in wet and film.
 typedef struct {
     float body[4], state[4], wet[4][4], film[4][4], ripples[16][4], lamps[6][4];
+    float flow[4], spots[8][4];
 } NoolumeWaterFx;
 typedef struct { float at[4], look[4]; } NoolumePrint;
 typedef struct { float at[4], motion[4]; } NoolumeDrop;
@@ -160,6 +161,13 @@ typedef struct {
 // `data`: the header and models (decoded) of a file of `file_length` bytes.
 uint32_t noolume_load_characters(const uint8_t *data, size_t length, size_t file_length, NoolumeCastAssets *out);
 NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_projection, const float *eye);
+// The evening's glows (core/ffi/src/glow.rs). Call after noolume_frame.
+typedef struct { float at[4], colour[4]; } NoolumeGlowSprite;
+typedef struct { const NoolumeGlowSprite *sprites; uint32_t count, events; uint64_t saved; } NoolumeGlowFrame;
+void noolume_glow_restore(NoolumeGame *game, uint64_t saved);
+// `width`, `height`: the screen in points. Sprites valid until the next call.
+NoolumeGlowFrame noolume_glow(NoolumeGame *game, float dt, const float *view_projection, float width, float height);
+
 // What should be heard this frame, core/src/sound.rs. Call after noolume_cast.
 typedef struct { uint32_t kind, variant; float at[3]; float gain; } NoolumeSoundEvent;
 typedef struct {
