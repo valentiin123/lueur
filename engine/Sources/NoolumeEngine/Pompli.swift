@@ -10,7 +10,9 @@ final class Pompli {
     private struct States {
         let skin, strand, face: MTLRenderPipelineState
         let skinFade, strandFade, faceFade: MTLRenderPipelineState
-        let light, shadow, bead: MTLRenderPipelineState
+        let light, shadow: MTLRenderPipelineState
+        /// Nil with a baseline library of the image test, which has no beads.
+        let bead: MTLRenderPipelineState?
     }
 
     private var states: [Int: States] = [:]
@@ -98,7 +100,8 @@ final class Pompli {
             faceFade: state("pompli_face_vertex", "pompli_fade_fragment"),
             light: state("pompli_quad_vertex", "pompli_light_fragment", .add),
             shadow: state("pompli_quad_vertex", "pompli_shadow_fragment", .multiply),
-            bead: state("pompli_bead_vertex", "pompli_bead_fragment", .over))
+            bead: library.makeFunction(name: "pompli_bead_vertex") == nil ? nil
+                : state("pompli_bead_vertex", "pompli_bead_fragment", .over))
     }
 
     /// This frame's water (`NoolumeFrame.water`), set by the renderer.
@@ -191,11 +194,11 @@ final class Pompli {
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 2)
         // Drops at the tips of the strands: not even sent when he is dry.
         let beads = min(Int(pose[0].turn.3), Int(strandCount)) / 24
-        if water.flow.1 > 0 && beads > 0 {
+        if let bead = set.bead, water.flow.1 > 0 && beads > 0 {
             e.setCullMode(.none)
             rig.withUnsafeBytes { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 11) }
             e.setVertexBuffer(geometry, offset: strands, index: 0)
-            e.setRenderPipelineState(set.bead)
+            e.setRenderPipelineState(bead)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: beads)
         }
     }
