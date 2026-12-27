@@ -1,6 +1,7 @@
 name: ios-unsigned-ipa
 
-# Manual only: private repo, macOS minutes are scarce (billed 10x).
+# Manual only. Public repository: neither the app nor its compiled library goes
+# to an artifact or a cache (old Godot game; the app is built by engine.yml).
 on:
   workflow_dispatch:
 
@@ -38,7 +39,6 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            bridge/target
           key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('bridge/Cargo.lock') }}-${{ hashFiles('bridge/src/**', 'core/src/**') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
@@ -99,7 +99,6 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            bridge/target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Smoke test and export the Xcode project
@@ -151,9 +150,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: lueur-ipa
-          path: |
-            build/Lueur-unsigned.ipa
-            build/ipa-report.txt
-          retention-days: 3
-          compression-level: 0
+          name: ipa-report
+          path: build/ipa-report.txt
+          retention-days: 1

@@ -1,7 +1,8 @@
 name: engine
 
 # Metal engine: off-screen tests on the runner's GPU, simulator check, unsigned IPA.
-# Manual only: private repository, macOS minutes are billed 10x.
+# Manual only. The repository is public: anyone signed in can download artifacts,
+# so the app, the IPA and the dSYM only ever go to a draft release (never publish it).
 on:
   workflow_dispatch:
     inputs:
@@ -270,9 +271,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
           P=build/device/Release-iphoneos/Noolume.app
           python3 scripts/audio/files.py check "$P/audio"
-          mkdir -p build/ipa/Payload
+          mkdir -p build/ipa/Payload build/private
           cp -R "$P" build/ipa/Payload/
-          (cd build/ipa && zip -qry ../out/Noolume-unsigned.ipa Payload)
+          (cd build/ipa && zip -qry ../private/Noolume-unsigned.ipa Payload)
           {
             file "$P/Noolume"
             echo "LC_CODE_SIGNATURE: $(otool -l "$P/Noolume" | grep -c LC_CODE_SIGNATURE || true)"
@@ -283,7 +284,16 @@ jobs:
           # The shipped executable is stripped: its symbols are only here.
           test -d "$P.dSYM"
           test "$(dwarfdump --uuid "$P.dSYM" | awk '{print $2}')" = "$(dwarfdump --uuid "$P/Noolume" | awk '{print $2}')"
-          ditto -c -k --keepParent "$P.dSYM" build/out/Noolume.dSYM.zip
+          ditto -c -k --keepParent "$P.dSYM" build/private/Noolume.dSYM.zip
+
+      # A draft release is only visible with push access. scripts/ci.py fetches
+      # the files then deletes the draft.
+      - name: IPA and dSYM to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$GITHUB_RUN_ID" build/private/Noolume-unsigned.ipa build/private/Noolume.dSYM.zip \
+            --draft --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_ID" --notes "Private build files, never publish." > /dev/null
 
       - name: Simulator
         if: inputs.simulator
@@ -293,17 +303,18 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
           scripts/simulator_check.sh build/sim/Release-iphonesimulator/Noolume.app build/out
 
-      - uses: actions/upload-artifact@v7
+      # Neither the app nor a sound may leave in the public artifact.
+      - name: Nothing private in the artifact
         if: always()
-        with:
-          name: dsym
-          path: build/out/Noolume.dSYM.zip
-          if-no-files-found: ignore
-          retention-days: 90
+        run: |
+          [ -d build/out ] || exit 0
+          find build/out -depth \( -iname '*.ipa' -o -iname '*.app' -o -iname '*.dSYM' -o -iname '*.zip' \
+            -o -iname '*.wav' -o -iname '*.caf' -o -iname '*.m4a' -o -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.flac' \
+            -o -iname '*.aif*' -o -iname '*.metallib' \) -print -exec rm -rf {} +
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: engine
           path: build/out
-          retention-days: 3
+          retention-days: 1
