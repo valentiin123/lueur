@@ -208,17 +208,30 @@ struct Tier {
     houses: u32,
 }
 
-struct Block {
-    x: f32,
-    z: f32,
-    half: [f32; 2],
-    sin: f32,
-    cos: f32,
-    height: [f32; 2],
+#[derive(Clone, Copy, Debug)]
+pub struct Block {
+    pub(crate) x: f32,
+    pub(crate) z: f32,
+    pub(crate) half: [f32; 2],
+    pub(crate) sin: f32,
+    pub(crate) cos: f32,
+    pub(crate) height: [f32; 2],
 }
 
 impl Block {
-    fn local(&self, x: f32, z: f32) -> [f32; 2] {
+    /// Part of the way to `next`, a room of the same house: no sudden change.
+    pub(crate) fn towards(&self, next: &Block, share: f32) -> Block {
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        Block {
+            x: mix(self.x, next.x),
+            z: mix(self.z, next.z),
+            half: std::array::from_fn(|k| mix(self.half[k], next.half[k])),
+            height: std::array::from_fn(|k| mix(self.height[k], next.height[k])),
+            ..*next
+        }
+    }
+
+    pub(crate) fn local(&self, x: f32, z: f32) -> [f32; 2] {
         let (dx, dz) = (x - self.x, z - self.z);
         [self.cos * dx - self.sin * dz, self.sin * dx + self.cos * dz]
     }
@@ -233,7 +246,7 @@ const INDOOR_RADIUS: f32 = 0.23;
 const DOOR_RADIUS: f32 = 0.34;
 const DOOR_REACH: f32 = 0.6;
 const DOOR_HEIGHT: f32 = 1.18;
-/// The camera widens nothing but shortens to this inside a room.
+/// Arm of the camera of `main` in a room, kept for the robot.
 pub const ROOM_BOOM: f32 = 2.1;
 
 /// A house one can walk into (`ROOM` and `IBOX` sections).
@@ -289,6 +302,9 @@ pub mod walk;
 #[cfg(test)]
 #[path = "main_camera.rs"]
 pub mod main_camera;
+#[cfg(test)]
+#[path = "indoor_view.rs"]
+mod indoor_view;
 
 pub struct Site {
     /// Levels of the buildings (`LEVL`): floors and stairs, the openings in the
@@ -869,6 +885,11 @@ impl Site {
             list.resize_with(slots, Vec::new);
         }
         self.shades(eye, shades);
+        // In a room the walls in front are dissolved, houses beyond them too:
+        // none may then hide what stands behind.
+        if self.rooms.iter().any(|r| r.depth_in(hero[0], hero[1]) > 0.0) {
+            shades.clear();
+        }
         let prop = |i: &Instance, fade: f32| Prop { rows: i.rows, info: [0.0, fade, 0.0, 0.0] };
         let push = |list: &mut Vec<Vec<Prop>>, i: &Instance, lod: usize, fade: f32| {
             let model = &self.models[i.model];

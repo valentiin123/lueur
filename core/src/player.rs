@@ -2,7 +2,7 @@
 
 use crate::math::{V3, add, scale};
 use crate::world::noise::{lerp, smoothstep};
-use crate::village::{self, ROOM_BOOM};
+use crate::village;
 use crate::world::terrain::{WATER_LEVEL, World};
 
 /// Lowest ground the player walks on: it wades half a metre deep, no more.
@@ -47,15 +47,11 @@ const EYE_SPEED: f32 = 21.0;
 /// how far ahead it looks for it: enough for a 1.2 m terrace.
 const CLIMB: f32 = 4.0;
 const CLIMB_AHEAD: [f32; 6] = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
-/// Indoors, the eye is eased out of what is closer than `EYE_ROOM`, by at
-/// most `NUDGE` m, at `NUDGE_SPEED` m/s.
-const EYE_ROOM: f32 = 0.2;
-const NUDGE: f32 = 0.3;
-const NUDGE_SPEED: f32 = 1.5;
-/// Half-life of the first smoothing of where the nudge aims.
-const NUDGE_AIM: f32 = 0.02;
-/// A step of the eye this short is a still picture.
-const STILL: f32 = 0.008;
+/// Indoors the eye looks down this much more, over the walls and under no
+/// ceiling: what is in the way is cut out (`room_cut`).
+const ROOM_DIVE: f32 = 30.0 * RADIANS;
+/// Share of indoors from which walls no longer hold the camera.
+const ROOM_FREE: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -100,14 +96,11 @@ struct Camera {
     hold: f32,
     /// Offset of the point looked at, ahead of the walker.
     ahead: [f32; 2],
-    /// Smoothed offset of the eye out of walls and ceilings.
-    nudge: V3,
-    /// Where the nudge aims, smoothed once already.
-    aim: V3,
-    /// The last step of the eye about the walker's head.
-    step: V3,
     /// Smoothed height followed.
     anchor: f32,
+    /// The room the view is opened into, and how far (0 to 1).
+    room: Option<village::Block>,
+    open: f32,
     focus: V3,
     /// How far the focus sits from the head.
     reach: f32,
@@ -387,7 +380,9 @@ impl Player {
         let most = ARM_SPEED * dt;
         c.inside = if settle { inside } else { c.inside + (inside - c.inside) * ease(dt, 0.25) };
         let lift = 1.15;
-        let longest = lerp(c.boom, ROOM_BOOM, c.inside);
+        // The same arm indoors as out: walls give way, not the camera.
+        let longest = c.boom;
+        let free_of_walls = smoothstep(0.0, ROOM_FREE, c.inside);
         let site = village::site();
         // From the head to the point looked at, never through anything.
         let head = [self.x, self.height + 0.75, self.z];
@@ -401,18 +396,19 @@ impl Player {
             c.reach = if settle { clear } else { c.reach + ((clear - c.reach) * ease(dt, half)).clamp(-most, most) };
             c.focus = add(head, scale(unit, c.reach));
         }
-        let mut pitch = lerp(self.pitch, self.pitch.min(-16.0 * RADIANS), c.inside);
-        // Indoors the eye stays under the ceiling: less dive where it is low.
+        let mut pitch = self.pitch - ROOM_DIVE * c.inside;
+        // Half way through a door, the eye stays under what is overhead.
         let ceiling = site.map_or(f32::INFINITY, |v| v.ceiling(self.x, self.z, self.height));
         let mut lid = 0.0;
         if inside > 0.5 && ceiling.is_finite() {
             let room = (ceiling - CEILING_MARGIN - c.focus[1]) / c.arm.max(MIN_ARM_IN);
             lid = (-room.clamp(-0.3, 0.95).asin() - pitch).max(0.0);
         }
+        lid *= 1.0 - free_of_walls;
         c.lid = if settle { lid } else { c.lid + ((lid - c.lid) * ease(dt, 0.1)).clamp(-2.0 * dt, 2.0 * dt) };
         pitch += c.lid;
         // A side about to close turns the camera gently to the other one.
-        if !settle && self.since_look > 1.0 && self.velocity[0].hypot(self.velocity[1]) > 0.5 {
+        if !settle && c.inside == 0.0 && self.since_look > 1.0 && self.velocity[0].hypot(self.velocity[1]) > 0.5 {
             let side = |yaw: f32| site.map_or(longest, |v| v.sweep(c.focus, scale(direction(yaw, pitch), -1.0), longest));
             let (left, right) = (side(self.yaw - 18.0 * RADIANS), side(self.yaw + 18.0 * RADIANS));
             if (left - right).abs() > 0.8 {
@@ -421,12 +417,8 @@ impl Player {
         }
         c.dir = direction(self.yaw, pitch);
         let back = scale(c.dir, -1.0);
-        let free = site.map_or(longest, |v| {
-            let open = v.sweep(c.focus, back, longest);
-            // Well inside a room, the camera stays in it.
-            let (exit, weight) = v.room_exit(self.x, self.height, self.z, c.focus, back);
-            if weight > 0.0 { lerp(open, open.min(exit), weight) } else { open }
-        });
+        let swept = if free_of_walls < 1.0 { site.map_or(longest, |v| v.sweep(c.focus, back, longest)) } else { longest };
+        let free = lerp(swept, longest, free_of_walls);
         // The shortest arm leaves the eye `least` metres from the walker's head,
         // wherever the focus is (ahead of them, or above).
         let upstairs = site.and_then(|v| v.surface(self.x, self.z)).is_some_and(|g| self.height > g + 0.5);
@@ -510,27 +502,6 @@ impl Player {
         // Down no faster than it climbs: stopping short of an edge is no drop.
         c.raise = if settle { raise } else { raise.clamp((c.raise - CLIMB * dt).max(0.0), c.raise + 1.5) };
         c.eye[1] += c.raise;
-        // Indoors, out of the wall or the ceiling the arm left it in.
-        let out = site.filter(|_| c.inside > 0.0).map_or([0.0; 3], |v| {
-            let out = eased_out(v, c.eye, head);
-            scale(out, c.inside)
-        });
-        let held = c.nudge;
-        for k in 0..3 {
-            let most = NUDGE_SPEED * dt;
-            c.aim[k] = if settle { out[k] } else { c.aim[k] + (out[k] - c.aim[k]) * ease(dt, NUDGE_AIM) };
-            c.nudge[k] = if settle { out[k] } else { c.nudge[k] + ((c.aim[k] - c.nudge[k]) * ease(dt, 0.06)).clamp(-most, most) };
-        }
-        c.eye = add(c.eye, c.nudge);
-        // Indoors the nudge does not let the eye turn back on its last step.
-        if !settle && c.inside > 0.01 {
-            let moved: V3 = std::array::from_fn(|k| c.eye[k] - head[k] - c.offset[k]);
-            let own: V3 = std::array::from_fn(|k| c.nudge[k] - held[k]);
-            let kept = not_back(c.step, moved, own, NUDGE_SPEED * dt);
-            let fix: V3 = std::array::from_fn(|k| kept[k] - own[k]);
-            c.nudge = add(c.nudge, fix);
-            c.eye = add(c.eye, fix);
-        }
         // Whatever moved it, the eye never crosses the picture in one step.
         let from = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
         let step = [from[0] - c.offset[0], from[1] - c.offset[1], from[2] - c.offset[2]];
@@ -546,8 +517,6 @@ impl Player {
             }
         }
         let offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
-        let step: V3 = std::array::from_fn(|k| offset[k] - c.offset[k]);
-        c.step = if settle { [0.0; 3] } else { remembered(c.step, step) };
         c.offset = offset;
         // The eye close to geometry, or the line to it meeting some.
         let gets_in = |head: V3, eye: V3, room: f32, near: f32| {
@@ -558,7 +527,9 @@ impl Player {
             })
         };
         let in_the_way = |room: f32, near: f32| free < c.arm - 0.02 || gets_in(head, c.eye, room, near);
-        let mut blocked = in_the_way(0.3, SEEN_NEAR);
+        // In a room the view to the walker is always kept open: furniture and
+        // beams in front of them give way too.
+        let mut blocked = c.open > 0.5 || in_the_way(0.3, SEEN_NEAR);
         // About to be: the same test where the motion leads, so that the view
         // is open on arrival (`docs/tech/camera-collisions.md`).
         if let (false, true, Some((v, turn))) = (blocked, c.cut < 1.0 || c.hold <= dt, moving) {
@@ -568,6 +539,15 @@ impl Player {
             });
         }
         c.was = Some((head, self.yaw));
+        // The room being walked in; on stairs or in a doorway, the last one.
+        if let Some(room) = site.and_then(|v| v.room_box(self.x, self.height, self.z)) {
+            let share = if settle || c.open == 0.0 { 1.0 } else { ease(dt, 0.15) };
+            c.room = Some(c.room.map_or(room, |was| was.towards(&room, share)));
+        }
+        c.open = if c.room.is_some() { free_of_walls } else { 0.0 };
+        if c.inside < 0.01 {
+            (c.room, c.open) = (None, 0.0);
+        }
         // Hysteresis: once open, it takes more room to start closing.
         c.hold = if blocked || (c.cut > 0.0 && in_the_way(0.4, SEEN_WIDE)) { CUT_HOLD } else { (c.hold - dt).max(0.0) };
         c.cut = if settle {
@@ -584,7 +564,31 @@ impl Player {
     /// The point on the walker to clear the view to and how far it is open,
     /// while something is or was just in it.
     pub fn cut(&self) -> Option<(V3, f32)> {
-        (self.camera.cut > 0.0).then_some((self.camera.focus, self.camera.cut))
+        // In a room the hole is aimed at the walker's chest, not above them.
+        let c = &self.camera;
+        let chest = [self.x, self.height + 0.6, self.z];
+        (c.cut > 0.0).then(|| (std::array::from_fn(|k| lerp(c.focus[k], chest[k], c.open)), c.cut))
+    }
+
+    /// The walls and ceiling of the room to dissolve, as `Uniforms.room`:
+    /// centre and heading of the room; how much each of its four sides goes
+    /// (+x, -x, +z, -z); half sizes and the largest share; height kept below,
+    /// ceiling, how much what is above goes, and how far around.
+    pub fn room_cut(&self) -> [[f32; 4]; 4] {
+        let c = &self.camera;
+        let Some(room) = c.room.filter(|_| c.open > 0.0) else { return [[0.0; 4]; 4] };
+        let [ex, ez] = room.local(c.eye[0], c.eye[2]);
+        // A side goes as the eye comes near it from inside, or is beyond it.
+        let side = |at: f32, half: f32| c.open * smoothstep(half - 0.6, half, at);
+        let sides = [side(ex, room.half[0]), side(-ex, room.half[0]), side(ez, room.half[1]), side(-ez, room.half[1])];
+        let lid = c.open * smoothstep(room.height[1] - 0.5, room.height[1] - 0.1, c.eye[1]);
+        let most = sides.into_iter().fold(lid, f32::max);
+        [
+            [room.x, room.z, room.cos, room.sin],
+            sides,
+            [room.half[0], room.half[1], most, 0.0],
+            [room.height[0] + 0.2, room.height[1], lid, room.half[0].hypot(room.half[1]) + 5.0],
+        ]
     }
 
     /// Jumps to a place (trial path, teleport): on the ground, at rest.
@@ -612,65 +616,6 @@ impl Player {
         let c = &self.camera;
         View { eye: c.eye, target: add(c.eye, scale(c.dir, 5.2)) }
     }
-}
-
-/// What `not_back` compares the next step with: `step`, or the direction of
-/// `last` when the eye has just stopped, so that it does not go back after one
-/// still picture either. Held that once: 2 mm is under `STILL`.
-fn remembered(last: V3, step: V3) -> V3 {
-    let length = |v: V3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if length(step) <= STILL && length(last) > STILL { scale(last, 0.002 / length(last)) } else { step }
-}
-
-/// The nudge's step `own`, changed so that the eye's step `moved` does not go
-/// back on the one before, `last`; no longer than `most` once changed.
-fn not_back(last: V3, moved: V3, own: V3, most: f32) -> V3 {
-    let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let (back, long) = (-dot(moved, last), dot(last, last));
-    // Under 1 mm the last step has no direction to speak of.
-    if back <= 0.0 || long <= 1e-6 {
-        return own;
-    }
-    let want = add(own, scale(last, back / long));
-    let far = dot(want, want).sqrt();
-    if far > most { scale(want, most / far) } else { want }
-}
-
-/// How far to move `eye` so that nothing is closer than `EYE_ROOM`, along the
-/// slope of the distance field, without bringing it onto the walker.
-fn eased_out(v: &village::Site, eye: V3, head: V3) -> V3 {
-    let mut p = eye;
-    for _ in 0..2 {
-        let Some(room) = v.clearance(p) else { break };
-        if room >= EYE_ROOM {
-            break;
-        }
-        let slope: V3 = std::array::from_fn(|k| {
-            let mut side = [0.0; 3];
-            side[k] = 0.1;
-            let at = |s: f32| v.clearance(add(p, scale(side, s))).unwrap_or(room);
-            at(1.0) - at(-1.0)
-        });
-        let long = slope.iter().map(|s| s * s).sum::<f32>().sqrt();
-        if long < 1e-4 {
-            break;
-        }
-        p = add(p, scale(slope, (EYE_ROOM - room) / long));
-    }
-    let mut out: V3 = std::array::from_fn(|k| p[k] - eye[k]);
-    let long = out.iter().map(|s| s * s).sum::<f32>().sqrt();
-    if long > NUDGE {
-        out = scale(out, NUDGE / long);
-    }
-    // What would pull it towards a head already close is left out.
-    let from: V3 = std::array::from_fn(|k| eye[k] - head[k]);
-    let far = from.iter().map(|s| s * s).sum::<f32>().sqrt().max(1e-4);
-    let along = (0..3).map(|k| out[k] * from[k]).sum::<f32>() / far;
-    let least = (MIN_ARM_IN + 0.06 - far).min(0.0);
-    if along < least {
-        out = std::array::from_fn(|k| out[k] + from[k] / far * (least - along));
-    }
-    out
 }
 
 /// Whether the sight line passes close enough to geometry to meet it.
@@ -799,29 +744,6 @@ mod tests {
             p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
         }
         assert!(p.feet()[1] < -0.3, "{:?}", p.feet());
-    }
-
-    #[test]
-    fn the_last_step_is_remembered_over_one_still_picture() {
-        let held = super::remembered([0.02, 0.0, 0.0], [0.001, 0.0, 0.0]);
-        assert!((held[0] - 0.002).abs() < 1e-6, "{held:?}");
-        // Only once, and never over a step that moves.
-        assert_eq!(super::remembered(held, [0.0; 3]), [0.0; 3]);
-        assert_eq!(super::remembered([0.02, 0.0, 0.0], [-0.01, 0.0, 0.0]), [-0.01, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn the_nudge_does_not_turn_the_eye_back() {
-        let last = [0.02, 0.0, 0.0];
-        // The arm holds still and the nudge pulls back: the pull is taken out.
-        let own = [-0.02, 0.01, 0.0];
-        assert_eq!(super::not_back(last, own, own, 0.025), [0.0, 0.01, 0.0]);
-        // Going on, or coming from a still eye: left alone.
-        assert_eq!(super::not_back(last, last, own, 0.025), own);
-        assert_eq!(super::not_back([0.0; 3], own, own, 0.025), own);
-        // Against a long step back of the arm, only as fast as the nudge goes.
-        let kept = super::not_back(last, [-0.2, 0.0, 0.0], [0.0; 3], 0.025);
-        assert!((kept[0] - 0.025).abs() < 1e-6 && kept[1] == 0.0);
     }
 
     #[test]

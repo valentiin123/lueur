@@ -44,6 +44,8 @@ pub struct Uniforms {
     pub detail: [f32; 4],
     /// Point on the walker to cut the view open to, and how far it is (0 to 1).
     pub cut: [f32; 4],
+    /// The room opened around the walker (`Player::room_cut`).
+    pub room: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -489,6 +491,7 @@ impl Game {
                 // than the render size; without it that would shimmer.
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
                 cut: self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]),
+                room: self.player.room_cut(),
             },
             mode,
             tier,

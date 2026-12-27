@@ -5,6 +5,7 @@ using namespace metal;
 struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail, cut;
+    float4 room[4];
 };
 struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
                 float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
@@ -121,8 +122,8 @@ static bool faded(float fade, float2 pixel, float phase) {
 // (`cut`: the point on the walker, how far the view is open, 0 to 1): anything
 // near the eye or the sight line, short of the walker, dissolves in a dither
 // with soft edges. The pattern is shifted from that of level of detail.
-static bool cut_away(float3 world, float4 eye, float4 cut, float2 pixel) {
-    if (cut.w <= 0.0) { return false; }
+static float cut_line(float3 world, float4 eye, float4 cut) {
+    if (cut.w <= 0.0) { return 0.0; }
     float3 from = world - eye.xyz;
     float3 to = cut.xyz - eye.xyz;
     float far = length(to);
@@ -133,7 +134,27 @@ static bool cut_away(float3 world, float4 eye, float4 cut, float2 pixel) {
         float line = 1.0 - smoothstep(0.45, 0.75, length(from - axis * along));
         cover = max(cover, line * (1.0 - smoothstep(far - 0.6, far - 0.35, along)));
     }
-    return dither(pixel + float2(47.0, 17.0)) < cover * cut.w;
+    return cover * cut.w;
+}
+
+// The room opened around the walker (`room`: centre and heading; strength of
+// its four sides; half sizes and largest strength; low, ceiling, its strength,
+// radius): what stands at or beyond a side the eye looks over, and above the
+// ceiling it looks down through, dissolves.
+static float cut_room(float3 world, constant float4 (&room)[4]) {
+    if (room[2].z <= 0.0 || world.y < room[3].x) { return 0.0; }
+    float2 d = world.xz - room[0].xy;
+    float near = 1.0 - smoothstep(room[3].w - 1.0, room[3].w, length(d));
+    if (near <= 0.0) { return 0.0; }
+    float2 q = float2(room[0].z * d.x - room[0].w * d.y, room[0].w * d.x + room[0].z * d.y);
+    float4 side = smoothstep(room[2].xxyy - 0.3, room[2].xxyy - 0.12, float4(q.x, -q.x, q.y, -q.y)) * room[1];
+    float lid = smoothstep(room[3].y - 0.3, room[3].y - 0.15, world.y) * room[3].z;
+    return near * max(lid, max(max(side.x, side.y), max(side.z, side.w)));
+}
+
+static bool cut_away(float3 world, constant Uniforms &u, float2 pixel) {
+    float cover = max(cut_line(world, u.eye, u.cut), cut_room(world, u.room));
+    return cover > 0.0 && dither(pixel + float2(47.0, 17.0)) < cover;
 }
 
 static float cell_random(float2 c) {
@@ -1436,7 +1457,7 @@ fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Unif
                                   texture2d_array<float> g_albedo [[texture(13)]],
                                   texture2d_array<float> g_normal [[texture(14)]],
                                   texture2d_array<float> g_orm [[texture(15)]]) {
-    if (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
+    if (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
                            g_albedo, g_normal, g_orm);
 }
@@ -1454,7 +1475,7 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
                                        texture3d<float> volume [[texture(9)]]) {
     float4 tex = atlas.sample(leaves, in.uv, 0);
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u.eye, u.cut, in.position.xy)) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);

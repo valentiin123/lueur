@@ -1008,7 +1008,7 @@ public final class Renderer {
         for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
             // Discarding only while the view is cut open: it costs the early depth test.
             // Non compilé (fusion fix/camera-3 + main).
-            if !villageBound { e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.villageFade : set.village) }
+            if !villageBound { e.setRenderPipelineState(f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0 ? set.villageFade : set.village) }
             drawVillage(e, d, bound: &villageBound)
         }
         // Counted with the village in the triangle report.
