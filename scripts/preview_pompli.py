@@ -67,7 +67,7 @@ out vec3 v_spark;
 """
 COMMON = "\n".join(glsl(block(s)) for s in ("static float3 pompli_deform", "static float3 pompli_turn", "static float3 pompli_world",
                                                "static float3x3 pompli_arm", "static float3 pompli_glow",
-                                               "static float pompli_noise", "static float2 pompli_water", "static float pompli_lobe"))
+                                               "static float pompli_noise", "static float2 pompli_water"))
 COMMON += "\n" + glsl(block("struct PompliSheen")) + ";\n" + glsl(block("static PompliSheen pompli_sheen"))
 COMMON += "\n" + glsl(block("struct PompliCurve")) + ";\n" + glsl(block("static PompliCurve pompli_curve"))
 
@@ -95,7 +95,7 @@ void main() {
     v_normal = pompli_turn(turned, p[0]); v_albedo = albedo; v_gloss = 0.0;
     v_glow = albedo * pompli_glow(at, turned, v_world, p[0], g, u) * gain;
     v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0);
-    if (fx.flow.y > 0.0) v_wet = pompli_water(info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x, fx).x;
+    if (fx.flow.y > 0.0) v_wet = pompli_water(info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x, fx).x * fx.flow.z;
 }"""
 
 strand = block("vertex PompliOut pompli_strand_vertex")
@@ -129,10 +129,10 @@ void main() {
         vec3 rest = int(a_bytes.x) == 0 ? root : g.arms[4 * (int(a_bytes.x) - 1)].xyz + root;
         vec2 water = pompli_water(rest, fx);
         if (water.x + water.y > 0.0) {
-            PompliSheen sheen = pompli_sheen(rest, v_world, normalize(pompli_turn(tangent, p[0])), normalize(normal), at_u,
-                                             fract(float(iid) * 0.6180339), water, u.eye.xyz, u.sun.xyz, fx);
-            v_wet = water.x; v_glint = sheen.glint; v_spark = sheen.spark;
-            v_glow *= 1.0 + 0.12 * water.x * at_u;
+            PompliSheen sheen = pompli_sheen(rest, v_world, normalize(normal), at_u, water, u.eye.xyz, u.sun.xyz, fx);
+            v_wet = water.x * fx.flow.z; v_glint = sheen.glint; v_spark = sheen.spark;
+            float hollow = sat(fx.flow.z * water.x) * (1.0 - 0.2 * smoothstep(0.0, 0.85, at_u));
+            v_glow *= 1.0 - vec3(0.36, 0.28, 0.16) * hollow;
         }
     }
 }"""
@@ -174,8 +174,8 @@ void main() {
     }
     if (v_wet > 0.0 || any(greaterThan(v_spark, vec3(0.0)))) {
         vec3 view = normalize(u.eye.xyz - v_world);
-        float mirror = 0.015 + 0.22 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
-        c += v_spark + vec3(0.30, 0.34, 0.55) * mirror * v_wet + vec3(2.90, 2.10, 1.50) * v_glint;
+        float mirror = 0.02 + 0.30 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 4.0);
+        c += v_spark + vec3(0.30, 0.34, 0.55) * mirror * v_wet + vec3(2.20, 2.30, 2.50) * v_glint;
     }
     color = vec4(c, 1.0);
 }"""

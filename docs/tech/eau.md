@@ -66,18 +66,28 @@ Demande du 26/12 : le poil v10 ne change pas de forme ; le mouillé n'est que de
 
 GPU estimé +0,1 à +0,4 ms (non mesuré). Aucune allocation par image. Écartés : amincissement, mèches collées, teinte (refusés) ; texture de mouillage (UV, une passe de plus) ; gouttes par pixel dans le shader du poil (coût sur tout le personnage).
 
+### Passe 5 : « un peu plus marqué » (écrit avant le code)
+Un seul réglage, `Tuning::look` (`WaterFx.flow.z`, 0 = rien, 1 = livré, 1,5 = fort) : reflets, gouttes, contraste. À sec inchangé ; mèches, positions et albédo intacts.
+
+| Effet | Algorithme | Coût (mouillé) |
+|---|---|---|
+| Reflets continus | lobes sur la normale de la peau (soleil, lampes) et bande d'horizon froide : voisins éclairés ensemble, plus de brin brillant au hasard | par sommet, un `pow` de plus |
+| Limite | transition entre deux tranches resserrée (40 % d'une tranche) ; pas de liseré (il voilait tout le bas au séchage) | par sommet |
+| Zone et creux | lumière propre × jusqu'à (0,64 ; 0,72 ; 0,84), surtout vers les racines : neutre froid | une multiplication |
+| Gouttes | rayon 0,45 à 2 (cube : peu de grosses), pendues sous la pointe, corps plus transparent | inchangé en nombre |
+
 ### Pompli mouillé, coût réduit à aspect identique (écrit avant le code)
 On ne saute que des termes exactement nuls, ou déjà calculés.
 
 | Où | Avant | Après |
 |---|---|---|
-| Sommet, lobes (soleil + 3 lampes) | 5 sommets par brin | 3 : à la racine (`tip` = 0) l'éclat vaut 0 ; rien non plus si l'eau retenue est nulle ; lampe de force 0 sautée |
-| Sommet, ruissellement (`atan2`, 2 `sin`) | toujours | seulement si l'eau court (> 0) |
+| Sommet, soleil, lampes, horizon | toujours | rien si l'eau retenue est nulle (passe 5 : la racine n'est plus nulle) ; saut des lampes éteintes retiré (1 pixel à 1/255 dans l'aperçu) |
+| Sommet, ruissellement (`atan2`, 2 `sin`) | toujours | seulement si l'eau court et sous la hauteur 0,36 (au-dessus, facteur nul) |
 | Pixel, ombre du soleil (`sun_through`) | 2 fois sur un brin mouillé éclairé | 1 fois : la valeur de l'éclairage direct est reprise |
 
 Coût restant : même ordre (O(1) + 8 taches par sommet). Gain **estimé**, non mesuré : surtout la lecture d'ombre par pixel mouillé. CPU : la passe 3 ajoute O(16 + 8) par image, gain possible négligeable, rien changé. Écartés : reflet du ciel par sommet, seuil sur l'éclat (changent l'image).
 
-Vérifié (aperçu GLSL, pas le Metal) : 16 états avant/après (dont une lampe allumée), 0 pixel différent ; l'aperçu n'exécute pas la lecture d'ombre, dont l'identité vient de la relecture seule. La bande grise de `passe4/1_mi_corps.png` est le disque d'eau de l'aperçu (disparaît sans lui), pas le shader. Reste à sec : 3 sorties de sommet de plus et 656 o envoyés par liaison.
+La bande grise de `passe4/1_mi_corps.png` est le disque d'eau de l'aperçu (disparaît sans lui), pas le shader. Reste à sec : 3 sorties de sommet de plus et 656 o envoyés par liaison. L'aperçu (GLSL) n'exécute pas la lecture d'ombre : son identité vient de la relecture seule.
 
 ## 4. Variantes écartées
 
