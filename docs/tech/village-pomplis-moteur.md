@@ -60,14 +60,18 @@ l'ancienne marge (`WALL`, `bake_routines.py`) : là, il rentre les bras.
 
 ## Accessoires (0.25.x)
 
-Ils n'existaient pas dans le moteur. Neuf petits maillages bâtis une fois au chargement
-(`core/src/accessories.rs`), repris des positions des planches (`art/blender/village_pomplis.py`,
-commit cd6b127), **indexés** (16 bits), un tirage opaque par habitant en vue (sans ombre portée),
-déformés avec le corps (`pompli_deform`), même fragment que Pompli. L'alpha de la couleur est leur
-lumière propre (blancs). Aucune allocation ni CPU par image. Les neuf : 2 716 sommets traités
-(15 594 sans index) et 5 198 triangles, **en plus** du reste, non mesurés sur iPhone. L'indexation
-ne change rien au rendu : déplié, l'index redonne chaque coin au bit près (`tests/villagers.rs`).
-Écarté : les cuire dans `pompli.npom` (le fichier du héros changerait).
+Ils n'existaient pas dans le moteur. Ce sont ceux des planches : `scripts/cook_accessories.py`
+exécute les fonctions `skin` et `acc_*` d'`art/blender/village_pomplis.py` (numpy seul, ses propres
+primitives à moins de segments) et écrit `core/src/accessories_data.rs`, indexé (`--check`
+compare). Un tirage opaque par habitant en vue (sans ombre portée), déformé avec le corps, même
+fragment que Pompli ; l'alpha de la couleur est leur lumière propre. Aucune allocation ni CPU par
+image. Les neuf : 2 340 sommets et 4 134 triangles **en plus** du reste, non mesurés sur iPhone.
+
+Écarts aux planches : pince remontée de 2,8 cm, lunettes à 3,6 cm de l'œil au lieu de 4,6, bouts
+de la sangle et du foulard enfoncés dans le pelage, foulard un peu plus court ; bulles de savon
+absentes (translucides). Faibles aussi sur les planches, non corrigés : pince peu lisible, sangle
+et foulard sur le devant seulement (un tour complet traverserait les bras), pousse et épi minces
+de profil.
 
 ## Pelage court : mesuré (aperçu GLSL, pas Metal)
 

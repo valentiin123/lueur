@@ -154,28 +154,19 @@ fn ten_minutes_of_village_life() {
     assert!((x - place[0]).hypot(z - place[2]) > 0.3, "{}", v.name);
 }
 
+/// The cooked table (`cook_accessories.py`) stays within what was drawn before it.
 #[test]
 fn everyone_wears_something_small() {
     let (vertices, indices, ranges) = lueur_core::accessories::build();
     assert_eq!(size_of::<lueur_core::accessories::Vertex>(), 20);
-    println!("triangles {:?}, vertices {}", ranges.map(|r| r[1] / 3), vertices.len());
+    assert!(vertices.len() <= 2716, "{}", vertices.len());
     let mut next = 0;
-    for [first, count] in ranges {
+    for ([first, count], most) in ranges.into_iter().zip([850, 442, 250, 854, 212, 986, 360, 524, 720]) {
         assert_eq!(first, next);
-        assert!(count > 0 && count % 3 == 0 && count / 3 <= 2000, "{count}");
+        assert!(count > 0 && count % 3 == 0 && count / 3 <= most, "{count}");
         next += count;
     }
     assert_eq!(next as usize, indices.len());
+    assert!(indices.iter().all(|&i| usize::from(i) < vertices.len()));
     assert!(vertices.iter().all(|v| v.position.iter().all(|x| x.abs() < 0.7)));
-}
-
-/// Indexing changes nothing: expanded, the indices give back every corner, bit for bit.
-#[test]
-fn indexed_accessories_are_the_same_triangles() {
-    let (soup, parts) = lueur_core::accessories::soup();
-    let (vertices, indices, ranges) = lueur_core::accessories::build();
-    assert_eq!((parts, soup.len()), (ranges, indices.len()));
-    let bytes = |v: &lueur_core::accessories::Vertex| (v.position.map(f32::to_bits), v.normal, v.color);
-    assert!(soup.iter().zip(&indices).all(|(a, &i)| bytes(a) == bytes(&vertices[i as usize])));
-    assert!(vertices.len() * 3 < soup.len(), "{} {}", vertices.len(), soup.len());
 }
