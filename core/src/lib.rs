@@ -7,6 +7,7 @@ pub mod pompli;
 pub mod villagers;
 pub mod game;
 pub mod glow;
+pub mod interactions;
 pub mod math;
 pub mod pack;
 pub mod planner;
