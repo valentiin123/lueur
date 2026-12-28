@@ -1,0 +1,32 @@
+# Identité de marque Noolum, 2e série (28/12)
+
+**Marque seulement** : pas d'interface en jeu. Le travail de `04-identite/tour1` à `tour3` est gardé, en lecture seule.
+
+## Demande de Valentin
+1. **Icône** : comme la planche `tour3/groupe-08/planche-a.png` (la tête de Pompli), mais mieux représentée, plus lumineuse, avec les nouveaux yeux et le visage plus grand (0.24 : yeux ×1,14, bouche ×1,12, joues ×1,2).
+2. **Mot « noolum »** : le style de lettres de `tour3/groupe-07/planche-a.png`, mélangé à `groupe-06` : le mot entier comme la 06, **sans le papillon**, **sans les traits sous les « o »** de la 07. Essayer des « o » qui rappellent un peu les yeux de Pompli, en restant dans le style d'écriture, et peut-être un trait léger dessous comme un sourire. Seulement si c'est beau : montrer avec et sans.
+3. **Démarrage (vidéo)** : comme la 08, une lueur rapide. Elle apparaît **sur tous les bords** de l'iPhone en même temps, blanche au bord et de moins en moins blanche vers l'intérieur, fait apparaître le titre dans un flou, puis disparaît. Animation **jamais linéaire** : lent, rapide, lent. Le rendu doit être particulièrement réussi.
+4. Autres couleurs libres, mais bien choisies. La lueur est blanche, sa teinte reste un seul réglage.
+5. Au tour précédent les agents ont **manqué d'originalité et de créativité** : il veut beaucoup mieux, dans sa ligne.
+
+## Organisation
+10 duos. Dossier `~/drive-lueur/04-identite/marque2/groupe-NN/`.
+- **Membre A** : mot, icône, palette → `planche.png` et les sources.
+- **Membre B** : animation de démarrage → `demarrage.mp4` (iPhone 13 en paysage, 2532×1170 ou moitié, 60 i/s, 2 à 3 s), `images-cles.png` (6 instants), sources avec les courbes et les durées écrites.
+- Chacun lit les notes du partenaire (`notes-a.md`, `notes-b.md`) : un seul système par duo.
+- Créativité : proposer d'abord trois idées vraiment différentes (croquis rendus), écarter la première venue, développer la meilleure. L'angle du groupe doit se voir. Ne pas sortir de la demande, ne rien copier d'une marque existante.
+- Au moins trois versions, une image regardée à la fois, critiquée sans complaisance.
+
+## Pompli pour l'icône
+Rendus communs, fond transparent, dans `marque2/pompli/` (un seul agent les produit). Les attendre pour l'icône finale ; en attendant travailler le mot et l'animation. Ne pas redessiner Pompli à la main.
+
+## Animation : contraintes
+- Doit être reproductible dans l'application (Metal ou Core Animation) sans vidéo embarquée, à coût faible, et se jouer pendant le chargement sans le retarder (démarrage mesuré : 1,7 s).
+- Courbes d'accélération explicites ; aucun palier visible, aucun saut entre deux images ; vérifier sur une planche d'images successives.
+- Méthode : HTML/canvas ou Python, images puis ffmpeg. Capture et encodage sous `flock ~/.hermes/cache/video-render.lock` (une seule à la fois, machine partagée).
+
+## Règles
+Polices OFL seulement, notées. Aucun git, aucun partage public, aucune dépense. Temporaires dans son propre sous-dossier de `$TMPDIR`, supprimés à la fin. Chromium sans écran en ligne de commande (les sessions navigateur échouent : `libasound` absente, l'extraire sous `$TMPDIR`). Ne rendre la main qu'une fois les fichiers vérifiés sur le Drive (`~/.local/bin/rclone lsf`). Réponse courte en français.
+
+## Ensuite
+Tour 2 : critiques croisées, votes (marque et animation séparés), refonte. Puis présentation à Valentin avec les vidéos.
