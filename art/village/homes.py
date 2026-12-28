@@ -52,6 +52,18 @@ def bed(quilt="#c8574a"):
     return f
 
 
+def against_wall(mesh):
+    """Keeps the last part of a piece on the room's side of its wall (z = 0):
+    triangles wholly behind go, the others are flattened onto the wall."""
+    p, *rest, idx = mesh.parts[-1]
+    idx = idx.reshape(-1, 3)
+    idx = idx[(p[idx][..., 2] > 1e-6).any(axis=1)]
+    used, remap = np.unique(idx, return_inverse=True)
+    p = p[used].copy()
+    p[:, 2] = np.maximum(p[:, 2], 0.0)
+    mesh.parts[-1] = (p, *(a[used] for a in rest), remap.reshape(-1, 3))
+
+
 def hearth(height, pot=True):
     def f(p, rng):
         for s in (-1, 1):
@@ -62,6 +74,7 @@ def hearth(height, pot=True):
         p.o.box((0.76, 0.04, 0.36), (0, FLOOR + 0.012, 0.18), FLAG, linear("#a89c8a"), 0.012)
         board(p, (0, 0.55, 0.15), (0.78, 0.07, 0.32), DARK, 0.016)
         p.o.lathe([(0.3, 0.585), (0.14, 0.95), (0.12, height - 0.03)], (0, 0, 0.02), PLASTER, linear("#e0c8a0"), 16)
+        against_wall(p.o)  # the hood is round: its back half would pierce the wall
         for k in range(3):
             a = rng.uniform(-0.5, 0.5)
             c, d = np.array([(k - 1) * 0.07, 0.095, 0.13]), np.array([math.cos(a) * 0.11, 0, math.sin(a) * 0.05])
@@ -475,85 +488,85 @@ def drying(room, kinds, z=None):
         kit.bunch(room.p, room.rng, (-(n - 1) * 0.085 + k * 0.17, room.height - 0.14, z), kinds[k % len(kinds)])
 
 
-# (wall colour, floor, household, [(piece, width, depth, walls, tall)], [wall decorations], drying, rug colours)
+# (floor, household (its walls: joinery.STYLES), [(piece, width, depth, walls, tall)], [wall decorations], drying, rug colours)
 B, L, R, F = (("back", "left", "right", "front"), ("left", "back", "right", "front"), ("right", "back", "left", "front"),
               ("front", "left", "right"))
 HOMES = {
-    "h_potion": [("#a9ad96", "flag", "potion", [
+    "h_potion": [("flag", "potion", [
         (hearth(1.75), 0.8, 0.36, B, True), (shelves("vials"), 0.66, 0.21, L, True), (shelves("jars"), 0.66, 0.21, R, True),
         (counter("vials"), 0.8, 0.33, R, False), (basket("apples"), 0.32, 0.32, L, False), (plant, 0.28, 0.28, F, False)],
         [pictures(2)], ("herbs", "herbs", "garlic"), ["#4f5a8f", "#e8cfa0", "#4f5a8f"])],
-    "h_tea": [("#bfa08a", "plank", "tea", [
+    "h_tea": [("plank", "tea", [
         (hearth(1.55), 0.8, 0.36, B, True), (shelves("jars"), 0.66, 0.21, B, True), (counter("tea"), 0.8, 0.33, R, False),
         (dining(True, "cake"), 0.82, 0.46, L, False), (dining(True, "cake"), 0.82, 0.46, ("right", "front", "back"), False),
         (shelves("plates"), 0.66, 0.21, L, True), (plant, 0.28, 0.28, F, False)],
         [pictures(3)], ("herbs",), ["#5fb3a8", "#fbf0dc", "#e8705f", "#fbf0dc"])],
     "h_flower": [
-        ("#c4b488", "flag", "florist", [
+        ("flag", "florist", [
             (counter("flowers"), 0.8, 0.33, B, False), (plant, 0.28, 0.28, L, False), (plant, 0.28, 0.28, L, False),
             (shelves("pots"), 0.66, 0.21, B, True), (plant, 0.28, 0.28, R, False), (plant, 0.28, 0.28, R, False),
             (barrel, 0.38, 0.38, B, False), (basket("yarn"), 0.32, 0.32, F, False)],
             [pictures(1)], ("herbs",), ["#6f9a58", "#f2d58a", "#e9a79a"]),
-        ("#b4aca6", "plank", "painter", [
+        ("plank", "painter", [
             (bed("#5d86a8"), 0.56, 0.93, L, False), (easel, 0.44, 0.34, B, True), (workbench("leather"), 0.82, 0.36, B, False),
             (shelves("pots"), 0.66, 0.21, R, True), (chest, 0.48, 0.3, R, False), (plant, 0.28, 0.28, F, False)],
             [pictures(4)], (), ["#e0a043", "#8f6a9c", "#e8cfa0"])],
     "h_narrow": [
-        ("#a89a8c", "plank", "cobbler", [
+        ("plank", "cobbler", [
             (workbench("leather"), 0.82, 0.36, B, False), (shelves("shoes"), 0.66, 0.21, L, True),
             (chest, 0.48, 0.3, R, False), (basket("yarn"), 0.32, 0.32, R, False), (barrel, 0.38, 0.38, L, False)],
             [pictures(1), clocks(1)], (), ["#8a5a3c", "#d9a860", "#8a5a3c"]),
-        ("#b0a890", "plank", "reader", [
+        ("plank", "reader", [
             (shelves("books"), 0.66, 0.21, B, True), (shelves("books"), 0.66, 0.21, B, True),
             (shelves("books"), 0.66, 0.21, L, True), (dining(True, "cake"), 0.82, 0.46, R, False),
             (chest, 0.48, 0.3, L, False), (plant, 0.28, 0.28, F, False)],
             [pictures(2)], (), ["#8f4f5a", "#d9a860", "#e8cfa0"])],
     "h_thatch_a": [
-        ("#c6b69c", "plank", "granny", [
+        ("plank", "granny", [
             (hearth(1.55), 0.8, 0.36, B, True), (bed(), 0.56, 0.93, L, False), (shelves("plates"), 0.66, 0.21, R, True),
             (dining(), 1.02, 0.45, R, False), (chest, 0.48, 0.3, B, False), (basket("apples"), 0.32, 0.32, F, False)],
             [pictures(2)], ("onion", "garlic"), ["#b9654f", "#e8cfa0", "#6f8f86"]),
-        ("#b39a7c", "flag", "potter", [
+        ("flag", "potter", [
             (hearth(1.55, False), 0.8, 0.36, B, True), (wheel, 0.55, 0.4, L, False), (shelves("pots"), 0.66, 0.21, R, True),
             (shelves("pots"), 0.66, 0.21, B, True), (workbench("leather"), 0.82, 0.36, R, False),
             (barrel, 0.38, 0.38, L, False), (basket("apples"), 0.32, 0.32, F, False)],
             [pictures(1)], (), ["#8a6a5a", "#d9c0a0"])],
     "h_thatch_b": [
-        ("#aaac8e", "plank", "weaver", [
+        ("plank", "weaver", [
             (loom, 0.74, 0.44, B, True), (shelves("cloth"), 0.66, 0.21, L, True), (bed("#8f6a9c"), 0.56, 0.93, R, False),
             (basket("yarn"), 0.32, 0.32, B, False), (basket("yarn"), 0.32, 0.32, L, False), (chest, 0.48, 0.3, F, False),
             (dining(), 1.02, 0.45, B, False)],
             [pictures(2)], ("herbs",), ["#8f6a9c", "#e8cfa0", "#6f9a58"]),
-        ("#b4a284", "plank", "joiner", [
+        ("plank", "joiner", [
             (workbench("wood"), 0.82, 0.48, B, False), (workbench("wood"), 0.82, 0.48, L, False),
             (shelves("jars"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, B, False), (chest, 0.48, 0.3, R, False),
             (cradle, 0.45, 0.55, F, False)],
             [clocks(1), pictures(1)], (), [])],
-    "h_tall": [("#9fa8a8", "plank", "clock", [
+    "h_tall": [("plank", "clock", [
         (clock, 0.28, 0.2, B, True), (workbench("clock"), 0.82, 0.36, B, False), (bed("#e0a043"), 0.56, 0.93, L, False),
         (shelves("books"), 0.66, 0.21, R, True), (clock, 0.28, 0.2, R, True), (chest, 0.48, 0.3, F, False)],
         [clocks(6)], (), ["#8f4f5a", "#d9a860", "#4f5a8f"])],
-    "h_long": [("#c2a988", "plank", "nanny", [
+    "h_long": [("plank", "nanny", [
         (bed("#c8574a"), 0.56, 0.93, ("back",), False), (bed("#5d86a8"), 0.56, 0.93, ("back",), False),
         (bed("#6f9a58"), 0.56, 0.93, ("back",), False), (hearth(1.55), 0.8, 0.36, L, True),
         (shelves("books"), 0.66, 0.21, R, True), (cradle, 0.45, 0.55, R, False), (chest, 0.48, 0.3, F, False),
         (dining(False, "cake"), 1.02, 0.45, F, False)],
         [pictures(3)], (), ["#e0a043", "#fbf0dc", "#5d86a8", "#fbf0dc"])],
-    "h_ell": [("#bea083", "flag", "cook", [
+    "h_ell": [("flag", "cook", [
         (hearth(1.55), 0.8, 0.36, B, True), (shelves("plates"), 0.66, 0.21, B, True), (dining(), 1.02, 0.45, L, False),
         (shelves("cheese"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, R, False), (basket("apples"), 0.32, 0.32, F, False),
         (bed("#6f9a58"), 0.56, 0.93, R, False), (chest, 0.48, 0.3, B, False)],
         [pictures(2)], ("onion", "garlic", "herbs"), ["#b9654f", "#e8cfa0", "#b9654f"])],
-    "h_tower": [("#a89f8e", "flag", "clock", [
+    "h_tower": [("flag", "clock", [
         (workbench("clock"), 0.82, 0.36, B, False), (shelves("books"), 0.66, 0.21, L, True),
         (chest, 0.48, 0.3, R, False), (barrel, 0.38, 0.38, B, False)],
         [clocks(3)], (), ["#4f5a8f", "#d9a860", "#4f5a8f"])],
-    "h_barn": [("#9a7858", "flag", "shepherd", [
+    "h_barn": [("flag", "shepherd", [
         (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, R, False), (barrel, 0.38, 0.38, B, False),
         (workbench("wood"), 0.82, 0.48, R, False), (basket("apples"), 0.32, 0.32, B, False),
         (basket("wool"), 0.32, 0.32, B, False), (chest, 0.48, 0.3, F, False)],
         [], ("onion", "garlic"), [])],
-    "h_stone": [("#b8ac98", "flag", "shepherd", [
+    "h_stone": [("flag", "shepherd", [
         (hearth(1.55), 0.8, 0.36, B, True), (bed("#e8cfa0"), 0.56, 0.93, L, False), (shelves("cheese"), 0.66, 0.21, R, True),
         (basket("wool"), 0.32, 0.32, B, False), (basket("wool"), 0.32, 0.32, R, False), (dining(), 1.02, 0.45, R, False),
         (barrel, 0.38, 0.38, F, False), (chest, 0.48, 0.3, F, False)],
@@ -564,9 +577,9 @@ HOMES = {
 def furnish(room, rng, name, k):
     import upstairs  # upstairs imports this module
 
-    wall, floor, _, pieces, walls, herbs, rug = HOMES[name][k]
+    floor, _, pieces, walls, herbs, rug = HOMES[name][k]
     room.rng, room.hung, room.high, room.missed = rng, [], [], []
-    room.shell(rng, wall, floor)
+    room.shell(rng, floor)
     fit = Fitter(room)
     if room.stair:
         foot = room.stair["foot"]

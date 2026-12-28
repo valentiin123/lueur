@@ -23,6 +23,7 @@ pub mod touch;
 pub mod trial;
 pub mod village;
 pub mod water;
+pub mod wildlife;
 pub mod world;
 
 /// FSRS-4.5 forgetting curve constants.

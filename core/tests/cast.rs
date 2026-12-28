@@ -85,7 +85,8 @@ fn library() -> Vec<u8> {
     model(&mut body, "hero", 0, &["idle", "walk", "run", "jump"], 2);
     model(&mut body, "pli", 1, &["idle", "walk", "work", "tend"], 2);
     model(&mut body, "cat", 2, &["idle", "sit"], 1);
-    words(&mut out, &[1, 3, 0, 24 + body.len() as u32, 64]);
+    model(&mut body, "rabbit", 2, &["idle", "walk", "run", "peck"], 2);
+    words(&mut out, &[1, 4, 0, 24 + body.len() as u32, 64]);
     out.extend(body);
     out.extend([0; 64]);
     out
@@ -221,4 +222,18 @@ fn poses_fades_routines_and_no_allocation() {
     away[15] = 1.0;
     cast.update(1.0 / 60.0, &state, eye, &away, &flat, &flat);
     assert!(cast.draws.is_empty() && cast.blobs.is_empty());
+
+    // The wild rabbits of the wood stand there from the start; far from the
+    // eye they dissolve, then nothing of them is drawn.
+    let rabbits: Vec<_> = cast.positions().filter(|p| p.0 == "rabbit").map(|p| p.1).collect();
+    assert_eq!(rabbits.len(), 5);
+    let [x, y, z] = rabbits[0];
+    // Actors: hero, cat, pli, then the rabbits, two bones each.
+    let first = |c: &Cast| c.draws.iter().filter(|d| d.palette == 6).map(|d| d.fade).collect::<Vec<_>>();
+    cast.update(0.0, &state, [x + 20.0, y, z], &ALL, &flat, &flat);
+    assert_eq!(first(&cast), [1.0]);
+    cast.update(0.0, &state, [x + 41.0, y, z], &ALL, &flat, &flat);
+    assert!(matches!(first(&cast)[..], [f] if f > 0.2 && f < 0.8), "{:?}", first(&cast));
+    cast.update(0.0, &state, [x + 200.0, y, z], &ALL, &flat, &flat);
+    assert!(first(&cast).is_empty());
 }

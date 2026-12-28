@@ -69,6 +69,7 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
     if h.cast.is_none()
         && let Some(library) = character::library()
     {
+        lueur_core::world::forest::trunks(&h.game.world);
         h.cast = Some(Cast::new(library, village::site().is_some().then_some([village::ORIGIN.0, village::ORIGIN.1])));
     }
     let Some(cast) = h.cast.as_mut() else {

@@ -14,6 +14,7 @@ import flora
 import folk
 import homes
 import houses
+import joinery
 import kit
 import realism
 import support
@@ -49,10 +50,12 @@ class Room:
     def block(self, x, z, hx, hz):
         self.blocks.append([x, z, hx, hz])
 
-    def shell(self, rng, wall, floor="plank", beam=kit.BEAM):
+    def shell(self, rng, floor="plank", beam=kit.BEAM):
         p, top = self.base, self.height - 0.02
         hx, hz = self.full or (self.hx, self.hz)
-        col = linear(wall)
+        layer, col = joinery.wall_finish(self.who)
+        self.walls = []
+        lined = joinery.STYLES[self.who][0] in ("boards", "panels")
         # floor
         if floor == "plank":
             n = int(2 * hx / 0.19)
@@ -88,18 +91,22 @@ class Room:
                     local = rot_y(-yaw) @ [h[0], 0, h[1]]
                     holes.append((-float(local[0]), h[2], h[3], h[4]))
             dx, dz, dw, dh, face = self.door
+            door = None
             if abs(math.remainder(face - yaw, math.tau)) < 0.1:
-                holes.append((-float((rot_y(-yaw) @ [dx, 0, dz])[0]), 0.0, dw, dh))
+                door = (-float((rot_y(-yaw) @ [dx, 0, dz])[0]), 0.0, dw, dh)
+                holes.append(door)
+            self.walls.append(holes)
             q = Piece()
-            houses.wall(q.o, -half, half, FLOOR - 0.04, top, holes, PLASTER, col, 0, damp=True)
-            # skirting and a wainscot rail, interrupted by the openings
-            for y, hh, deep, c in ((FLOOR + 0.04, 0.08, 0.02, beam), (0.52, 0.035, 0.028, kit.WOOD)):
+            houses.wall(q.o, -half, half, FLOOR - 0.04, top, holes, layer, col, 0, damp=False)
+            # skirting and a chair rail, interrupted by the openings
+            for y, hh, deep, c in ((FLOOR + 0.04, 0.08, 0.02, beam), (0.52, 0.035, 0.028, kit.WOOD))[:2 if lined else 1]:
                 cuts = sorted((cx - w / 2 - 0.03, cx + w / 2 + 0.03) for cx, yy, w, h_ in holes if yy - 0.05 < y < yy + h_)
                 a = -half
                 for lo, hi in cuts + [(half, half)]:
                     if lo - a > 0.06:
                         q.o.box((lo - a, hh, deep), ((a + lo) / 2, y, deep / 2), PLANK, linear(c), 0.008, skip=("-z",))
                     a = max(a, hi)
+            joinery.dress(q, rng, self.who, half, top, holes, door)
             p.stamp(q, rot_y(yaw) @ [0, 0, out], yaw + math.pi)
         # door jambs, lintel and threshold through the thickness of the wall
         dx, dz, w, h, yaw = self.door
@@ -126,10 +133,17 @@ class Room:
             for _, _, c, d in upstairs.cut_cells(x - 0.043, x + 0.043, -hz, hz, cuts):
                 p.o.box((0.085, 0.09, d - c), (x, top - 0.045, (c + d) / 2), PLANK,
                         linear(beam) * rng.uniform(0.85, 1.15), 0.012, skip=("+y",))
-        # corner posts
+        # a tie beam across the joists
+        for a, b, c, d in upstairs.cut_cells(-hx, hx, -0.05, 0.05, cuts):
+            p.o.box((b - a, 0.075, d - c), ((a + b) / 2, top - 0.125, (c + d) / 2), PLANK, linear(beam), 0.012)
+        # corner posts and their braces
         for sx in (-1, 1):
             for sz in (-1, 1):
                 p.o.box((0.09, top, 0.09), (sx * (hx - 0.03), top / 2, sz * (hz - 0.03)), PLANK, linear(beam), 0.012)
+                for at, turn in (((sx * (hx - 0.16), top - 0.2, sz * (hz - 0.03)), rot_z(sx * -math.pi / 4)),
+                                 ((sx * (hx - 0.03), top - 0.2, sz * (hz - 0.16)), rot_x(sz * math.pi / 4))):
+                    size = (0.32, 0.05, 0.05) if at[2] == sz * (hz - 0.03) else (0.05, 0.05, 0.32)
+                    p.o.box(size, at, PLANK, linear(beam), 0.008, rot=turn)
 
     # ---- shared furniture ------------------------------------------------
     def lamp(self, x, z, drop=0.28, power=1.0):
@@ -237,7 +251,7 @@ class Room:
 
 def bakery(room, rng):
     p, hx, hz = room.p, room.hx, room.hz
-    room.shell(rng, "#c2ab84", "flag")
+    room.shell(rng, "flag")
     back = -hz
     # the bread oven: brick base, domed vault, arched mouth and hood
     ox = -hx + 0.55
@@ -268,21 +282,26 @@ def bakery(room, rng):
     a, b = np.array([ox + 0.62, FLOOR, back + 0.34]), np.array([ox + 0.56, 1.22, back + 0.06])
     p.o.tube([a, b], 0.016, PLANK, linear(kit.WOOD), 8)
     p.o.box((0.2, 0.25, 0.018), a + [0, 0.13, -0.01], PLANK, linear("#d3a676"), 0.008, rot=rot_x(-0.2))
-    # bread racks on the right half of the back wall
-    rx = hx - 0.55
+    # bread racks on the right half of the back wall; a turning stair takes that
+    # wall too, and the racks then stand on the front one, between window and door
+    rx, wall, into = hx - 0.55, back, 1.0
+    foot = (rx - 0.5, rx + 0.5, back, back + 0.3)
+    if room.stair["kind"] == "L" and any(upstairs.overlap(foot, (x0 - room.off[0], x1 - room.off[0], z0 - room.off[2], z1 - room.off[2]))
+           for x0, x1, z0, z1 in room.stair["taken"]):
+        rx, wall, into = 0.25, hz, -1.0
     for s in (-1, 1):
-        p.o.box((0.045, 1.2, 0.26), (rx + s * 0.47, 0.6, back + 0.14), PLANK, linear(kit.BEAM), 0.01)
+        p.o.box((0.045, 1.2, 0.26), (rx + s * 0.47, 0.6, wall + into * 0.14), PLANK, linear(kit.BEAM), 0.01)
     for y in (0.3, 0.57, 0.84, 1.1):
-        p.o.box((0.94, 0.025, 0.27), (rx, y, back + 0.14), PLANK, linear(kit.WOOD), 0.006)
+        p.o.box((0.94, 0.025, 0.27), (rx, y, wall + into * 0.14), PLANK, linear(kit.WOOD), 0.006)
         if y < 1.0:
             x = rx - 0.36
             while x < rx + 0.38:
-                room.loaf(rng, (x, y + 0.012, back + 0.15))
+                room.loaf(rng, (x, y + 0.012, wall + into * 0.15))
                 x += rng.uniform(0.15, 0.19)
         else:
             for k in range(4):
-                kit.pot(p, rng, (rx - 0.33 + k * 0.22, y + 0.012, back + 0.14), 0.36, 0, bloom=False)
-    room.block(rx, back + 0.15, 0.5, 0.15)
+                kit.pot(p, rng, (rx - 0.33 + k * 0.22, y + 0.012, wall + into * 0.14), 0.36, 0, bloom=False)
+    room.block(rx, wall + into * 0.15, 0.5, 0.15)
     # kneading table with dough, flour, rolling pin and bowls
     tx, tz = -hx + 0.62, 0.22
     top = room.table(rng, tx, tz, 0.78, 0.46)
@@ -297,7 +316,8 @@ def bakery(room, rng):
         p.o.ball((tx + 0.22 + k * 0.025, top + 0.06, tz + 0.1 - k * 0.02), (0.022, 0.028, 0.022), FLAT, linear("#f2e2c4"), 6, 9)
     # counter before the shop window, with baskets and a till box
     wins = [h for h in room.holes if h[1] > hz - 0.05]
-    cx = wins[0][0] if wins else hx - 0.6
+    # the window is measured in the whole room, narrower here by the stair: stay inside
+    cx = min(max(wins[0][0] if wins else hx - 0.6, 0.45 - hx), hx - 0.45)
     cz = hz - 0.42
     p.o.box((0.86, 0.05, 0.34), (cx, 0.5, cz), PLANK, linear("#c89a6c"), 0.014)
     for i in range(6):
@@ -321,7 +341,13 @@ def bakery(room, rng):
         kit.open_sack(p, rng, (x, FLOOR, z), "flour", 0)
     room.block(hx - 0.3, -0.15, 0.3, 0.34)
     p.o.tube([(hx - 0.3, FLOOR + 0.27, 0.02), (hx - 0.2, FLOOR + 0.42, 0.08)], 0.012, PLANK, linear(kit.WOOD), 8)
-    room.rail(-hx, hx, -0.1)
+    # the pole stops where the stair begins, or it would bar the flight
+    left, right = -hx, hx
+    for x0, x1, z0, z1 in room.stair["taken"]:
+        x0, x1 = x0 - room.off[0], x1 - room.off[0]
+        if z0 - room.off[2] < -0.1 < z1 - room.off[2]:
+            left, right = (left, min(right, x0)) if x0 + x1 > 0 else (max(left, x1), right)
+    room.rail(left, right, -0.1)
     for k in range(5):
         x = -0.35 + k * 0.19
         kit.bunch(p, rng, (x, room.height - 0.14, -0.1), "herbs" if k % 2 else "garlic")
@@ -336,7 +362,7 @@ def bakery(room, rng):
 
 def inn(room, rng):
     p, hx, hz = room.p, room.hx, room.hz
-    room.shell(rng, "#b99f78", "plank")
+    room.shell(rng, "plank")
     back = -hz
     # the great hearth at the far left, stone jambs, oak mantel, hood
     ox = -hx + 1.15
@@ -438,7 +464,7 @@ def inn(room, rng):
 
 def mill(room, rng):
     p, hx, hz = room.p, room.hx, room.hz
-    room.shell(rng, "#b3a890", "plank", "#6b4a36")
+    room.shell(rng, "plank", "#6b4a36")
     back = -hz
     # stones on their timber stage, casing, hopper and chute
     sx, sz = -0.32, -0.42
@@ -549,13 +575,14 @@ def build(name, spec, house, k=0):
     rng = random.Random(spec["seed"] * 101 + k * 7919)
     room = Room(spec, house)
     got = room.stair = spec.get("flight")
+    room.who = joinery.household(name, k)
     if name in BUILDERS:
         # the builder furnishes what the stair leaves, then is moved beside it
         full = room.full = (room.hx, room.hz)
         dx, dz = {"back": (0, 1), "front": (0, -1), "left": (1, 0), "right": (-1, 0)}[got["wall"]]
         room.hx, room.hz = room.hx - abs(dx) * upstairs.STRIP / 2, room.hz - abs(dz) * upstairs.STRIP / 2
+        off = room.off = np.array([dx, 0, dz]) * upstairs.STRIP / 2
         BUILDERS[name](room, rng)
-        off = np.array([dx, 0, dz]) * upstairs.STRIP / 2
         moved = Piece()
         moved.stamp(room.p, tuple(off))
         room.p, room.blocks = moved, [[x + off[0], z + off[2], a, b] for x, z, a, b in room.blocks]
@@ -564,6 +591,9 @@ def build(name, spec, house, k=0):
         homes.furnish(room, rng, name, k)
         if room.missed:
             print("interior %s %d: no room for %s" % (name, k, ", ".join(room.missed)))
+    # on what is left free of the walls: curtains, candles, the trade
+    joinery.decorate(room.p, random.Random(spec["seed"] * 7 + k), room.who, room.hx, room.hz, room.height - 0.02,
+                     room.walls, got["taken"] if got else ())
     room.p.stamp(room.base, (0, 0, 0))
     keep = len(room.blocks)
     for x0, x1, z0, z1 in (got["taken"] if got else ()):

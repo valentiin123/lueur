@@ -175,7 +175,8 @@ pub fn build(world: &World, kind: Kind, x0: f32, z0: f32, size: f32) -> Vec<Vec<
                         continue;
                     }
                     let lone = if (x * x + z * z) > 900.0 { 0.018 } else { 0.0 };
-                    if roll > cover.forest * 0.8 + lone {
+                    let open = super::forest::open(x, z);
+                    if open < 0.35 || roll > (cover.forest * 0.8 + lone) * open {
                         continue;
                     }
                     let stand = noise(x / 85.0, z / 85.0, world.seed ^ 51);

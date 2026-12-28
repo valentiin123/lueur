@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # name, files by level of detail, role (0 hero, 1 inhabitant, 2 animal).
 # The nine creatures are no longer cooked: the villagers are Pomplis (core/src/villagers.rs).
 MODELS = [("hero", ["hero", "hero_lod1"], 0)] \
-    + [(n, [f"animal_{n}", f"animal_{n}_lod1"], 2) for n in ("cat", "dog", "duck")]
+    + [(n, [f"animal_{n}", f"animal_{n}_lod1"], 2) for n in ("cat", "dog", "duck", "rabbit", "deer")]
 UNLIT, MASKED, FUR = 1, 2, 4
 # Pompli (pompli.npom) is drawn in the hero's place: the stand-in keeps its bones and
 # clips (gait, footfalls) but neither mesh nor texture, which nothing would draw.

@@ -107,7 +107,7 @@ final class Characters {
         }
         // The sizes never change once the cast exists.
         copy(frame.palette, Int(frame.palette_floats) * 4, into: &palettes[slot], capacity: Int(frame.palette_floats) * 4)
-        copy(frame.blobs, Int(frame.blob_count) * 16, into: &shadows[slot], capacity: 16 * 16)
+        copy(frame.blobs, Int(frame.blob_count) * 16, into: &shadows[slot], capacity: 32 * 16)
     }
 
     private func copy(_ source: UnsafePointer<Float>?, _ bytes: Int, into buffer: inout MTLBuffer?, capacity: Int) {

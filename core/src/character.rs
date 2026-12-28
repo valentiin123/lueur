@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 use crate::world::noise::smoothstep;
 use crate::math::V3;
 use crate::residents::{Walker, angle, turn};
+use crate::wildlife::{Beast, HOMES};
+use crate::world::terrain::World;
 use crate::routines::ROUTINES;
 
 pub const MAX_BONES: usize = 32;
@@ -599,6 +601,8 @@ struct Actor {
     animator: Animator,
     /// Its routine; none for the hero.
     walker: Option<Walker>,
+    /// A wild animal of the wood; none for the others.
+    beast: Option<Beast>,
     /// First matrix in one half of the palette.
     first: usize,
     posed: bool,
@@ -666,20 +670,25 @@ impl Cast {
     pub fn new(library: Arc<Library>, origin: Option<[f32; 2]>) -> Self {
         let mut actors: Vec<Actor> = Vec::new();
         let mut matrices = 0;
-        let mut add = |model: usize, scale: f32, walker: Option<Walker>, actors: &mut Vec<Actor>| {
+        let mut add = |model: usize, scale: f32, walker: Option<Walker>, beast: Option<Beast>, actors: &mut Vec<Actor>| {
             let animator = Animator::new(Anim::Idle);
             let (at, yaw) = ([0.0; 3], walker.map_or(0.0, |w| w.yaw));
-            actors.push(Actor { model, at, yaw, scale, animator, walker, first: matrices, posed: false });
+            actors.push(Actor { model, at, yaw, scale, animator, walker, beast, first: matrices, posed: false });
             matrices += library.models[model].bones.len();
         };
         // The hero is the first actor.
         if let Some(i) = library.models.iter().position(|m| m.role == Role::Hero) {
-            add(i, HERO_SCALE, None, &mut actors);
+            add(i, HERO_SCALE, None, None, &mut actors);
         }
         if origin.is_some() {
             for routine in &ROUTINES {
                 if let Some(i) = library.models.iter().position(|m| m.name == routine.name) {
-                    add(i, 1.0, Some(Walker::new(routine)), &mut actors);
+                    add(i, 1.0, Some(Walker::new(routine)), None, &mut actors);
+                }
+            }
+            for (n, &(species, x, z)) in HOMES.iter().enumerate() {
+                if let Some(i) = library.models.iter().position(|m| m.name == species.name) {
+                    add(i, 1.0, None, Some(Beast::new(species, x, z, n as u32 + 1)), &mut actors);
                 }
             }
         }
@@ -854,6 +863,21 @@ impl Cast {
         }
     }
 
+    /// The wild animals too, seen or not.
+    fn drive_wild(&mut self, dt: f32, hero: [f32; 2], ground: &dyn Fn(f32, f32) -> f32) {
+        for actor in &mut self.actors {
+            let Some(beast) = actor.beast.as_mut() else { continue };
+            let model = &self.library.models[actor.model];
+            let trunks = crate::world::forest::trunks(&World { seed: crate::game::SEED });
+            let (target, cadence) = beast.advance(dt, hero, trunks, ground);
+            let mut rate = [1.0; ANIMS];
+            rate[target as usize] = cadence;
+            actor.animator.advance(model, target, dt, &rate);
+            actor.at = [beast.at[0], ground(beast.at[0], beast.at[1]), beast.at[1]];
+            actor.yaw = beast.yaw;
+        }
+    }
+
     /// Moves everyone by `dt`, then poses and lists what `view_projection` sees.
     /// The inhabitant closest to `at` and within `reach`, on his floor.
     pub fn resident_near(&self, at: [f32; 3], reach: f32) -> Option<u8> {
@@ -877,6 +901,7 @@ impl Cast {
     ) {
         self.drive_hero(dt, hero);
         self.drive_others(dt, ground);
+        self.drive_wild(dt, [hero.at[0], hero.at[2]], ground);
         let half = self.matrices * 12;
         self.palette.copy_within(..half, half);
         self.draws.clear();
@@ -888,7 +913,9 @@ impl Cast {
             }
             let height = model.height * actor.scale;
             let centre = [actor.at[0], actor.at[1] + height * 0.5, actor.at[2]];
-            if !seen(view_projection, centre, height * 0.75 + 0.3) {
+            // Wild animals dissolve with distance, never at once.
+            let far = actor.beast.map_or(1.0, |b| b.visibility((0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt()));
+            if far == 0.0 || !seen(view_projection, centre, height * 0.75 + 0.3) {
                 actor.posed = false;
                 continue;
             }
@@ -955,7 +982,7 @@ impl Cast {
                         }
                         fade = 1.0;
                     }
-                    self.draws.push(draw(p, p.index_count, fade));
+                    self.draws.push(draw(p, p.index_count, fade * far));
                 }
             }
             for p in model.lods[0].iter().filter(|p| coat(p)) {
@@ -966,7 +993,10 @@ impl Cast {
                     let lift = (actor.at[1] - hero.ground).max(0.0);
                     (hero.ground, 0.16 * actor.scale / (1.0 + lift))
                 }
-                Role::Resident | Role::Animal => (actor.at[1], actor.walker.map_or(0.3, |w| w.routine.radius)),
+                Role::Resident | Role::Animal => {
+                    let radius = actor.beast.map_or_else(|| actor.walker.map_or(0.3, |w| w.routine.radius), |b| b.species.radius * far);
+                    (actor.at[1], radius)
+                }
             };
             self.blobs.push([actor.at[0], ground, actor.at[2], radius]);
         }

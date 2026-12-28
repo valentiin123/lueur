@@ -75,8 +75,11 @@ def age(piece, hx, hz, door, lamps):
             lum = (rgb @ [0.3, 0.59, 0.11])[:, None]
             rgb = (rgb + (lum - rgb) * 0.34) * 0.94
             mottle = 0.78 + 0.3 * _noise(p, 0.34, 1) + 0.16 * _noise(p, 0.085, 2) + 0.08 * _noise(p, 0.022, 3) - 0.08
+            # the finish of a wall is kept up: it must not read as a weathered facade
+            wall = (np.abs(n[:, 1]) < 0.5) & ((np.abs(np.abs(p[:, 0]) - hx) < 0.06) | (np.abs(np.abs(p[:, 2]) - hz) < 0.06))
+            mottle = np.where(wall, 1 + (mottle - 1) * 0.35, mottle)
             rgb = rgb * mottle[:, None]
-            stain = np.clip((_noise(p, 0.17, 4) - 0.66) * 4.5, 0, 1)[:, None]
+            stain = np.clip((_noise(p, 0.17, 4) - 0.66) * 4.5, 0, 1)[:, None] * np.where(wall, 0.15, 1)[:, None]
             rgb = rgb * (1 - stain * [0.22, 0.3, 0.4])
             upright = np.abs(n[:, 1]) < 0.7
             damp = np.exp(-np.maximum(p[:, 1] - FLOOR, 0) / 0.16) * (0.55 + 0.9 * _noise(p, 0.12, 5))

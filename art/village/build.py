@@ -1279,7 +1279,9 @@ def scatter():
     for j in range(5):
         for i in range(3):
             put("vegetables", 6.9 + i * 1.45, 16.6 + j * 0.75, 0.0, 1.0)
-    put("scarecrow", 9.9, 18.4, -0.9)
+    # in the middle row: in the last one it stood in the lane along the barn,
+    # where the camera cannot swing round it
+    put("scarecrow", 8.35, 18.4, -0.9)
     put("wheelbarrow", 5.6, 15.9, 0.8)
     put("wheelbarrow", -9.9, 14.2, -2.2, 0.95)
     put("woodpile", -10.9, 12.2, E)
@@ -1321,6 +1323,14 @@ def scatter():
     return out
 
 
+# where the lines strung over the lanes end: on a pole, or on a house front when
+# a pole would cross it (flush.py checks both)
+POLES = [(5.3, 3.8, -7.0), (-6.3, 3.9, -4.0), (4.4, 3.5, 3.0), (-5.8, 3.4, 1.9), (2.4, 3.1, 17.75)]
+HOOKS = {"bakery": (-1.95, 4.0, 13.75), "potion": (1.92, 3.9, 13.61), "tea": (-2.11, 3.1, 5.02),
+         "flower": (2.1, 3.1, 4.58), "narrow": (-1.88, 3.0, 18.6)}
+LAUNDRY = (((-10.5, 2.3, 8.0), (-14.6, 2.35, 7.7)), ((14.6, 2.1, 8.3), (17.6, 2.1, 9.9)))
+
+
 def dressing():
     """Lines strung high over the lanes, cats, birds, butterflies."""
     rng = random.Random(8)
@@ -1332,25 +1342,21 @@ def dressing():
         p.o.tube([(x, base, z), (x, base + 0.22, z)], 0.038, METAL, linear(kit.IRON), 10)
         p.o.ball((x, y + 0.17, z), 0.032, METAL, linear(kit.IRON), 6, 10)
 
-    kit.laundry(p, rng, (-10.5, 2.3, 8.0), (-14.6, 2.35, 7.7))
-    pole(-10.5, 2.3, 8.0)
-    pole(-14.6, 2.35, 7.7)
-    kit.laundry(p, rng, (14.6, 2.1, 8.3), (17.6, 2.1, 9.9))
-    pole(14.6, 2.1, 8.3)
-    pole(17.6, 2.1, 9.9)
+    for a, b in LAUNDRY:
+        kit.laundry(p, rng, a, b)
+        pole(*a)
+        pole(*b)
+    market, west, flowers, hall, gate = POLES
     # few garlands, high enough never to cross the view
-    for a, b in (((-1.98, 4.0, 13.75), (2.2, 3.9, 13.6)), ((5.3, 3.8, -7.0), (-2.2, 4.6, -3.4)),
-                 ((-6.6, 3.9, -4.6), (-3.0, 4.6, -2.6))):
+    for a, b in ((HOOKS["bakery"], HOOKS["potion"]), (market, (-2.2, 4.6, -3.4)), (west, (-3.0, 4.6, -2.6))):
         kit.bunting(p, rng, a, b)
     top = (TREE[0], 3.55, TREE[1])
-    for a, b in (((-6.6, 3.9, -4.6), top), ((5.3, 3.8, -7.0), top), ((4.4, 3.5, 3.4), top), ((-5.8, 3.4, 1.9), top),
-                 ((-1.9, 3.1, 5.0), (1.9, 3.1, 4.6))):
+    for a, b in ((west, top), (market, top), (flowers, top), (hall, top), (HOOKS["tea"], HOOKS["flower"])):
         kit.lantern_string(p, rng, a, b)
-    kit.bunting(p, rng, (-1.9, 3.0, 18.6), (2.1, 3.1, 17.8))
-    kit.bunting(p, rng, (4.4, 3.5, 3.4), (5.3, 3.8, -7.0))
-    for x, y, z in ((5.3, 3.8, -7.0), (-6.6, 3.9, -4.6), (-1.98, 4.0, 13.75), (2.2, 3.9, 13.6), (4.4, 3.5, 3.4),
-                    (-5.8, 3.4, 1.9), (-1.9, 3.1, 5.0), (1.9, 3.1, 4.6), (-1.9, 3.0, 18.6), (2.1, 3.1, 17.8)):
-        pole(x, y, z)
+    kit.bunting(p, rng, HOOKS["narrow"], gate)
+    kit.bunting(p, rng, flowers, market)
+    for end in POLES:
+        pole(*end)
     for x, y, z, a, col in ((1.35, bridge_height(10.3) + 0.31, 10.3, 2.4, "#e89a52"), (-2.35, 0.34, 6.25, 0.7, "#8d8794"),
                             (-3.0, TERRACE_H + 0.5, -9.52, 1.5, "#f0d9b4"), (6.4, 0.5, 7.3, 1.4, "#5d5362")):
         kit.cat(p, rng, (x, y, z), a, col)
