@@ -34,6 +34,58 @@ try shot(best, "launch", 2532, 1170, "village")
 try shot(best, "icon", 1024, 1024, "tree")
 for view in Renderer.views.keys.sorted() { try shot(best, "view-\(view)", 1688, 780, view) }
 try shot(best, "view-ipad", 1180, 820, "village")
+// Close looks for review: the villagers from both sides, each room, the west wood.
+let looks: [(String, Float, Float, Float, Float)] = [
+    ("habitant-facteur-a", -9.55, 35.05, 0.0, -0.2),
+    ("habitant-facteur-b", -10.95, 31.85, 3.14, -0.2),
+    ("habitant-boulangere-a", -12.95, 41.35, 0.0, -0.2),
+    ("habitant-boulangere-b", -14.35, 38.15, 3.14, -0.2),
+    ("habitant-jardinier-a", -4.75, 45.15, 0.0, -0.2),
+    ("habitant-jardinier-b", -6.15, 41.95, 3.14, -0.2),
+    ("habitant-meunier-a", -19.35, 44.15, 0.0, -0.2),
+    ("habitant-meunier-b", -20.75, 40.95, 3.14, -0.2),
+    ("habitant-pecheur-a", -19.85, 36.85, 0.0, -0.2),
+    ("habitant-pecheur-b", -21.25, 33.65, 3.14, -0.2),
+    ("habitant-lavandiere-a", -21.95, 40.35, 0.0, -0.2),
+    ("habitant-lavandiere-b", -23.35, 37.15, 3.14, -0.2),
+    ("habitant-allumeur-a", -16.65, 26.55, 0.0, -0.2),
+    ("habitant-allumeur-b", -18.05, 23.35, 3.14, -0.2),
+    ("habitant-balayeur-a", -10.75, 24.55, 0.0, -0.2),
+    ("habitant-balayeur-b", -12.15, 21.35, 3.14, -0.2),
+    ("habitant-horlogere-a", -11.15, 18.35, 0.0, -0.2),
+    ("habitant-horlogere-b", -12.55, 15.15, 3.14, -0.2),
+    ("piece-00", -15.7, 42.0, 0.0, -0.35),
+    ("piece-01", -8.4, 42.4, 1.57, -0.35),
+    ("piece-02", -15.5, 47.6, 0.0, -0.35),
+    ("piece-03", -7.7, 47.4, 1.57, -0.35),
+    ("piece-04", -16, 32.7, 0.0, -0.35),
+    ("piece-05", -8.5, 33.2, 1.57, -0.35),
+    ("piece-06", -1.4, 24.8, 0.0, -0.35),
+    ("piece-07", -2.4, 31.6, 1.57, -0.35),
+    ("piece-08", -20, 30.7, 0.0, -0.35),
+    ("piece-09", -24.9, 30.9, 1.57, -0.35),
+    ("piece-10", -20.3, 22.1, 0.0, -0.35),
+    ("piece-11", -25.4, 21.8, 1.57, -0.35),
+    ("piece-12", -31, 26.6, 0.0, -0.35),
+    ("piece-13", -18.9, 14.6, 1.57, -0.35),
+    ("piece-14", -13.9, 13.2, 0.0, -0.35),
+    ("piece-15", -5.4, 15, 1.57, -0.35),
+    ("piece-16", -25.2, 40.7, 0.0, -0.35),
+    ("piece-17", 0.4, 43.6, 1.57, -0.35),
+    ("piece-18", -9.6, 14.6, 0.0, -0.35),
+    ("foret-lisiere", -48, 16, -1.55, -0.12),
+    ("foret-sentier", -60, 12, -1.0, -0.12),
+    ("foret-sentier2", -70, 6, -1.15, -0.12),
+    ("foret-clairiere", -82, -1, -1.6, -0.12),
+    ("foret-fond", -100, -9, -1.0, -0.12),
+    ("foret-lapins", -66, 36.5, 0.0, -0.12),
+    ("foret-chevreuil", -82, -1, -1.57, -0.12),
+    ("foret-chevreuil2", -102, 22, -1.57, -0.12),
+]
+for (name, x, z, yaw, pitch) in looks {
+    let (image, _, _) = try best.still(width: 1266, height: 585, at: (x, z, yaw, pitch))
+    try image.writePNG(to: out.appendingPathComponent("look-\(name).png"))
+}
 // The curves side by side, on the same frames.
 for curve in ToneCurve.allCases {
     best.tone = curve
