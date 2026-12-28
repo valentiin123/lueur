@@ -63,8 +63,13 @@ fn main() {
             // Skin, face runs, coat, shadow, halo and pool.
             draws += 4 + runs;
             // What he wears: one more draw, not indexed.
-            let worn = lueur_core::accessories::build().1[u.lod[3] as usize - 1][1];
-            (tris, draws, corners) = (tris + worn / 3, draws + 1, corners + worn);
+            let (_, list, parts) = lueur_core::accessories::build();
+            let [first, worn] = parts[u.lod[3] as usize - 1];
+            // Vertices shaded: the distinct ones.
+            let mut own = list[first as usize..(first + worn) as usize].to_vec();
+            own.sort_unstable();
+            own.dedup();
+            (tris, draws, corners) = (tris + worn / 3, draws + 1, corners + own.len() as u32);
         }
         println!("{name} | {n}, {fur}, {corners}, {tris}, {draws}");
     }
@@ -105,9 +110,14 @@ fn main() {
         bytes.extend_from_slice(unsafe { std::slice::from_raw_parts((&u as *const Uniform).cast::<u8>(), size_of::<Uniform>()) });
     }
     std::fs::write(&path, bytes).expect("poses");
-    // Their accessories: nine `[first, count]`, then the vertices.
-    let (vertices, ranges) = lueur_core::accessories::build();
+    // Their accessories: nine `[first, count]`, then the triangles expanded through the indices.
+    let (vertices, list, ranges) = lueur_core::accessories::build();
     let mut acc: Vec<u8> = ranges.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
-    acc.extend_from_slice(unsafe { std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), std::mem::size_of_val(&vertices[..])) });
+    for &i in &list {
+        let v = &vertices[i as usize];
+        acc.extend(v.position.iter().flat_map(|x| x.to_le_bytes()));
+        acc.extend(v.normal.map(|x| x as u8));
+        acc.extend(v.color);
+    }
     std::fs::write(path + ".acc", acc).expect("accessories");
 }

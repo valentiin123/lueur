@@ -2666,7 +2666,7 @@ vertex PompliOut pompli_accessory_vertex(uint id [[vertex_id]], const device Pom
     PompliOut o = pompli_out(world, pompli_world(pompli_deform(x, p[1], g), p[1]), u);
     float3 c = float3(uchar3(uchar4(in.color).xyz)) / 255.0;
     o.albedo = half3(c * c);
-    o.glow = half3(0.0);
+    o.glow = half3(c * c * (float(uchar4(in.color).w) / 255.0));   // the whites' own light
     o.normal = half3(pompli_turn(float3(char4(in.normal).xyz) / 127.0, p[0]));
     o.gloss = 0.0h;
     return o;

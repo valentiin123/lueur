@@ -103,7 +103,7 @@ ACCESSORY = HEAD + """in vec3 a_position; in vec3 a_normal; in vec4 a_color;
 void main() {
     PompliPose q = p[0];
     vec3 world = pompli_world(pompli_deform(a_position, q, g), q);
-    v_albedo = (a_color.rgb / 255.0) * (a_color.rgb / 255.0); v_glow = vec3(0.0); v_gloss = 0.0;
+    v_albedo = (a_color.rgb / 255.0) * (a_color.rgb / 255.0); v_glow = v_albedo * (a_color.a / 255.0); v_gloss = 0.0;
     v_normal = pompli_turn(a_normal, q);
 """ + emit("world") + " v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0); }"
 

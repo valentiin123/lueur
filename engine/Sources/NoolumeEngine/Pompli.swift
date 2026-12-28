@@ -18,8 +18,8 @@ final class Pompli {
 
     private var states: [Int: States] = [:]
     private let geometry: MTLBuffer
-    /// The villagers' accessories (core `accessories.rs`), and `[first, count]` each.
-    private let accessories: MTLBuffer?
+    /// The villagers' accessories (core `accessories.rs`), and `[first index, count]` each.
+    private let accessories, accessoryIndices: MTLBuffer?
     private let wornRanges: [UInt32]
     private let skinVertices, skinIndices, strands, faceVertices, faceIndices, morphs: Int
     private let skinCount, skinFar, skinFarIndices, domeFar, domeFarIndices: Int
@@ -76,10 +76,12 @@ final class Pompli {
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
         }) else { throw EngineError("Pompli : géométrie") }
         geometry = buffer
-        var wornCount: UInt32 = 0
+        var (wornCount, listCount): (UInt32, UInt32) = (0, 0)
+        var list: UnsafePointer<UInt16>?
         var ranges = [UInt32](repeating: 0, count: 2 * Pompli.villagers)
-        let worn = noolume_accessories(&wornCount, &ranges)
+        let worn = noolume_accessories(&wornCount, &list, &listCount, &ranges)
         accessories = worn.flatMap { device.makeBuffer(bytes: $0, length: 20 * Int(wornCount), options: .storageModeShared) }
+        accessoryIndices = list.flatMap { device.makeBuffer(bytes: $0, length: 2 * Int(listCount), options: .storageModeShared) }
         wornRanges = ranges
         skinCount = skinIndex
         (strandCount, shapeSize) = (UInt32(strandTotal), UInt32(shape))
@@ -222,12 +224,13 @@ final class Pompli {
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: corners, instanceCount: max(kept, 1))
         // What he wears (`lod.w`: who, from 1; 0 the hero).
         var worn = 0
-        if villager != nil, let accessories {
+        if villager != nil, let accessories, let accessoryIndices {
             let who = Int(p.lod.3) - 1
             let (first, count) = (Int(wornRanges[2 * who]), Int(wornRanges[2 * who + 1]))
             e.setRenderPipelineState(near ? set.accessoryFade : set.accessory)
             e.setVertexBuffer(accessories, offset: 0, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: first, vertexCount: count)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: .uint16,
+                                    indexBuffer: accessoryIndices, indexBufferOffset: 2 * first)
             worn = count / 3
         }
         return (skinDrawn + faceDrawn) / 3 + (corners - 2) * kept + worn

@@ -156,14 +156,26 @@ fn ten_minutes_of_village_life() {
 
 #[test]
 fn everyone_wears_something_small() {
-    let (vertices, ranges) = lueur_core::accessories::build();
+    let (vertices, indices, ranges) = lueur_core::accessories::build();
     assert_eq!(size_of::<lueur_core::accessories::Vertex>(), 20);
+    println!("triangles {:?}, vertices {}", ranges.map(|r| r[1] / 3), vertices.len());
     let mut next = 0;
     for [first, count] in ranges {
         assert_eq!(first, next);
         assert!(count > 0 && count % 3 == 0 && count / 3 <= 2000, "{count}");
         next += count;
     }
-    assert_eq!(next as usize, vertices.len());
+    assert_eq!(next as usize, indices.len());
     assert!(vertices.iter().all(|v| v.position.iter().all(|x| x.abs() < 0.7)));
+}
+
+/// Indexing changes nothing: expanded, the indices give back every corner, bit for bit.
+#[test]
+fn indexed_accessories_are_the_same_triangles() {
+    let (soup, parts) = lueur_core::accessories::soup();
+    let (vertices, indices, ranges) = lueur_core::accessories::build();
+    assert_eq!((parts, soup.len()), (ranges, indices.len()));
+    let bytes = |v: &lueur_core::accessories::Vertex| (v.position.map(f32::to_bits), v.normal, v.color);
+    assert!(soup.iter().zip(&indices).all(|(a, &i)| bytes(a) == bytes(&vertices[i as usize])));
+    assert!(vertices.len() * 3 < soup.len(), "{} {}", vertices.len(), soup.len());
 }

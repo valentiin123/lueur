@@ -100,18 +100,25 @@ pub unsafe extern "C" fn noolume_villagers(
     n as u32
 }
 
-/// The villagers' accessories (core `accessories.rs`), built on the first call.
-/// Returns the vertices (20 bytes each) and writes their number, and per villager
-/// `[first, count]` to `ranges` (18 `u32`).
+/// The villagers' accessories (core `accessories.rs`), built on the first call. Returns the
+/// vertices (20 bytes each) and writes their number, the 16-bit indices and their number, and per
+/// villager `[first index, count]` to `ranges` (18 `u32`).
 ///
 /// # Safety
-/// `count` points to one `u32`, `ranges` to 18.
+/// `vertex_count` and `index_count` point to one `u32`, `indices` to one pointer, `ranges` to 18 `u32`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn noolume_accessories(count: *mut u32, ranges: *mut u32) -> *const u8 {
-    static BUILT: std::sync::OnceLock<(Vec<Vertex>, [[u32; 2]; 9])> = std::sync::OnceLock::new();
-    let (vertices, parts) = BUILT.get_or_init(build);
+pub unsafe extern "C" fn noolume_accessories(
+    vertex_count: *mut u32,
+    indices: *mut *const u16,
+    index_count: *mut u32,
+    ranges: *mut u32,
+) -> *const u8 {
+    static BUILT: std::sync::OnceLock<(Vec<Vertex>, Vec<u16>, [[u32; 2]; 9])> = std::sync::OnceLock::new();
+    let (vertices, list, parts) = BUILT.get_or_init(build);
     unsafe {
-        *count = vertices.len() as u32;
+        *vertex_count = vertices.len() as u32;
+        *indices = list.as_ptr();
+        *index_count = list.len() as u32;
         std::ptr::copy_nonoverlapping(parts.as_ptr().cast::<u32>(), ranges, 18);
     }
     vertices.as_ptr().cast()
