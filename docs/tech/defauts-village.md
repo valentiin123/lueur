@@ -55,3 +55,12 @@ fenêtres, à l'étagère ou à la couronne retirées disparaissent avec elles.
   au-delà de la face extérieure des côtés et du fond.
 - À confirmer, signalés par la vision sans mesure : chevrons du puits au-dessus
   des tuiles, roue du moulin sans palier visible, ail des étals sans ficelle.
+
+## Relecture 0.25 (28/12) : robot sur le village réuni — **non réglé**
+
+`robot_walks_the_cooked_village` échoue sur `release/025-decor`, sans plafond relevé :
+vues aveugles dehors 27 pour 26 (main construit ici : 20), dont 10 vers (9 ; 16 à 20) ;
+retours de l'œil après une image immobile dedans 76 pour 73 (main : 65), la hausse
+étant à l'étage (8 → 19). Cause non attribuée. Points dessinés dans les murs :
+911 contre 656 sur main. Sur main le robot échoue aussi (une pièce d'étage
+non atteinte, corrigée sur la branche : 33 sur 33).
