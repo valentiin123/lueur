@@ -80,6 +80,6 @@ Pire cas théorique, les 8 au niveau proche : 61 955 triangles, **non comptés**
 
 ## Limites
 - Rien vu sur iPhone ; Swift et Metal non compilés ; coût non mesuré.
-- Modèles des animaux jugés sur un aperçu OpenGL seulement (ni Metal, ni iPhone). Restent faibles : bois du chevreuil en touffe claire vers 24 m, dos voûté au broutage, broutage du lapin peu lisible.
+- Modèles des animaux jugés sur un aperçu OpenGL seulement (ni Metal, ni iPhone). Restent faibles : dos voûté au broutage, pli du genou avant du chevreuil vers l’arrière au broutage (visible de profil), broutage du lapin peu lisible.
 - Pas de son, pas de collision entre animaux ni avec les rochers.
-- À relire par un agent qui n'a pas écrit le code (règle 4).
+- Relu le 28/12 par un agent qui n’a pas écrit le code (règle 4).
