@@ -37,6 +37,12 @@ Village construit de `release/025-decor` (`e47b10f`), recuit avant/après :
 Procédural (triangles sans aire / modelés) : feuillus niveau 2 : 49/748, bouleau 52/748, grand
 arbre 129/3410, niveau 3 : 6/42 ; rocher 22/704 à 5/30 ; fleurs 25/168.
 
+Nature scannée (`cook_nature.py`, sources de `main`) : 266 413 → 262 421 triangles (−3 992), sommets
+−0,11 Mo, indices −24 ko ; 207 maillages identiques hors triangles sans aire, `closed` et les comptes
+des kits (budgets) inchangés.
+
+Non fait : GPU non mesuré, Swift et Metal non compilés (inchangés), relecture indépendante à faire.
+
 ## Preuve d'identité
 `scripts/check_slim.py avant.nvil après.nvil` : 359 maillages, 1 541 499 triangles, mêmes
 enregistrements dans le même ordre ; toutes les autres sections (sauf `PART`) identiques à l'octet.
