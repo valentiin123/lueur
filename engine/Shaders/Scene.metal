@@ -2754,7 +2754,6 @@ vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance
         o.color = kind == 1 ? float4(tone * (0.10 * p->light.w * near), 2.2)
                             : float4(0.0, 0.0, 0.0, 0.55 * near * p->extra.x);
     }
-    o.color.rgb *= p->coat.rgb;   // black for the shadow: unchanged
     o.at = corner;
     o.position = u.viewProjection * float4(world, 1);
     return o;
