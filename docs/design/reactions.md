@@ -34,9 +34,9 @@ Règle : **aucune réaction sans cause**. Restent hors table les clignements et 
 
 ## Sprint sans bouton
 - Le pouce gauche tire le stick **au-delà de sa course** : à 1,7 fois (94 points) on sprinte, on revient à la course sous 1,35 fois. Remplace l'accélération cachée après 1,5 s en ligne droite.
-- 1,6 x la vitesse de course (6,7 m/s) ; 14 m/s² jusqu'à la course, puis la vitesse (sa longueur seule) monte à 6 m/s² (environ 0,4 s) ; on tourne toujours à 14 m/s² ; freinage inchangé. L'eau ralentit.
+- 1,6 x la vitesse de course (6,7 m/s) ; 14 m/s² jusqu'à la course, puis la vitesse (sa longueur seule) monte à 6 m/s² (environ 0,4 s) ; on tourne comme à la course ; freinage inchangé. L'eau ralentit.
 - Animation au-delà de la course : buste penché, bras en arrière, poils couchés, yeux décidés, pieds levés plus haut. Les appuis restent ancrés au sol.
-- Caméra : recul jusqu'à 5,6 m et champ élargi de 4 degrés dehors (`camera-mouvement.md`), en fondu.
+- Caméra : recul jusqu'à 4,9 m (4,0 à l'arrêt) et champ élargi de 4 degrés dehors (`camera-mouvement.md`), en fondu.
 
 ## Coût par image
 Choix : une comparaison par situation, tableaux fixes, `O(1)`, aucune allocation. Habitant proche : `O(acteurs)` distances. Pose de sprint : un mélange de 48 nombres, seulement quand il sprinte. Écarté : file d'événements dynamique (allocation), recherche spatiale (moins de 20 acteurs).
