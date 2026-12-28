@@ -256,13 +256,17 @@ impl Player {
         // half of it in the air.
         let now = self.velocity[0].hypot(self.velocity[1]);
         let faster = want[0].hypot(want[1]) > now;
-        let pickup = if now < speed - 0.1 { 14.0 } else { SPRINT_PICKUP };
-        let most = if faster { pickup } else { 20.0 } * if self.grounded { dt } else { dt * 0.5 };
+        let grip = if self.grounded { dt } else { dt * 0.5 };
+        let most = if faster { 14.0 } else { 20.0 } * grip;
         let gap = [want[0] - self.velocity[0], want[1] - self.velocity[1]];
         let share = (most / gap[0].hypot(gap[1]).max(1e-6)).min(1.0);
         for (v, g) in self.velocity.iter_mut().zip(gap) {
             *v += g * share;
         }
+        // Beyond the run only the length builds gently: a turn stays as quick.
+        let cap = now.max(speed) + SPRINT_PICKUP * grip;
+        let fit = (cap / self.velocity[0].hypot(self.velocity[1]).max(1e-6)).min(1.0);
+        self.velocity = self.velocity.map(|v| v * fit);
         if let Some((x, z)) = self.way_out {
             // Over a few frames, never in one jump.
             let (dx, dz) = (x - self.x, z - self.z);
@@ -816,6 +820,20 @@ mod tests {
         assert!((go(&mut p, 30, 1.0) - 4.2).abs() < 0.05);
         assert!(go(&mut p, 30, 0.0) < 0.01);
         assert!(!p.take_bump(), "open ground");
+    }
+
+    #[test]
+    fn a_sprint_turns_as_quickly_as_the_legs_grip() {
+        let mut p = Player::new(&W);
+        p.place(&W, -40.0, -44.0, 0.0, 0.0);
+        p.sprint(true);
+        for _ in 0..120 {
+            p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
+        }
+        for _ in 0..60 {
+            p.step(&W, 1.0 / 60.0, [1.0, 0.0], [0.0, 0.0], 4.2);
+        }
+        assert!(p.velocity[0] > 6.0 && p.velocity[1].abs() < 0.3, "{:?}", p.velocity);
     }
 
     #[test]
