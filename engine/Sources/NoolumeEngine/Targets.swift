@@ -12,6 +12,7 @@ public enum DisplayMode: UInt32 {
 final class Targets {
     let mode: DisplayMode
     let width, height, outputWidth, outputHeight, samples: Int
+    let fixedExposure: Bool
     let color: MTLTexture          // what the 3D pass draws into (MSAA or not)
     let resolved: MTLTexture       // single sample, render size
     let motion, depth: MTLTexture
@@ -35,10 +36,12 @@ final class Targets {
         #endif
     }
 
-    init(device: MTLDevice, mode: DisplayMode, width: Int, height: Int, outputWidth: Int, outputHeight: Int, samples: Int) throws {
+    init(device: MTLDevice, mode: DisplayMode, width: Int, height: Int, outputWidth: Int, outputHeight: Int, samples: Int,
+         fixedExposure: Bool = false) throws {
         self.mode = mode
         (self.width, self.height, self.outputWidth, self.outputHeight) = (width, height, outputWidth, outputHeight)
         self.samples = samples
+        self.fixedExposure = fixedExposure
         let memoryless: MTLStorageMode = device.supportsFamily(.apple1) ? .memoryless : .private
 
         func texture(_ format: MTLPixelFormat, _ w: Int, _ h: Int, _ usage: MTLTextureUsage,
@@ -67,14 +70,26 @@ final class Targets {
             d.depthTextureFormat = .depth32Float
             d.motionTextureFormat = .rg16Float
             d.outputTextureFormat = Renderer.sceneFormat
-            d.isAutoExposureEnabled = true   // linear HDR, toned after the upscaler
+            // Linear HDR, toned after the upscaler. A fixed exposure of 1 is a
+            // trial (docs/tech/optim-gpu-028.md); automatic stays the default.
+            d.isAutoExposureEnabled = !fixedExposure
             guard let scaler = d.makeTemporalScaler(device: device) else { throw EngineError("no temporal scaler") }
             colorUsage.formUnion(scaler.colorTextureUsage)
             depthUsage.formUnion(scaler.depthTextureUsage)
             motionUsage.formUnion(scaler.motionTextureUsage)
             let out = try texture(Renderer.sceneFormat, outputWidth, outputHeight, scaler.outputTextureUsage.union([.shaderRead]))
             output = out
+            var exposure: MTLTexture?
+            if fixedExposure {
+                let one = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: 1, height: 1, mipmapped: false)
+                one.usage = .shaderRead
+                guard let t = device.makeTexture(descriptor: one) else { throw EngineError("no exposure texture") }
+                var value: UInt16 = 0x3C00   // 1.0 as a half float
+                t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &value, bytesPerRow: 2)
+                exposure = t
+            }
             inputs = { color, depth, motion in
+                scaler.exposureTexture = exposure
                 scaler.colorTexture = color
                 scaler.depthTexture = depth
                 scaler.motionTexture = motion
