@@ -6,7 +6,7 @@
 1. **Icône** : comme la planche `tour3/groupe-08/planche-a.png` (la tête de Pompli), mais mieux représentée, plus lumineuse, avec les nouveaux yeux et le visage plus grand (0.24 : yeux ×1,14, bouche ×1,12, joues ×1,2).
 2. **Mot « noolum »** : le style de lettres de `tour3/groupe-07/planche-a.png`, mélangé à `groupe-06` : le mot entier comme la 06, **sans le papillon**, **sans les traits sous les « o »** de la 07. Essayer des « o » qui rappellent un peu les yeux de Pompli, en restant dans le style d'écriture, et peut-être un trait léger dessous comme un sourire. Seulement si c'est beau : montrer avec et sans.
 3. **Démarrage (vidéo)** : comme la 08, une lueur rapide. Elle apparaît **sur tous les bords** de l'iPhone en même temps, blanche au bord et de moins en moins blanche vers l'intérieur, fait apparaître le titre dans un flou, puis disparaît. Animation **jamais linéaire** : lent, rapide, lent. Le rendu doit être particulièrement réussi.
-4. Autres couleurs libres, mais bien choisies. La lueur est blanche, sa teinte reste un seul réglage.
+4. Il donnera **plus tard les couleurs de la lueur** : la faire blanche pour l'instant, avec la teinte en un seul réglage. Les autres couleurs sont libres, mais bien choisies.
 5. Au tour précédent les agents ont **manqué d'originalité et de créativité** : il veut beaucoup mieux, dans sa ligne.
 
 ## Organisation
