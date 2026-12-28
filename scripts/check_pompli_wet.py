@@ -19,7 +19,7 @@ layout(location = 0) out vec4 where; layout(location = 1) out vec4 what;
 void main() { where = vec4(v_world, 1.0); what = vec4(v_albedo + 0.0 * v_normal, 1.0); }"""
 
 poses = Path(sys.argv[1]).read_bytes()
-shots = [np.frombuffer(poses, "<f4", 80, i + 16).reshape(20, 4).copy() for i in range(0, len(poses), 336)
+shots = [np.frombuffer(poses, "<f4", 84, i + 16).reshape(21, 4).copy() for i in range(0, len(poses), 352)
          if poses[i:i + 16].rstrip(b"\0").decode() in ("attente", "course", "saut", "joie", "effort")]
 states = [s for s in P.water_states(sys.argv[2]) if s[0] in ("half_in", "half_out", "full_out", "full_30s")]
 rig, skin, skin_i, strands, *_ = P.load()

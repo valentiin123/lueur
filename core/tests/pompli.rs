@@ -128,8 +128,8 @@ fn cost() {
 
 #[test]
 fn the_uniform_is_what_the_header_declares() {
-    // `NoolumePompli`: 20 float4.
-    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 20 * 16);
+    // `NoolumePompli`: 21 float4.
+    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 21 * 16);
 }
 
 #[test]

@@ -239,6 +239,103 @@ fn land(p: &mut Pose, t: f32, hard: f32) {
     p[BLINK] = p[BLINK].max(0.9 * hard * pulse(t, 0.0, 0.25));
 }
 
+// ---------------------------------------------------------------- villagers
+/// What a villager does at a stop, with no tool in hand: the gesture tells the job.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gesture {
+    /// Between two tasks: looks around.
+    #[default]
+    Look,
+    Deliver,
+    Knead,
+    Water,
+    Carry,
+    Fish,
+    Wash,
+    Light,
+    Sweep,
+    Wind,
+}
+
+/// A villager follows his routine instead of his own moods.
+#[derive(Clone, Copy, Debug)]
+pub struct Script {
+    /// Where the routine has him face, in the walker's convention.
+    pub heading: f32,
+    /// The gesture, while standing at a stop.
+    pub busy: Option<Gesture>,
+}
+
+/// A villager's light: share of the hero's and its warm white
+/// (`village-pomplis.json`, `lueur`), so that his coat keeps its colour.
+const VILLAGER_GLOW: (f32, [f32; 3]) = (0.55, [1.0, 0.93, 0.85]);
+
+/// Seconds to take up a gesture or to leave it.
+const TAKE_UP: f32 = 0.3;
+
+fn task(g: Gesture, t: f32) -> Pose {
+    let mut p = calm(CALM, t, 1.0);
+    let wave = |hz: f32| (TAU * hz * t).sin();
+    match g {
+        Gesture::Look => {
+            let s = wave(0.22);
+            (p[GAZE_X], p[ROLL]) = (0.007 * s, 0.05 * s);
+            both(&mut p, REST, FWD);
+        }
+        Gesture::Deliver => {
+            // Holds the letter out, nods.
+            (p[LEAN_Y], p[SQUASHED]) = (-0.03 - 0.02 * wave(0.7), 1.0 + 0.02 * wave(1.4));
+            arms(&mut p, [REST, FWD, 0.0], [34.0, 88.0 + 8.0 * wave(0.7), 0.0]);
+        }
+        Gesture::Knead => {
+            let s = wave(1.3);
+            (p[LEAN_Y], p[SQUASHED], p[GAZE_Y]) = (-0.075, 0.96 + 0.06 * s.abs(), -0.005);
+            arms(&mut p, [22.0, 66.0 + 20.0 * s, 0.0], [22.0, 66.0 - 20.0 * s, 0.0]);
+        }
+        Gesture::Water => {
+            // One arm out, tipping slowly over the rows.
+            let s = wave(0.35);
+            (p[LEAN_Y], p[ROLL], p[GAZE_Y]) = (-0.05, 0.08 + 0.05 * s, -0.005);
+            arms(&mut p, [REST, FWD, 0.0], [58.0 + 10.0 * s, 62.0, 0.0]);
+        }
+        Gesture::Carry => {
+            // A sack held against him, set down and taken again.
+            let s = smooth(0.5 + wave(0.45));
+            (p[SQUASHED], p[LEAN_Y]) = (0.92 + 0.08 * s, -0.08 * (1.0 - s));
+            both(&mut p, 26.0, 44.0 + 40.0 * s);
+        }
+        Gesture::Fish => {
+            // Still, the rod held forward; now and then a lift.
+            let tug = pulse(t % 6.0, 4.6, 0.7);
+            (p[LEAN_Y], p[GAZE_Y], p[BLINK]) = (0.02 * tug, -0.004, 0.18);
+            arms(&mut p, [18.0, 62.0 + 40.0 * tug, 0.0], [18.0, 76.0 + 40.0 * tug, 0.0]);
+        }
+        Gesture::Wash => {
+            let s = wave(1.7);
+            (p[LEAN_Y], p[SQUASHED], p[GAZE_Y]) = (-0.085, 0.90 + 0.02 * s, -0.007);
+            both(&mut p, 24.0 + 12.0 * s, 58.0 + 10.0 * s);
+        }
+        Gesture::Light => {
+            // Reaches up to the lamp, looking at it.
+            let s = smooth(0.5 + wave(0.3));
+            (p[LEAN_Y], p[GAZE_Y], p[SQUASHED]) = (0.05 * s, 0.006 * s, 1.0 + 0.09 * s);
+            arms(&mut p, [REST, FWD, 0.0], [REST + 122.0 * s, FWD + 16.0 * s, 0.0]);
+        }
+        Gesture::Sweep => {
+            let s = wave(0.85);
+            (p[LEAN_Y], p[ROLL], p[GAZE_X]) = (-0.055, 0.09 * s, 0.006 * s);
+            arms(&mut p, [30.0 - 26.0 * s, 52.0, 0.0], [30.0 + 26.0 * s, 52.0, 0.0]);
+        }
+        Gesture::Wind => {
+            // Turns the big key: one arm going round.
+            let (s, c) = (TAU * 0.6 * t).sin_cos();
+            (p[LEAN_Y], p[ROLL]) = (-0.02, 0.03 * s);
+            arms(&mut p, [REST, FWD, 0.0], [70.0 + 36.0 * s, 56.0 + 36.0 * c, 0.0]);
+        }
+    }
+    p
+}
+
 // ---------------------------------------------------------------- reactions
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reaction {
@@ -445,6 +542,8 @@ pub struct Uniform {
     pub extra: [f32; 4],
     /// x: how far skin and eyes are folded onto their far mesh (0..1); y: face groups to draw.
     pub lod: [f32; 4],
+    /// Colour of the coat (linear multiplier; white for the hero).
+    pub coat: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -538,6 +637,15 @@ pub struct Pompli {
     pub around: Room,
     pub uniform: Uniform,
     pub previous: Uniform,
+    /// Model metres to world metres.
+    scale: f32,
+    coat: [f32; 3],
+    /// Share of the hero's inner light, and its colour when not his own.
+    glow: (f32, Option<[f32; 3]>),
+    /// Set for a villager.
+    pub script: Option<Script>,
+    /// The gesture under way and how far it is taken up.
+    busy: (Gesture, f32),
 }
 
 impl Default for Pompli {
@@ -577,6 +685,11 @@ impl Default for Pompli {
             around: Room::default(),
             uniform: Uniform::default(),
             previous: Uniform::default(),
+            scale: SCALE,
+            coat: [1.0; 3],
+            glow: (1.0, None),
+            script: None,
+            busy: (Gesture::Look, 0.0),
         }
     }
 }
@@ -588,12 +701,35 @@ fn sprint_share(speed: f32) -> f32 {
 
 /// Cycles per second of the steps, length of a cycle and share of it on one foot.
 pub fn gait(speed: f32) -> (f32, f32) {
+    gait_sized(speed, SCALE)
+}
+
+fn gait_sized(speed: f32, scale: f32) -> (f32, f32) {
     let cadence = (1.5 + 0.55 * speed).min(3.8);
     let length = (speed / cadence).max(0.25);
-    (length, (2.0 * REACH * SCALE / length).min(0.5))
+    (length, (2.0 * REACH * scale / length).min(0.5))
 }
 
 impl Pompli {
+    /// A Pompli of the village. `rank` sets him out of step with the others
+    /// (breath, blinks).
+    pub fn villager(scale: f32, coat: [f32; 3], rank: u32) -> Self {
+        Self {
+            scale,
+            coat,
+            glow: (VILLAGER_GLOW.0, Some(VILLAGER_GLOW.1)),
+            time: 1.7 * rank as f32,
+            seed: 0x9e37_79b9 ^ (rank + 1).wrapping_mul(0x0100_0193),
+            blink: (0.4 + 0.37 * rank as f32, 1.0),
+            ..Self::default()
+        }
+    }
+
+    /// Out of view: the next frame starts afresh, with no motion from before.
+    pub fn forget(&mut self) {
+        self.last = None;
+    }
+
     /// Plays `r` at once (previews and tests); the game calls `notice`.
     pub fn react(&mut self, r: Reaction) {
         self.start(r, 0);
@@ -702,22 +838,25 @@ impl Pompli {
     fn steps(&mut self, dt: f32, input: &Input, moved: [f32; 2], turned: f32, run_share: f32) {
         let (sin, cos) = self.yaw.sin_cos();
         let dist = moved[0].hypot(moved[1]);
-        let walking = self.speed > 0.15 && !input.airborne;
-        let (length, duty) = gait(self.speed);
+        let travelling = self.speed > 0.15;
+        // A villager also steps when he turns on the spot.
+        let walking = !input.airborne && (travelling || self.script.is_some() && turned.abs() > 1e-4);
+        let (length, duty) = gait_sized(self.speed, self.scale);
+        let scale = self.scale;
         if walking {
             // Turning on the spot moves the hips too: step as fast as they go,
             // or a bearing foot is dragged in a tight turn.
-            self.phase = (self.phase + (dist + turned.abs() * HOME * SCALE) / length).fract();
+            self.phase = (self.phase + (dist + turned.abs() * HOME * scale) / length).fract();
         }
         // The feet bear where they are drawn, narrowed with the rest of him.
-        let unit = SCALE * self.drawn_width();
+        let unit = scale * self.drawn_width();
         let dir = if dist > 1e-5 { [moved[0] / dist, moved[1] / dist] } else { [sin, cos] };
         for (i, foot) in self.feet.iter_mut().enumerate() {
             let side = if i == 0 { -1.0 } else { 1.0 };
             // Model x is the engine's left-right, model y is backwards.
             let home = [input.at[0] + cos * side * HOME * unit, input.at[1], input.at[2] - sin * side * HOME * unit];
             let local = |w: V3| -> V3 {
-                let d: V3 = std::array::from_fn(|c| (w[c] - home[c]) / if c == 1 { SCALE } else { unit });
+                let d: V3 = std::array::from_fn(|c| (w[c] - home[c]) / if c == 1 { scale } else { unit });
                 [cos * d[0] - sin * d[2], -(sin * d[0] + cos * d[2]), d[1].clamp(-0.05, 0.05)]
             };
             if input.airborne {
@@ -742,11 +881,12 @@ impl Pompli {
             }
             let p = (self.phase + 0.5 * i as f32).fract();
             // Where the support starts: half of its travel ahead of the hip.
-            let half = 0.5 * duty * length;
+            let stride = if travelling { length } else { 0.0 };
+            let half = 0.5 * duty * stride;
             let ahead = [home[0] + dir[0] * half, home[1], home[2] + dir[1] * half];
             if p < duty {
                 let anchor = *foot.anchor.get_or_insert_with(|| {
-                    let back = p * length;
+                    let back = p * stride;
                     [ahead[0] - dir[0] * back, ahead[1], ahead[2] - dir[1] * back]
                 });
                 let o = local(anchor);
@@ -778,7 +918,8 @@ impl Pompli {
         self.last = Some(input.at);
         let moved = if teleport { [0.0; 2] } else { moved };
         if teleport {
-            (self.yaw, self.speed, self.rise, self.feet) = (PI - input.view_yaw, 0.0, 0.0, Default::default());
+            let yaw = self.script.map_or(PI - input.view_yaw, |s| s.heading);
+            (self.yaw, self.speed, self.rise, self.feet) = (yaw, 0.0, 0.0, Default::default());
             // Where he appears is not something he enters.
             (self.in_water, self.inside, self.near) = (input.at[1] < WATER_LEVEL - 0.08, input.indoor > 0.7, input.resident);
             self.director.clear();
@@ -793,7 +934,11 @@ impl Pompli {
         if dt > 0.0 {
             let now = moved[0].hypot(moved[1]) / dt;
             self.speed += (now - self.speed) * (1.0 - (-dt * 12.0).exp());
-            if now > 0.3 {
+            if let Some(s) = self.script {
+                // The walker turns him, at its own rate.
+                turned = (s.heading - self.yaw + PI).rem_euclid(TAU) - PI;
+                self.yaw = s.heading;
+            } else if now > 0.3 {
                 let want = moved[0].atan2(moved[1]);
                 let gap = (want - self.yaw + PI).rem_euclid(TAU) - PI;
                 let most = 12.0 * dt;
@@ -820,7 +965,9 @@ impl Pompli {
             self.landed = (0.0, hard);
         }
         self.was_airborne = input.airborne;
-        self.mood(dt, input, moving, landed);
+        if self.script.is_none() {
+            self.mood(dt, input, moving, landed);
+        }
 
         let walk_share = smooth((self.speed - 0.1) / 0.6);
         let run_share = smooth((self.speed - 2.0) / 1.4);
@@ -830,7 +977,7 @@ impl Pompli {
         self.steps(dt, &shown, moved, turned, run_share);
 
         // Targets: standing, walking, running, then the air and the reaction.
-        let (_, duty) = gait(self.speed);
+        let (_, duty) = gait_sized(self.speed, self.scale);
         let w = TAU * (self.phase - 0.5 * duty - 0.25);
         let mut pose = idle(self.time);
         if walk_share > 0.0 {
@@ -841,6 +988,18 @@ impl Pompli {
                 blend(&mut steps, &sprint(w, self.time), fast);
             }
             blend(&mut pose, &steps, walk_share);
+        }
+        if let Some(s) = self.script {
+            if let Some(g) = s.busy {
+                self.busy.0 = g;
+            }
+            let goal = f32::from(u8::from(s.busy.is_some()));
+            // Coming into view, he is already at it.
+            let step = if teleport { 1.0 } else { dt / TAKE_UP };
+            self.busy.1 += (goal - self.busy.1).clamp(-step, step);
+            if self.busy.1 > 0.0 {
+                blend(&mut pose, &task(self.busy.0, self.time), smooth(self.busy.1));
+            }
         }
         let stance = 1.0 - walk_share;
         if self.fading.2 > 0.0 {
@@ -873,7 +1032,7 @@ impl Pompli {
 
         // Springs, at their own step; the body feels the vertical acceleration.
         let height = pose[HOP];
-        let v = vertical / SCALE + if dt > 0.0 { (height - self.hop) / dt } else { 0.0 };
+        let v = vertical / self.scale + if dt > 0.0 { (height - self.hop) / dt } else { 0.0 };
         self.hop = height;
         let rise = self.rise + (v - self.rise) * (1.0 - (-dt / 0.03).exp());
         let acc = if dt > 0.0 && !teleport { ((rise - self.rise) / dt).clamp(-40.0, 40.0) } else { 0.0 };
@@ -904,7 +1063,7 @@ impl Pompli {
         let (sin, cos) = self.yaw.sin_cos();
         let distance = (0..3).map(|c| (eye[c] - input.at[c]).powi(2)).sum::<f32>().sqrt();
         let (count, widen) = level(distance, strands);
-        let lift = [0.0, 0.25 * SCALE, 0.0];
+        let lift = [0.0, 0.25 * self.scale, 0.0];
         let middle = (0..3).map(|c| (eye[c] - input.at[c] - lift[c]).powi(2)).sum::<f32>().sqrt();
         // Short of room the arms come in first; the body hardly narrows.
         let wide = self.room[2];
@@ -938,7 +1097,7 @@ impl Pompli {
             [o[0], o[1], o[2] - if input.airborne { 0.0 } else { pose[HOP] }, w]
         };
         let next = Uniform {
-            root: [input.at[0], input.at[1], input.at[2], SCALE],
+            root: [input.at[0], input.at[1], input.at[2], self.scale],
             turn: [sin, cos, self.time, count],
             shape: [sq, pose[LEAN_X], pose[LEAN_Y], pose[ROLL]],
             body: [pose[HOP], pose[SPLAY], pose[HAIR_LAG] + self.pos[8], pose[HAIR_SIDE]],
@@ -948,14 +1107,20 @@ impl Pompli {
             look: [pose[GAZE_X], pose[GAZE_Y], pose[EYE_ASYM], pose[BLUSH] * CHEEKS],
             props: [pose[SWEAT], pose[ZZZ], pose[SPARK], pose[CHEVRON]],
             mouth: [a as f32, b as f32, share, pose[MOUTH_SIZE] * MOUTH_SCALE],
-            light: [pose[TINT], pose[TINT + 1], pose[TINT + 2], pose[LIGHT] + GLOW_LIFT],
+            light: {
+                let [r, g, b] = self.glow.1.unwrap_or([pose[TINT], pose[TINT + 1], pose[TINT + 2]]);
+                // The villagers keep their share of the hero's light, lift included.
+                [r, g, b, (pose[LIGHT] + GLOW_LIFT) * self.glow.0]
+            },
             halo: [pose[LIGHT_DZ], pose[LIGHT_SIZE], input.ground, widen],
             // Gone at 0.45 m from the eye to his middle, whole from 0.9 m.
             extra: [smooth((middle - 0.45) / 0.45), input.indoor, (input.at[1] - input.ground).max(0.0), strands as f32],
             lod: [fold(distance), 0.0, 0.0, 0.0],
+            // w: 1 for a villager, whose halo and pool are warm white, not the hero's orange.
+            coat: [self.coat[0], self.coat[1], self.coat[2], f32::from(u8::from(self.script.is_some()))],
         };
         let mut next = next;
-        let head = [input.at[0], input.at[1] + 0.25 * SCALE, input.at[2]];
+        let head = [input.at[0], input.at[1] + 0.25 * self.scale, input.at[2]];
         let to: V3 = std::array::from_fn(|c| eye[c] - head[c]);
         let away = (sin * to[0] + cos * to[2]) / to.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
         next.lod[1] = f32::from(groups(&next, away));
@@ -971,9 +1136,9 @@ impl Pompli {
         let (x, y) = ((side * HOME + u.feet[i][0]) * wide, u.feet[i][1] * wide);
         let (sin, cos) = (u.turn[0], u.turn[1]);
         [
-            u.root[0] + (cos * x - sin * y) * SCALE,
-            u.root[1] + self.feet[i].offset[2] * SCALE,
-            u.root[2] + (-sin * x - cos * y) * SCALE,
+            u.root[0] + (cos * x - sin * y) * self.scale,
+            u.root[1] + self.feet[i].offset[2] * self.scale,
+            u.root[2] + (-sin * x - cos * y) * self.scale,
         ]
     }
 
