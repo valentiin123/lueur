@@ -118,6 +118,8 @@ impl World {
             * smoothstep(20.0, 48.0, d0)
             * smoothstep(0.9, 2.4, h)
             * (1.0 - smoothstep(75.0, 110.0, h));
+        // The west wood stands over it, its own ragged edge and openings.
+        let forest = forest + (super::forest::shape(x, z, forest) - forest) * smoothstep(0.9, 2.4, h);
         let dry = smoothstep(-0.05, 0.4, b.fbm::<3>(parched));
         // The beach comes and goes: wide coves, then grass down to the water.
         let sand = 1.0

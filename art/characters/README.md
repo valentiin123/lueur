@@ -7,6 +7,7 @@ pip install numpy pillow scipy scikit-image fast-simplification meshoptimizer   
 python3 art/characters/hero.py                                       # build/hero.glb, build/hero_lod1.glb
 xvfb-run -a python3 art/characters/residents.py                              # build/res_*.glb et res_*_lod1..5.glb
 python3 art/characters/animals.py                                    # build/animal_*.glb et animal_*_lod1.glb
+python3 art/characters/wild.py                                       # build/animal_{rabbit,deer}*.glb (forêt, docs/design/carte.md)
 xvfb-run -a python3 art/characters/board.py DOSSIER                  # planches des habitants
 xvfb-run -a python3 art/characters/preview.py out.png hero.glb:idle:0:30
 ```

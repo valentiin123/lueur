@@ -108,7 +108,7 @@ jobs:
           mkdir -p app/Generated
           $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
           date
-          for part in hero residents animals; do
+          for part in hero residents animals wild; do
             xvfb-run -a $v/python art/characters/$part.py | tail -3 # residents: hidden triangles need OpenGL
           done
           $v/python scripts/cook_characters.py
