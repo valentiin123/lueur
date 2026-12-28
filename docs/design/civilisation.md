@@ -152,6 +152,15 @@ Pour le moteur et la caméra :
 
 **Fenêtres et niveaux** : `check.py --windows` échoue si la pièce mure une fenêtre de façade (portail de `interiors`). Le 25/12, il a révélé que les fenêtres des étages étaient percées à la mauvaise hauteur (corrigé dans `upstairs.py`).
 
+### 3.9 Habillage intérieur (`joinery.py`, retour du 27/12)
+Le mur intérieur n'est plus la façade : soubassement par métier (lames, panneaux, carreaux ou pierre), enduit ou toile peinte au-dessus (rayures, semis, frise), corniche, encadrements et appuis de fenêtre, rideaux là où la place existe, entrait et jambes de force, bougies et objets du métier sur les pans libres. Aucune texture en plus, aucune boîte de collision en plus, végétation et instances inchangées (comparé à `main`).
+
+Coût compté le 27/12 (19 pièces, non mesuré sur appareil) : 416 166 → 537 307 triangles (+29 %), 17,8 → 24,0 Mo cuits (+35 %, 28 o par sommet et 12 o par triangle). Pire pièce : auberge, 42 546 → 61 597 triangles, 1,78 → 2,62 Mo. Tout est dans le maillage `in_*` existant, donc chargé à 14 m comme avant.
+
+`check.py` complet le 28/12 : aucune faute. Vues intérieures de l’aperçu : +2,9 % de triangles en moyenne. `houses.py` non modifié. Aperçus avant/après : Drive, `02-art/rendus/interieurs/`.
+
+Pas tenu : à 0,90 m de large, 11 pièces sur 19 n'ont pas de chemin de la porte à leur milieu (identique sur `main`).
+
 ## 4. Règles de rendu attendues
 1. Grappe dont la boîte est à plus de `cluster_distance` (8 m) : dessiner `mesh`, ne pas dessiner ses `members`.
 2. Sinon, par instance : LOD1 au-delà de `lod_distance` (hystérésis 1,5 m), rien au-delà de `max_distance`. Distance au point le plus proche de la boîte.
