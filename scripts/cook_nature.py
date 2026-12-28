@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from cook_village import VERTEX, astcenc, read_glb, texture, unit_bytes
+from cook_village import VERTEX, astcenc, read_glb, slim, texture, unit_bytes
 from pack_assets import pack_file
 
 ARRAYS = ["opaque_1024", "opaque_512", "cutout_1024", "cutout_512"]
@@ -101,10 +101,12 @@ def main():
         v["extra"][:, 0] = np.round(uv2[:, 1] if foliage else uv2[:, 0])
         if foliage:
             v["extra"][:, 1] = np.clip(np.round(uv2[:, 0] * 255), 0, 255)
-        tris = g["indices"]
+        is_closed = closed(position, g["indices"])
+        _, v, tris = slim(v, g["indices"])
+        n = len(v)
         wide = n > 0xFFFF
         indices.extend(b"\0" * (-len(indices) % 4))
-        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide, "closed": closed(position, tris),
+        meshes.append({"vertex": total, "index": len(indices), "count": len(tris), "wide": wide, "closed": is_closed,
                        "low": [float(x) for x in low], "size": [float(x) for x in high - low],
                        "array": ARRAYS.index(info["array"])})
         indices.extend(tris.astype("<u4" if wide else "<u2").tobytes())

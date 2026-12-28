@@ -20,6 +20,9 @@ pub struct Vertex {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// Triangles as modelled, before those without area are left out: what the
+    /// budgets count, so that they choose the same distances.
+    pub modelled: u32,
 }
 
 struct Rng(u32);
@@ -71,6 +74,20 @@ fn b(v: f32) -> u8 {
 }
 
 impl Mesh {
+    /// Leaves out the triangles with two corners that no shader can tell apart
+    /// (the poles of a lump): no area, so no pixel and no shadow. O(triangles),
+    /// once per mesh (docs/tech/optim-decor-026.md).
+    fn drop_flat(&mut self) {
+        self.modelled = self.indices.len() as u32 / 3;
+        let v = &self.vertices;
+        let same = |a: u32, b: u32| {
+            let (a, b) = (&v[a as usize], &v[b as usize]);
+            (a.position, a.normal, a.color, a.extra) == (b.position, b.normal, b.color, b.extra)
+        };
+        let drawn = self.indices.chunks_exact(3).filter(|t| !(same(t[0], t[1]) || same(t[1], t[2]) || same(t[0], t[2])));
+        self.indices = drawn.flatten().copied().collect();
+    }
+
     fn vertex(&mut self, position: V, normal: V, color: V, sway: f32, leaf: f32, ao: f32) -> u32 {
         self.vertices.push(Vertex {
             position,
@@ -392,14 +409,16 @@ pub const LODS: u32 = 4;
 /// Mesh of one species (see `meadow`: 0-2 trees, 3 great tree, 4 rock, 5-8
 /// flowers, 9 bush, 10 reed) at one level of detail (0 finest).
 pub fn mesh(species: u32, lod: u32) -> Mesh {
-    match species {
+    let mut m = match species {
         1 => conifer(lod),
         0 | 2 | 3 => broadleaf(species, lod),
         4 => rock(lod.min(2)),
         5..=8 => flower(species - 5),
         9 => bush(lod.min(1)),
         _ => reed(),
-    }
+    };
+    m.drop_flat();
+    m
 }
 
 #[cfg(test)]
@@ -417,6 +436,20 @@ mod tests {
                 assert!(m.vertices.iter().all(|v| v.position.iter().chain(&v.normal).all(|f| f.is_finite())));
                 assert!(m.indices.len() <= last);
                 last = m.indices.len();
+            }
+        }
+    }
+
+    #[test]
+    fn only_triangles_without_area_are_left_out() {
+        for species in 0..11 {
+            for lod in 0..LODS {
+                let m = mesh(species, lod);
+                assert!(m.indices.len() / 3 <= m.modelled as usize);
+                for t in m.indices.chunks(3) {
+                    let p = |i: usize| m.vertices[t[i] as usize].position;
+                    assert!(p(0) != p(1) || m.vertices[t[0] as usize].normal != m.vertices[t[1] as usize].normal);
+                }
             }
         }
     }

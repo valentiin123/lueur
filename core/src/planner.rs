@@ -509,7 +509,7 @@ impl Planner {
                 let mut info = SpeciesInfo { triangles: [0; 4], vertices: [0; 4], height: 0.0, radius: 0.0, boxes: [[[0.0; 3]; 2]; 4] };
                 for lod in 0..flora::LODS {
                     let m = flora::mesh(s, lod);
-                    info.triangles[lod as usize] = m.indices.len() as u32 / 3;
+                    info.triangles[lod as usize] = m.modelled;
                     info.vertices[lod as usize] = m.vertices.len() as u32;
                     let ends = &mut info.boxes[lod as usize];
                     *ends = [[f32::MAX; 3], [f32::MIN; 3]];
