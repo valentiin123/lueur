@@ -71,4 +71,4 @@
 | Village de Pomplis (couleurs, noms, identités, tâches) | un seul système (feat/village-pomplis-2 b893aca), 45 000 mèches pour neuf, non compilé ; à relire, puis réunir avec la 0.24 ; surveiller la chauffe | à relire |
 | Identité de marque, 2e série (icône 08, lettres 07+06, démarrage en vidéo, duos, votes) | jury rendu, montage présenté ; attend le choix de Valentin (résultat dans marque2-brief.md) | Valentin |
 | 0.24.0 : visage, lumière, caméra | livrée (f38fc00), non essayée sur iPhone | terminé |
-| Relecture des branches rendues puis 0.25, optimisation GPU et mémoire | lancées : deleg_75a0d547 ; 0.25 à compiler après les verdicts | 4 relecteurs, 2 optimiseurs |
+| 0.25 : lots relus (contrôles, Pomplis, jeu et son, mémoire, essai GPU) ; décor refusé par le robot ; contrôle intérieur assoupli à rétablir | lancés : deleg_4682695b (compilation 0.25, robot intérieur, décor) | 3 agents |
