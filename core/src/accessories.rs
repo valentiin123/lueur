@@ -167,10 +167,10 @@ fn wear(m: &mut Mesh, routine: &str) {
         // Clockmaker: big round golden glasses.
         "tictac" => {
             for side in [-1.0, 1.0] {
-                m.ring([side * 0.062, -0.196, 0.276], [0.052, 0.0, 0.0], [0.0, 0.0, 0.052], 0.008, 20, 0xe0ac3a, 0xe0ac3a);
-                m.tube([side * 0.114, -0.196, 0.28], [side * 0.19, -0.075, 0.285], 0.006, 0.006, 0xe0ac3a);
+                m.ring([side * 0.062, -0.196, 0.286], [0.044, 0.0, 0.0], [0.0, 0.0, 0.044], 0.008, 20, 0xe0ac3a, 0xe0ac3a);
+                m.tube([side * 0.106, -0.196, 0.29], [side * 0.19, -0.075, 0.285], 0.006, 0.006, 0xe0ac3a);
             }
-            m.tube([-0.016, -0.198, 0.286], [0.016, -0.198, 0.286], 0.006, 0.006, 0xe0ac3a);
+            m.tube([-0.018, -0.198, 0.294], [0.018, -0.198, 0.294], 0.006, 0.006, 0xe0ac3a);
         }
         _ => unreachable!("routine without accessory"),
     }
