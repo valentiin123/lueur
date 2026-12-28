@@ -10,5 +10,8 @@ Iphone, ipad, square, meadow : aucun rendu cassé vu à l'œil. **Non prouvé** 
 
 ## Fusion de `relecture/decor-026`
 `engine/Tests` et `art/` identiques à `b234221`.
-- Cœur, village installé, `ROBOT_MOVES=1` : 166 réussis, 1 ignoré (suite principale) ; FFI : 5 réussis.
-- `art/village/check.py` : **échoue**, une paire de triangles coplanaires dans `mesh/in_h_long_o.glb` (49772, 49775). Le reste passe. La fusion ne touche pas `art/`. La relecture du décor le disait réussi sur les mêmes sources d'art : écart non expliqué.
+- Cœur, village installé : 164 réussis, 1 ignoré (suite principale, robot exclu) ; robot complet, sans `ROBOT_MOVES` : passe ; FFI : 5 réussis.
+- `art/village/check.py` : réussi (0 paire coplanaire, 0 pièce flottante).
+
+## L'échec coplanaire de `in_h_long_o.glb`
+Cause : la construction, pas l'art. Sans `xvfb-run`, `hidden.py` n'obtient pas de contexte OpenGL (`XOpenDisplay: cannot open display`) et ne retire aucun triangle caché. Reconstruit comme en CI (`xvfb-run`, `PYTHONPATH=scripts/ci_python`) : la paire disparaît. Rien à corriger dans l'art.
