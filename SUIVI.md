@@ -72,3 +72,4 @@
 | Identité de marque, 2e série (icône 08, lettres 07+06, démarrage en vidéo, duos, votes) | jury rendu, montage présenté ; attend le choix de Valentin (résultat dans marque2-brief.md) | Valentin |
 | 0.24.0 : visage, lumière, caméra | livrée (f38fc00), non essayée sur iPhone | terminé |
 | 0.25 : lots relus (contrôles, Pomplis, jeu et son, mémoire, essai GPU) ; décor refusé par le robot ; contrôle intérieur assoupli à rétablir | lancés : deleg_4682695b (compilation 0.25, robot intérieur, décor) | 3 agents |
+| 0.25.0 (25) : contrôles, Pomplis, jeu et son, mémoire, essai exposition MetalFX ; halo des habitants blanc tiède ; indoor_view bloquant (décor exclu) | livrée (c0ddd0a, run 52226060174), non essayée sur iPhone ; référence square et shaders de référence refaits (changements voulus), seuils inchangés | terminé |
