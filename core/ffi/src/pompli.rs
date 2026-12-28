@@ -24,7 +24,12 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
             [dx, dz, wide]
         })
     });
+    let bump = h.game.player.take_bump();
+    let player = &h.game.player;
+    let resident = h.cast.as_ref().and_then(|c| c.resident_near([x, foot, z], 1.6));
     let input = Input {
+        bump,
+        resident,
         room,
         at: [x, foot, z],
         view_yaw: player.yaw,

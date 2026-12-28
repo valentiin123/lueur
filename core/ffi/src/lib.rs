@@ -297,6 +297,7 @@ pub unsafe extern "C" fn noolume_look_speed(h: *const Handle) -> f32 {
 pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> Frame {
     let (h, input) = unsafe { (&mut *h, &*input) };
     h.push = input.stick[0].hypot(input.stick[1]);
+    h.game.player.sprint(h.touches.sprinting());
     let s = h.game.frame(input);
     let p = &h.game.plan;
     Frame {
