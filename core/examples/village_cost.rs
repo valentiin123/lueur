@@ -113,7 +113,7 @@ fn main() {
     // Their accessories: nine `[first, count]`, then the triangles expanded through the indices.
     let (vertices, list, ranges) = lueur_core::accessories::build();
     let mut acc: Vec<u8> = ranges.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
-    for &i in &list {
+    for &i in list {
         let v = &vertices[i as usize];
         acc.extend(v.position.iter().flat_map(|x| x.to_le_bytes()));
         acc.extend(v.normal.map(|x| x as u8));

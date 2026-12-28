@@ -1,7 +1,7 @@
 //! Pompli for the engine: the numbers his shaders read (`lueur_core::pompli`).
 
 use crate::Handle;
-use lueur_core::accessories::{Vertex, build};
+use lueur_core::accessories::build;
 use lueur_core::pompli::{HALF, Input, Pompli, Uniform};
 use lueur_core::village;
 use lueur_core::villagers::{Around, COUNT, Crowd};
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn noolume_villagers(
     n as u32
 }
 
-/// The villagers' accessories (core `accessories.rs`), built on the first call. Returns the
+/// The villagers' accessories (core `accessories.rs`), cooked into the library. Returns the
 /// vertices (20 bytes each) and writes their number, the 16-bit indices and their number, and per
 /// villager `[first index, count]` to `ranges` (18 `u32`).
 ///
@@ -113,8 +113,7 @@ pub unsafe extern "C" fn noolume_accessories(
     index_count: *mut u32,
     ranges: *mut u32,
 ) -> *const u8 {
-    static BUILT: std::sync::OnceLock<(Vec<Vertex>, Vec<u16>, [[u32; 2]; 9])> = std::sync::OnceLock::new();
-    let (vertices, list, parts) = BUILT.get_or_init(build);
+    let (vertices, list, parts) = build();
     unsafe {
         *vertex_count = vertices.len() as u32;
         *indices = list.as_ptr();

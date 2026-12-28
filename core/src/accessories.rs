@@ -20,6 +20,6 @@ pub(crate) const fn v(position: [f32; 3], n: [i8; 3], color: [u8; 4]) -> Vertex 
 }
 
 /// Vertices, 16-bit indices and `[first index, count]` per villager (`VILLAGERS` order).
-pub fn build() -> (Vec<Vertex>, Vec<u16>, [[u32; 2]; COUNT]) {
-    (VERTICES.to_vec(), INDICES.to_vec(), RANGES)
+pub fn build() -> (&'static [Vertex], &'static [u16], [[u32; 2]; COUNT]) {
+    (VERTICES, INDICES, RANGES)
 }

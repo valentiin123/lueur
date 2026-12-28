@@ -170,3 +170,10 @@ fn everyone_wears_something_small() {
     assert!(indices.iter().all(|&i| usize::from(i) < vertices.len()));
     assert!(vertices.iter().all(|v| v.position.iter().all(|x| x.abs() < 0.7)));
 }
+
+/// The cooked table is served where it lies: no copy of it kept on the heap.
+#[test]
+fn accessories_are_not_copied() {
+    let (a, b) = (lueur_core::accessories::build(), lueur_core::accessories::build());
+    assert!(std::ptr::eq(a.0.as_ptr(), b.0.as_ptr()) && std::ptr::eq(a.1.as_ptr(), b.1.as_ptr()));
+}
