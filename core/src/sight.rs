@@ -3,7 +3,7 @@
 //! floors, ceilings, stairs and furniture all count, on any number of levels.
 //! A sweep reads a few tens of bytes and allocates nothing.
 
-use super::{LEVEL, ORIGIN, Reader, Site};
+use super::{Block, LEVEL, ORIGIN, Reader, Site};
 use crate::math::V3;
 use crate::world::noise::smoothstep;
 
@@ -174,27 +174,12 @@ impl Site {
         self.field.as_ref().map(|f| f.at(p))
     }
 
-    /// For a walker well inside a room, how far the camera may go from `from`
-    /// towards `dir` without leaving it, and how much that applies (0 in the
-    /// doorway, 1 away from the walls): a door frame never fills the picture.
-    pub fn room_exit(&self, x: f32, feet: f32, z: f32, from: V3, dir: V3) -> (f32, f32) {
-        let Some(v) = self.volumes.iter().find(|v| {
+    /// The box of the room walked in, at this height.
+    pub fn room_box(&self, x: f32, feet: f32, z: f32) -> Option<Block> {
+        self.volumes.iter().copied().find(|v| {
             let p = v.local(x, z);
             p[0].abs() < v.half[0] && p[1].abs() < v.half[1] && feet >= v.height[0] - 0.1 && feet < v.height[1] - 0.1
-        }) else {
-            return (f32::INFINITY, 0.0);
-        };
-        let p = v.local(x, z);
-        let weight = smoothstep(0.2, 0.7, (v.half[0] - p[0].abs()).min(v.half[1] - p[1].abs()));
-        let o = v.local(from[0], from[2]);
-        let d = [v.cos * dir[0] - v.sin * dir[2], v.sin * dir[0] + v.cos * dir[2]];
-        let mut far = f32::INFINITY;
-        for k in 0..2 {
-            if d[k].abs() > 1e-5 {
-                far = far.min(((v.half[k] - 0.1) * d[k].signum() - o[k]) / d[k]);
-            }
-        }
-        (far.max(0.0), weight)
+        })
     }
 
     /// How far a ball goes from `from` towards `dir` (unit), at most `longest`,
