@@ -36,29 +36,34 @@ def bank(x, side, gap=0.42):
     return (x, float(_ns["stream_z"](x) + side * (_ns["stream_w"](x) + gap)))
 
 
+# Villagers: radius = half width of the Pompli, arms out (core HALF[0] * scale / 1.5): routes stay the
+# sum of two radii apart. Walls keep the narrower WALL: by them he draws in his arms (core `Room`).
 # name, radius, stops: (stand, look at, clip, seconds). Pets come first: they do not move.
 # Order then matters: the postman crosses the most and is routed before the others.
 ROUTINES = [
     ("cat", 0.22, [((-1.2, 20.6), (0.0, 18.0), "idle", 14), (None, None, "sit", 11)]),
     ("dog", 0.32, [((7.4, -8.0), (4.0, -6.0), "idle", 12), (None, None, "sit", 17)]),
     ("duck", 0.18, [(bank(-2.6, 1), (-2.6, 9.4), "idle", 9), (None, None, "peck", 1.6)]),
-    ("pli", 0.22, [((1.35, 17.9), (1.9, 17.9), "work", 6), ((1.7, 14.4), (3.6, 14.4), "tend", 4),
+    ("pli", 0.33, [((1.35, 17.9), (1.9, 17.9), "work", 6), ((1.7, 14.4), (3.6, 14.4), "tend", 4),
                    ((4.8, 3.4), (5.4, 3.4), "work", 6), ((1.9, 5.3), (3.5, 5.2), "tend", 4)]),
-    ("brioche", 0.26, [((-1.6, 14.6), (-3.7, 14.0), "work", 12), ((-1.7, 11.9), (-2.6, 11.7), "tend", 8)]),
-    ("mousse", 0.28, [((7.6, 15.6), (7.6, 17.0), "work", 9), ((9.8, 15.6), (9.8, 17.0), "tend", 8),
+    ("brioche", 0.35, [((-1.6, 14.6), (-3.7, 14.0), "work", 12), ((-1.7, 11.9), (-2.6, 11.7), "tend", 8)]),
+    ("mousse", 0.35, [((7.6, 15.6), (7.6, 17.0), "work", 9), ((9.8, 15.6), (9.8, 17.0), "tend", 8),
                       ((6.6, 15.6), (6.9, 17.4), "work", 6)]),
-    ("farine", 0.28, [((-11.5, 13.9), (-13.2, 12.7), "work", 9), ((-10.2, 12.2), (-10.9, 12.2), "tend", 8),
+    ("farine", 0.36, [((-11.5, 13.9), (-13.2, 12.7), "work", 9), ((-10.2, 12.2), (-10.9, 12.2), "tend", 8),
                       ((-8.0, 14.6), (-8.0, 16.0), "work", 6)]),
-    ("sillage", 0.24, [(bank(-5.8, -1), (-5.8, 9.5), "work", 15), (None, None, "tend", 4),
+    ("sillage", 0.34, [(bank(-5.8, -1), (-5.8, 9.5), "work", 15), (None, None, "tend", 4),
                        (bank(-8.4, -1), (-8.4, 9.5), "work", 12), (None, None, "tend", 4)]),
-    ("clapotis", 0.26, [(bank(-8.2, 1), (-8.2, 9.3), "work", 12), (bank(-10.6, 1), (-10.6, 9.3), "tend", 8)]),
-    ("falot", 0.24, [((-10.2, 0.25), (-10.8, 0.25), "work", 6), ((-5.35, -3.7), (-5.9, -3.7), "work", 6),
+    ("clapotis", 0.33, [(bank(-8.2, 1), (-8.2, 9.3), "work", 12), (bank(-10.6, 1), (-10.6, 9.3), "tend", 8)]),
+    ("falot", 0.34, [((-10.2, 0.25), (-10.8, 0.25), "work", 6), ((-5.35, -3.7), (-5.9, -3.7), "work", 6),
                      ((-1.3, 3.2), (-1.85, 3.2), "tend", 4), ((-5.35, -3.0), (-5.9, -3.7), "work", 3)]),
-    ("brosse", 0.24, [((0.4, 0.4), (-2.6, -2.6), "work", 9), ((2.2, -2.6), (4.0, -2.6), "work", 6),
+    ("brosse", 0.32, [((0.4, 0.4), (-2.6, -2.6), "work", 9), ((2.2, -2.6), (4.0, -2.6), "work", 6),
                       ((0.6, -5.2), (-2.6, -2.6), "tend", 8)]),
-    ("tictac", 0.24, [((2.4, -11.6), (2.4, -13.4), "work", 12), ((3.6, -10.6), (4.2, -10.8), "tend", 8),
+    ("tictac", 0.33, [((2.4, -11.6), (2.4, -13.4), "work", 12), ((3.6, -10.6), (4.2, -10.8), "tend", 8),
                       ((0.2, -11.2), (-2.4, -13.4), "work", 6)]),
 ]
+
+WALL = {"pli": 0.22, "brioche": 0.26, "mousse": 0.28, "farine": 0.28, "sillage": 0.24, "clapotis": 0.26,
+        "falot": 0.24, "brosse": 0.24, "tictac": 0.24}
 
 
 def read_glb(path):
@@ -256,8 +261,9 @@ def bake(village):
         for other, pts in pending.items():                  # leave the others their places
             if other != name and not any(o == other for o, *_ in out):
                 blocked |= disc_mask(village, pts, radius + radii[other] + 0.08)
-        free = (village.room >= radius) & ~blocked
-        cost = 1.0 + 3.0 * np.clip((radius + 0.3 - village.room) / 0.3, 0, 1)
+        wall = WALL.get(name, radius)
+        free = (village.room >= wall) & ~blocked
+        cost = 1.0 + 3.0 * np.clip((wall + 0.3 - village.room) / 0.3, 0, 1)
         places = []
         for stand, look, clip, seconds in stops:
             if stand is None:

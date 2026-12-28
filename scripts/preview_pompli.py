@@ -53,7 +53,7 @@ def glsl(s):
 HEAD = """#version 330
 #define PI 3.14159265358979
 float sat(float x) { return clamp(x, 0.0, 1.0); }
-struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod; };
+struct PompliPose { vec4 root, turn, shape, body, feet[2], arms[6], face, look, props, mouth, light, halo, extra, lod, coat; };
 struct PompliRig { vec4 eyes[8], mouth, drop, bulge, arms[8]; };
 struct Uniforms { mat4 viewProjection; vec4 eye, sun; };
 struct WaterFx { vec4 body, state, wet[4], film[4], ripples[16], lamps[6], flow, spots[8]; };
@@ -108,20 +108,20 @@ void main() {
     vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
     if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * (step(0.0, n.xy) * 2.0 - 1.0); }
     n = normalize(n);
-    float at_u = id < 2 ? 0.0 : (id < 4 ? 0.5 : 1.0);
+""" + glsl(strand[strand.index("float thin ="):strand.index("PompliCurve curve")]) + """
     vec3 base, before;
     PompliCurve curve = pompli_curve(root, mid, tip, n, int(a_bytes.x), a_bytes.y, p[0], p[0], g);
     base = curve.base; before = curve.before; n = curve.n; mid = curve.mid; tip = curve.tip;
     vec3 off = curve.off;
 """ + glsl(strand[strand.index("// Curve through root"):strand.index("before = pompli_world(before + along")]) + """
 """ + glsl(strand[strand.index("float count ="):strand.index("before += offset;")]).replace("float(in.radius)", "a_bytes.z").replace(
-    "float(iid)", "float(iid)").replace("id & 1", "(id & 1) != 0") + """
+    "float(iid)", "float(iid)").replace("corner & 1", "(corner & 1) != 0") + """
 """ + emit("world") + """
     if (kept <= 0.0) gl_Position = vec4(0, 0, -2, 1);
     vec4 c = a_color / 255.0;
     ivec4 info = ivec4(a_info);
 """ + glsl(strand[strand.index("float dark ="):strand.index("o.normal =")]).replace("float(info.y)", "float(info.y)") + """
-    v_normal = normalize(normal + side * (0.35 * lateral)); v_albedo = albedo; v_gloss = 0.0;
+    v_normal = normalize(normal + side * lean); v_albedo = albedo; v_gloss = 0.0;
     float gain = 2.0 * c.a * (0.80 + 0.55 * at_u) / 1.075;
     v_glow = albedo * pompli_glow(base + along, n, v_world, p[0], g, u) * gain;
     v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0);
@@ -312,8 +312,8 @@ def put(prog, name, value):
 
 
 def set_pose(prog, q, rig, vp, eye):
-    names = ["root", "turn", "shape", "body", "feet", "arms", "face", "look", "props", "mouth", "light", "halo", "extra", "lod"]
-    sizes = [1, 1, 1, 1, 2, 6, 1, 1, 1, 1, 1, 1, 1, 1]
+    names = ["root", "turn", "shape", "body", "feet", "arms", "face", "look", "props", "mouth", "light", "halo", "extra", "lod", "coat"]
+    sizes = [1, 1, 1, 1, 2, 6, 1, 1, 1, 1, 1, 1, 1, 1, 1]
     at = 0
     for n, s in zip(names, sizes):
         put(prog, f"p[0].{n}", q[at:at + s])
@@ -344,8 +344,8 @@ def main():
     opt = dict(a[2:].split("=") for a in sys.argv[1:] if a.startswith("--"))
     size, dist, az = int(opt.get("size", 700)), float(opt.get("dist", 2.6)), float(opt.get("az", 18))
     poses = Path(args[0]).read_bytes()
-    shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 80, i + 16).copy()
-             for i in range(0, len(poses), 336)}
+    shots = {poses[i:i + 16].rstrip(b"\0").decode(): np.frombuffer(poses, "<f4", 84, i + 16).copy()
+             for i in range(0, len(poses), 352)}
     out = Path(args[1]); out.mkdir(parents=True, exist_ok=True)
     rig, skin, skin_i, strands, face, face_i, shapes, skin_far, dome_far, counts = load()
     ctx = moderngl.create_standalone_context(require=330)
@@ -358,7 +358,7 @@ def main():
     frames = water_states(opt["water"]) if "water" in opt else [("", np.zeros(164, "f4"))]
     names = args[2].split(",") if len(args) > 2 else list(shots)
     for name, state, w in [(n, s, w) for n in names for s, w in frames]:
-        q = shots[name].copy().reshape(20, 4)
+        q = shots[name].copy().reshape(21, 4)
         vp, eye = camera(dist, az, 8)
         count = int(opt.get("strands", len(strands)))
         q[1, 3] = count
@@ -422,7 +422,7 @@ def main():
         rad = np.hypot(xx - cx, yy - cy) / (0.825 / dist / t * size / 2)
         sky = np.all(np.abs(img - (0.035, 0.04, 0.075)) < 0.002, -1)[..., None]
         halo = np.exp(-(rad * 0.55 / 0.245) ** 2) * np.clip(4 * (1 - rad), 0, 1)
-        img = img + sky * halo[..., None] * np.array((1.0, 0.62, 0.32)) * 0.22 * q[16, 3]
+        img = img + sky * halo[..., None] * np.array((1.0, 0.62, 0.32)) * q[20, :3] * 0.22 * q[16, 3]
         Image.fromarray((neutral(img) * 255).astype(np.uint8)).save(out / f"{state or name}.png")
     print(len(names) * len(frames), "pictures")
 

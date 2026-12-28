@@ -3,6 +3,7 @@
 use crate::Handle;
 use lueur_core::pompli::{HALF, Input, Pompli, Uniform};
 use lueur_core::village;
+use lueur_core::villagers::{Around, COUNT, Crowd};
 
 /// # Safety
 /// `h` comes from `noolume_new`; `eye` holds 3 floats; `out` has room for two
@@ -42,4 +43,53 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
         out.write_unaligned(pompli.uniform);
         out.add(1).write_unaligned(pompli.previous);
     }
+}
+
+/// The village as the game walks on it.
+struct OnSite<'a>(&'a village::Site);
+
+impl Around for OnSite<'_> {
+    fn ground(&self, x: f32, z: f32) -> f32 {
+        self.0.surface(x, z).unwrap_or(0.0)
+    }
+    fn indoors(&self, x: f32, z: f32) -> f32 {
+        self.0.indoors(x, z)
+    }
+    fn fit(&self, [x, z, feet, heading]: [f32; 4], half: [f32; 2]) -> [f32; 3] {
+        let ([dx, dz], wide) = self.0.fit(x, z, feet, heading, half);
+        [dx, dz, wide]
+    }
+}
+
+/// Moves the villagers by `dt` and writes, for each one in view (nearest
+/// first), this frame's pose then the previous one's. Returns how many; none
+/// without a village. Call once per frame, before `noolume_cast`.
+///
+/// # Safety
+/// `h` comes from `noolume_new`; `view_projection` holds 16 floats and `eye` 3;
+/// `out` has room for `2 * capacity` `NoolumePompli`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_villagers(
+    h: *mut Handle,
+    dt: f32,
+    view_projection: *const f32,
+    eye: *const f32,
+    strands: u32,
+    out: *mut Uniform,
+    capacity: u32,
+) -> u32 {
+    let h = unsafe { &mut *h };
+    let matrix: [f32; 16] = unsafe { *view_projection.cast() };
+    let eye: [f32; 3] = unsafe { *eye.cast() };
+    let Some(site) = village::site() else { return 0 };
+    let crowd = h.crowd.get_or_insert_with(|| Box::new(Crowd::new([village::ORIGIN.0, village::ORIGIN.1])));
+    let mut poses = [[Uniform::default(); 2]; COUNT];
+    let n = crowd.update(dt, eye, &matrix, strands, &OnSite(site), &mut poses).min(capacity as usize);
+    for (i, [now, before]) in poses.iter().take(n).enumerate() {
+        unsafe {
+            out.add(2 * i).write_unaligned(*now);
+            out.add(2 * i + 1).write_unaligned(*before);
+        }
+    }
+    n as u32
 }
