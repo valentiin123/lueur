@@ -65,3 +65,9 @@ Ensuite : nouveau vote sur ces versions finales, puis présentation.
 
 ## Jury final
 Jurés qui n'ont rien créé, sur `marque2/final/` seul (lecture seule). Top 3 classé, raisons courtes, défauts bloquants. Marque et démarrage votés séparément. Résultats dans `marque2/jury/`.
+
+## Résultat du jury (5 votants par spécialité, versions finales ; 1re place 3 pts, 2e 2, 3e 1)
+- Démarrage : G01 10, G09 8, G08 5, puis G04, G05, G07 2 ; G06 1.
+- Marque : G01 6, G02 6, G05 5, G08 3 (cité 3 fois), puis G03, G07, G09, G10 2 ; G04, G06 1.
+- Réserves du jury : icônes presque identiques (même rendu de Pompli), écarts faibles entre les mots ; aucune lueur n'éclaire vraiment les lettres ; G02 peut se lire « naolum » ; jugé sur images, pas à vitesse réelle.
+- En attente : le choix de Valentin.
