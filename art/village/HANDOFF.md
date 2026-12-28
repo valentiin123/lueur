@@ -10,7 +10,10 @@
 
 - Étages agrandis (`art/etages`) : clés `upper` (hauteur d'étage) et `cap` (comble ouvert) par maison dans `houses.py`, `vault()` dans `upstairs.py`. `was` rejoue l'ancien tirage des plantes : le garder. Bras court à l'étage 71 → 55 % (`docs/tech/camera-collisions.md`).
 
+- Habillage intérieur (`joinery.py`, civilisation.md 3.9) : finitions et objets par métier.
+
 ## Reste
+- Passages de 0,90 m non tenus dans 11 pièces sur 19 (déjà le cas avant `joinery.py`) : revoir le placement des meubles (`homes.py`, `interiors.py`).
 - Budget de 250 000 triangles non tenu (voir civilisation.md § 6). Pistes : sol, horizon, grappes, ombres ; imposteurs et occlusion côté moteur.
 - Ailes annexes (auberge, boulangerie, `h_ell`, `h_stone`) pleines, sans accès ; hameaux lointains = décor hors de la zone jouable (±32 m).
 - Moteur : lire `levels` et `stairs`. Caméra non jugée à l'étage.

@@ -87,7 +87,7 @@ def lining(q, rng, who, half, holes, foot=0.085, high=0.52):
             _quad(q, a, b, foot, high, 0.008, PLANK, col * 0.8)
             n = max(1, round((b - a) / 0.42))
             w = (b - a) / n
-            for y in (foot + 0.026, high - 0.04):  # its top clear of the skirting's
+            for y in (foot + 0.026, high - 0.04):  # its top clear of the skirting
                 _box(q, (b - a, 0.04, 0.012), ((a + b) / 2, y, 0.012), colour=col)
             for i in range(n + 1):
                 x = min(max(a + i * w, a + 0.022), b - 0.022)
