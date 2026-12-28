@@ -84,7 +84,7 @@ def antlers(info):
         offs = np.cumsum([0] + [len(m[0]) for m in meshes[:-1]])
         v = np.concatenate([m[0] for m in meshes])
         f = np.concatenate([m[1] + o for m, o in zip(meshes, offs)])
-        return v, f, np.tile(lin("EDD9B0"), (len(v), 1))
+        return v, f, np.tile(lin("A8906A"), (len(v), 1))
 
     return make
 
