@@ -69,4 +69,6 @@
 | Logique d'interaction avec les villageois (conception) | en cours | deleg_79cb292e |
 | Optimisation et performance | perf/gpu-027 (8ad3c50) : eau et ombre lointaine, gains estimés petits ; à relire (suite de tests entière comprise), compiler et réunir avec la 0.24 | à relire après la vague en cours |
 | Village de Pomplis (couleurs, noms, identités, tâches) | un seul système (feat/village-pomplis-2 b893aca), 45 000 mèches pour neuf, non compilé ; à relire, puis réunir avec la 0.24 ; surveiller la chauffe | à relire |
-| Identité de marque, 2e série (icône 08, lettres 07+06, démarrage animé en vidéo, groupes de 2, votes) | à lancer | |
+| Identité de marque, 2e série (icône 08, lettres 07+06, démarrage animé en vidéo, duos, votes) | tour 1 en cours (docs/design/marque2-brief.md) | agents |
+| 0.24.0 : visage, lumière, caméra | livrée (f38fc00), non essayée sur iPhone | terminé |
+| Relecture des branches rendues (caméra, sprint et réactions, Pomplis, interactions, jeu, carte, musique, GPU) avant la version suivante | en cours | 4 relecteurs |
