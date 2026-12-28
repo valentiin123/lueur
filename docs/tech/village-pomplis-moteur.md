@@ -61,17 +61,30 @@ l'ancienne marge (`WALL`, `bake_routines.py`) : là, il rentre les bras.
 ## Accessoires (0.25.x)
 
 Ils n'existaient pas dans le moteur. Neuf petits maillages bâtis une fois au chargement
-(`core/src/accessories.rs`), un seul tampon, un tirage opaque par habitant en vue (sans ombre
-portée), déformés avec le corps (`pompli_deform`), même fragment que Pompli. Aucune allocation ni
-CPU par image. Coût : 140 à 1 100 triangles par habitant, non indexés (11 886 sommets pour les
-neuf). C'est une charge **en plus**, non mesurée sur iPhone. Écarté : les cuire dans `pompli.npom`
-(le fichier du héros changerait).
+(`core/src/accessories.rs`), repris des positions des planches (`art/blender/village_pomplis.py`,
+commit cd6b127), **indexés** (16 bits), un tirage opaque par habitant en vue (sans ombre portée),
+déformés avec le corps (`pompli_deform`), même fragment que Pompli. L'alpha de la couleur est leur
+lumière propre (blancs). Aucune allocation ni CPU par image. Les neuf : 2 716 sommets traités
+(15 594 sans index) et 5 198 triangles, **en plus** du reste, non mesurés sur iPhone. L'indexation
+ne change rien au rendu : déplié, l'index redonne chaque coin au bit près (`tests/villagers.rs`).
+Écarté : les cuire dans `pompli.npom` (le fichier du héros changerait).
 
-## Pelage (essayé, non retenu)
+## Pelage court : mesuré (aperçu GLSL, pas Metal)
 
-Ruban à quatre coins (4 sommets au lieu de 5) et loi de part du héros : aperçu GLSL à 4 et 7 m,
-écart au pelage complet égal ou pire qu'avant (4 m, meunier : 0,34 contre 0,28 sur 255). Non
-gardé. Le pelage plus court que celui de Pompli n'est donc pas corrigé.
+Même distance, loi de niveau du jeu (hors plafond des 45 000 mèches), frange hors de la peau :
+
+| distance | héros | habitant (Timbrelin), tout le pelage | habitant, jeu |
+|---|---|---|---|
+| 4,6 m | 2,53 % de sa hauteur | 2,59 % | 2,28 % |
+| 7 m | 2,16 % | 2,41 % | 1,98 % |
+
+- Surtout la taille : 1,12 contre 1,5. À 4,6 m, la frange d'un habitant fait à l'écran environ un
+  tiers de moins que celle du héros, dont 25 points viennent de la taille (voulue par le dessin,
+  1,1 à 1,25) et le reste du niveau de détail (part 35 % contre 62 %, mèches 2,3 fois plus larges
+  contre 1,3).
+- La loi du héros appliquée à l'habitant ne rend pas la frange (2,37 % et 1,89 %). Non corrigé.
+- Rouge d'aspect lisse : non reproduit par la mesure du grain. Hypothèse, au jugé : une frange sombre
+  sur fond sombre se voit moins. À juger sur des images Metal.
 
 ## Reste
 
