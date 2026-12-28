@@ -282,21 +282,26 @@ def bakery(room, rng):
     a, b = np.array([ox + 0.62, FLOOR, back + 0.34]), np.array([ox + 0.56, 1.22, back + 0.06])
     p.o.tube([a, b], 0.016, PLANK, linear(kit.WOOD), 8)
     p.o.box((0.2, 0.25, 0.018), a + [0, 0.13, -0.01], PLANK, linear("#d3a676"), 0.008, rot=rot_x(-0.2))
-    # bread racks on the right half of the back wall
-    rx = hx - 0.55
+    # bread racks on the right half of the back wall; a turning stair takes that
+    # wall too, and the racks then stand on the front one, between window and door
+    rx, wall, into = hx - 0.55, back, 1.0
+    foot = (rx - 0.5, rx + 0.5, back, back + 0.3)
+    if room.stair["kind"] == "L" and any(upstairs.overlap(foot, (x0 - room.off[0], x1 - room.off[0], z0 - room.off[2], z1 - room.off[2]))
+           for x0, x1, z0, z1 in room.stair["taken"]):
+        rx, wall, into = 0.25, hz, -1.0
     for s in (-1, 1):
-        p.o.box((0.045, 1.2, 0.26), (rx + s * 0.47, 0.6, back + 0.14), PLANK, linear(kit.BEAM), 0.01)
+        p.o.box((0.045, 1.2, 0.26), (rx + s * 0.47, 0.6, wall + into * 0.14), PLANK, linear(kit.BEAM), 0.01)
     for y in (0.3, 0.57, 0.84, 1.1):
-        p.o.box((0.94, 0.025, 0.27), (rx, y, back + 0.14), PLANK, linear(kit.WOOD), 0.006)
+        p.o.box((0.94, 0.025, 0.27), (rx, y, wall + into * 0.14), PLANK, linear(kit.WOOD), 0.006)
         if y < 1.0:
             x = rx - 0.36
             while x < rx + 0.38:
-                room.loaf(rng, (x, y + 0.012, back + 0.15))
+                room.loaf(rng, (x, y + 0.012, wall + into * 0.15))
                 x += rng.uniform(0.15, 0.19)
         else:
             for k in range(4):
-                kit.pot(p, rng, (rx - 0.33 + k * 0.22, y + 0.012, back + 0.14), 0.36, 0, bloom=False)
-    room.block(rx, back + 0.15, 0.5, 0.15)
+                kit.pot(p, rng, (rx - 0.33 + k * 0.22, y + 0.012, wall + into * 0.14), 0.36, 0, bloom=False)
+    room.block(rx, wall + into * 0.15, 0.5, 0.15)
     # kneading table with dough, flour, rolling pin and bowls
     tx, tz = -hx + 0.62, 0.22
     top = room.table(rng, tx, tz, 0.78, 0.46)
@@ -570,8 +575,8 @@ def build(name, spec, house, k=0):
         full = room.full = (room.hx, room.hz)
         dx, dz = {"back": (0, 1), "front": (0, -1), "left": (1, 0), "right": (-1, 0)}[got["wall"]]
         room.hx, room.hz = room.hx - abs(dx) * upstairs.STRIP / 2, room.hz - abs(dz) * upstairs.STRIP / 2
+        off = room.off = np.array([dx, 0, dz]) * upstairs.STRIP / 2
         BUILDERS[name](room, rng)
-        off = np.array([dx, 0, dz]) * upstairs.STRIP / 2
         moved = Piece()
         moved.stamp(room.p, tuple(off))
         room.p, room.blocks = moved, [[x + off[0], z + off[2], a, b] for x, z, a, b in room.blocks]

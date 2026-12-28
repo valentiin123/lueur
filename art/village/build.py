@@ -1279,7 +1279,9 @@ def scatter():
     for j in range(5):
         for i in range(3):
             put("vegetables", 6.9 + i * 1.45, 16.6 + j * 0.75, 0.0, 1.0)
-    put("scarecrow", 9.9, 18.4, -0.9)
+    # in the middle row: in the last one it stood in the lane along the barn,
+    # where the camera cannot swing round it
+    put("scarecrow", 8.35, 18.4, -0.9)
     put("wheelbarrow", 5.6, 15.9, 0.8)
     put("wheelbarrow", -9.9, 14.2, -2.2, 0.95)
     put("woodpile", -10.9, 12.2, E)

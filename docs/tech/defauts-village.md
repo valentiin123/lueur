@@ -64,3 +64,16 @@ retours de l'œil après une image immobile dedans 76 pour 73 (main : 65), la ha
 étant à l'étage (8 → 19). Cause non attribuée. Points dessinés dans les murs :
 911 contre 656 sur main. Sur main le robot échoue aussi (une pièce d'étage
 non atteinte, corrigée sur la branche : 33 sur 33).
+
+### Suite (28/12, branche `fix/decor26-robot`) — **pas encore livrable**
+
+Corrigé : escalier de la boulangerie à travers les étagères à pain (étagères
+passées sur le mur avant quand l'escalier tourne) ; épouvantail avancé d'un rang
+(les vues aveugles vers (9 ; 16 à 20) venaient de lui : 0 après). Robot sur cette
+construction : vues aveugles dehors 12 (limite 26), retours de l'œil 72 (limite 73).
+
+Reste : **bras courts au rez-de-chaussée 3225 pour 3095** (plafond non relevé).
+Cette mesure dépend des places que le robot trouve : 2806 à 3225 selon des
+constructions qui ne changent pas les pièces concernées. Points dessinés dans les
+murs 916 (652 sans les intérieurs `2df7c5a`, qui en sont donc la cause) : non
+corrigé. La tringle aux herbes (y 1,44) traverse encore la seconde volée.
