@@ -11,10 +11,10 @@
   "door_open_1.m4a": "5917b12c58ad33f1ac642e51001405b221baaadfe1200ae610261b9dc5faa599",
   "frog_0.m4a": "ebbe0af2a9ecb81e17710edb5a9cc1a494153f8b34ee4d6d413b5b5737a7b6c0",
   "frog_1.m4a": "ded7b39eba3a4e5a5f8aec7ebbce7f53546306365d83234847b24452e9d6c7c7",
-  "mus_hearth_bed.m4a": "b9c8a8547652f5a930116be30aaf5de2d0b0fa221b78233eba4235da6b22d8d9",
-  "mus_hearth_harmony.m4a": "b6da4f4794bc2a1d5318a3cfb702c5e266b4baa48abd6c125404e71410552bf4",
-  "mus_hearth_melody.m4a": "65416d1889619696d78a873eb8e341926da61f902cdc6d4c76074164bc27eac1",
-  "mus_hearth_pulse.m4a": "d988dfaa30298061d3474acbccc94ff8361aa847962fcaee6e85f8a60e114e75",
+  "mus_forest.m4a": "2e50288a4298f4d1a33857b32a07122e06ed1e26671b3e527408672b3c45dda7",
+  "mus_night.m4a": "d7d3203a6b381d8b44a24c217fc44ee56bec996a6efceac7304aa78b7049a3d9",
+  "mus_village.m4a": "8b7ed6330c41765292bd16719cb666f756dad0c7d3b2bc6013695bedce4f43d9",
+  "mus_water.m4a": "eb5d2bdf6863ea0202e2d0294ae4c2f362f5d6daa08d98ceac5e835dcfde27e4",
   "owl_0.m4a": "a3db197f32d2b1c6a99b5e67273f5f9898bc19ee50653d948373f486fb405069",
   "owl_1.m4a": "ca2756326bdf1f07f552e235e9f98adf0c1362a9211a69dfc163b50e5e2af5ad",
   "splash_0.m4a": "eae459d28f716d9177b85612870c8016877d39952a5ebbc166d5cdd410b66a35",
@@ -50,5 +50,5 @@
   "vox_surprise_0.m4a": "a534d7e6a8853ffa54209abb89277d27182b0a331b8d87d9ec836e1b26564f17",
   "vox_surprise_1.m4a": "4604784d0f0ab5b9050b70aa10141bdc96a473ec91db2c5d4e82d0870c1d034a"
  },
- "tag": "sounds-23ed9f5f44b6"
+ "tag": "sounds-cf849fba8177"
 }

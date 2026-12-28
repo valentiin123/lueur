@@ -1,9 +1,16 @@
 //! What should be heard: the core decides, the app only plays. One small step
 //! per frame, no allocation. Events are edges (a foot landing, a door starting
-//! to open); levels are targets the app ramps to. The water search, the only
-//! part that samples the world, runs twice a second.
+//! to open); levels are targets the app ramps to. The world is only sampled
+//! twice a second: the nearest water (72 samples at most) and, out of the
+//! village, how wooded the place is (7 samples).
+//!
+//! Music: four loops of the same length play together and only their levels
+//! move. Each zone has a weight from the position, the weights add up to 1,
+//! they glide (`GLIDE`) and each level is the square root of its weight, so
+//! the loudness holds through a crossfade.
 
 use crate::math::V3;
+use crate::world::noise::smoothstep;
 
 pub const MAX_EVENTS: usize = 6;
 
@@ -38,7 +45,7 @@ pub struct Event {
 pub struct Frame {
     pub events: [Event; MAX_EVENTS],
     pub event_count: u32,
-    /// bed, harmony, melody, pulse.
+    /// village, forest, water, night.
     pub music: [f32; 4],
     /// wind, stream, fire, crickets.
     pub ambience: [f32; 4],
@@ -64,9 +71,18 @@ pub struct Scene<'a> {
     pub doors: &'a mut dyn Iterator<Item = bool>,
     pub door_at: &'a dyn Fn(usize) -> V3,
     pub water_at: &'a dyn Fn(f32, f32) -> bool,
+    /// Forest cover of the land, 0 to 1.
+    pub forest_at: &'a dyn Fn(f32, f32) -> f32,
+    /// Metres outside the village square, 0 inside.
+    pub outside: f32,
+    /// How far the evening has gone (lanterns given their glows), 0 to 1.
+    pub evening: f32,
 }
 
-const LOOP: f32 = 96.0;
+/// Seconds for the zone weights to cover 63 % of a change.
+const GLIDE: f32 = 2.5;
+/// Metres out of the village over which its theme lets go.
+const VILLAGE_EDGE: f32 = 20.0;
 
 #[derive(Default)]
 pub struct Sound {
@@ -81,16 +97,10 @@ pub struct Sound {
     next_animal: f32,
     next_water: f32,
     water: Option<V3>,
-    visited: u64,
-    /// 0 to 1, never goes down.
-    pub awake: f32,
-    /// Seconds left of the current music or silence stretch.
-    stretch: f32,
-    resting: bool,
-    /// Seconds into the current music stretch: the app starts its loops from
-    /// the top after a rest, so the turns are counted from there.
-    played: f32,
-    pulse: f32,
+    /// Village, forest, water, night: what the place asks, and where the
+    /// music has got to.
+    wanted: [f32; 4],
+    zones: [f32; 4],
 }
 
 impl Sound {
@@ -109,8 +119,6 @@ impl Sound {
         if first {
             self.started = true;
             self.seed = 0x9e37_79b9;
-            self.awake = 0.5;
-            self.stretch = 2.0 * LOOP;
             self.next_animal = 8.0;
         }
         let dt = dt.clamp(0.0, 0.1);
@@ -170,36 +178,16 @@ impl Sound {
         if self.time >= self.next_water {
             self.next_water = self.time + 0.5;
             self.water = nearest_water(s.at, s.water_at);
-        }
-
-        // A new room visited wakes the place a little.
-        if let Some(room) = s.room.filter(|&r| r < 64) {
-            if self.visited & (1 << room) == 0 {
-                self.visited |= 1 << room;
-                self.awake = (self.awake + 0.05).min(1.0);
-                // A discovery ends a rest early.
-                if self.resting {
-                    self.stretch = self.stretch.min(2.0);
-                }
+            self.wanted = zones(&s, self.water);
+            // The game opens on the theme of where it starts, not on a fade.
+            if first {
+                self.zones = self.wanted;
             }
         }
-
-        // Two to four minutes of music, then one to two of the world alone.
-        self.stretch -= dt;
-        if self.stretch <= 0.0 {
-            self.resting = !self.resting;
-            self.stretch = if self.resting { 60.0 + self.random() * 60.0 } else { LOOP * (1.0 + (self.random() * 2.0).floor()) };
-            self.played = 0.0;
-        }
-        // The pulse joins a long run and leaves slowly.
-        let run = if s.speed > 2.0 { 1.0 } else { -0.5 };
-        self.pulse = (self.pulse + run * dt / 3.0).clamp(0.0, 1.0);
-        if !self.resting {
-            // The motif opens the game, then steps back one loop in two.
-            let turn = (self.played / LOOP) as u32 % 2 == 0;
-            self.played += dt;
-            let melody = if turn { 1.0 } else if self.awake >= 0.65 { 0.35 } else { 0.0 };
-            out.music = [1.0, if self.awake >= 0.35 { 1.0 } else { 0.0 }, melody, if self.pulse > 0.66 { 0.8 } else { 0.0 }];
+        let k = 1.0 - (-dt / GLIDE).exp();
+        for i in 0..4 {
+            self.zones[i] += (self.wanted[i] - self.zones[i]) * k;
+            out.music[i] = if self.zones[i] < 0.001 { 0.0 } else { self.zones[i].sqrt() };
         }
 
         let outside = 1.0 - 0.8 * s.indoors;
@@ -215,6 +203,31 @@ impl Sound {
         out.ambience[3] = 0.55 * outside;
         out
     }
+}
+
+/// Weights of village, forest, water, night; they add up to 1. Water comes
+/// first (nearer, stronger), forest takes its share of what is left outside the
+/// village, and the rest is the village theme, turning into the night one as
+/// the lanterns get lit.
+fn zones(s: &Scene, water: Option<V3>) -> [f32; 4] {
+    let [x, _, z] = s.at;
+    let village = 1.0 - smoothstep(0.0, VILLAGE_EDGE, s.outside);
+    let near = water.map_or(0.0, |w| 1.0 - smoothstep(2.0, 20.0, (w[0] - x).hypot(w[2] - z)));
+    // The village brook colours its theme without taking it over.
+    let water = near * (1.0 - 0.5 * village);
+    let mut cover = 0.0;
+    if village < 1.0 {
+        cover = (s.forest_at)(x, z);
+        for i in 0..6 {
+            let a = i as f32 * std::f32::consts::TAU / 6.0;
+            cover += (s.forest_at)(x + a.cos() * 8.0, z + a.sin() * 8.0);
+        }
+        cover /= 7.0;
+    }
+    let forest = smoothstep(0.05, 0.6, cover) * (1.0 - village) * (1.0 - water);
+    let rest = 1.0 - water - forest;
+    let night = s.evening.clamp(0.0, 1.0);
+    [rest * (1.0 - night), forest, water, rest * night]
 }
 
 /// Rings outwards, 12 directions: at most 72 samples, twice a second.
@@ -239,7 +252,8 @@ mod tests {
         let mut doors = [door].into_iter();
         let dry = |_: f32, _: f32| false;
         s.step(1.0 / 60.0, Scene { at: [0.0; 3], yaw: 0.0, eye: [0.0; 3], speed, planted, surface, indoors: 0.0,
-            hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3], water_at: &dry })
+            hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3], water_at: &dry,
+            forest_at: &|_, _| 0.0, outside: 0.0, evening: 0.0 })
     }
 
     fn kinds(f: &Frame) -> Vec<u32> {
@@ -258,30 +272,48 @@ mod tests {
         assert_eq!(kinds(&step(&mut s, 1.0, [true, true], surface::WATER, true)), [kind::SPLASH, kind::VOICE]);
     }
 
-    #[test]
-    fn music_rests_and_comes_back() {
-        let mut s = Sound::default();
-        let (mut silent, mut played) = (0, 0);
-        for _ in 0..60 * 600 {
-            let f = step(&mut s, 0.0, [true; 2], 0, false);
-            if f.music[0] > 0.0 { played += 1 } else { silent += 1 }
+    /// Runs `seconds` at one place; returns the last music levels and the
+    /// largest change of a level between two frames.
+    fn stay(s: &mut Sound, seconds: f32, outside: f32, forest: f32, water: bool, evening: f32) -> ([f32; 4], f32) {
+        let (mut last, mut jump) = (None::<[f32; 4]>, 0.0f32);
+        for _ in 0..(seconds * 60.0) as u32 {
+            let mut doors = std::iter::empty();
+            let music = s.step(1.0 / 60.0, Scene { at: [0.0; 3], yaw: 0.0, eye: [0.0; 3], speed: 1.0, planted: [true; 2],
+                surface: 0, indoors: 0.0, hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3],
+                water_at: &|_, _| water, forest_at: &|_, _| forest, outside, evening }).music;
+            if let Some(last) = last {
+                jump = (0..4).fold(jump, |j, i| j.max((music[i] - last[i]).abs()));
+            }
+            last = Some(music);
         }
-        assert!(silent > 60 * 60 && played > 60 * 180);
+        (last.unwrap(), jump)
+    }
+
+    fn power(m: [f32; 4]) -> f32 {
+        m.iter().map(|l| l * l).sum()
     }
 
     #[test]
-    fn every_stretch_opens_with_the_motif() {
-        let mut s = Sound::default();
-        let (mut before, mut returns) = (true, 0);
-        for _ in 0..60 * 1800 {
-            let f = step(&mut s, 0.0, [true; 2], 0, false);
-            let music = f.music[0] > 0.0;
-            if music && !before {
-                assert_eq!(f.music[2], 1.0);
-                returns += 1;
-            }
-            before = music;
+    fn each_place_has_its_theme() {
+        for (outside, forest, water, evening, theme) in
+            [(0.0, 1.0, false, 0.0, 0), (60.0, 1.0, false, 0.0, 1), (60.0, 0.0, true, 0.0, 2), (0.0, 0.0, false, 1.0, 3)]
+        {
+            let (m, _) = stay(&mut Sound::default(), 1.0, outside, forest, water, evening);
+            assert!(m[theme] > 0.99, "{theme}: {m:?}");
+            assert!((power(m) - 1.0).abs() < 0.01);
         }
-        assert!(returns >= 3);
+    }
+
+    #[test]
+    fn a_change_of_place_glides_at_a_steady_loudness() {
+        let mut s = Sound::default();
+        stay(&mut s, 1.0, 0.0, 0.0, false, 0.0);
+        let (half, jump) = stay(&mut s, 2.0, 60.0, 1.0, false, 0.0);
+        assert!(half[0] > 0.3 && half[1] > 0.3, "{half:?}");
+        assert!((power(half) - 1.0).abs() < 0.01);
+        // One frame moves a level by little (the app also limits it to 1/180).
+        assert!(jump < 0.1, "{jump}");
+        let (there, _) = stay(&mut s, 30.0, 60.0, 1.0, false, 0.0);
+        assert!(there[1] > 0.99 && there[0] == 0.0, "{there:?}");
     }
 }

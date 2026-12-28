@@ -839,7 +839,9 @@ public final class Renderer {
             // The ground casts with the shape it is seen with.
             withUnsafeBytes(of: f.uniforms.eye) { e.setVertexBytes($0.baseAddress!, length: $0.count, index: 3) }
             // The near cascade is drawn every frame: only its own ground.
-            for node in nodes where texture === shadowFar || node.flags & 2 != 0 { drawNode(e, node) }
+            // Each cascade draws the ground that reaches its box (bit 2 or 4).
+            let reaches: UInt32 = texture === shadowFar ? 4 : 2
+            for node in nodes where node.flags & reaches != 0 { drawNode(e, node) }
             // Every draw that never discards comes first. Depth only with a
             // strict test: the map does not depend on the order.
             var villageBound = false
@@ -1096,7 +1098,13 @@ public final class Renderer {
 
         e.setRenderPipelineState(set.water)
         e.setDepthStencilState(waterDepth)
-        for node in nodes where node.flags & 1 != 0 && node.low < 0.05 { drawNode(e, node, skirt: false) }
+        // Only the quads that reach the water: elsewhere the ground hides it.
+        for node in nodes where node.flags & 1 != 0 && node.low < 0.05 && node.water != 0 {
+            guard node.water > 0 else { drawNode(e, node, skirt: false); continue }
+            e.setVertexBuffer(node.buffer, offset: 0, index: 0)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: node.water, indexType: .uint16,
+                                    indexBuffer: node.buffer, indexBufferOffset: NodeCache.vertexBytes)
+        }
         if let village {
             e.setRenderPipelineState(set.villageWater)
             var waterBound = false

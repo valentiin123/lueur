@@ -521,6 +521,21 @@ pub unsafe extern "C" fn noolume_node_indices(out: *mut u16) -> u32 {
     i.len() as u32
 }
 
+/// Indices of the quads of a node where water can show, written to `out` in the
+/// order of `noolume_node_indices`. Returns their number, or `u32::MAX` when
+/// they do not fit in `room` (draw the whole grid then). Once a node, no allocation
+/// after the first call.
+///
+/// # Safety
+/// `vertices` holds the `NOOLUME_NODE_VERTICES` of one node, `out` has `room` indices.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_node_water(vertices: *const Ground, out: *mut u16, room: u32) -> u32 {
+    static GRID: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(meadow::node_indices);
+    let mesh = unsafe { std::slice::from_raw_parts(vertices, meadow::NODE_VERTICES) };
+    let out = unsafe { std::slice::from_raw_parts_mut(out, room as usize) };
+    meadow::water_indices(&GRID, mesh, out).map_or(u32::MAX, |n| n as u32)
+}
+
 pub struct Plant(flora::Mesh);
 
 #[repr(C)]

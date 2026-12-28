@@ -1,6 +1,6 @@
 //! The evening's glows: the first slice of play (docs/design/tranche-jeu.md).
 //! Pompli gathers up to three drifting lights and gives them to the village's
-//! dim lanterns. Fixed arrays, `O(glows + lanterns)` a frame, no allocation.
+//! dim lanterns (docs/design/jeu-v2.md). Fixed arrays, `O(glows + lanterns)` a frame, no allocation.
 //! Every change of place or brightness is eased: nothing pops.
 
 use std::f32::consts::TAU;
@@ -10,7 +10,14 @@ use crate::village::{ORIGIN, Site};
 
 pub const LANTERNS: usize = 8;
 pub const GLOWS: usize = 24;
-pub const SPRITES: usize = GLOWS + LANTERNS;
+/// Glows, lanterns, a spark per glow, three places and three lights of the
+/// column per lantern, the trail: 3.6 KB, under Metal's 4 KB of inline bytes.
+pub const SPRITES: usize = TRAIL_AT + TRAIL;
+const SPARK_AT: usize = GLOWS + LANTERNS;
+const PLACE_AT: usize = SPARK_AT + GLOWS;
+const COLUMN_AT: usize = PLACE_AT + LANTERNS * FULL as usize;
+const TRAIL_AT: usize = COLUMN_AT + LANTERNS * FULL as usize;
+const TRAIL: usize = 8;
 /// Glows Pompli carries at once, and glows a lantern takes.
 const FULL: u32 = 3;
 
@@ -36,12 +43,34 @@ const SQUARE: [f32; 2] = [0.0, -3.0];
 
 const HEIGHTS: [f32; 3] = [0.5, 1.6, 0.6];
 const COLOURS: [[f32; 3]; 3] = [[2.6, 1.8, 0.6], [1.4, 2.0, 2.8], [2.8, 1.2, 1.3]];
-const LANTERN_COLOUR: [f32; 3] = [2.4, 1.35, 0.45];
+/// Whose lantern each one is: the routine of an inhabitant and the colour of its
+/// coat (linear albedo, docs/design/village-pomplis.json of art/village-pomplis).
+const OWNERS: [(&str, [f32; 3]); LANTERNS] = [
+    ("brioche", [0.956, 0.4621, 0.1878]),  // Mielle, baker
+    ("mousse", [0.2747, 0.6376, 0.1714]),  // Ramille, gardener
+    ("pli", [0.9131, 0.1620, 0.1274]),     // Timbrelin, postman
+    ("farine", [0.9047, 0.6584, 0.0844]),  // Épautin, miller
+    ("sillage", [0.2016, 0.3467, 0.8714]), // Ondelin, fisher
+    ("brosse", [0.3916, 0.1780, 0.1022]),  // Houpin, sweeper
+    ("falot", [0.5029, 0.2874, 0.8550]),   // Veillou, lamplighter
+    ("tictac", [0.0762, 0.6105, 0.5271]),  // Tinteline, clockmaker
+];
 const LANTERN_HEIGHT: f32 = 2.3;
 
 const REACH: f32 = 0.6;
 const GIVE_REACH: f32 = 2.0;
 const GIVE_EVERY: f32 = 0.35;
+/// Seconds without a pick or a gift before the trail comes back.
+const STALLED: f32 = 25.0;
+/// Seconds of a new start during which the camera may turn to the goal.
+const OPENING: f32 = 12.0;
+/// Longest stretch of the trail, metres.
+const TRAIL_REACH: f32 = 8.0;
+/// Seconds of the swell of a lantern that fills.
+const SWELL: f32 = 1.2;
+/// Radius of the ring of places, and its height over the lantern.
+const RING: f32 = 0.55;
+const RING_UP: f32 = 0.45;
 /// A shy glow draws back from a hero faster than this, comes to one slower than that.
 const RUSHING: f32 = 1.5;
 const STILL: f32 = 0.3;
@@ -86,6 +115,7 @@ struct Glow {
     at: [f32; 3],
     light: f32,
     called: bool,
+    spark: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +123,12 @@ struct Lantern {
     at: [f32; 3],
     count: u32,
     level: f32,
+    /// Strength of the column of light above.
+    column: f32,
+    /// Seconds since it filled.
+    filled: f32,
+    /// Strength of each empty place.
+    empty: [f32; FULL as usize],
 }
 
 pub struct Glows {
@@ -102,7 +138,34 @@ pub struct Glows {
     wait: f32,
     /// Where the carried glows go on the first frame after a restore.
     place_held: bool,
+    /// Seconds since the last pick or gift.
+    quiet: f32,
+    /// Seconds since this start.
+    age: f32,
+    /// Where the trail leads, eased, and how strongly it shows.
+    trail_to: [f32; 3],
+    trail: f32,
+    trail_tint: [f32; 3],
     sprites: [Sprite; SPRITES],
+}
+
+/// The light of lantern `i`: its owner's hue, at one brightness for all.
+fn tint(i: usize) -> [f32; 3] {
+    let c = OWNERS[i].1;
+    let k = 2.4 / c[0].max(c[1]).max(c[2]);
+    [c[0] * k, c[1] * k, c[2] * k]
+}
+
+/// A light of the given strength; a dark one covers no pixel.
+fn shine(at: [f32; 3], radius: f32, c: [f32; 3], light: f32) -> Sprite {
+    let radius = if light > 0.002 { radius } else { 0.0 };
+    Sprite { at: [at[0], at[1], at[2], radius], colour: [c[0], c[1], c[2], light] }
+}
+
+/// Place `k` of the three that turn above a lantern.
+fn place(lantern: [f32; 3], k: u32, time: f32) -> [f32; 3] {
+    let a = time * 0.6 + k as f32 * TAU / FULL as f32;
+    [lantern[0] + RING * a.cos(), lantern[1] + RING_UP, lantern[2] + RING * a.sin()]
 }
 
 /// Share of a gap closed in `dt` at `rate` per second.
@@ -133,10 +196,10 @@ impl Glows {
         };
         let glows = std::array::from_fn(|i| {
             let at = place(GLOW_AT[i], HEIGHTS[i % 3]);
-            Glow { state: State::Free, home: at, at, light: 0.0, called: false }
+            Glow { state: State::Free, home: at, at, light: 0.0, called: false, spark: 0.0 }
         });
-        let lanterns = std::array::from_fn(|i| Lantern { at: place(LANTERN_AT[i], LANTERN_HEIGHT), count: 0, level: 0.0 });
-        Self { glows, lanterns, time: 0.0, wait: 0.0, place_held: false, sprites: [Sprite::default(); SPRITES] }
+        let lanterns = std::array::from_fn(|i| Lantern { at: place(LANTERN_AT[i], LANTERN_HEIGHT), count: 0, level: 0.0, column: 0.0, filled: SWELL, empty: [0.0; FULL as usize] });
+        Self { glows, lanterns, time: 0.0, wait: 0.0, place_held: false, quiet: 0.0, age: 0.0, trail_to: [0.0; 3], trail: 0.0, trail_tint: tint(0), sprites: [Sprite::default(); SPRITES] }
     }
 
     /// Given glows (bits 0..24), carried ones (24..48), two bits per lantern (48..64).
@@ -168,6 +231,7 @@ impl Glows {
         for (i, g) in self.glows.iter_mut().enumerate() {
             g.called = false;
             g.light = 0.0;
+            g.spark = 0.0;
             g.at = g.home;
             g.state = if held & (1 << i) != 0 {
                 State::Held
@@ -183,8 +247,9 @@ impl Glows {
             };
         }
         for (l, count) in self.lanterns.iter_mut().zip(counts) {
-            (l.count, l.level) = (count, 0.0);
+            (l.count, l.level, l.column, l.filled, l.empty) = (count, 0.0, 0.0, SWELL, [0.0; FULL as usize]);
         }
+        (self.quiet, self.age, self.trail) = (0.0, 0.0, 0.0);
         self.place_held = true;
     }
 
@@ -194,6 +259,60 @@ impl Glows {
 
     fn all_lit(&self) -> bool {
         self.lanterns.iter().all(|l| l.count == FULL)
+    }
+
+    /// Until a first lantern is full, the village shows how it is done.
+    pub fn teaching(&self) -> bool {
+        self.lanterns.iter().all(|l| l.count < FULL)
+    }
+
+    /// The lantern to fill next: the fullest one not yet full, the nearest
+    /// among equals. While teaching with nothing given, the first one.
+    fn wanted(&self, feet: [f32; 3]) -> Option<usize> {
+        if self.teaching() && self.lanterns.iter().all(|l| l.count == 0) {
+            return Some(0);
+        }
+        let key = |i: &usize| (FULL - self.lanterns[*i].count, flat(self.lanterns[*i].at, feet));
+        (0..LANTERNS)
+            .filter(|&i| self.lanterns[i].count < FULL)
+            .min_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal))
+    }
+
+    /// What to do next: a glow to take with empty hands, then where to give it.
+    fn goal(&self, feet: [f32; 3]) -> Option<[f32; 3]> {
+        let lantern = self.wanted(feet)?;
+        if self.held() > 0 {
+            return Some(self.lanterns[lantern].at);
+        }
+        // The first three teach the three kinds, up the lane from the way in.
+        let nearest = |most: usize| {
+            self.glows[..most]
+                .iter()
+                .filter(|g| g.state == State::Free)
+                .min_by(|a, b| flat(a.at, feet).total_cmp(&flat(b.at, feet)))
+                .map(|g| g.at)
+        };
+        if self.teaching() { nearest(3).or_else(|| nearest(GLOWS)) } else { nearest(GLOWS) }
+    }
+
+    /// Lantern `i` for the staging: its owner's routine and where it is, (x, z).
+    fn owned(&self, i: usize) -> (&'static str, [f32; 2]) {
+        (OWNERS[i].0, [self.lanterns[i].at[0], self.lanterns[i].at[2]])
+    }
+
+    /// The lantern its owner points to during the first minute.
+    pub fn shown(&self, feet: [f32; 3]) -> Option<(&'static str, [f32; 2])> {
+        self.wanted(feet).filter(|_| self.teaching()).map(|i| self.owned(i))
+    }
+
+    /// The lantern that filled on the last frame.
+    pub fn just_lit(&self) -> Option<(&'static str, [f32; 2])> {
+        (0..LANTERNS).find(|&i| self.lanterns[i].filled == 0.0).map(|i| self.owned(i))
+    }
+
+    /// Where the camera may turn, in the first seconds of a new evening.
+    pub fn glance(&self, feet: [f32; 3]) -> Option<[f32; 3]> {
+        self.goal(feet).filter(|_| self.teaching() && self.age < OPENING)
     }
 
     /// A touch on the screen: calls the nearest shy glow under the finger.
@@ -225,6 +344,11 @@ impl Glows {
         self.time = (self.time + dt) % 3600.0;
         self.wait = (self.wait - dt).max(0.0);
         let mut events = 0;
+        self.age = (self.age + dt).min(3600.0);
+        self.quiet = (self.quiet + dt).min(3600.0);
+        for l in &mut self.lanterns {
+            l.filled = (l.filled + dt).min(SWELL);
+        }
         let mut held = self.held();
 
         let near = (0..LANTERNS).find(|&i| {
@@ -241,6 +365,7 @@ impl Glows {
             held -= 1;
             events |= GIVEN;
             if self.lanterns[n].count == FULL {
+                self.lanterns[n].filled = 0.0;
                 events |= LIT;
                 if self.all_lit() {
                     events |= ALL_LIT;
@@ -252,8 +377,10 @@ impl Glows {
         let place_held = std::mem::take(&mut self.place_held);
         let time = self.time;
         let mut slot = 0;
+        let mut ringed = [0u32; LANTERNS];
         for (i, g) in self.glows.iter_mut().enumerate() {
             let phase = time * 2.0 + i as f32;
+            let mut spark = 1.0;
             match g.state {
                 State::Free => {
                     let away = flat(g.at, feet);
@@ -265,7 +392,7 @@ impl Glows {
                         events |= PICKED;
                     } else {
                         g.called &= held < FULL && away < CALL_RANGE + 2.0;
-                        let mut to = [g.home[0], g.home[1] + 0.06 * phase.sin(), g.home[2]];
+                        let mut to = [g.home[0] + 0.1 * (phase * 0.5).cos(), g.home[1] + 0.14 * phase.sin(), g.home[2] + 0.1 * (phase * 0.5).sin()];
                         let mut rate = 2.0;
                         let ground = g.home[1] - HEIGHTS[2];
                         let mut leaves = false;
@@ -303,33 +430,95 @@ impl Glows {
                     g.light += (1.0 - g.light) * ease(3.0, dt);
                 }
                 State::Given(n) => {
-                    let (to, light) = if done {
+                    spark = 0.0;
+                    let n = n as usize;
+                    let to = if done {
                         let a = time * 0.25 + i as f32 * TAU / GLOWS as f32;
                         let r = 3.0 + (i % 3) as f32;
                         let y = self.lanterns[5].at[1] + 1.0 + (i % 4) as f32 * 0.7 + 0.2 * phase.sin();
-                        ([SQUARE[0] + ORIGIN.0 + r * a.cos(), y, SQUARE[1] + ORIGIN.1 + r * a.sin()], 1.0)
+                        [SQUARE[0] + ORIGIN.0 + r * a.cos(), y, SQUARE[1] + ORIGIN.1 + r * a.sin()]
                     } else {
-                        let to = self.lanterns[n as usize].at;
-                        let left = flat(g.at, to).hypot(g.at[1] - to[1]);
-                        (to, ((left - 0.15) / 0.8).clamp(0.0, 1.0))
+                        // It stays in sight, in its place above the lantern.
+                        let to = place(self.lanterns[n].at, ringed[n], time);
+                        ringed[n] += 1;
+                        to
                     };
                     drift(&mut g.at, to, 3.0, 6.0, dt);
-                    g.light += (light - g.light) * ease(3.0, dt);
+                    g.light += (1.0 - g.light) * ease(3.0, dt);
                 }
             }
+            g.spark += (spark - g.spark) * ease(3.0, dt);
             let c = COLOURS[i % 3];
-            let pulse = 1.0 + 0.12 * phase.sin();
-            self.sprites[i] = Sprite { at: [g.at[0], g.at[1], g.at[2], 0.22 * pulse], colour: [c[0], c[1], c[2], g.light] };
+            let pulse = 1.0 + 0.22 * (phase * 1.7).sin();
+            self.sprites[i] = Sprite { at: [g.at[0], g.at[1], g.at[2], 0.32 * pulse], colour: [c[0], c[1], c[2], g.light] };
+            let a = phase * 2.0;
+            let spark = [g.at[0] + 0.3 * a.cos(), g.at[1] + 0.18 * (a * 0.7).sin(), g.at[2] + 0.3 * a.sin()];
+            self.sprites[SPARK_AT + i] = shine(spark, 0.09, c, g.light * g.spark);
         }
+
+        if events & (PICKED | GIVEN) != 0 {
+            self.quiet = 0.0;
+        }
+        let teaching = self.teaching();
+        let wanted = self.wanted(feet);
         for (i, l) in self.lanterns.iter_mut().enumerate() {
+            let c = tint(i);
             // An ember before the first glow, so it can be found.
             let to = 0.18 + 0.82 * l.count as f32 / FULL as f32;
             l.level += (to - l.level) * ease(1.5, dt);
-            let c = LANTERN_COLOUR;
-            self.sprites[GLOWS + i] =
-                Sprite { at: [l.at[0], l.at[1], l.at[2], 0.25 + 0.75 * l.level], colour: [c[0], c[1], c[2], l.level] };
+            let swell = (l.filled / SWELL * std::f32::consts::PI).sin().max(0.0);
+            self.sprites[GLOWS + i] = shine(l.at, 0.25 + 0.75 * l.level + 0.9 * swell, c, l.level);
+            // The column: steady once full, beating on the one being taught.
+            let to = if done || l.count == FULL {
+                0.8
+            } else if teaching && wanted == Some(i) {
+                0.45 + 0.25 * (time * 3.0).sin()
+            } else {
+                0.0
+            };
+            l.column += (to - l.column) * ease(2.0, dt);
+            for k in 0..FULL as usize {
+                let up = [l.at[0], l.at[1] + 1.3 + k as f32 * 0.8, l.at[2]];
+                let fade = l.column * (1.0 - 0.25 * k as f32);
+                self.sprites[COLUMN_AT + i * 3 + k] = shine(up, 0.5 - 0.08 * k as f32, c, fade);
+                // Empty places, pale, waiting for a glow each.
+                let empty = if !done && k as u32 >= l.count { 0.3 + 0.1 * (time * 2.0 + k as f32).sin() } else { 0.0 };
+                l.empty[k] += (empty - l.empty[k]) * ease(3.0, dt);
+                self.sprites[PLACE_AT + i * 3 + k] = shine(place(l.at, k as u32, time), 0.14, c, l.empty[k]);
+            }
+        }
+
+        let goal = self.goal(feet).filter(|_| teaching || self.quiet > STALLED);
+        if let Some(to) = goal {
+            if self.trail < 0.01 {
+                self.trail_to = to;
+            }
+            drift(&mut self.trail_to, to, 4.0, 12.0, dt);
+        }
+        self.trail += (f32::from(u8::from(goal.is_some())) - self.trail) * ease(2.0, dt);
+        // In the colour of the lantern it works for, changing gently.
+        if let Some(i) = wanted {
+            let to = tint(i);
+            for k in 0..3 {
+                self.trail_tint[k] += (to[k] - self.trail_tint[k]) * ease(2.0, dt);
+            }
+        }
+        let from = [feet[0], feet[1] + 0.5, feet[2]];
+        let long = flat(self.trail_to, from).max(0.01);
+        let share = (TRAIL_REACH / long).min(1.0);
+        for k in 0..TRAIL {
+            // Beads flowing to the goal, dark at both ends so none pops.
+            let u = ((k as f32 + time * 2.0) / TRAIL as f32).fract();
+            let at = std::array::from_fn(|j| from[j] + (self.trail_to[j] - from[j]) * u * share);
+            let fade = self.trail * (u * std::f32::consts::PI).sin() * ((long - 0.8) / 3.0).clamp(0.0, 1.0);
+            self.sprites[TRAIL_AT + k] = shine(at, 0.11, self.trail_tint, fade);
         }
         events
+    }
+
+    /// Share of the glows the lanterns have been given, 0 to 1.
+    pub fn evening(&self) -> f32 {
+        self.lanterns.iter().map(|l| l.count).sum::<u32>() as f32 / (LANTERNS as u32 * FULL) as f32
     }
 
     pub fn sprites(&self) -> &[Sprite; SPRITES] {

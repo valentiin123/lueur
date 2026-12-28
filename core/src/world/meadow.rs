@@ -292,6 +292,29 @@ pub fn node_indices() -> Vec<u16> {
     out
 }
 
+/// Height above the water plane (y = 0) past which the ground surely hides it.
+const DRY: f32 = 0.05;
+
+/// The quads of the grid where the water plane can show, in the order and with
+/// the corners of `node_indices`. A quad is left out when its four corners stand
+/// above the water at both ends of the morph: the ground drawn there is then
+/// between any eye above it and the water. Returns the number of indices; `None`
+/// if `out` is too short.
+pub fn water_indices(grid: &[u16], mesh: &[Ground], out: &mut [u16]) -> Option<usize> {
+    let mut n = 0;
+    for quad in grid[..NODE_QUADS * NODE_QUADS * 6].chunks_exact(6) {
+        let wet = quad.iter().any(|&v| {
+            let g = &mesh[usize::from(v)];
+            g.position[1].min(g.coarse_height) <= DRY
+        });
+        if wet {
+            out.get_mut(n..n + 6)?.copy_from_slice(quad);
+            n += 6;
+        }
+    }
+    Some(n)
+}
+
 fn edge_vertex(edge: usize, k: usize) -> usize {
     match edge {
         0 => k,
@@ -556,6 +579,37 @@ mod tests {
         let i = node_indices();
         assert_eq!(i.len() as u32 / 3, crate::planner::NODE_TRIANGLES);
         assert!(i.iter().all(|&v| (v as usize) < NODE_VERTICES));
+    }
+
+    #[test]
+    fn water_keeps_every_quad_that_reaches_it_in_order() {
+        let grid = node_indices();
+        let mut out = vec![0; NODE_QUADS * NODE_QUADS * 6];
+        let (mut dry, mut wet) = (0, 0);
+        for j in -4..4 {
+            for i in -4..4 {
+                let (mesh, ..) = node_vertices(&W, i as f32 * 32.0, j as f32 * 32.0, 32.0);
+                let n = water_indices(&grid, &mesh, &mut out).unwrap();
+                let mut kept = out[..n].chunks(6).peekable();
+                for quad in grid[..out.len()].chunks(6) {
+                    if kept.peek() == Some(&quad) {
+                        kept.next();
+                        wet += 1;
+                        continue;
+                    }
+                    dry += 1;
+                    for &v in quad {
+                        let g = &mesh[usize::from(v)];
+                        assert!(g.position[1] > 0.0 && g.coarse_height > 0.0);
+                    }
+                }
+                assert!(kept.next().is_none());
+                if n > 0 {
+                    assert!(water_indices(&grid, &mesh, &mut out[..n - 6]).is_none());
+                }
+            }
+        }
+        assert!(dry > 0 && wet > 0, "{dry} {wet}");
     }
 
     #[test]

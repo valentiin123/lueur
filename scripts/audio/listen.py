@@ -7,7 +7,7 @@ import sys
 
 import numpy as np
 
-from compose import N, PAD, SR, STEMS
+from compose import N, PAD, SR, ZONES
 from process import LOOP, read
 
 game, out = map(pathlib.Path, sys.argv[1:])
@@ -26,12 +26,9 @@ def save(name, a):
                     "-b:a", "160k", str(out / f"{name}.mp3")], input=np.ascontiguousarray(a, "<f4").tobytes(), check=True)
 
 
-stems = [stereo(game / f"mus_hearth_{n}.m4a")[PAD:PAD + N] for n in STEMS]
-full = sum(stems)
-save("1_village_complet_boucle_2_fois", np.concatenate([full, full]))
-# One layer more every 24 s.
-t = np.arange(N) / SR
-save("2_village_couches_une_par_une", sum(s * np.clip((t - 24 * i) / 3 + (i == 0), 0, 1)[:, None] for i, s in enumerate(stems)))
+themes = {z: stereo(game / f"mus_{z}.m4a")[PAD:PAD + N] for z in ZONES}
+for i, (zone, a) in enumerate(themes.items()):
+    save(f"1_theme_{i + 1}_{zone}_boucle_2_fois", np.concatenate([a, a]))
 for i, name in enumerate(("wind", "stream", "fire", "crickets")):
     a = read(game / f"amb_{name}.m4a")[PAD:PAD + LOOP]
     save(f"3_ambiance_{i + 1}_{name}_boucle_2_fois", np.tile(a, 2))

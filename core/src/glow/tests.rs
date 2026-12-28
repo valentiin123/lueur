@@ -73,12 +73,15 @@ fn a_whole_evening_lights_every_lantern_without_a_jump_in_anything() {
     let mut events = 0;
     let mut last = [Sprite::default(); SPRITES];
     g.update(DT, FAR, 0.0, OPEN);
+    last = *g.sprites();
     let check = |g: &Glows, last: &mut [Sprite; SPRITES]| {
-        for (now, was) in g.sprites().iter().zip(last.iter()) {
-            if was.at[3] > 0.0 {
+        // The trail hangs from the hero's feet, which this walk teleports up.
+        for (now, was) in g.sprites()[..TRAIL_AT].iter().zip(last.iter()) {
+            // A dark light may be moved: nobody sees it.
+            if was.colour[3] > 0.05 && now.colour[3] > 0.05 {
                 assert!((0..3).all(|k| (now.at[k] - was.at[k]).abs() < 0.3), "{was:?} {now:?}");
-                assert!((now.colour[3] - was.colour[3]).abs() < 0.1);
             }
+            assert!((now.colour[3] - was.colour[3]).abs() < 0.1, "{was:?} {now:?}");
         }
         *last = *g.sprites();
     };
@@ -144,7 +147,7 @@ fn a_called_glow_stops_at_a_wall_and_can_still_go_home() {
     for _ in 0..600 {
         g.update(DT, FAR, 0.0, open);
     }
-    assert!(flat(g.glows[2].at, home) < 0.05);
+    assert!(flat(g.glows[2].at, home) < 0.2, "home, give or take its swaying");
 }
 
 #[test]
@@ -161,6 +164,91 @@ fn a_damaged_save_never_breaks_the_evening() {
         let mut h = glows();
         h.restore(g.save());
         assert_eq!(h.save(), g.save());
+    }
+}
+
+const WAY_IN: [f32; 3] = [ORIGIN.0 + 0.2, 0.0, ORIGIN.1 + 21.0];
+
+#[test]
+fn the_first_minute_leads_to_a_glow_then_to_the_lantern_then_stops() {
+    let mut g = glows();
+    run(&mut g, 2.0, WAY_IN, 0.0);
+    let first = g.lanterns[0].at;
+    assert!(g.teaching());
+    assert_eq!(g.shown(WAY_IN), Some(("brioche", [first[0], first[2]])), "the baker shows the first one");
+    assert!(flat(g.glance(WAY_IN).unwrap(), g.glows[0].at) < 0.01);
+    assert!(g.sprites()[TRAIL_AT..].iter().any(|s| s.colour[3] > 0.5));
+    assert!(g.sprites()[COLUMN_AT].colour[3] > 0.1);
+    let at = under(g.glows[0].at);
+    run(&mut g, 0.5, at, 0.0);
+    assert_eq!(g.goal(at), Some(first), "glow in hand: to the lantern");
+    for i in [3, 4] {
+        let at = under(g.glows[i].home);
+        run(&mut g, 0.5, at, 0.0);
+    }
+    let mut lit = None;
+    for _ in 0..180 {
+        if g.update(DT, under(first), 0.0, OPEN) & LIT != 0 {
+            lit = g.just_lit();
+        }
+    }
+    assert_eq!(lit, Some(("brioche", [first[0], first[2]])));
+    assert!(!g.teaching());
+    assert_eq!((g.shown(WAY_IN), g.glance(WAY_IN), g.just_lit()), (None, None, None));
+    run(&mut g, 3.0, FAR, 0.0);
+    assert!(g.sprites()[TRAIL_AT..].iter().all(|s| s.colour[3] < 0.01), "no trail once understood");
+    run(&mut g, STALLED, FAR, 0.0);
+    assert!(g.trail > 0.9, "it comes back to someone who is lost");
+}
+
+#[test]
+fn given_glows_stay_in_sight_and_the_empty_places_count_down() {
+    let mut g = glows();
+    let places = |g: &Glows| (0..3).filter(|k| g.sprites()[PLACE_AT + k].colour[3] > 0.1).count();
+    run(&mut g, 1.0, FAR, 0.0);
+    assert_eq!(places(&g), 3);
+    // Never quite still, or the shy one comes too.
+    let at = under(g.glows[0].home);
+    run(&mut g, 0.5, at, 1.0);
+    let lantern = g.lanterns[0].at;
+    run(&mut g, 4.0, under(lantern), 1.0);
+    assert_eq!(places(&g), 2);
+    let s = g.sprites()[0];
+    assert!(s.colour[3] > 0.99 && flat(s.at[..3].try_into().unwrap(), lantern) < RING + 0.3);
+    assert!(SPRITES * std::mem::size_of::<Sprite>() <= 4096);
+}
+
+#[test]
+fn the_camera_turns_to_the_goal_only_when_left_alone() {
+    let world = crate::world::terrain::World { seed: 1 };
+    let mut p = crate::player::Player::new(&world);
+    let [x, y, z] = p.feet();
+    let aside = [x + 5.0, y, z];
+    let start = p.yaw;
+    p.glance(aside, DT);
+    assert_eq!(p.yaw, start, "not in the first moments");
+    for _ in 0..600 {
+        p.step(&world, DT, [0.0; 2], [0.0; 2], 4.0);
+        let was = p.yaw;
+        p.glance(aside, DT);
+        assert!(crate::residents::angle(was, p.yaw).abs() < 0.011, "gently");
+    }
+    assert!(crate::residents::angle(p.yaw, std::f32::consts::FRAC_PI_2).abs() < 0.05, "{}", p.yaw);
+    p.step(&world, DT, [0.0; 2], [0.3, 0.0], 4.0);
+    let mine = p.yaw;
+    p.glance(aside, DT);
+    assert_eq!(p.yaw, mine, "the player's hand wins");
+}
+
+#[test]
+fn every_lantern_has_an_owner_and_the_baker_is_always_by_the_first() {
+    for (i, (name, _)) in OWNERS.iter().enumerate() {
+        assert!(ROUTINES.iter().any(|r| r.name == *name), "{name}");
+        assert!(OWNERS[i + 1..].iter().all(|o| o.0 != *name), "{name} twice");
+    }
+    let baker = ROUTINES.iter().find(|r| r.name == OWNERS[0].0).unwrap();
+    for p in baker.stops.iter().flat_map(|s| s.path) {
+        assert!((p[0] - LANTERN_AT[0][0]).hypot(p[1] - LANTERN_AT[0][1]) < 8.0, "{p:?}");
     }
 }
 

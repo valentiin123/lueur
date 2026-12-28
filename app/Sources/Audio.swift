@@ -9,11 +9,11 @@ import CNoolumeCore
 /// hold `lock`; `update` only tries it, so a frame never waits for the audio
 /// hardware (it skips the sound of that frame instead).
 ///
-/// Cost: 4 music stems streamed from AAC (never decoded whole: that would be
-/// 98 MB), 4 ambiences and the effects held as PCM, 8 voices. Per frame: one
+/// Cost: 4 zone themes streamed from AAC (never decoded whole: that would be
+/// 98 MB) and always running together, only their levels follow the place, 4 ambiences and the effects held as PCM, 8 voices. Per frame: one
 /// call to the core and a few volume ramps; nothing is allocated unless a
-/// sound starts or the music starts and stops; during a rest, or while another
-/// app plays, the four streams are stopped. Session `.ambient`: the silent switch mutes the game and the
+/// sound starts or the music starts and stops; while another app plays, the four
+/// streams are stopped. Session `.ambient`: the silent switch mutes the game and the
 /// player's own music keeps playing (ours then steps aside).
 ///
 /// Files missing from the bundle are skipped: the game runs without them.
@@ -80,8 +80,8 @@ final class Audio: NSObject {
         fade.maximumDistance = 30
         fade.rolloffFactor = 1
 
-        for (stem, name) in ["bed", "harmony", "melody", "pulse"].enumerated() {
-            guard let url = Self.url("mus_hearth_" + name, in: files), let file = try? AVAudioFile(forReading: url),
+        for (stem, name) in ["village", "forest", "water", "night"].enumerated() {
+            guard let url = Self.url("mus_" + name, in: files), let file = try? AVAudioFile(forReading: url),
                   file.length >= Self.pad + AVAudioFramePosition(Self.musicFrames) else { continue }
             let node = AVAudioPlayerNode()
             engine.attach(node)

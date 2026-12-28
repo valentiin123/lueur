@@ -1,6 +1,6 @@
 # Première tranche de jeu : les lueurs du soir
 
-Écrit avant le code. Proposition, jamais essayée sur iPhone.
+Écrit avant le code. Proposition, jamais essayée sur iPhone. Revue après le retour du 27/12 : `jeu-v2.md` prime (récompense, première minute, dessin).
 
 ## But et boucle
 Au crépuscule, les veilleuses du village sont presque éteintes. 24 lueurs flânent dans les rues. Pompli en porte jusqu'à 3 à la fois et les confie aux veilleuses (8, trois lueurs chacune).

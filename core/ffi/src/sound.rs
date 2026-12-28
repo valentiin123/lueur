@@ -28,6 +28,7 @@ pub unsafe extern "C" fn noolume_sound(h: *mut Handle, dt: f32) -> Frame {
         Some(v) if v.outside(x, z) <= 0.0 => v.watery(x, z),
         _ => world.height(x, z) < WATER_LEVEL,
     };
+    let forest = |x: f32, z: f32| world.cover(x, z, world.height(x, z)).forest;
     let mut doors = site.into_iter().flat_map(|_| game.plan.village.door_wanted());
     let door_at = |i: usize| site.map_or(at, |v| v.door_position(i));
     let scene = Scene {
@@ -43,6 +44,9 @@ pub unsafe extern "C" fn noolume_sound(h: *mut Handle, dt: f32) -> Frame {
         doors: &mut doors,
         door_at: &door_at,
         water_at: &water,
+        forest_at: &forest,
+        outside: site.map_or(f32::MAX, |v| v.outside(x, z)),
+        evening: h.glows.as_ref().map_or(0.0, |g| g.evening()),
     };
     h.sound.step(dt, scene)
 }
