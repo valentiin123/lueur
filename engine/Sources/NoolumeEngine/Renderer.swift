@@ -1069,10 +1069,10 @@ public final class Renderer {
         }
 
         if scanned != nil {
-            // Not culled: the holes of the dither show the mesh's own far side, and
-            // culling it changed the picture (testScannedNature, grove, west wood).
+            cull(e, true)
             e.setRenderPipelineState(set.natureFade)
             drawScanned(e, props, foliage: false, faded: true, textured: true)
+            cull(e, false)
             e.setRenderPipelineState(set.natureLeaf)
             drawScanned(e, props, foliage: true, faded: nil, textured: true)
             e.setRenderPipelineState(set.impostor)
