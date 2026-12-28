@@ -51,3 +51,14 @@ Compter les votes (marque et animation séparés), puis présentation à Valenti
 
 ## Règle ajoutée pendant le tour 2
 - Fichiers temporaires : créer son sous-dossier nommé sous `$TMPDIR` et ne supprimer que lui, par son chemin complet écrit en toutes lettres. Jamais `rm` sur `$TMPDIR` lui-même, ni par motif : le dossier est partagé entre tous les agents.
+
+## Votes sur le tour 1 (10 votants par spécialité, aucun vote pour soi)
+Nombre de top 3. Marque : G02 7, G07 6, G03 3, G06 3, G08 3, G10 3, G05 2, G01 1, G04 1, G09 1. Démarrage : G04 9, G05 9, G01 4, G02 3, G08 2, G09 2, G03 1, G06 0, G07 0, G10 0.
+
+## Finalisation (avant présentation)
+`marque2/tour2/` en lecture seule. Livrer dans `marque2/final/groupe-NN/` : `planche.png`, `icone-1024.png`, `demarrage.mp4`, `images-cles.png`, `defauts.md`, sources corrigées.
+- Icône partout depuis `pompli/face-gros-plan-fort-duvet-net.png` (garder cadrages et réglages du groupe).
+- La vidéo doit montrer exactement le dernier mot SVG du membre A ; sinon la corriger et la refaire (sous le verrou de rendu).
+- Défauts d'exécution seulement (texte coupé, chevauchement, détourage, cadrage). Ni direction, ni logo, ni couleurs, ni rythme changés.
+- Chaque fichier déposé dès qu'il est prêt.
+Ensuite : nouveau vote sur ces versions finales, puis présentation.
