@@ -794,6 +794,17 @@ impl Cast {
     }
 
     /// Moves everyone by `dt`, then poses and lists what `view_projection` sees.
+    /// The inhabitant closest to `at` and within `reach`, on his floor.
+    pub fn resident_near(&self, at: [f32; 3], reach: f32) -> Option<u8> {
+        let away = |a: &Actor| (a.at[0] - at[0]).hypot(a.at[2] - at[2]);
+        self.actors
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.walker.is_some() && (a.at[1] - at[1]).abs() < 1.2 && away(a) < reach)
+            .min_by(|a, b| away(a.1).total_cmp(&away(b.1)))
+            .map(|(i, _)| i as u8)
+    }
+
     pub fn update(
         &mut self,
         dt: f32,

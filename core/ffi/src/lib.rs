@@ -297,6 +297,7 @@ pub unsafe extern "C" fn noolume_look_speed(h: *const Handle) -> f32 {
 pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> Frame {
     let (h, input) = unsafe { (&mut *h, &*input) };
     h.push = input.stick[0].hypot(input.stick[1]);
+    h.game.player.sprint(h.touches.sprinting());
     let s = h.game.frame(input);
     let p = &h.game.plan;
     Frame {
@@ -567,7 +568,7 @@ mod tests {
 
     #[test]
     fn layouts_match_the_header() {
-        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16);
+        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16 + 4 * 16);
         assert_eq!(size_of::<Input>(), 48);
         assert_eq!(size_of::<GrassDraw>(), 24);
         assert_eq!(size_of::<PropDraw>(), 16);

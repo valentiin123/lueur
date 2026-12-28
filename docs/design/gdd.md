@@ -37,7 +37,7 @@ Tous les verbes sont disponibles dès la première minute. La progression ouvre 
 
 | Verbe | Sensation visée | Réglages de départ |
 |---|---|---|
-| **Courir** | élan qui se construit, poids dans les virages | pas 0,9, trot 2,0, course 3,8, sprint 5,5 m/s ; le sprint vient seul après 1,5 s de course droite |
+| **Courir** | élan qui se construit, poids dans les virages | pas 0,9, trot 2,0, course 3,8, sprint 6,7 m/s en tirant le pouce au-delà du stick |
 | **Bondir** | « arc et coulée » : ramassé puis détente | environ 1,1 m ; tolérance après un rebord 0,12 s ; saut mémorisé 0,15 s avant le sol |
 | **Vriller** (second saut) | rattrapage joyeux, queue qui mène | environ 0,8 m de plus, une fois par envol |
 | **Planer** | silence, air dans la fourrure, maîtrise | chute 1,6 m/s, avance 6 m/s ; endurance 4 s au départ, +1 s par Grand Vent ; la voile frémit avant de céder (aucune jauge) |

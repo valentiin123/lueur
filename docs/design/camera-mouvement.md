@@ -20,7 +20,7 @@ Coût CPU de tout ce document : ≤ 0,2 ms (estimé) ; GPU : nul.
 
 | Réglage | Départ |
 |---|---|
-| Allures (manche 0 → 1, continu) | pas 0,9 ; trot 2,0 ; course 3,8 m/s ; sprint 5,5 après 1,5 s de course droite (virage cumulé < 30°) |
+| Allures (manche 0 → 1, continu) | pas 0,9 ; trot 2,0 ; course 3,8 m/s ; sprint 6,7 au pouce tiré au-delà du stick (`reactions.md`) |
 | Accélération | 0 → 3,8 en ≈ 0,25 s (14 m/s² au plus) |
 | Freinage | 20 m/s² ; arrêt en < 0,2 s |
 | Demi-tour (> 135°, au-delà de 3 m/s) | freinage 25 m/s², pivot, repartir |
@@ -109,7 +109,7 @@ Conversation (§7) : transition de 0,5 s vers un trois-quarts à 2,5 m montrant 
 |---|---|
 | Manche flottant | moitié gauche ; zone morte 6 pt ; pleine amplitude 55 pt ; courbe `u^1,4` |
 | Manche suiveur | au-delà de 70 pt, l'origine suit le doigt |
-| Sprint | automatique (course droite) ; aucun bouton |
+| Sprint | pouce tiré au-delà du stick ; aucun bouton |
 | Saut | à droite : au relâchement, ou après 80 ms si le doigt a bougé de moins de 12 pt (GDD) |
 | Caméra | glisser à droite, horizontal 0,30°/pt (proche de l'actuel) ; réglage 0,5 à 2 |
 | Vertical | GDD : automatique. Le code actuel le permet : proposition, 0,15°/pt, retour à l'automatique après 3 s. **À trancher** |

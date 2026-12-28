@@ -44,6 +44,8 @@ pub struct Uniforms {
     pub detail: [f32; 4],
     /// Point on the walker to cut the view open to, and how far it is (0 to 1).
     pub cut: [f32; 4],
+    /// The room opened around the walker (`Player::room_cut`).
+    pub room: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -378,7 +380,8 @@ impl Game {
 
         let view = self.player.view(&self.world);
         let aspect = input.width as f32 / input.height.max(1) as f32;
-        let fov = self.settings.fov_degrees.to_radians();
+        // The lens opens a little with the sprint.
+        let fov = (self.settings.fov_degrees + 4.0 * self.player.rush()).to_radians();
         // Very wide screens keep the same vertical field; narrow ones (iPad)
         // see a little more height rather than less width.
         let fov = if aspect < 1.7 { 2.0 * ((fov * 0.5).tan() * (1.7 / aspect).sqrt()).atan() } else { fov };
@@ -489,6 +492,7 @@ impl Game {
                 // than the render size; without it that would shimmer.
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
                 cut: self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]),
+                room: self.player.room_cut(),
             },
             mode,
             tier,
