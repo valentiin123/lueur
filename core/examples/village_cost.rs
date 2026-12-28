@@ -57,7 +57,7 @@ fn main() {
                 }
             }
             // Flattened strands (`lod.z` 1): three corners, one triangle.
-            let (kept, per) = (u.turn[3].ceil() as u32, if u.lod[2] >= 1.0 { 3 } else { 5 });
+            let (kept, per) = (u.turn[3].ceil() as u32, if u.lod[2] >= 1.0 { 3 } else { 4 });
             (fur, corners) = (fur + kept, corners + per * kept);
             tris += (if folded { far } else { skin } + face) / 3 + (per - 2) * kept;
             // Skin, face runs, coat, shadow, halo and pool.

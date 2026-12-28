@@ -2502,7 +2502,10 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     // `lod.z` (habitants far away): the ribbon flattens onto its chord. At 1 only
     // corners 0, 1 and the tip are sent (3 vertices), which draw the same triangle.
     float thin = p[0].lod.z;
-    uint corner = thin >= 1.0 && id == 2 ? 4 : id;
+    // Villagers (`coat.w` 1) send four corners: 0, 1, the left middle and the tip.
+    // The middle keeps the ribbon's width there, so its area, with one triangle less.
+    bool kite = p[0].coat.w > 0.5;
+    uint corner = (thin >= 1.0 && id == 2) || (kite && id == 3) ? 4 : id;
     float at_u = corner < 2 ? 0.0 : (corner < 4 ? 0.5 : 1.0);
     PompliCurve curve = pompli_curve(root, mid, tip, n, int(in.part), float(in.phase), p[0], p[1], g);
     float3 base = curve.base, before = curve.before, off = curve.off;
@@ -2531,6 +2534,7 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
     float lateral = corner == 4 ? 0.0 : ((corner & 1) ? 1.0 : -1.0);
     float taper = mix(1.0 - 0.9 * pow(at_u, 1.4), 1.0 - at_u, thin);
+    if (kite && corner == 2) { taper = 2.0 * taper - 0.5; }
     float3 offset = side * (radius * lateral * taper);
     world += offset;
     before += offset;

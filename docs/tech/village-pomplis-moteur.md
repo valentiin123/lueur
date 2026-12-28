@@ -58,9 +58,24 @@ Rayons des neuf portés à la demi-largeur du Pompli, bras compris (0,32 à 0,36
 restent distants de la somme des rayons, ils ne se traversent pas. Contre les murs, le trajet garde
 l'ancienne marge (`WALL`, `bake_routines.py`) : là, il rentre les bras.
 
+## Pelage fidèle et accessoires (0.25.x, écrit avant le code)
+
+- Mèches : ruban à **quatre coins** pour les habitants (0, 1, milieu gauche, pointe). Le milieu
+  est déporté pour garder la largeur du ruban à cinq coins, donc son aire : 4 sommets au lieu
+  de 5, 2 triangles au lieu de 3. Héros : cinq coins, expression inchangée.
+- Part : la loi du héros `(3,2 / d)^1,3`, bornée par 1,25 fois l'ancienne (1 fois une fois le
+  ruban aplati) : jamais plus de sommets de mèches qu'avant, moins de triangles, et des mèches
+  moins élargies au loin (élargissement `part^-0,5`, comme le héros ; c'étaient les rubans 4
+  fois plus larges qui lissaient la silhouette). Plafond : 56 250 mèches x 4 = 45 000 x 5.
+- Accessoires : neuf petits maillages bâtis une fois au chargement (`core/src/accessories.rs`),
+  un seul tampon, un tirage opaque par habitant en vue jusqu'à 20 m, déformés avec le corps
+  (`pompli_deform`), même fragment que Pompli. Aucune allocation ni CPU par image. Coût : au plus
+  quelques centaines de triangles par habitant. Écarté : les cuire dans `pompli.npom` (le
+  fichier du héros changerait).
+
 ## Reste
 
-- Accessoires, journée par phases et sorties hors village (dans le design) : non faits.
+- Journée par phases et sorties hors village (dans le design) : non faits.
 - Aperçu : `village_cost poses.bin` puis `scripts/preview_pompli.py`.
 - `perf/pompli-foule` est reprise ici (plafond, élargissement, triangle unique, élimination) : ne
   pas la fusionner.

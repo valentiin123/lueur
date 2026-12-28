@@ -207,7 +207,7 @@ final class Pompli {
         e.setRenderPipelineState(near ? set.strandFade : set.strand)
         e.setVertexBuffer(geometry, offset: strands, index: 0)
         // Flattened all the way (`lod.z`), three corners draw the same ribbon.
-        let corners = p.lod.2 >= 1 ? 3 : 5
+        let corners = p.lod.2 >= 1 ? 3 : (villager == nil ? 5 : 4)
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: corners, instanceCount: max(kept, 1))
         return (skinDrawn + faceDrawn) / 3 + (corners - 2) * kept
     }
