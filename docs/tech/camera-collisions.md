@@ -254,3 +254,32 @@ Tester : `NOOLUME_VILLAGE=$PWD/app/Generated/village.nvil cargo test --release -
 Robot (environ 5 min) : même commande avec `robot -- --nocapture`. `ROBOT_SPOTS=<fichier>` garde les lieux et saute ensuite l'exploration (et donc les critères de déplacement).
 
 Diagnostic du robot : `ROBOT_MOVES=1` (déplacement seul), `ROBOT_CROSS=1` (chaque traversée), `ROBOT_PROBE="x z y"` (où mène chaque geste depuis un lieu).
+
+## Tourner à l'intérieur (fix/camera-7)
+
+Retour du 27/12 : la caméra ne se tourne presque pas, et dans un bâtiment le personnage n'est plus visible quand on essaie de tourner. Cause : dedans, le bras était borné à la pièce (œil à environ 0,8 m de Pompli à chaque vue mesurée). Section écrite après le code.
+
+### Algorithme
+1. Dedans, le bras est celui de la rue (`c.boom`, donc il suit tout réglage de distance). Le balayage et la borne « rester dans la pièce » s'effacent entre `inside` 0 et 0,5 ; la vue plonge de 30° de plus. Le dégagement de l'œil (fix/camera-5 et 6) est retiré : l'œil est hors de la pièce.
+2. `Player::room_cut` donne à `Uniforms.room` (64 octets) la boîte de la pièce et la force de chacun de ses 4 côtés et du plafond, continue selon la position de l'œil et l'entrée dans la maison. D'un étage à l'autre, la boîte glisse (demi-vie 0,15 s).
+3. Shader (village seul) : ce qui est sur un côté franchi par le regard, au-delà, ou au plafond, est jeté en trame. La découpe autour de l'axe œil-héros reste ouverte dedans et vise le torse.
+4. Dedans, les boîtes des maisons ne cachent plus ce qui est derrière elles (`Site::visit`).
+
+Coût. CPU : quelques dizaines d'opérations par pas, aucune allocation, des balayages en moins dedans. GPU : un test par fragment de village hors pièce ; dedans, une rotation, une longueur et six lissages, sans texture. Dedans, le village perd le test de profondeur anticipé en permanence, et les maisons cachées sont dessinées. **Non mesuré sur iPhone.**
+
+Écartés : raccourcir le bras (c'est le défaut), transparence par mélange (tri), découpe par objet (les murs sont dans un seul modèle).
+
+### Mesure (`core/src/indoor_view.rs`, village cuit 0.19, 19 maisons, 95 places, un tour complet)
+| 2 470 vues | main | fix/camera-7 |
+|---|---|---|
+| Œil à moins de 2,5 m de la tête | 2 470 | 0 |
+| Distance moyenne œil-tête | 0,80 m | 4,80 m |
+| Œil à plus de 20° du côté demandé par le pouce | 20 | 0 |
+| Pompli masqué | 5 (0,2 %) | 0 |
+| Sol de la pièce visible à l'écran | 8,1 % | 74,8 % |
+| Plus grand pas de l'œil par image, en tournant / à la porte | 0,27 / 0,27 m | 0,19 / 0,26 m |
+La visibilité est calculée dans le champ de distance avec une copie de la découpe en Rust, pas sur une image. Seuil du test pour le sol : 70 %.
+
+Robot (mêmes mesures qu'avant, 58 811 lieux) : pièces, œil dans la géométrie 3 991 (main) → 697 ; allers-retours de plus de 1 cm dedans 15 (fix/camera-6 : 624) ; sauts en tournant et en marchant 0. « Héros masqué » dedans compte désormais les murs que le shader efface (11 661 / 11 778) : les deux plafonds dedans sont retirés du robot, `indoor_view` juge la visibilité. La découpe de pièce n'est pas vérifiée contre les triangles. Le robot échoue encore sur la pièce non atteinte au hasard (32 sur 33), déjà notée avant.
+
+Limites : seule la pièce où se tient Pompli s'ouvre (pas tous les étages à la fois) ; au-delà d'un côté ouvert, le village proche (jusqu'à 5 m après la pièce), dehors compris, est effacé aussi. Relecture par un second agent à faire. Avec la distance × 0,87 de la 0.24, le bras intérieur est celui de la rue (4,0 m à l'arrêt).

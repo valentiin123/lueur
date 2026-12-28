@@ -13,7 +13,7 @@ typedef struct NoolumePlant NoolumePlant;
 // Column-major matrices and float4 only: same layout in Rust, C and MSL.
 typedef struct {
     float view_projection[16], current[16], previous[16], inverse[16], shadow_near[16], shadow_far[16];
-    float eye[4], previous_eye[4], sun[4], screen[4], player[4], detail[4], cut[4];
+    float eye[4], previous_eye[4], sun[4], screen[4], player[4], detail[4], cut[4], room[4][4];
 } NoolumeUniforms;
 
 typedef struct {
@@ -129,6 +129,8 @@ uint32_t noolume_blade_capacity(uint32_t level);
 uint32_t noolume_blades(uint32_t seed, int32_t cx, int32_t cz, uint32_t level, NoolumeBlade *out);
 void noolume_node(uint32_t seed, float x, float z, float size, NoolumeGround *out, float *low);
 uint32_t noolume_node_indices(uint16_t *out);
+// The quads of a node where water can show; UINT32_MAX when over `room`.
+uint32_t noolume_node_water(const NoolumeGround *vertices, uint16_t *out, uint32_t room);
 NoolumePlantData noolume_plant(uint32_t species, uint32_t lod);
 void noolume_plant_free(NoolumePlant *owner);
 void noolume_contact(uint32_t seed, float x, float z, float size, uint32_t n, uint8_t *out);
@@ -172,15 +174,19 @@ NoolumeGlowFrame noolume_glow(NoolumeGame *game, float dt, const float *view_pro
 typedef struct { uint32_t kind, variant; float at[3]; float gain; } NoolumeSoundEvent;
 typedef struct {
     NoolumeSoundEvent events[6]; uint32_t event_count;
-    float music[4], ambience[4], stream_at[3], fire_at[3], listener[3], listener_yaw;
+    float music[4] /* village, forest, water, night */, ambience[4], stream_at[3], fire_at[3], listener[3], listener_yaw;
 } NoolumeSound;
 NoolumeSound noolume_sound(NoolumeGame *game, float dt);
 
 // Pompli (core/ffi/src/pompli.rs): `PompliPose` of Scene.metal. All float4.
 typedef struct {
     float root[4], turn[4], shape[4], body[4], feet[2][4], arms[2][3][4];
-    float face[4], look[4], props[4], mouth[4], light[4], halo[4], extra[4], lod[4];
+    float face[4], look[4], props[4], mouth[4], light[4], halo[4], extra[4], lod[4], coat[4];
 } NoolumePompli;
 
 // Writes this frame's pose to out[0] and the previous one to out[1].
 void noolume_pompli(NoolumeGame *game, float dt, const float *eye, uint32_t strands, NoolumePompli *out);
+// The villagers (core villagers.rs): two poses for each one in view, nearest
+// first; returns how many (at most `capacity`). Call before noolume_cast.
+uint32_t noolume_villagers(NoolumeGame *game, float dt, const float *view_projection, const float *eye,
+                           uint32_t strands, NoolumePompli *out, uint32_t capacity);

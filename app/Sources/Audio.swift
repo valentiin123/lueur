@@ -9,11 +9,12 @@ import CNoolumeCore
 /// hold `lock`; `update` only tries it, so a frame never waits for the audio
 /// hardware (it skips the sound of that frame instead).
 ///
-/// Cost: 4 music stems streamed from AAC (never decoded whole: that would be
-/// 98 MB), 4 ambiences and the effects held as PCM, 8 voices. Per frame: one
-/// call to the core and a few volume ramps; nothing is allocated unless a
-/// sound starts or the music starts and stops; during a rest, or while another
-/// app plays, the four streams are stopped. Session `.ambient`: the silent switch mutes the game and the
+/// Cost: 4 zone themes and 4 ambiences streamed from AAC (never decoded whole:
+/// that would be 107 MB), the themes always running together, only their levels
+/// following the place; the effects held as PCM, 8 voices. Per frame: one call
+/// to the core and a few volume ramps; nothing is allocated unless a sound
+/// starts or the music starts and stops; while another app plays, the four music
+/// streams are stopped. Session `.ambient`: the silent switch mutes the game and the
 /// player's own music keeps playing (ours then steps aside).
 ///
 /// Files missing from the bundle are skipped: the game runs without them.
@@ -26,7 +27,7 @@ final class Audio: NSObject {
     private let engine = AVAudioEngine()
     private let space = AVAudioEnvironmentNode()
     private var music: [(node: AVAudioPlayerNode, file: AVAudioFile, stem: Int)] = []
-    private var ambience: [(node: AVAudioPlayerNode, loop: AVAudioPCMBuffer, kind: Int)] = []
+    private var ambience: [(node: AVAudioPlayerNode, file: AVAudioFile, kind: Int)] = []
     private var voices: [AVAudioPlayerNode] = []
     private var nextVoice = 0
     private var effects: [[AVAudioPCMBuffer]] = []
@@ -37,6 +38,7 @@ final class Audio: NSObject {
     private let control = DispatchQueue(label: "noolume.audio", qos: .userInitiated)
     // All guarded by `lock`.
     private var generation = 0
+    private var ambienceGeneration = 0
     private var enabled = false
     private var active = false
     private var otherAudio = false
@@ -80,8 +82,8 @@ final class Audio: NSObject {
         fade.maximumDistance = 30
         fade.rolloffFactor = 1
 
-        for (stem, name) in ["bed", "harmony", "melody", "pulse"].enumerated() {
-            guard let url = Self.url("mus_hearth_" + name, in: files), let file = try? AVAudioFile(forReading: url),
+        for (stem, name) in ["village", "forest", "water", "night"].enumerated() {
+            guard let url = Self.url("mus_" + name, in: files), let file = try? AVAudioFile(forReading: url),
                   file.length >= Self.pad + AVAudioFramePosition(Self.musicFrames) else { continue }
             let node = AVAudioPlayerNode()
             engine.attach(node)
@@ -92,15 +94,15 @@ final class Audio: NSObject {
         // Wind and crickets surround; the stream and the fire have a place.
         for (kind, name) in ["wind", "stream", "fire", "crickets"].enumerated() {
             guard let url = Self.url("amb_" + name, in: files),
-                  let loop = Self.read(url, from: Self.pad, count: Self.ambienceFrames),
-                  loop.format.sampleRate == 32000 else { continue }
+                  let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate == 32000,
+                  file.length >= Self.pad + AVAudioFramePosition(Self.ambienceFrames) else { continue }
             let node = AVAudioPlayerNode()
             engine.attach(node)
             let placed = kind == 1 || kind == 2
-            engine.connect(node, to: placed ? space : engine.mainMixerNode, format: loop.format)
+            engine.connect(node, to: placed ? space : engine.mainMixerNode, format: file.processingFormat)
             if placed { node.renderingAlgorithm = .equalPowerPanning }
             node.volume = 0
-            ambience.append((node, loop, kind))
+            ambience.append((node, file, kind))
         }
         for name in Self.banks {
             var takes: [AVAudioPCMBuffer] = []
@@ -161,12 +163,14 @@ final class Audio: NSObject {
     private func restart() {
         ready = false
         stopMusic()
+        ambienceGeneration += 1
         ambience.forEach { $0.node.stop() }
         voices.forEach { $0.stop() }
         do { try engine.start() } catch { return }
-        for a in ambience {
-            a.node.scheduleBuffer(a.loop, at: nil, options: .loops)
-            a.node.play()
+        for i in ambience.indices {
+            queueAmbience(i, ambienceGeneration)
+            queueAmbience(i, ambienceGeneration)
+            ambience[i].node.play()
         }
         voices.forEach { $0.play() }
         ready = true
@@ -202,6 +206,18 @@ final class Audio: NSObject {
             self?.change {
                 guard $0.generation == wanted else { return }
                 $0.queue(i, wanted)
+            }
+        }
+    }
+
+    /// The same for an ambience loop.
+    private func queueAmbience(_ i: Int, _ wanted: Int) {
+        let a = ambience[i]
+        a.node.scheduleSegment(a.file, startingFrame: Self.pad, frameCount: Self.ambienceFrames, at: nil,
+                               completionCallbackType: .dataConsumed) { [weak self] _ in
+            self?.change {
+                guard $0.ambienceGeneration == wanted else { return }
+                $0.queueAmbience(i, wanted)
             }
         }
     }

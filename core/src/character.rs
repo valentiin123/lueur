@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::world::noise::smoothstep;
 use crate::math::V3;
-use crate::residents::{Walker, turn};
+use crate::residents::{Walker, angle, turn};
 use crate::wildlife::{Beast, HOMES};
 use crate::world::terrain::World;
 use crate::routines::ROUTINES;
@@ -54,7 +54,7 @@ fn fur_indices(count: u32, distance: f32) -> u32 {
     kept.clamp(strands / 4, strands) * STRAND
 }
 /// Room the hero takes when it walks into an inhabitant.
-const HERO_RADIUS: f32 = 0.2;
+pub(crate) const HERO_RADIUS: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anim {
@@ -608,7 +608,21 @@ struct Actor {
     posed: bool,
 }
 
+/// An inhabitant who stops to show something to the hero.
+#[derive(Clone, Copy)]
+struct Cue {
+    actor: usize,
+    /// What is shown, world (x, z).
+    about: [f32; 2],
+    age: f32,
+    left: f32,
+}
+
+/// How far from what is shown an inhabitant may be to take it on.
+const CUE_REACH: f32 = 8.0;
+
 pub struct Cast {
+    cue: Option<Cue>,
     library: Arc<Library>,
     actors: Vec<Actor>,
     /// Matrices of this frame, then the same of the previous one.
@@ -619,6 +633,9 @@ pub struct Cast {
     pub blobs: Vec<[f32; 4]>,
     /// Set when Pompli is drawn in the stand-in's place (`pompli.rs`).
     pub hide_hero: bool,
+    /// Set when the villagers are Pomplis (`villagers.rs`): the creatures cooked
+    /// in an older file are neither drawn nor in the way.
+    pub hide_residents: bool,
     last: Option<V3>,
     speed: f32,
     /// Village origin, where the routines' coordinates start.
@@ -631,7 +648,7 @@ pub struct Cast {
 
 /// Side planes of the frustum of a column-major view-projection: enough to
 /// leave out what is beside or behind the eye.
-fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
+pub(crate) fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
     let w = row(3);
     [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)].iter().all(|&(i, s)| {
@@ -678,6 +695,7 @@ impl Cast {
         let draws = actors.iter().map(|a| library.models[a.model].lods.iter().map(Vec::len).sum::<usize>()).sum();
         let blobs = actors.len();
         Self {
+            cue: None,
             library,
             actors,
             palette: vec![0.0; matrices * 24],
@@ -685,6 +703,7 @@ impl Cast {
             draws: Vec::with_capacity(draws),
             blobs: Vec::with_capacity(blobs),
             hide_hero: false,
+            hide_residents: false,
             last: None,
             speed: 0.0,
             origin: origin.unwrap_or_default(),
@@ -699,6 +718,9 @@ impl Cast {
     pub fn push(&self, mut x: f32, y: f32, mut z: f32) -> (f32, f32) {
         for actor in &self.actors {
             let Some(walker) = &actor.walker else { continue };
+            if self.hide_residents && self.library.models[actor.model].role == Role::Resident {
+                continue;
+            }
             let (dx, dz) = (x - actor.at[0], z - actor.at[2]);
             let (d, r) = (dx.hypot(dz), walker.routine.radius + HERO_RADIUS);
             if d < r && d > 1e-4 && (y - actor.at[1]).abs() < 1.0 {
@@ -706,6 +728,25 @@ impl Cast {
             }
         }
         (x, z)
+    }
+
+    /// Asks `owner`, or else the inhabitant nearest to `about` (world x, z), to
+    /// stop for `seconds`, face the hero, then turn to it and reach out, over
+    /// again. Asking again for the same thing keeps the same inhabitant.
+    pub fn cue(&mut self, owner: &str, about: [f32; 2], seconds: f32) {
+        if let Some(cue) = self.cue.as_mut().filter(|c| c.about == about) {
+            cue.left = cue.left.max(seconds);
+            return;
+        }
+        let far = |a: &Actor| (a.at[0] - about[0]).hypot(a.at[2] - about[1]);
+        let other = |a: &Actor| a.walker.is_some_and(|w| w.routine.name != owner);
+        let chosen = self
+            .actors
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.walker.is_some() && self.library.models[a.model].role == Role::Resident && far(a) < CUE_REACH)
+            .min_by(|a, b| other(a.1).cmp(&other(b.1)).then(far(a.1).total_cmp(&far(b.1))));
+        self.cue = chosen.map(|(actor, _)| Cue { actor, about, age: 0.0, left: seconds });
     }
 
     pub fn library(&self) -> &Library {
@@ -788,10 +829,30 @@ impl Cast {
     /// The routines run for everyone, seen or not, so that nobody is ever
     /// found somewhere it could not have walked to.
     fn drive_others(&mut self, dt: f32, ground: &dyn Fn(f32, f32) -> f32) {
-        for actor in &mut self.actors {
+        if let Some(cue) = self.cue.as_mut() {
+            (cue.age, cue.left) = (cue.age + dt, cue.left - dt);
+        }
+        self.cue = self.cue.filter(|c| c.left > 0.0);
+        let hero = self.last;
+        for (i, actor) in self.actors.iter_mut().enumerate() {
             let Some(walker) = actor.walker.as_mut() else { continue };
             let model = &self.library.models[actor.model];
-            let (target, cadence) = walker.advance(model.walk_speed * actor.scale, dt);
+            let cue = self.cue.filter(|c| c.actor == i);
+            let (target, cadence) = match (cue, hero) {
+                // It stays where it is on its route and only turns.
+                (Some(cue), Some(hero)) => {
+                    let showing = cue.age % 4.0 >= 1.8;
+                    let [x, z] = if showing { cue.about } else { [hero[0], hero[2]] };
+                    let yaw = (x - actor.at[0]).atan2(z - actor.at[2]);
+                    walker.yaw = turn(walker.yaw, yaw, 4.0 * dt);
+                    if angle(walker.yaw, yaw).abs() > 0.1 {
+                        (Anim::Walk, 0.5)
+                    } else {
+                        (if showing { Anim::Tend } else { Anim::Idle }, 1.0)
+                    }
+                }
+                _ => walker.advance(model.walk_speed * actor.scale, dt),
+            };
             let mut rate = [1.0; ANIMS];
             // Fading out of the walk, the feet stay where they are.
             rate[Anim::Walk as usize] = if target == Anim::Walk { cadence } else { 0.0 };
@@ -818,6 +879,17 @@ impl Cast {
     }
 
     /// Moves everyone by `dt`, then poses and lists what `view_projection` sees.
+    /// The inhabitant closest to `at` and within `reach`, on his floor.
+    pub fn resident_near(&self, at: [f32; 3], reach: f32) -> Option<u8> {
+        let away = |a: &Actor| (a.at[0] - at[0]).hypot(a.at[2] - at[2]);
+        self.actors
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.walker.is_some() && (a.at[1] - at[1]).abs() < 1.2 && away(a) < reach)
+            .min_by(|a, b| away(a.1).total_cmp(&away(b.1)))
+            .map(|(i, _)| i as u8)
+    }
+
     pub fn update(
         &mut self,
         dt: f32,
@@ -836,7 +908,7 @@ impl Cast {
         self.blobs.clear();
         for actor in &mut self.actors {
             let model = &self.library.models[actor.model];
-            if self.hide_hero && model.role == Role::Hero {
+            if self.hide_hero && model.role == Role::Hero || self.hide_residents && model.role == Role::Resident {
                 continue;
             }
             let height = model.height * actor.scale;

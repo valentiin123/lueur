@@ -3,7 +3,7 @@ use lueur_core::pompli::{Input, Pompli, Reaction, gait, level};
 const DT: f32 = 1.0 / 60.0;
 
 fn input(at: [f32; 3]) -> Input {
-    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false, indoor: 0.0, room: [0.0, 0.0, 1.0] }
+    Input { at, view_yaw: 0.0, airborne: false, ground: 0.0, pushing: false, indoor: 0.0, bump: false, resident: None, room: [0.0, 0.0, 1.0] }
 }
 
 /// Worst move of a bearing sole between two frames, and the frames measured.
@@ -30,7 +30,7 @@ fn slide(speed: f32, turn: f32) -> (f32, usize) {
 
 #[test]
 fn the_bearing_foot_does_not_slide() {
-    for speed in [0.6, 1.5, 4.2, 6.1] {
+    for speed in [0.6, 1.5, 4.2, 6.1, 6.72] {
         for turn in [0.0, 0.8] {
             let (worst, measured) = slide(speed, turn);
             println!("{speed} m/s, {turn} rad/s: {:.2} mm over {measured} frames", worst * 1000.0);
@@ -128,8 +128,8 @@ fn cost() {
 
 #[test]
 fn the_uniform_is_what_the_header_declares() {
-    // `NoolumePompli`: 20 float4.
-    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 20 * 16);
+    // `NoolumePompli`: 21 float4.
+    assert_eq!(std::mem::size_of::<lueur_core::pompli::Uniform>(), 21 * 16);
 }
 
 #[test]

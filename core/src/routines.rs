@@ -33,7 +33,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "pli",
-        radius: 0.22,
+        radius: 0.33,
         start: [1.75, 5.45],
         stops: &[
             Stop { path: &[[0.96, 6.76], [0.71, 7.29], [0.62, 7.66], [0.60, 8.25], [1.10, 16.65], [1.14, 17.18], [1.18, 17.43], [1.24, 17.63], [1.35, 17.85]], yaw: 1.480, clip: Anim::Work, seconds: 6.0 },
@@ -44,7 +44,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "brioche",
-        radius: 0.26,
+        radius: 0.35,
         start: [-1.65, 11.75],
         stops: &[
             Stop { path: &[[-1.35, 11.85], [-1.21, 13.85], [-1.18, 14.35], [-1.18, 14.55], [-1.19, 14.65], [-1.25, 14.65]], yaw: -1.830, clip: Anim::Work, seconds: 12.0 },
@@ -53,7 +53,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "mousse",
-        radius: 0.28,
+        radius: 0.35,
         start: [6.55, 15.55],
         stops: &[
             Stop { path: &[[7.55, 15.55]], yaw: 0.034, clip: Anim::Work, seconds: 9.0 },
@@ -63,7 +63,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "farine",
-        radius: 0.28,
+        radius: 0.36,
         start: [-8.05, 14.55],
         stops: &[
             Stop { path: &[[-9.69, 15.10], [-10.23, 15.23], [-10.56, 15.24], [-10.86, 15.20], [-11.14, 15.10], [-11.34, 15.02], [-11.48, 14.96], [-11.55, 14.91], [-11.55, 14.85]], yaw: -2.487, clip: Anim::Work, seconds: 9.0 },
@@ -73,7 +73,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "sillage",
-        radius: 0.24,
+        radius: 0.34,
         start: [-8.55, 7.25],
         stops: &[
             Stop { path: &[[-8.72, 7.08], [-8.73, 6.93], [-8.64, 6.74], [-8.47, 6.50], [-8.22, 6.20], [-7.97, 6.05], [-7.71, 6.05], [-7.44, 6.20], [-7.16, 6.50], [-6.95, 6.76], [-6.82, 6.97], [-6.75, 7.14], [-6.75, 7.26], [-6.74, 7.37], [-6.70, 7.50], [-6.59, 7.61], [-6.48, 7.65], [-6.25, 7.65]], yaw: 0.239, clip: Anim::Work, seconds: 15.0 },
@@ -84,7 +84,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "clapotis",
-        radius: 0.26,
+        radius: 0.33,
         start: [-10.65, 10.75],
         stops: &[
             Stop { path: &[[-8.25, 10.35]], yaw: 3.094, clip: Anim::Work, seconds: 12.0 },
@@ -93,7 +93,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "falot",
-        radius: 0.24,
+        radius: 0.34,
         start: [-5.35, -3.05],
         stops: &[
             Stop { path: &[[-10.25, 0.25]], yaw: -1.571, clip: Anim::Work, seconds: 6.0 },
@@ -104,7 +104,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "brosse",
-        radius: 0.24,
+        radius: 0.32,
         start: [0.55, -5.05],
         stops: &[
             Stop { path: &[[0.35, 0.35]], yaw: -2.356, clip: Anim::Work, seconds: 9.0 },
@@ -114,7 +114,7 @@ pub const ROUTINES: [Routine; 12] = [
     },
     Routine {
         name: "tictac",
-        radius: 0.24,
+        radius: 0.33,
         start: [0.15, -11.25],
         stops: &[
             Stop { path: &[[0.88, -11.02], [1.26, -10.96], [1.54, -10.99], [1.84, -11.11], [2.35, -11.45]], yaw: 3.116, clip: Anim::Work, seconds: 12.0 },

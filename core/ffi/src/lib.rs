@@ -174,6 +174,8 @@ pub struct Handle {
     touches: lueur_core::touch::Touches,
     sound: lueur_core::sound::Sound,
     pompli: Option<Box<lueur_core::pompli::Pompli>>,
+    /// The villagers, once the engine asks for them (`pompli.rs`).
+    crowd: Option<Box<lueur_core::villagers::Crowd>>,
     /// How far the stick was pushed in the last frame.
     push: f32,
     /// Boxed once, when the village is there.
@@ -212,7 +214,7 @@ pub unsafe extern "C" fn noolume_new(settings: *const c_char) -> *mut Handle {
     } else {
         unsafe { CStr::from_ptr(settings) }.to_string_lossy().into_owned()
     };
-    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, push: 0.0, glows: None, glow_saved: 0 }))
+    Box::into_raw(Box::new(Handle { game: Game::new(&text), text: CString::default(), cast: None, touches: Default::default(), sound: Default::default(), pompli: None, crowd: None, push: 0.0, glows: None, glow_saved: 0 }))
 }
 
 #[repr(C)]
@@ -297,6 +299,7 @@ pub unsafe extern "C" fn noolume_look_speed(h: *const Handle) -> f32 {
 pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> Frame {
     let (h, input) = unsafe { (&mut *h, &*input) };
     h.push = input.stick[0].hypot(input.stick[1]);
+    h.game.player.sprint(h.touches.sprinting());
     let s = h.game.frame(input);
     let p = &h.game.plan;
     Frame {
@@ -518,6 +521,21 @@ pub unsafe extern "C" fn noolume_node_indices(out: *mut u16) -> u32 {
     i.len() as u32
 }
 
+/// Indices of the quads of a node where water can show, written to `out` in the
+/// order of `noolume_node_indices`. Returns their number, or `u32::MAX` when
+/// they do not fit in `room` (draw the whole grid then). Once a node, no allocation
+/// after the first call.
+///
+/// # Safety
+/// `vertices` holds the `NOOLUME_NODE_VERTICES` of one node, `out` has `room` indices.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_node_water(vertices: *const Ground, out: *mut u16, room: u32) -> u32 {
+    static GRID: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(meadow::node_indices);
+    let mesh = unsafe { std::slice::from_raw_parts(vertices, meadow::NODE_VERTICES) };
+    let out = unsafe { std::slice::from_raw_parts_mut(out, room as usize) };
+    meadow::water_indices(&GRID, mesh, out).map_or(u32::MAX, |n| n as u32)
+}
+
 pub struct Plant(flora::Mesh);
 
 #[repr(C)]
@@ -567,7 +585,7 @@ mod tests {
 
     #[test]
     fn layouts_match_the_header() {
-        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16);
+        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16 + 4 * 16);
         assert_eq!(size_of::<Input>(), 48);
         assert_eq!(size_of::<GrassDraw>(), 24);
         assert_eq!(size_of::<PropDraw>(), 16);

@@ -91,6 +91,6 @@ L'aperçu traduit en GLSL le code de sommets de `Scene.metal` (mêmes formules, 
 - Racine des bras : par moments posée sur le corps plutôt que fondue (bras très levés).
 - Pas de flou de halo (bloom) ; pas de velours dédié autour du visage (2 200 poils courts).
 - Marche et course : les appuis ne glissent pas, mais l'appui est court (jambes très courtes) et les deux pieds se lisent mal de face comme de côté.
-- Au repos, il réagit seul (curiosité, joie, gêne, rire, fierté, sommeil après 45 s) ; effort contre un mur, surprise après une grosse chute.
+- Il ne réagit qu’à une situation concrète : table dans `docs/design/reactions.md`.
 - Peur et tristesse sont prêtes mais rien ne les déclenche encore.
 - Largeur avec les bras environ 0,75 m pour un rayon de collision de 0,28 m (`village.rs`) : les bras peuvent entrer dans un mur.

@@ -15,7 +15,7 @@ import preview_pompli as P
 
 SIZE, FOV = 1170, math.radians(52)
 data = Path(sys.argv[1]).read_bytes()
-shots = [np.frombuffer(data, "<f4", 80, i + 16).copy().reshape(20, 4) for i in range(0, len(data), 336)]
+shots = [np.frombuffer(data, "<f4", 84, i + 16).copy().reshape(21, 4) for i in range(0, len(data), 352)]
 rig, skin, skin_i, st, face, face_i, shapes, skin_far, dome_far, counts = P.load()
 ctx = moderngl.create_standalone_context(require=330)
 progs = [ctx.program(vertex_shader=s, fragment_shader=P.PIXEL) for s in (P.SKIN, P.STRAND, P.FACE)]

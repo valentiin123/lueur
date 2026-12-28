@@ -203,6 +203,13 @@ jobs:
           ROBOT_MOVES=1 NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
             --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot-moves.txt
 
+      # Blocking: what the robot no longer judges indoors (walker seen, floor, steps).
+      - name: Camera indoors
+        run: |
+          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
+            --manifest-path core/Cargo.toml --lib indoor_view -- --nocapture | tee build/out/indoor.txt
+          grep -q "the_camera_turns_all_around_indoors ... ok" build/out/indoor.txt
+
       # Measured, not blocking: camera ceilings and rooms entered by the random
       # walk are not yet met (docs/tech/physique-hero.md).
       - name: Walking robot (report)
@@ -216,7 +223,8 @@ jobs:
           xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
           # Shaders of main, to check that an optimisation does not show.
           if base=$(git merge-base origin/main HEAD); then
-            # Last shaders whose visible changes were looked at (0.17.0: view cut
+            # Last shaders whose visible changes were looked at (0.25.0: room cut open,
+            # villagers as Pomplis; 0.17.0: view cut
             # open near the camera; before, 0.12.0: hero and
             # villagers, water, pane grain). A merge base that already contains them wins.
             pin=$(cat engine/Tests/reference/shaders-baseline)

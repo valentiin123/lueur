@@ -1,6 +1,7 @@
 //! The evening's glows (core/src/glow.rs): one call a frame after `noolume_frame`.
 
-use lueur_core::glow::{Glows, Sprite, open_way};
+use lueur_core::glow::{ALL_LIT, Glows, LIT, PICKED, Sprite, open_way};
+use lueur_core::reactions::Situation;
 use lueur_core::village;
 
 use crate::Handle;
@@ -63,6 +64,24 @@ pub unsafe extern "C" fn noolume_glow(h: *mut Handle, dt: f32, view_projection: 
     let open = |a: [f32; 3], b: [f32; 3], ground: f32| open_way(site, a, b, ground);
     let events = glows.update(dt.clamp(0.0, 0.1), feet, speed, open);
     h.glow_saved = glows.save();
+    if let Some(pompli) = h.pompli.as_mut() {
+        for (event, situation) in [(PICKED, Situation::GlowCaught), (LIT, Situation::LanternFilled), (ALL_LIT, Situation::AllLit)] {
+            if events & event != 0 {
+                pompli.notice(situation);
+            }
+        }
+    }
+    // The staging: an inhabitant shows or cheers, the camera turns to the goal.
+    if let Some(cast) = h.cast.as_mut() {
+        if let Some((owner, lantern)) = glows.just_lit() {
+            cast.cue(owner, lantern, 4.0);
+        } else if let Some((owner, lantern)) = glows.shown(feet) {
+            cast.cue(owner, lantern, 0.2);
+        }
+    }
+    if let Some(to) = glows.glance(feet) {
+        h.game.player.glance(to, dt.clamp(0.0, 0.1));
+    }
     let sprites = glows.sprites();
     GlowFrame { sprites: sprites.as_ptr(), count: sprites.len() as u32, events, saved: h.glow_saved }
 }
