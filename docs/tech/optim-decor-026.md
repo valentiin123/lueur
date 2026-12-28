@@ -12,7 +12,7 @@
 Village : passe faite **après** `add_parts`, quand l'ordre de dessin est fixé (faite avant, elle
 changeait l'ordre choisi par l'optimiseur de cache) ; les plages `PART` sont raccourcies d'autant.
 
-Arbres et plantes procéduraux (`flora::mesh`, ombre lointaine de la forêt) : même règle 1 aux pôles
+Arbres et plantes procéduraux (`flora::mesh`, image et ombre lointaine) : même règle 1 aux pôles
 des boules de feuillage (position, normale, couleur et `extra` identiques), une fois par maillage.
 Les budgets continuent de compter les triangles modelés (`Mesh::modelled`) : mêmes distances.
 
@@ -43,6 +43,13 @@ des kits (budgets) inchangés.
 
 Non fait : GPU non mesuré, Swift et Metal non compilés (inchangés), relecture indépendante à faire.
 
+**Forêt : pas de gain sur son ombre lointaine.** Le bois est planté de sapins (espèce 1), dont les
+maillages n'ont aucun triangle sans aire : les 14 000 à 18 000 triangles ajoutés restent.
+
 ## Preuve d'identité
 `scripts/check_slim.py avant.nvil après.nvil` : 359 maillages, 1 541 499 triangles, mêmes
 enregistrements dans le même ordre ; toutes les autres sections (sauf `PART`) identiques à l'octet.
+
+Tests du cœur (village avant puis après) : 164 réussis, `robot_walks_the_cooked_village` échoue
+dans les deux cas avec le même rapport (« out blind: 27 > 26 », défaut déjà noté sur
+`release/025-decor`) ; sans village, 165 réussis.
