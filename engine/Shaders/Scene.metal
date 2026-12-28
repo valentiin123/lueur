@@ -2502,10 +2502,7 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     // `lod.z` (habitants far away): the ribbon flattens onto its chord. At 1 only
     // corners 0, 1 and the tip are sent (3 vertices), which draw the same triangle.
     float thin = p[0].lod.z;
-    // Villagers (`coat.w` 1) send four corners: 0, 1, the left middle and the tip.
-    // The middle keeps the ribbon's width there, so its area, with one triangle less.
-    bool kite = p[0].coat.w > 0.5;
-    uint corner = (thin >= 1.0 && id == 2) || (kite && id == 3) ? 4 : id;
+    uint corner = thin >= 1.0 && id == 2 ? 4 : id;
     float at_u = corner < 2 ? 0.0 : (corner < 4 ? 0.5 : 1.0);
     PompliCurve curve = pompli_curve(root, mid, tip, n, int(in.part), float(in.phase), p[0], p[1], g);
     float3 base = curve.base, before = curve.before, off = curve.off;
@@ -2534,7 +2531,6 @@ vertex PompliOut pompli_strand_vertex(uint id [[vertex_id]], uint iid [[instance
     float3 side = normalize(cross(pompli_turn(tangent, p[0]), u.eye.xyz - world) + float3(1e-7, 0.0, 0.0));
     float lateral = corner == 4 ? 0.0 : ((corner & 1) ? 1.0 : -1.0);
     float taper = mix(1.0 - 0.9 * pow(at_u, 1.4), 1.0 - at_u, thin);
-    if (kite && corner == 2) { taper = 2.0 * taper - 0.5; }
     float3 offset = side * (radius * lateral * taper);
     world += offset;
     before += offset;
@@ -2656,6 +2652,23 @@ vertex PompliOut pompli_face_vertex(uint id [[vertex_id]], const device PompliFa
     o.glow = half3(emits[kind]);
     o.normal = half3(pompli_turn(normal, p[0]));
     o.gloss = (kind == 0 || kind == 4 || kind == 5) ? 1.0h : 0.0h;
+    return o;
+}
+
+// What a villager wears (core `accessories.rs`): rigid, bent with his body.
+struct PompliAccessory { packed_float3 position; packed_char4 normal; packed_uchar4 color; };
+
+vertex PompliOut pompli_accessory_vertex(uint id [[vertex_id]], const device PompliAccessory *v [[buffer(0)]],
+                                         POMPLI_INPUTS) {
+    PompliAccessory in = v[id];
+    float3 x = float3(in.position);
+    float3 world = pompli_world(pompli_deform(x, p[0], g), p[0]);
+    PompliOut o = pompli_out(world, pompli_world(pompli_deform(x, p[1], g), p[1]), u);
+    float3 c = float3(uchar3(uchar4(in.color).xyz)) / 255.0;
+    o.albedo = half3(c * c);
+    o.glow = half3(0.0);
+    o.normal = half3(pompli_turn(float3(char4(in.normal).xyz) / 127.0, p[0]));
+    o.gloss = 0.0h;
     return o;
 }
 

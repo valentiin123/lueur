@@ -35,7 +35,7 @@ fn main() {
         ("de haut", [0.0, 14.0, -20.0], [-2.0, 0.0, 6.0]),
         ("de pres", [-3.6, 1.0, 14.2], [-1.3, 0.3, 14.6]),
     ];
-    println!("view | seen, strands, strand vertices, triangles, draws");
+    println!("view | seen, strands, strand and accessory vertices, triangles, draws");
     for (name, eye, to) in views {
         let view = mul(&perspective_reversed(0.9, 2.16, 0.1, 500.0), &look_at(eye, to));
         let mut crowd = Crowd::new([0.0, 0.0]);
@@ -57,11 +57,14 @@ fn main() {
                 }
             }
             // Flattened strands (`lod.z` 1): three corners, one triangle.
-            let (kept, per) = (u.turn[3].ceil() as u32, if u.lod[2] >= 1.0 { 3 } else { 4 });
+            let (kept, per) = (u.turn[3].ceil() as u32, if u.lod[2] >= 1.0 { 3 } else { 5 });
             (fur, corners) = (fur + kept, corners + per * kept);
             tris += (if folded { far } else { skin } + face) / 3 + (per - 2) * kept;
             // Skin, face runs, coat, shadow, halo and pool.
             draws += 4 + runs;
+            // What he wears: one more draw, not indexed.
+            let worn = lueur_core::accessories::build().1[u.lod[3] as usize - 1][1];
+            (tris, draws, corners) = (tris + worn / 3, draws + 1, corners + worn);
         }
         println!("{name} | {n}, {fur}, {corners}, {tris}, {draws}");
     }
@@ -101,5 +104,10 @@ fn main() {
         bytes.extend_from_slice(&label);
         bytes.extend_from_slice(unsafe { std::slice::from_raw_parts((&u as *const Uniform).cast::<u8>(), size_of::<Uniform>()) });
     }
-    std::fs::write(path, bytes).expect("poses");
+    std::fs::write(&path, bytes).expect("poses");
+    // Their accessories: nine `[first, count]`, then the vertices.
+    let (vertices, ranges) = lueur_core::accessories::build();
+    let mut acc: Vec<u8> = ranges.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+    acc.extend_from_slice(unsafe { std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), std::mem::size_of_val(&vertices[..])) });
+    std::fs::write(path + ".acc", acc).expect("accessories");
 }

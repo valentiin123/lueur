@@ -98,6 +98,15 @@ void main() {
     if (fx.flow.y > 0.0) v_wet = pompli_water(info.x == 0 ? x : g.arms[4 * (info.x - 1)].xyz + x, fx).x * fx.flow.z;
 }"""
 
+ACCESSORY = HEAD + """in vec3 a_position; in vec3 a_normal; in vec4 a_color;
+""" + COMMON + """
+void main() {
+    PompliPose q = p[0];
+    vec3 world = pompli_world(pompli_deform(a_position, q, g), q);
+    v_albedo = (a_color.rgb / 255.0) * (a_color.rgb / 255.0); v_glow = vec3(0.0); v_gloss = 0.0;
+    v_normal = pompli_turn(a_normal, q);
+""" + emit("world") + " v_wet = 0.0; v_glint = 0.0; v_spark = vec3(0.0); }"
+
 strand = block("vertex PompliOut pompli_strand_vertex")
 STRAND = HEAD + """in vec3 a_root, a_mid, a_tip; in vec2 a_normal; in vec4 a_bytes, a_color, a_info;   // bytes: part, phase, radius
 """ + COMMON + """
@@ -375,7 +384,7 @@ def main():
             set_water(prog, w)
         # The pose was taken at the camera of the example: level of this camera, as core `fold`.
         far = min(max((float(np.linalg.norm(eye)) - 2.9) / 1.5, 0.0), 1.0)
-        q[19] = (far * far * (3 - 2 * far), 127, 0, 0)
+        q[19] = (far * far * (3 - 2 * far), 127, 0, q[19, 3])
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
         skin_vao(ctx, progs[0], skin, skin_far if q[19, 0] >= 1 else skin_i).render()
@@ -392,6 +401,15 @@ def main():
                                   "a_bytes": np.stack((strands["part"], strands["phase"], strands["radius"]), 1)},
                 instanced=True)
         h.render(moderngl.TRIANGLE_STRIP, vertices=5, instances=count)
+        acc = Path(args[0] + ".acc")
+        if q[19, 3] > 0 and acc.exists():   # a villager: what he wears
+            raw = acc.read_bytes()
+            first, n = np.frombuffer(raw, "<u4", 18).reshape(9, 2)[int(q[19, 3]) - 1]
+            worn = np.frombuffer(raw, [("p", "<f4", 3), ("n", "i1", 4), ("c", "u1", 4)], offset=72)[first:first + n]
+            prog = ctx.program(vertex_shader=ACCESSORY, fragment_shader=PIXEL)
+            set_pose(prog, q, rig, vp, eye)
+            set_water(prog, w)
+            vao(ctx, prog, {"a_position": worn["p"], "a_normal": worn["n"][:, :3] / 127.0, "a_color": worn["c"].astype("f4")}).render()
         if w[WET_FLAG] > 0:
             set_pose(bead_prog, q, rig, vp, eye)
             picked = strands[: count // 24 * 24 : 24]

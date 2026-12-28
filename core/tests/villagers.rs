@@ -153,3 +153,17 @@ fn ten_minutes_of_village_life() {
     let (x, z) = crowd.push(place[0] + 0.05, place[1], place[2]);
     assert!((x - place[0]).hypot(z - place[2]) > 0.3, "{}", v.name);
 }
+
+#[test]
+fn everyone_wears_something_small() {
+    let (vertices, ranges) = lueur_core::accessories::build();
+    assert_eq!(size_of::<lueur_core::accessories::Vertex>(), 20);
+    let mut next = 0;
+    for [first, count] in ranges {
+        assert_eq!(first, next);
+        assert!(count > 0 && count % 3 == 0 && count / 3 <= 2000, "{count}");
+        next += count;
+    }
+    assert_eq!(next as usize, vertices.len());
+    assert!(vertices.iter().all(|v| v.position.iter().all(|x| x.abs() < 0.7)));
+}

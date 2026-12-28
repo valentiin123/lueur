@@ -1,5 +1,6 @@
 //! Pure game logic, free of any engine or GPU dependency.
 
+pub mod accessories;
 pub mod character;
 pub mod contact;
 mod gait;

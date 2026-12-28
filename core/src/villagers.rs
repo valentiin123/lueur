@@ -50,22 +50,17 @@ pub const COUNT: usize = VILLAGERS.len();
 // Levels of detail of the village (the hero keeps his own, `pompli::level`).
 /// Every strand up to here, metres for a figure of the hero's size.
 pub const NEAR: f32 = 3.2;
-/// Beyond, the share follows the hero's law, `(NEAR / d)^FALL`, down to `FLOOR`.
-const FALL: f32 = 1.3;
-/// A strand has four corners here, five on the hero: at most 5/4 of the former
-/// share `(NEAR / d)^1.6` (one once flattened to three corners), so never more
-/// strand vertices than five corners sent.
-const PARITY: (f32, f32) = (1.6, 1.25);
-/// Far off, flattened: three corners as before, so the former floor.
+/// Beyond, the share of strands falls as `(NEAR / d)^FALL`, down to `FLOOR`.
+const FALL: f32 = 1.6;
 pub const FLOOR: f32 = 0.06;
-/// Strands left out for distance widen the others by `wanted^-COVER`, as the
-/// hero's: wider ribbons smoothed the outline away. Those the budget takes,
-/// close by, widen them by the square root only.
-pub const COVER: f32 = 0.5;
+/// Strands left out for distance widen the others by `wanted^-COVER` (the hero:
+/// 0.5, which thins the coat far away). Those the budget takes, close by, widen
+/// them by the square root only: wider looks bristly.
+pub const COVER: f32 = 0.8;
 /// Over these distances the strands flatten to one triangle each (`lod.z`).
 const FLAT: (f32, f32) = (12.0, 16.0);
 /// Most strands for the nine together (the hero apart).
-pub const BUDGET: f32 = 56_250.0;
+pub const BUDGET: f32 = 45_000.0;
 /// Sphere round a villager, his halo and his pool of light: middle height, radius.
 const MIDDLE: f32 = 0.36;
 const REACH: f32 = 1.2;
@@ -77,10 +72,7 @@ fn apparent(distance: f32, scale: f32) -> f32 {
 
 /// Share of the coat wanted at `distance` (apparent): continuous.
 pub fn wanted(distance: f32) -> f32 {
-    let ratio = NEAR / distance.max(0.1);
-    let parity = PARITY.1 - (PARITY.1 - 1.0) * flat(distance);
-    let most = ratio.powf(PARITY.0).max(FLOOR) * parity;
-    ratio.powf(FALL).min(most).clamp(FLOOR, 1.0)
+    (NEAR / distance.max(0.1)).powf(FALL).clamp(FLOOR, 1.0)
 }
 
 /// How far the strands are flattened at `distance` (apparent), 0 to 1.
@@ -205,6 +197,8 @@ impl Crowd {
             let (fold, flat) = (pompli::fold(distances[i]), flat(distances[i]));
             for u in [&mut f.pompli.uniform, &mut f.pompli.previous] {
                 (u.turn[3], u.halo[3], u.lod[0], u.lod[2]) = (count, widen, fold, flat);
+                // Who he is, from 1 (the hero: 0): picks his accessory.
+                u.lod[3] = (i + 1) as f32;
             }
             // Nearest first: the depth test then spares the pixels behind.
             let mut k = n;
