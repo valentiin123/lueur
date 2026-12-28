@@ -1455,6 +1455,16 @@ pub(super) mod tests {
 
     #[test]
     fn tiers_are_met_in_every_direction() {
+        // The renderer meshes every node it is given, which publishes its real
+        // box: measure that state, not one left behind by other tests.
+        let mut scout = Planner::new();
+        for tier in 0..3 {
+            for yaw in [0.0f32, 1.6, 3.1, 4.7] {
+                for n in plan(&mut scout, tier, yaw).nodes {
+                    meadow::node_mesh(&W, n.x, n.z, n.size);
+                }
+            }
+        }
         let mut p = Planner::new();
         // Real sowing counts, as the renderer reports them.
         for g in plan(&mut p, 2, 0.0).grass {

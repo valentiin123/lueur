@@ -72,7 +72,7 @@ Pire cas théorique, les 8 au niveau proche : 63 528 triangles, **non comptés**
 
 **Triangles du monde** (test `the_west_wood_stays_within_the_budget`, sans village cuit, 3 points du bois, 4 directions) : budget 140 % du palier, soit 1,4 M au palier 1 (pire vu : 1,44 M à une densité de 0,75, donc refusée ; sous 1,4 M à 0,55) et 2,1 M au palier 2. Le palier 0 (choix du panneau) n'est qu'affiché : il dépasse à ces endroits même sans le bois.
 
-**Vu du départ** (`tiers_are_met_in_every_direction`), les ombres lointaines des nouveaux arbres ajoutent environ 14 000 à 17 000 triangles. Lancé seul, ce test échoue déjà sur `main` (palier 1 : 1 405 429 pour 1 400 000) et échoue sur la branche dès le palier 0 (783 735 pour 775 000 ; `main` : 769 998) ; au palier 1 la branche mesure 1 422 862. Dans la suite complète il passe : son résultat dépend de l'état laissé par les autres tests. **Non réglé.**
+**Vu du départ** (`tiers_are_met_in_every_direction`). Le test échouait seul parce que les boîtes réelles des nœuds de terrain (`node_bounds`, publiées quand le moteur maille un nœud) dépendaient des tests lancés avant : il les maille désormais lui-même, comme le moteur. Limites inchangées ; lancé seul, pires vues : palier 0 à 743 000 (limite 775 000), palier 1 à 1,381 M (1,4 M), palier 2 à 1,798 M (2,1 M). Les ombres lointaines du bois ajoutent 14 000 à 18 000 triangles : **non réduites** (écarter les projeteurs dont la boîte sort de la carte lointaine ne rend que 500 à 750 triangles, essai non gardé). Au palier 2 l'herbe leur en cède environ 22 000 (1,6 % du total).
 
 **Écartés** : animaux tirés au hasard autour du joueur (ils apparaîtraient), recherche de chemin (inutile sur ce terrain ouvert), maillages d'arbres propres à la forêt (mémoire).
 
