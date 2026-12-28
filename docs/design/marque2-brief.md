@@ -20,6 +20,8 @@
 ## Pompli pour l'icône
 Rendus communs, fond transparent, dans `marque2/pompli/` (un seul agent les produit). Les attendre pour l'icône finale ; en attendant travailler le mot et l'animation. Ne pas redessiner Pompli à la main.
 
+Rendus livrés (voir `marque2/pompli/LISEZMOI.md`). **`face.png` a été remplacé par la version définitive** (identique à `face-fort.png`) : toute planche faite avec le provisoire est à recomposer au tour 2. Pour l'icône : `face-gros-plan-fort.png`.
+
 ## Animation : contraintes
 - Doit être reproductible dans l'application (Metal ou Core Animation) sans vidéo embarquée, à coût faible, et se jouer pendant le chargement sans le retarder (démarrage mesuré : 1,7 s).
 - Courbes d'accélération explicites ; aucun palier visible, aucun saut entre deux images ; vérifier sur une planche d'images successives.
