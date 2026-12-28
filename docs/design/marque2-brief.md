@@ -62,3 +62,6 @@ Nombre de top 3. Marque : G02 7, G07 6, G03 3, G06 3, G08 3, G10 3, G05 2, G01 1
 - Défauts d'exécution seulement (texte coupé, chevauchement, détourage, cadrage). Ni direction, ni logo, ni couleurs, ni rythme changés.
 - Chaque fichier déposé dès qu'il est prêt.
 Ensuite : nouveau vote sur ces versions finales, puis présentation.
+
+## Jury final
+Jurés qui n'ont rien créé, sur `marque2/final/` seul (lecture seule). Top 3 classé, raisons courtes, défauts bloquants. Marque et démarrage votés séparément. Résultats dans `marque2/jury/`.
