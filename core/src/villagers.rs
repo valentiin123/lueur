@@ -197,6 +197,8 @@ impl Crowd {
             let (fold, flat) = (pompli::fold(distances[i]), flat(distances[i]));
             for u in [&mut f.pompli.uniform, &mut f.pompli.previous] {
                 (u.turn[3], u.halo[3], u.lod[0], u.lod[2]) = (count, widen, fold, flat);
+                // Who he is, from 1 (the hero: 0): picks his accessory.
+                u.lod[3] = (i + 1) as f32;
             }
             // Nearest first: the depth test then spares the pixels behind.
             let mut k = n;

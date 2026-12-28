@@ -1,5 +1,7 @@
 //! Pure game logic, free of any engine or GPU dependency.
 
+pub mod accessories;
+mod accessories_data;
 pub mod character;
 pub mod contact;
 mod gait;

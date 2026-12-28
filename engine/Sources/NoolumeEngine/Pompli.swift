@@ -10,6 +10,7 @@ final class Pompli {
     private struct States {
         let skin, strand, face: MTLRenderPipelineState
         let skinFade, strandFade, faceFade: MTLRenderPipelineState
+        let accessory, accessoryFade: MTLRenderPipelineState
         let light, shadow: MTLRenderPipelineState
         /// Nil with a baseline library of the image test, which has no beads.
         let bead: MTLRenderPipelineState?
@@ -17,6 +18,9 @@ final class Pompli {
 
     private var states: [Int: States] = [:]
     private let geometry: MTLBuffer
+    /// The villagers' accessories (core `accessories.rs`), and `[first index, count]` each.
+    private let accessories, accessoryIndices: MTLBuffer?
+    private let wornRanges: [UInt32]
     private let skinVertices, skinIndices, strands, faceVertices, faceIndices, morphs: Int
     private let skinCount, skinFar, skinFarIndices, domeFar, domeFarIndices: Int
     /// Indices of each face group, in the order of the file (core `pompli::groups`).
@@ -72,6 +76,13 @@ final class Pompli {
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
         }) else { throw EngineError("Pompli : géométrie") }
         geometry = buffer
+        var (wornCount, listCount): (UInt32, UInt32) = (0, 0)
+        var list: UnsafePointer<UInt16>?
+        var ranges = [UInt32](repeating: 0, count: 2 * Pompli.villagers)
+        let worn = noolume_accessories(&wornCount, &list, &listCount, &ranges)
+        accessories = worn.flatMap { device.makeBuffer(bytes: $0, length: 20 * Int(wornCount), options: .storageModeShared) }
+        accessoryIndices = list.flatMap { device.makeBuffer(bytes: $0, length: 2 * Int(listCount), options: .storageModeShared) }
+        wornRanges = ranges
         skinCount = skinIndex
         (strandCount, shapeSize) = (UInt32(strandTotal), UInt32(shape))
         for samples in sampleCounts { states[samples] = try Pompli.make(device, library, samples: samples) }
@@ -81,7 +92,9 @@ final class Pompli {
         enum Blend { case opaque, add, multiply, over }
         func state(_ vertex: String, _ fragment: String, _ blend: Blend = .opaque) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
+            // Said as such: the image test skips a baseline library without this shader.
+            guard let body = library.makeFunction(name: vertex) else { throw EngineError("missing shader \(vertex)") }
+            d.vertexFunction = body
             d.fragmentFunction = library.makeFunction(name: fragment)
             d.colorAttachments[0].pixelFormat = Renderer.sceneFormat
             d.colorAttachments[1].pixelFormat = .rg16Float
@@ -102,9 +115,11 @@ final class Pompli {
             skin: state("pompli_skin_vertex", "pompli_fragment"),
             strand: state("pompli_strand_vertex", "pompli_fragment"),
             face: state("pompli_face_vertex", "pompli_fragment"),
+            accessory: state("pompli_accessory_vertex", "pompli_fragment"),
             skinFade: state("pompli_skin_vertex", "pompli_fade_fragment"),
             strandFade: state("pompli_strand_vertex", "pompli_fade_fragment"),
             faceFade: state("pompli_face_vertex", "pompli_fade_fragment"),
+            accessoryFade: state("pompli_accessory_vertex", "pompli_fade_fragment"),
             light: state("pompli_quad_vertex", "pompli_light_fragment", .add),
             shadow: state("pompli_quad_vertex", "pompli_shadow_fragment", .multiply),
             bead: library.makeFunction(name: "pompli_bead_vertex") == nil ? nil
@@ -209,7 +224,18 @@ final class Pompli {
         // Flattened all the way (`lod.z`), three corners draw the same ribbon.
         let corners = p.lod.2 >= 1 ? 3 : 5
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: corners, instanceCount: max(kept, 1))
-        return (skinDrawn + faceDrawn) / 3 + (corners - 2) * kept
+        // What he wears (`lod.w`: who, from 1; 0 the hero).
+        var worn = 0
+        if villager != nil, let accessories, let accessoryIndices {
+            let who = Int(p.lod.3) - 1
+            let (first, count) = (Int(wornRanges[2 * who]), Int(wornRanges[2 * who + 1]))
+            e.setRenderPipelineState(near ? set.accessoryFade : set.accessory)
+            e.setVertexBuffer(accessories, offset: 0, index: 0)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: .uint16,
+                                    indexBuffer: accessoryIndices, indexBufferOffset: 2 * first)
+            worn = count / 3
+        }
+        return (skinDrawn + faceDrawn) / 3 + (corners - 2) * kept + worn
     }
 
     /// Contact shadow, warm pool and halo, after every opaque surface.

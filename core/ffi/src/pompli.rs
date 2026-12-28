@@ -1,6 +1,7 @@
 //! Pompli for the engine: the numbers his shaders read (`lueur_core::pompli`).
 
 use crate::Handle;
+use lueur_core::accessories::build;
 use lueur_core::pompli::{HALF, Input, Pompli, Uniform};
 use lueur_core::village;
 use lueur_core::villagers::{Around, COUNT, Crowd};
@@ -97,4 +98,27 @@ pub unsafe extern "C" fn noolume_villagers(
         }
     }
     n as u32
+}
+
+/// The villagers' accessories (core `accessories.rs`), cooked into the library. Returns the
+/// vertices (20 bytes each) and writes their number, the 16-bit indices and their number, and per
+/// villager `[first index, count]` to `ranges` (18 `u32`).
+///
+/// # Safety
+/// `vertex_count` and `index_count` point to one `u32`, `indices` to one pointer, `ranges` to 18 `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_accessories(
+    vertex_count: *mut u32,
+    indices: *mut *const u16,
+    index_count: *mut u32,
+    ranges: *mut u32,
+) -> *const u8 {
+    let (vertices, list, parts) = build();
+    unsafe {
+        *vertex_count = vertices.len() as u32;
+        *indices = list.as_ptr();
+        *index_count = list.len() as u32;
+        std::ptr::copy_nonoverlapping(parts.as_ptr().cast::<u32>(), ranges, 18);
+    }
+    vertices.as_ptr().cast()
 }

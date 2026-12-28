@@ -184,6 +184,9 @@ typedef struct {
     float face[4], look[4], props[4], mouth[4], light[4], halo[4], extra[4], lod[4], coat[4];
 } NoolumePompli;
 
+// The villagers' accessories: 20-byte vertices and 16-bit indices; ranges[18]: first index, count per villager.
+const void *noolume_accessories(uint32_t *vertex_count, const uint16_t **indices, uint32_t *index_count,
+                                uint32_t *ranges);
 // Writes this frame's pose to out[0] and the previous one to out[1].
 void noolume_pompli(NoolumeGame *game, float dt, const float *eye, uint32_t strands, NoolumePompli *out);
 // The villagers (core villagers.rs): two poses for each one in view, nearest
