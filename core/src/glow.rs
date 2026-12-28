@@ -516,6 +516,11 @@ impl Glows {
         events
     }
 
+    /// Share of the glows the lanterns have been given, 0 to 1.
+    pub fn evening(&self) -> f32 {
+        self.lanterns.iter().map(|l| l.count).sum::<u32>() as f32 / (LANTERNS as u32 * FULL) as f32
+    }
+
     pub fn sprites(&self) -> &[Sprite; SPRITES] {
         &self.sprites
     }
