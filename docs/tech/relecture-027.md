@@ -15,3 +15,9 @@ Iphone, ipad, square, meadow : aucun rendu cassé vu à l'œil. **Non prouvé** 
 
 ## L'échec coplanaire de `in_h_long_o.glb`
 Cause : la construction, pas l'art. Sans `xvfb-run`, `hidden.py` n'obtient pas de contexte OpenGL (`XOpenDisplay: cannot open display`) et ne retire aucun triangle caché. Reconstruit comme en CI (`xvfb-run`, `PYTHONPATH=scripts/ci_python`) : la paire disparaît. Rien à corriger dans l'art.
+
+## Livraison 0.27.0 (5d6dfa5, run 52302675685)
+- État réuni : check.py (0 paire coplanaire, 0 pièce flottante), cœur, FFI, robot `ROBOT_MOVES` et complet : réussis ici. CI : 15 tests du moteur, 0 échec.
+- `testScannedNature`, run jetable 52302749182 : intact passe ; `.front` au lieu de `.back` le fait échouer (arbre : moyenne 1,18) ; culler aussi les maillages ouverts (`cull(e, true)`) passe. Le test voit donc une face inversée, **pas** un maillage ouvert cullé à tort.
+- Références, run jetable 52302816321 (code 0.26, village et références 0.24, pixels > 8/255) : code seul 0,13 % (iphone), 0,16 % (ipad), 1,51 % (square), 0,21 % (meadow) ; art seul 13,2 %, 14,7 %, 23,6 %, 0,56 %. Les fichiers d'art **ne sont pas seuls** en cause. Sur square l'écart de code est le lapin du village devenu Pompli (0.25) : contre la référence 0.25, 0,019 %. Aucune référence réenregistrée pour la 0.27.
+- Images Metal : intérieurs sans rendu cassé vu (planches réduites) ; chevreuils visibles mais petits ; aucun lapin lisible dans `look-foret-lapins`, un aperçu en partie dans l'herbe sur une vue jetable (run 52312587611).
