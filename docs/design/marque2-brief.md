@@ -20,6 +20,8 @@
 ## Pompli pour l'icône
 Rendus communs, fond transparent, dans `marque2/pompli/` (un seul agent les produit). Les attendre pour l'icône finale ; en attendant travailler le mot et l'animation. Ne pas redessiner Pompli à la main.
 
+Rendus livrés (voir `marque2/pompli/LISEZMOI.md`). **`face.png` a été remplacé par la version définitive** (identique à `face-fort.png`) : toute planche faite avec le provisoire est à recomposer au tour 2. Pour l'icône, à partir du tour 2 : `face-gros-plan-fort-duvet.png` (museau et tour des yeux couverts d'un duvet ; l'ancienne `face-gros-plan-fort.png` est gardée).
+
 ## Animation : contraintes
 - Doit être reproductible dans l'application (Metal ou Core Animation) sans vidéo embarquée, à coût faible, et se jouer pendant le chargement sans le retarder (démarrage mesuré : 1,7 s).
 - Courbes d'accélération explicites ; aucun palier visible, aucun saut entre deux images ; vérifier sur une planche d'images successives.
@@ -28,5 +30,21 @@ Rendus communs, fond transparent, dans `marque2/pompli/` (un seul agent les prod
 ## Règles
 Polices OFL seulement, notées. Aucun git, aucun partage public, aucune dépense. Temporaires dans son propre sous-dossier de `$TMPDIR`, supprimés à la fin. Chromium sans écran en ligne de commande (les sessions navigateur échouent : `libasound` absente, l'extraire sous `$TMPDIR`). Ne rendre la main qu'une fois les fichiers vérifiés sur le Drive (`~/.local/bin/rclone lsf`). Réponse courte en français.
 
+## Tour 2 : critiques, votes, refonte
+Le tour 1 (`marque2/groupe-NN/`) est en lecture seule. Livrer dans `marque2/tour2/groupe-NN/`.
+
+1. **Critiquer les 9 autres**, sans complaisance : A juge les `planche.png` (marque), B juge les animations (`images-cles.png`, et des images extraites des `demarrage.mp4`). Top 3 classé, jamais son propre groupe. Écrire `critique-a.md` ou `critique-b.md`.
+2. **Refaire la sienne**, plus aboutie et plus originale. Garder l'angle du duo : ne pas converger vers la direction la mieux notée. Reprendre un détail d'un autre groupe est permis, en le citant.
+3. **Un seul système par duo.** A écrit d'abord, tôt, `tour2/groupe-NN/notes-a.md` (mot en SVG, reflets, couleurs, positions). B attend ce fichier avant son rendu final et utilise exactement ce SVG, jamais une police à la place.
+
+Défauts relevés au tour 1, à ne pas refaire :
+- la lueur ressemble à un cadre gris, à un voile ou à un flash au lieu de lumière ;
+- paliers ou pauses visibles, fragments isolés, raccords en fondu gris ;
+- mot net trop tard : il doit l'être avant 1,7 s, et la fin doit pouvoir être coupée ;
+- icône illisible à 40 px (yeux, bouche, joues) : montrer un test à 40 px, avec un cadrage propre aux petites tailles ;
+- reflets qui ne suivent pas Pompli (grand reflet en haut à droite) ou qui font « morsures » ou pupilles ; « o » qui se lit « q » ; clin qui se lit « ^ ».
+
+Livrables A : `planche.png`, `icone-1024.png`, sources. Livrables B : `demarrage.mp4`, `images-cles.png`, `notes-b.md`, sources.
+
 ## Ensuite
-Tour 2 : critiques croisées, votes (marque et animation séparés), refonte. Puis présentation à Valentin avec les vidéos.
+Compter les votes (marque et animation séparés), puis présentation à Valentin avec les vidéos.
