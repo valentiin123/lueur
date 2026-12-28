@@ -22,7 +22,31 @@ Contrôle : `python3 art/village/flush.py` (briques hors mur, poteaux dans un
 bâtiment). Sur l'ancien code : 121 briques en l'air, échec. Il ne contrôle pas
 les fenêtres enfouies ni les gouttières.
 
+## Mesures après correction
+
+| Triangles | Avant | Après |
+|---|---|---|
+| Bâtiments et portes, de près | 610 878 | 593 627 |
+| Bâtiments et portes, de loin | 31 554 | 30 722 |
+| Toutes les instances, de près | 1 826 323 | 1 800 582 |
+| Grappes | 139 107 | 138 187 |
+| Secteurs | 282 809 | 281 838 |
+
+`check.py` complet sur la construction corrigée : réussi (0 pièce flottante au
+village et à la campagne).
+
+Aucune plante n'est déplacée, mais les fleurs et feuillages accrochés aux
+fenêtres, à l'étagère ou à la couronne retirées disparaissent avec elles.
+
 ## Restants
+
+- **h_stone** : une fenêtre d'étage à arc de brique reste en partie cachée par
+  le toit de l'aile (`buried` compare à l'égout, pas au faîtage). Vu sur l'image
+  après correction.
+- **h_mill** : le volet droit de la fenêtre du bas semble entrer dans l'arc de
+  la porte (signalé par la vision, non mesuré).
+- **h_tea** : chats endormis signalés contre la porte sans appui visible (non
+  mesuré ; `check.py` ne trouve rien qui flotte).
 
 - **Intérieurs qui dépassent des murs de 6 à 8 cm, visibles dehors** (triangles
   beiges entre deux fenêtres), vers 0,6 m de haut : h_ell, h_long, h_tea,

@@ -461,7 +461,10 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
         if lod == 0 and material == PLASTER and width > 1.8:
             bx = rng.choice([-1, 1]) * (width / 2 - 0.3)
             if dx is None or abs(bx - dx) > 0.7:
-                bare_bricks(q, rng, bx, rng.uniform(0.52, 0.6), 0.006, openings)
+                by = rng.uniform(0.52, 0.6)
+                # a wing in the way would leave half a patch sticking out of its corner
+                cut_off = buried(others, spec.get("turn", 0.0), spec.get("at", (0, 0)), yaw, bx, out, by, 0.3)
+                bare_bricks(q, rng, bx, by, 0.006, [(bx, 0.0, 9.0, 9.0)] if cut_off else openings)
         if is_front and dx is not None and lod == 0:
             dw = spec.get("door_size", (kit.DOOR_W, 1.18))[0]
             for i in range(3):  # worn threshold: slabs dished where feet pass
