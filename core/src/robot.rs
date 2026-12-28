@@ -58,8 +58,18 @@ impl Oracle {
         self.hits(a, b).is_some()
     }
 
+    /// Whether the segment crosses a triangle where it is still drawn: what
+    /// `gone` says the shader discards there hides nothing.
+    fn hides(&self, a: V3, b: V3, gone: impl Fn(V3) -> bool) -> bool {
+        self.first(a, b, gone).is_some()
+    }
+
     /// The instance the segment goes through.
     fn hits(&self, a: V3, b: V3) -> Option<u32> {
+        self.first(a, b, |_| false)
+    }
+
+    fn first(&self, a: V3, b: V3, gone: impl Fn(V3) -> bool) -> Option<u32> {
         let d = sub(b, a);
         let steps = (dot(d, d).sqrt() / (BIN * 0.5)).ceil().max(1.0) as usize;
         let mut last = [i32::MAX; 3];
@@ -69,7 +79,7 @@ impl Oracle {
                 continue;
             }
             last = c;
-            if let Some(&n) = self.bins.get(&c).and_then(|l| l.iter().find(|&&n| hit(a, d, &self.tris[n as usize]))) {
+            if let Some(&n) = self.bins.get(&c).and_then(|l| l.iter().find(|&&n| meet(a, d, &self.tris[n as usize]).is_some_and(|w| !gone(add(a, scale(d, w)))))) {
                 return Some(self.ids[n as usize]);
             }
         }
@@ -82,18 +92,23 @@ fn cross(a: V3, b: V3) -> V3 {
 }
 
 fn hit(o: V3, d: V3, t: &[V3; 3]) -> bool {
+    meet(o, d, t).is_some()
+}
+
+/// Where the segment `o`, `o + d` crosses the triangle, as a share of it.
+fn meet(o: V3, d: V3, t: &[V3; 3]) -> Option<f32> {
     let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
     let p = cross(d, e2);
     let det = dot(e1, p);
     if det.abs() < 1e-9 {
-        return false;
+        return None;
     }
     let s = sub(o, t[0]);
     let u = dot(s, p) / det;
     let q = cross(s, e1);
     let v = dot(d, q) / det;
     let w = dot(e2, q) / det;
-    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&w)
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&w)).then_some(w)
 }
 
 /// Distance from a point to a triangle (Ericson, closest point).
@@ -324,9 +339,28 @@ fn unreached(site: &village::Site, w: &World) -> Vec<usize> {
         .collect()
 }
 
+/// The walls the robot forgives must also be discarded by the village fragments,
+/// solid and leaf: `cut_away` defined is not `cut_away` called. And the
+/// renderer must take the fading pipeline as soon as a room is open.
+#[test]
+fn the_village_fragments_cut_what_the_robot_forgives() {
+    let shader = include_str!("../../engine/Shaders/Scene.metal");
+    for name in ["village_fade_fragment", "village_leaf_fragment"] {
+        let start = shader.find(&format!("fragment Surface {name}(")).unwrap_or_else(|| panic!("no {name}"));
+        let body = &shader[start..start + shader[start..].find("\n}").unwrap()];
+        assert!(body.contains("|| cut_away(in.world, u, in.position.xy)) { discard_fragment(); }"), "{name} draws the walls");
+    }
+    let renderer = include_str!("../../engine/Sources/NoolumeEngine/Renderer.swift");
+    assert!(renderer.contains("f.uniforms.room.2.2 > 0 ? set.villageFade : set.village"), "an open room is drawn solid");
+}
+
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+    // `room_cover` stands for this line of the shader: without it, the walls
+    // the robot no longer counts would be drawn.
+    let shader = include_str!("../../engine/Shaders/Scene.metal");
+    assert!(shader.contains("max(cut_line(world, u.eye, u.cut), cut_room(world, u.room))"), "ROBOT the shader no longer cuts the room");
     // The village is installed for the life of the process and changes the
     // world under the other tests: the robot takes a process of its own.
     if std::env::var_os("ROBOT_ALONE").is_none() {
@@ -662,9 +696,7 @@ fn robot_walks_the_cooked_village() {
     for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
         let (main, ours) = (table[0][z].values(), table[1][z].values());
         for (i, name) in NAMES.iter().enumerate() {
-            // In a building the eye is outside the room and its walls are
-            // dissolved: "hidden" (2) is for `indoor_view` to judge there.
-            if !matches!(i, 0 | 5 | 7) && !(z > 0 && i == 2) && ours[i] > main[i] {
+            if !matches!(i, 0 | 5 | 7) && ours[i] > main[i] {
                 worse.push(format!("{zone} {name}: {} > main {}", ours[i], main[i]));
             }
         }
@@ -677,7 +709,7 @@ fn robot_walks_the_cooked_village() {
     // Nor worse than what this branch reached (docs/tech/camera-collisions.md):
     // geometry, hidden, arm under 0.8 m, seen without the cut. These hold for
     // one cooked village; measure again when the art changes.
-    let reached = [[9704, 9150, 11, 26], [3660, usize::MAX, 3095, 0], [1597, usize::MAX, 7600, 0]];
+    let reached = [[9704, 9150, 11, 26], [3660, 2200, 3095, 0], [1597, 421, 7600, 0]];
     for (z, zone) in ["out", "room", "upper"].iter().enumerate() {
         for (most, i) in reached[z].into_iter().zip([1, 2, 4, 10]) {
             let v = table[1][z].values()[i];
@@ -776,9 +808,13 @@ impl Faults {
         format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {} blind {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10])
     }
 
-    fn see(&mut self, site: &village::Site, oracle: &Oracle, head: V3, eye: V3, cut: bool) {
+    /// `room` is the walker whose opened room the shader draws (the camera of
+    /// this branch); `main` has none. The hole about the sight line does not
+    /// count here: `hidden` never took it into account.
+    fn see(&mut self, site: &village::Site, oracle: &Oracle, head: V3, eye: V3, cut: bool, room: Option<&Player>) {
         self.views += 1;
-        let (inside, hidden) = (oracle.near(eye, 0.12), oracle.crosses(head, eye));
+        let inside = oracle.near(eye, 0.12);
+        let hidden = oracle.hides(head, eye, |at| room.is_some_and(|p| p.room_cover(at) >= 0.5));
         self.in_geometry += usize::from(inside);
         self.hidden += usize::from(hidden);
         self.blind += usize::from((inside || hidden) && !cut);
@@ -849,7 +885,7 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 }
                 last[c] = Some((eye, arm));
                 if f % 7 == 0 {
-                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5), (c == 1).then_some(&p));
                     if c == 1 {
                         diagnose("turn", site, oracle, zone, f, &p, h, eye);
                     }
@@ -880,7 +916,7 @@ fn look_around(site: &village::Site, w: &World, oracle: &Oracle, (x, z, y): (f32
                 }
                 last[c] = Some((eye, h));
                 if f % 10 == 9 {
-                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5));
+                    faults.see(site, oracle, h, eye, c == 1 && p.cut().is_some_and(|(_, open)| open >= 0.5), (c == 1).then_some(&p));
                     if c == 1 {
                         diagnose("walk", site, oracle, zone, f, &p, h, eye);
                     }
