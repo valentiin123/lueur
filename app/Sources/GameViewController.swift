@@ -211,6 +211,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         case .rate: noolume_cycle(renderer.game, 3)
         case .nature: renderer.nature.toggle()
         case .lamps: renderer.lamps.toggle()
+        case .exposure: renderer.fixedExposure.toggle()
         case .solidPlants: renderer.solidPlants.toggle()
         case .tone:
             renderer.tone = ToneCurve(rawValue: (renderer.tone.rawValue + 1) % ToneCurve.allCases.count) ?? .neutral
@@ -470,7 +471,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             + renderer.text(2)
             + renderer.text(4) + "\n"
             + probe.report + "\n"
-            + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
+            + "courbe \(renderer.tone.name) · \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non") · expo MetalFX \(renderer.fixedExposure ? "fixe" : "auto")\nGPU par passe (moyenne de l'essai) : \(renderer.passReport)\n"
             + "3D \(info.renderWidth)×\(info.renderHeight) · mémoire \(Journal.footprintMB) Mo, pic \(Journal.peakMB) (dont Metal \(renderer.device.currentAllocatedSize / 1_048_576))\n"
             + renderer.memoryReport + "\n"
             + "démarrage (ms) : " + Journal.shared.startupText + "\n" + startupDetail(renderer) + "\n" + Self.unmeasured
@@ -507,7 +508,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             \(probe.live)
             \(probe.report)
             courbe des couleurs : \(renderer.tone.name)
-            \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non")
+            \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non") · expo MetalFX \(renderer.fixedExposure ? "fixe" : "auto")
             GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
             \(startupDetail(renderer))

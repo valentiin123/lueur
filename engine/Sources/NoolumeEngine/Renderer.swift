@@ -160,6 +160,8 @@ public final class Renderer {
     }
     /// Plant triangles of the last frame drawn without discard.
     private var solidTriangles = 0
+    /// Trial: MetalFX temporal with a fixed exposure instead of its automatic one.
+    public var fixedExposure = false
     public var lamps = true {
         didSet { resetPassTimes() }
     }
@@ -626,7 +628,7 @@ public final class Renderer {
             // the right targets are made.
             var outcome = "échec"
             if let made = early.targets {
-                let fits = made.mode == mode && made.width == rw && made.height == rh && made.samples == samples
+                let fits = made.fixedExposure == fixedExposure && made.mode == mode && made.width == rw && made.height == rh && made.samples == samples
                     && made.outputWidth == width && made.outputHeight == height
                 outcome = fits ? "reprises" : "refaites"
                 if fits { targets = made }
@@ -635,18 +637,21 @@ public final class Renderer {
             setupPhases.append(("cibles en parallèle (\(outcome))", early.ms))
             self.early = nil
         }
-        if targets?.mode != mode || targets?.width != rw || targets?.height != rh || targets?.samples != samples
+        if targets?.fixedExposure != fixedExposure || targets?.mode != mode || targets?.width != rw || targets?.height != rh || targets?.samples != samples
             || targets?.outputWidth != width || targets?.outputHeight != height {
             remade = true
             do {
                 targets = try Targets(device: device, mode: mode, width: rw, height: rh,
-                                      outputWidth: width, outputHeight: height, samples: samples)
+                                      outputWidth: width, outputHeight: height, samples: samples,
+                                      fixedExposure: fixedExposure)
             } catch where mode == .temporal {
                 // The scaler was refused although the device claims it.
                 temporalBroken = true
                 (mode, samples) = (.msaa, min(Int(f.msaa), sampleCount))
+                // Same flag, unused without a temporal scaler: no rebuild each frame.
                 targets = try Targets(device: device, mode: mode, width: rw, height: rh,
-                                      outputWidth: width, outputHeight: height, samples: samples)
+                                      outputWidth: width, outputHeight: height, samples: samples,
+                                      fixedExposure: fixedExposure)
             }
         }
         let targets = self.targets!
