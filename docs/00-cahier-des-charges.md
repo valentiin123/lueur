@@ -122,3 +122,11 @@ Source de vérité du *quoi*. Ne pas affaiblir une exigence sans son accord.
 - **Organisation** : autant de sous-agents que nécessaire, en parallèle (jusqu'à 1000 au total), la consommation n'est pas un problème.
 
 - **Habitants = des Pomplis** (27/12) : il ne veut plus des petits personnages actuels du village, mais un village rempli de Pomplis de couleurs différentes ; chaque habitant a sa couleur, son nom, sa propre identité et ses tâches. Tout un petit village de ces personnages, qui peuvent aussi sortir parfois. Plus tard, peut-être des animaux qu’ils puissent monter (chevaux, etc.), et à terme d’autres choses ; à implémenter. Remplace les neuf créatures. Pompli (le héros) reste blanc.
+
+## Identité de marque, choix du 28/12 (ses demandes, au plus près)
+- **Marque seulement** pour l'instant. L'interface en jeu viendra plus tard ; garder le travail fait.
+- **Icône** : comme la 08 (la tête de Pompli), mais mieux représentée, plus lumineuse, avec les nouveaux yeux et le visage plus grand.
+- **Mot « noolum »** : le style de lettres de la 07, mélangé à la 06 : le mot entier comme la 06, sans le papillon, et sans les traits sous les « o » de la 07. Essayer des « o » qui rappellent un peu les yeux de Pompli (dans le style d'écriture) et peut-être un trait léger dessous comme un sourire, seulement si ça rend bien.
+- **Démarrage** : comme la 08, une lueur rapide. Elle vient de tous les bords de l'iPhone, blanche au bord et de moins en moins vers l'intérieur, fait apparaître le titre dans un flou, puis disparaît. Animation pas linéaire du tout : lent, rapide, lent. Le montrer en vidéo.
+- Autres couleurs : libres, mais bien faites.
+- Les agents ont **manqué d'originalité et de créativité** : nouvelles propositions bien meilleures, en groupes de 2, avec votes.
