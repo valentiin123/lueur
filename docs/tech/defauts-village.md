@@ -77,3 +77,19 @@ Cette mesure dépend des places que le robot trouve : 2806 à 3225 selon des
 constructions qui ne changent pas les pièces concernées. Points dessinés dans les
 murs 916 (652 sans les intérieurs `2df7c5a`, qui en sont donc la cause) : non
 corrigé. La tringle aux herbes (y 1,44) traverse encore la seconde volée.
+
+### Fin de liste (28/12, après fusion de `origin/main` 0.25.0 et `fix/robot-interieur`)
+
+`robot_walks_the_cooked_village` **passe**, sans plafond relevé ; `check.py`
+passe (0 pièce flottante, aucune fenêtre murée).
+
+- **Bras courts** : avec la caméra d'avant la fusion (`c394625`), sur le même jeu
+  de places enregistrées : 3208 avant les correctifs de décor, 3225 après (+17).
+  Le même décor d'avant donnait 2862 sur ses propres places : l'écart venait du
+  jeu de places. Avec la caméra fusionnée, la mesure vaut 0 avant et après.
+- **Tringle aux herbes** : arrêtée au bord de l'escalier. La sonde ne trouve plus
+  que le plafond et une solive au-dessus de la première volée.
+- **Points dessinés dans les murs : non réduits, 916** (656 sur main). Sur 916,
+  273 sont hors des pièces, 309 sur la face des murs (plinthes, lambris,
+  carreaux). Reculer le dessin des murs de 3 cm donnait 650 à 708, mais le robot
+  marcheur échouait (pièces non atteintes, places piégées) : essai retiré.

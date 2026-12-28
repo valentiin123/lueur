@@ -341,7 +341,13 @@ def bakery(room, rng):
         kit.open_sack(p, rng, (x, FLOOR, z), "flour", 0)
     room.block(hx - 0.3, -0.15, 0.3, 0.34)
     p.o.tube([(hx - 0.3, FLOOR + 0.27, 0.02), (hx - 0.2, FLOOR + 0.42, 0.08)], 0.012, PLANK, linear(kit.WOOD), 8)
-    room.rail(-hx, hx, -0.1)
+    # the pole stops where the stair begins, or it would bar the flight
+    left, right = -hx, hx
+    for x0, x1, z0, z1 in room.stair["taken"]:
+        x0, x1 = x0 - room.off[0], x1 - room.off[0]
+        if z0 - room.off[2] < -0.1 < z1 - room.off[2]:
+            left, right = (left, min(right, x0)) if x0 + x1 > 0 else (max(left, x1), right)
+    room.rail(left, right, -0.1)
     for k in range(5):
         x = -0.35 + k * 0.19
         kit.bunch(p, rng, (x, room.height - 0.14, -0.1), "herbs" if k % 2 else "garlic")
