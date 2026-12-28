@@ -69,6 +69,6 @@
 | Logique d'interaction avec les villageois (conception) | en cours | deleg_79cb292e |
 | Optimisation et performance | perf/gpu-027 (8ad3c50) : eau et ombre lointaine, gains estimés petits ; à relire (suite de tests entière comprise), compiler et réunir avec la 0.24 | à relire après la vague en cours |
 | Village de Pomplis (couleurs, noms, identités, tâches) | un seul système (feat/village-pomplis-2 b893aca), 45 000 mèches pour neuf, non compilé ; à relire, puis réunir avec la 0.24 ; surveiller la chauffe | à relire |
-| Identité de marque, 2e série (icône 08, lettres 07+06, démarrage en vidéo, duos, votes) | tour 2 rendu (20/20) ; finition dans marque2/final, puis vote sur les versions finales et présentation | agents |
+| Identité de marque, 2e série (icône 08, lettres 07+06, démarrage en vidéo, duos, votes) | tour 2 rendu (20/20) ; finition lancée dans marque2/final (deleg_a03476c8), puis vote sur les versions finales et présentation | agents |
 | 0.24.0 : visage, lumière, caméra | livrée (f38fc00), non essayée sur iPhone | terminé |
 | Relecture des branches rendues puis 0.25, optimisation GPU et mémoire | lancées : deleg_75a0d547 ; 0.25 à compiler après les verdicts | 4 relecteurs, 2 optimiseurs |
