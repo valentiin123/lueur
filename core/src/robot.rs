@@ -339,6 +339,21 @@ fn unreached(site: &village::Site, w: &World) -> Vec<usize> {
         .collect()
 }
 
+/// The walls the robot forgives must also be discarded by the village fragments,
+/// solid and leaf: `cut_away` defined is not `cut_away` called. And the
+/// renderer must take the fading pipeline as soon as a room is open.
+#[test]
+fn the_village_fragments_cut_what_the_robot_forgives() {
+    let shader = include_str!("../../engine/Shaders/Scene.metal");
+    for name in ["village_fade_fragment", "village_leaf_fragment"] {
+        let start = shader.find(&format!("fragment Surface {name}(")).unwrap_or_else(|| panic!("no {name}"));
+        let body = &shader[start..start + shader[start..].find("\n}").unwrap()];
+        assert!(body.contains("|| cut_away(in.world, u, in.position.xy)) { discard_fragment(); }"), "{name} draws the walls");
+    }
+    let renderer = include_str!("../../engine/Sources/NoolumeEngine/Renderer.swift");
+    assert!(renderer.contains("f.uniforms.room.2.2 > 0 ? set.villageFade : set.village"), "an open room is drawn solid");
+}
+
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
