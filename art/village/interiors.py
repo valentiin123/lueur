@@ -311,7 +311,8 @@ def bakery(room, rng):
         p.o.ball((tx + 0.22 + k * 0.025, top + 0.06, tz + 0.1 - k * 0.02), (0.022, 0.028, 0.022), FLAT, linear("#f2e2c4"), 6, 9)
     # counter before the shop window, with baskets and a till box
     wins = [h for h in room.holes if h[1] > hz - 0.05]
-    cx = wins[0][0] if wins else hx - 0.6
+    # the window is measured in the whole room, narrower here by the stair: stay inside
+    cx = min(max(wins[0][0] if wins else hx - 0.6, 0.45 - hx), hx - 0.45)
     cz = hz - 0.42
     p.o.box((0.86, 0.05, 0.34), (cx, 0.5, cz), PLANK, linear("#c89a6c"), 0.014)
     for i in range(6):

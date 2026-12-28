@@ -52,6 +52,18 @@ def bed(quilt="#c8574a"):
     return f
 
 
+def against_wall(mesh):
+    """Keeps the last part of a piece on the room's side of its wall (z = 0):
+    triangles wholly behind go, the others are flattened onto the wall."""
+    p, *rest, idx = mesh.parts[-1]
+    idx = idx.reshape(-1, 3)
+    idx = idx[(p[idx][..., 2] > 1e-6).any(axis=1)]
+    used, remap = np.unique(idx, return_inverse=True)
+    p = p[used].copy()
+    p[:, 2] = np.maximum(p[:, 2], 0.0)
+    mesh.parts[-1] = (p, *(a[used] for a in rest), remap.reshape(-1, 3))
+
+
 def hearth(height, pot=True):
     def f(p, rng):
         for s in (-1, 1):
@@ -62,6 +74,7 @@ def hearth(height, pot=True):
         p.o.box((0.76, 0.04, 0.36), (0, FLOOR + 0.012, 0.18), FLAG, linear("#a89c8a"), 0.012)
         board(p, (0, 0.55, 0.15), (0.78, 0.07, 0.32), DARK, 0.016)
         p.o.lathe([(0.3, 0.585), (0.14, 0.95), (0.12, height - 0.03)], (0, 0, 0.02), PLASTER, linear("#e0c8a0"), 16)
+        against_wall(p.o)  # the hood is round: its back half would pierce the wall
         for k in range(3):
             a = rng.uniform(-0.5, 0.5)
             c, d = np.array([(k - 1) * 0.07, 0.095, 0.13]), np.array([math.cos(a) * 0.11, 0, math.sin(a) * 0.05])

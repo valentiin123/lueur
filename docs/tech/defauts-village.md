@@ -48,9 +48,10 @@ fenêtres, à l'étagère ou à la couronne retirées disparaissent avec elles.
 - **h_tea** : chats endormis signalés contre la porte sans appui visible (non
   mesuré ; `check.py` ne trouve rien qui flotte).
 
-- **Intérieurs qui dépassent des murs de 6 à 8 cm, visibles dehors** (triangles
-  beiges entre deux fenêtres), vers 0,6 m de haut : h_ell, h_long, h_tea,
-  h_bakery, h_potion, h_thatch_a (deux fois). Relève des intérieurs
-  (`interiors.py`, `homes.py`), non touché ici.
+- ~~Intérieurs qui dépassent des murs~~ **corrigé (0.25)** : deux causes, la
+  hotte ronde des âtres (`homes.hearth`, moitié arrière aplatie sur le mur) et
+  le comptoir de la boulangerie (`interiors.bakery`, fenêtre mesurée dans la
+  pièce entière). Contrôlé sur les six maisons : rien au rez-de-chaussée
+  au-delà de la face extérieure des côtés et du fond.
 - À confirmer, signalés par la vision sans mesure : chevrons du puits au-dessus
   des tuiles, roue du moulin sans palier visible, ail des étals sans ficelle.
