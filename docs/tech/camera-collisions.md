@@ -283,3 +283,14 @@ La visibilité est calculée dans le champ de distance avec une copie de la déc
 Robot (mêmes mesures qu'avant, 58 811 lieux) : pièces, œil dans la géométrie 3 991 (main) → 697 ; allers-retours de plus de 1 cm dedans 15 (fix/camera-6 : 624) ; sauts en tournant et en marchant 0. « Héros masqué » dedans compte désormais les murs que le shader efface (11 661 / 11 778) : les deux plafonds dedans sont retirés du robot, `indoor_view` juge la visibilité. La découpe de pièce n'est pas vérifiée contre les triangles. Le robot échoue encore sur la pièce non atteinte au hasard (32 sur 33), déjà notée avant.
 
 Limites : seule la pièce où se tient Pompli s'ouvre (pas tous les étages à la fois) ; au-delà d'un côté ouvert, le village proche (jusqu'à 5 m après la pièce), dehors compris, est effacé aussi. Relecture par un second agent à faire. Avec la distance × 0,87 de la 0.24, le bras intérieur est celui de la rue (4,0 m à l'arrêt).
+
+## Héros masqué dedans rétabli (fix/robot-interieur)
+
+Remplace le retrait des deux plafonds décrit ci-dessus. Le robot compte de nouveau « héros masqué » contre les triangles en pièce et à l'étage, plafonds d'origine (2 200 / 421) et « pas pire que `main` ». Un triangle ne compte pas si, au point traversé, la découpe de pièce (`Player::room_cover`, copie de `cut_room`, seuil 0,5) l'efface. La découpe autour de l'axe œil-héros ne compte pas, comme avant. Le robot vérifie aussi que `Scene.metal` appelle toujours `cut_room`.
+
+| Village cuit 0.19, mêmes 4 284 lieux | pièces | étage |
+|---|---|---|
+| Héros masqué | 1 589 (plafond 2 200, `main` 1 988) | 119 (plafond 421, `main` 724) |
+| Découpe retirée (`room_cut` nul) | 11 652 : échec | 12 204 : échec |
+
+Caméra inchangée. Exploration complète : seul échec, la pièce non atteinte au hasard (32 sur 33). La trame du shader et le Metal ne sont pas vérifiés (non compilé).

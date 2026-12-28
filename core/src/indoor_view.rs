@@ -35,23 +35,7 @@ fn sees(site: &Site, p: &Player, eye: V3, to: V3, short: f32) -> bool {
 
 /// `cut_away` of `Scene.metal`, without the dither.
 fn cover(p: &Player, eye: V3, at: V3) -> f32 {
-    line_cover(p, eye, at).max(room_cover(p, at))
-}
-
-/// `cut_room` of `Scene.metal`.
-fn room_cover(p: &Player, at: V3) -> f32 {
-    let [room, sides, half, lid] = p.room_cut();
-    let d = [at[0] - room[0], at[2] - room[1]];
-    if half[2] <= 0.0 || at[1] < lid[0] {
-        return 0.0;
-    }
-    let near = 1.0 - smoothstep(lid[3] - 1.0, lid[3], d[0].hypot(d[1]));
-    let q = [room[2] * d[0] - room[3] * d[1], room[3] * d[0] + room[2] * d[1]];
-    let mut most = smoothstep(lid[1] - 0.3, lid[1] - 0.15, at[1]) * lid[2];
-    for (k, at) in [q[0], -q[0], q[1], -q[1]].into_iter().enumerate() {
-        most = most.max(smoothstep(half[k / 2] - 0.3, half[k / 2] - 0.12, at) * sides[k]);
-    }
-    near * most
+    line_cover(p, eye, at).max(p.room_cover(at))
 }
 
 fn line_cover(p: &Player, eye: V3, at: V3) -> f32 {
