@@ -28,7 +28,7 @@ import numpy as np
 import flat_uv
 from PIL import Image
 
-from village_parts import add_parts
+from village_parts import MESH, PART, add_parts
 from bake_light import bake, lamps
 from pack_assets import pack_file
 
@@ -180,6 +180,52 @@ def smooth_normals(position, normal):
     out = np.empty_like(total)
     out[order] = total
     return out
+
+
+def slim(v, indices):
+    """What of a cooked mesh draws something: the triangles kept (a mask), the
+    records to keep and the new indices. Triangles with two corners at one place
+    (same wind) go, twin records are welded; order is kept
+    (docs/tech/optim-decor-026.md)."""
+    tri = np.asarray(indices, np.int64).reshape(-1, 3)
+    place = np.concatenate([v["position"][:, :3], v["extra"]], 1)
+    q = np.unique(place, axis=0, return_inverse=True)[1].reshape(-1)[tri]
+    keep = (q[:, 0] != q[:, 1]) & (q[:, 1] != q[:, 2]) & (q[:, 0] != q[:, 2])
+    if not keep.any():  # a mesh is never emptied
+        return np.ones(len(tri), bool), v, tri.reshape(-1)
+    _, first, twin = np.unique(v.view(f"V{v.dtype.itemsize}"), return_index=True, return_inverse=True)
+    tri = first[twin.reshape(-1)][tri[keep]]
+    used = np.zeros(len(v), bool)
+    used[tri] = True
+    return keep, v[used], (np.cumsum(used) - 1)[tri].reshape(-1)
+
+
+def slim_village(meshes, vertices, indices, parts):
+    """`slim` over the cooked village, once its draw order is final (after
+    `add_parts`): the MESH records, vertices, index bytes and PART records."""
+    records, kept, out, runs = [], [], bytearray(), []
+    by_mesh = {}
+    for raw in parts:
+        by_mesh.setdefault(PART.unpack(raw)[0], []).append(PART.unpack(raw))
+    total = 0
+    for m, raw in enumerate(meshes):
+        first, n, at, count, size, material, *box = MESH.unpack(raw)
+        v = vertices[first:first + n]
+        idx = np.frombuffer(bytes(indices[at:at + count * size]), "<u2" if size == 2 else "<u4")
+        if material != WATER:
+            keep, v, idx = slim(v, idx)
+            before = np.r_[0, np.cumsum(keep)]  # triangles kept ahead of each one
+            for _, a, length, *part_box in by_mesh.get(m, []):
+                a, b = before[a // 3], before[(a + length) // 3]
+                if b > a:
+                    runs.append(PART.pack(m, a * 3, (b - a) * 3, *part_box))
+        size = 2 if len(v) <= 0xFFFF else 4
+        out += b"\0" * (-len(out) % 4)
+        records.append(MESH.pack(total, len(v), len(out), len(idx), size, material, *box))
+        out += idx.astype("<u2" if size == 2 else "<u4").tobytes()
+        kept.append(v)
+        total += len(v)
+    return records, np.concatenate(kept), out, runs
 
 
 class Cooker:
@@ -565,6 +611,8 @@ def main():
     # Large meshes cut into parts, culled one by one (reorders their triangles).
     vertices = np.concatenate(cooker.vertices)
     parts = add_parts(cooker.meshes, vertices, cooker.indices)
+    cooker.meshes, vertices, cooker.indices, parts = slim_village(cooker.meshes, vertices, cooker.indices, parts)
+    cooker.vertex_count = len(vertices)
     sections = [
         (b"MESH", b"".join(cooker.meshes), len(cooker.meshes)),
         (b"VERT", vertices.tobytes(), cooker.vertex_count),
