@@ -65,10 +65,12 @@ Au-delà des Collines du Levant (et du sentier nord-ouest) : d'autres parties, c
 
 | Modèle (`art/characters/wild.py`) | Triangles près / loin (7 à 10 m) | Os |
 |---|---|---|
-| Lapin | 6 804 / 2 073 | 23 |
-| Chevreuil | 9 836 / 2 849 | 23 |
+| Lapin | 6 635 / 2 048 | 23 |
+| Chevreuil | 9 561 / 2 828 | 23 |
 
-Pire cas théorique, les 8 au niveau proche : 63 528 triangles, **non comptés** dans les paliers du planificateur (comme les autres personnages).
+Pire cas théorique, les 8 au niveau proche : 61 955 triangles, **non comptés** dans les paliers du planificateur (comme les autres personnages).
+
+**Silhouettes (28/12).** Lapin : oreilles en feuille à intérieur rose, croupe ronde, longs pieds, queue en boule. Chevreuil : bois épais à deux pointes (40 triangles près, 24 loin, fondus dans l'appel de dessin de la peau), oreilles larges, pattes plus longues, pelage moins orange, sabots seuls foncés. Coût : à la construction seulement ; rien de plus par image ; triangles, sommets, fichiers, os et clips égaux ou moindres. Broutage du chevreuil : dos penché, un sabot avant reculé (IK à deux os calculée à la construction), museau au sol.
 
 **Triangles du monde** (test `the_west_wood_stays_within_the_budget`, sans village cuit, 3 points du bois, 4 directions) : budget 140 % du palier, soit 1,4 M au palier 1 (pire vu : 1,44 M à une densité de 0,75, donc refusée ; sous 1,4 M à 0,55) et 2,1 M au palier 2. Le palier 0 (choix du panneau) n'est qu'affiché : il dépasse à ces endroits même sans le bois.
 
@@ -78,6 +80,6 @@ Pire cas théorique, les 8 au niveau proche : 63 528 triangles, **non comptés**
 
 ## Limites
 - Rien vu sur iPhone ; Swift et Metal non compilés ; coût non mesuré.
-- Modèles des animaux jugés sur un aperçu OpenGL seulement : lapins peu typés.
+- Modèles des animaux jugés sur un aperçu OpenGL seulement (ni Metal, ni iPhone). Restent faibles : dos voûté au broutage, pli du genou avant du chevreuil vers l’arrière au broutage (visible de profil), broutage du lapin peu lisible.
 - Pas de son, pas de collision entre animaux ni avec les rochers.
-- À relire par un agent qui n'a pas écrit le code (règle 4).
+- Relu le 28/12 par un agent qui n’a pas écrit le code (règle 4).

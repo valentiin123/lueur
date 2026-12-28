@@ -298,6 +298,15 @@ def build(name, b, info, colour, clips, look, lod=0):
     prims.append(dict(name="fur", v=FP, f=FF, w=np.repeat(b.weights(r, look["soft"]), 5, 0), color=FC, uv=FUV,
                       normal=FN, material=dict(rough=0.8, double=True)))
 
+    if "extra" in look:                             # bare rigid pieces of the head, merged into the skin's draw
+        ev, ef, ec = look["extra"](lod)
+        ew = np.zeros((len(ev), len(b.names)))
+        ew[:, b.names.index("head")] = 1
+        skin = prims[0]
+        skin["f"] = np.concatenate((skin["f"], ef + len(skin["v"])))
+        for key, more in (("v", ev), ("w", ew), ("color", ec)):
+            skin[key] = np.concatenate((skin[key], more))
+
     def part(pname, meshes, bone, material):
         offs = np.cumsum([0] + [len(m[0]) for m in meshes[:-1]])
         pv = np.concatenate([m[0] for m in meshes])
