@@ -153,3 +153,20 @@ fn ten_minutes_of_village_life() {
     let (x, z) = crowd.push(place[0] + 0.05, place[1], place[2]);
     assert!((x - place[0]).hypot(z - place[2]) > 0.3, "{}", v.name);
 }
+
+/// The cooked table (`cook_accessories.py`) stays within what was drawn before it.
+#[test]
+fn everyone_wears_something_small() {
+    let (vertices, indices, ranges) = lueur_core::accessories::build();
+    assert_eq!(size_of::<lueur_core::accessories::Vertex>(), 20);
+    assert!(vertices.len() <= 2716, "{}", vertices.len());
+    let mut next = 0;
+    for ([first, count], most) in ranges.into_iter().zip([850, 442, 250, 854, 212, 986, 360, 524, 720]) {
+        assert_eq!(first, next);
+        assert!(count > 0 && count % 3 == 0 && count / 3 <= most, "{count}");
+        next += count;
+    }
+    assert_eq!(next as usize, indices.len());
+    assert!(indices.iter().all(|&i| usize::from(i) < vertices.len()));
+    assert!(vertices.iter().all(|v| v.position.iter().all(|x| x.abs() < 0.7)));
+}

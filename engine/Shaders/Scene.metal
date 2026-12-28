@@ -2655,6 +2655,23 @@ vertex PompliOut pompli_face_vertex(uint id [[vertex_id]], const device PompliFa
     return o;
 }
 
+// What a villager wears (core `accessories.rs`): rigid, bent with his body.
+struct PompliAccessory { packed_float3 position; packed_char4 normal; packed_uchar4 color; };
+
+vertex PompliOut pompli_accessory_vertex(uint id [[vertex_id]], const device PompliAccessory *v [[buffer(0)]],
+                                         POMPLI_INPUTS) {
+    PompliAccessory in = v[id];
+    float3 x = float3(in.position);
+    float3 world = pompli_world(pompli_deform(x, p[0], g), p[0]);
+    PompliOut o = pompli_out(world, pompli_world(pompli_deform(x, p[1], g), p[1]), u);
+    float3 c = float3(uchar3(uchar4(in.color).xyz)) / 255.0;
+    o.albedo = half3(c * c);
+    o.glow = half3(c * c * (float(uchar4(in.color).w) / 255.0));   // the whites' own light
+    o.normal = half3(pompli_turn(float3(char4(in.normal).xyz) / 127.0, p[0]));
+    o.gloss = 0.0h;
+    return o;
+}
+
 static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant PompliPose *p,
                               depth2d<float> near, depth2d<float> far, texture2d<float> noise, float4 area,
                               texture2d<float> sky, texture3d<float> volume) {
