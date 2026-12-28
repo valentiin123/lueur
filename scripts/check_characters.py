@@ -30,6 +30,8 @@ def reference(doc, accessor, clip, time):
     for channel in animation["channels"]:
         s = animation["samplers"][channel["sampler"]]
         t, v = accessor(s["input"])[:, 0], np.array(accessor(s["output"]), float)
+        if clip not in ("jump", "sit"):  # looped by the engine (`ONCE` in character.rs)
+            time %= t[-1]
         k = min(max(np.searchsorted(t, time, "right") - 1, 0), len(t) - 2)
         f = np.clip((time - t[k]) / (t[k + 1] - t[k]), 0, 1)
         b = v[k + 1] if v.shape[1] != 4 or np.dot(v[k], v[k + 1]) >= 0 else -v[k + 1]
