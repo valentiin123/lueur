@@ -48,3 +48,6 @@ Livrables A : `planche.png`, `icone-1024.png`, sources. Livrables B : `demarrage
 
 ## Ensuite
 Compter les votes (marque et animation séparés), puis présentation à Valentin avec les vidéos.
+
+## Règle ajoutée pendant le tour 2
+- Fichiers temporaires : créer son sous-dossier nommé sous `$TMPDIR` et ne supprimer que lui, par son chemin complet écrit en toutes lettres. Jamais `rm` sur `$TMPDIR` lui-même, ni par motif : le dossier est partagé entre tous les agents.

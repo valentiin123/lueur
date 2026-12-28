@@ -30,3 +30,5 @@ Rien de facturé. 3D : Colab d'abord, sinon Modal par `~/.hermes/scripts/modal_g
 
 ## Rendu
 Fichiers pour Valentin sur le Drive (`~/drive-lueur/`), sans partage public, liens via `rclone lsjson`. Sorties d'outils de 20 lignes au plus. Réponse finale en français, courte : fait, prouvé, non prouvé, liens.
+
+- Fichiers temporaires : créer son sous-dossier nommé sous `$TMPDIR` et ne supprimer que lui, par son chemin complet écrit en toutes lettres. Jamais `rm` sur `$TMPDIR` lui-même, ni par motif : le dossier est partagé entre tous les agents.
