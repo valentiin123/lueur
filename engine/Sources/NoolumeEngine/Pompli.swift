@@ -92,7 +92,9 @@ final class Pompli {
         enum Blend { case opaque, add, multiply, over }
         func state(_ vertex: String, _ fragment: String, _ blend: Blend = .opaque) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
+            // Said as such: the image test skips a baseline library without this shader.
+            guard let body = library.makeFunction(name: vertex) else { throw EngineError("missing shader \(vertex)") }
+            d.vertexFunction = body
             d.fragmentFunction = library.makeFunction(name: fragment)
             d.colorAttachments[0].pixelFormat = Renderer.sceneFormat
             d.colorAttachments[1].pixelFormat = .rg16Float
