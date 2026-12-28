@@ -214,10 +214,15 @@ final class RenderTests: XCTestCase {
         XCTAssertTrue(renderer.hasNature)
         for view in ["tree", "grove", "close"] {
             let at = Renderer.views[view]!
-            renderer.cullsBackFaces = false
-            let both = try renderer.still(width: 844, height: 390, at: at).0
-            renderer.cullsBackFaces = true
-            let culled = try renderer.still(width: 844, height: 390, at: at).0
+            // Two new renderers with the same history: the scanned distances move a
+            // little at every frame over budget (`nature_k`), so two pictures taken
+            // one after the other differ by that and not by the culling.
+            let open = try makeRenderer()
+            open.cullsBackFaces = false
+            let both = try open.still(width: 844, height: 390, at: at).0
+            let shut = try makeRenderer()
+            let culled = try shut.still(width: 844, height: 390, at: at).0
+            _ = try renderer.still(width: 844, height: 390, at: at)
             let d = both.difference(from: culled)
             print("CULL \(view) mean=\(d.mean) changed=\(d.changed)")
             XCTAssertLessThan(d.mean, 0.3, view)
