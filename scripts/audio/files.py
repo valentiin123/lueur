@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 
 LOCK = Path(__file__).with_name("lock.json")
-REPO = "repos/valentiin123/lueur"
+REPO = "repos/valentiin123/noolum"
 ASSET = "noolum-audio.zip"
 
 

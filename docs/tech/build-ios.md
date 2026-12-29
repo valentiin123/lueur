@@ -20,7 +20,7 @@ Tout vient de fichiers texte, sans Xcode à la main : Rust (`core/ffi`, biblioth
 **Non prouvé sur appareil : tout**, dont temps GPU, chauffe, coût du ciel au démarrage, MetalFX temporel en HDR (jamais exécuté).
 
 ### Livré : 0.7.0
-`lueur:04-builds/noolume-0.7.0-7172e29-unsigned.ipa` (32 048 510 octets ; SHA-256 `08eb07acc5b0ce57ce68dbe0f349948192df6ad7bc3d8ac0ec4def52ccf939f9`), run [51655474129](https://github.com/valentiin123/lueur/actions/runs/51655474129), sans `record` : 6 tests hors écran, 6 références (écart nul, sauf 0,0002 sur `meadow`). Vérifié dans l'IPA : arm64, `com.valentiin.noolume` 0.7.0 (7), iOS 16, iPhone et iPad, ni signature ni profil. Dépôt resté privé.
+`lueur:04-builds/noolume-0.7.0-7172e29-unsigned.ipa` (32 048 510 octets ; SHA-256 `08eb07acc5b0ce57ce68dbe0f349948192df6ad7bc3d8ac0ec4def52ccf939f9`), run [51655474129](https://github.com/valentiin123/noolum/actions/runs/51655474129), sans `record` : 6 tests hors écran, 6 références (écart nul, sauf 0,0002 sur `meadow`). Vérifié dans l'IPA : arm64, `com.valentiin.noolume` 0.7.0 (7), iOS 16, iPhone et iPad, ni signature ni profil. Dépôt resté privé.
 
 - **Démarrage** (simulateur) : chargement hors du fil principal, pipelines compilés en parallèle de la lecture du village. Dernier run : image à 2,2 s (iPhone) et 2,8 s (iPad). Runs 0.7.0 : de 1,5 à 2,8 s, la compilation des pipelines variant de 0,6 à 1,35 s d'un runner à l'autre. **La cible de 2 s n'est pas tenue de façon sûre.**
 - **Disparitions** : plus de coupure nette par distance ; ombres triées depuis le soleil, cascades fondues ; tests Rust qui tournent et avancent la caméra (plantes et village ; ni relief ni herbe). Restent des amincissements tramés au loin (derniers arbres, petites plantes, cailloux de moins d'environ 1,5 pixel), l'herbe qui se fond dans le sol à 88 m, et l'absence d'ombres au-delà de la cascade lointaine. Pas d'imposteurs.
@@ -32,7 +32,7 @@ Tout vient de fichiers texte, sans Xcode à la main : Rust (`core/ffi`, biblioth
 ### Livré : 0.5.0 (J1a)
 **0.6.0** : `lueur:04-builds/noolume-0.6.0-37f2271-unsigned.ipa` (33 402 343 octets), village v2 dans le moteur, run 51641456527. Vérifié dans l'IPA : `com.valentiin.noolume` 0.6.0 (6), iOS 16, iPhone et iPad, aucune signature ni profil. Village cuit : 61,9 Mo ; village seul en palier full : 256 k triangles en médiane (354 k au pire), 78 appels de dessin (133 au pire). Simulateur : image à 5,5 s (iPhone) et 2,5 s (iPad), surtout dans la phase « moteur » (+4,3 s et +1,0 s), au-dessus de la cible de 2 s ; cause non cherchée. **Rien de la 0.6.0 n'est prouvé sur appareil.**
 
-Version précédente : `lueur:04-builds/noolume-0.5.0-c77a627-unsigned.ipa` (9 894 257 octets ; SHA-256 `42364b74d7c21a90eb6b86a33971aab8ccc638e63d74d047276aa56632e7d1f3`), run [51630395759](https://github.com/valentiin123/lueur/actions/runs/51630395759). Vérifié : arm64, ni signature ni profil, `com.valentiin.noolume` 0.5.0 (5), iPhone et iPad, iOS 16.0 ; 6 tests hors écran, 4 références identiques (écart 0), lancement dans les simulateurs iPhone et iPad. Dépôt resté privé.
+Version précédente : `lueur:04-builds/noolume-0.5.0-c77a627-unsigned.ipa` (9 894 257 octets ; SHA-256 `42364b74d7c21a90eb6b86a33971aab8ccc638e63d74d047276aa56632e7d1f3`), run [51630395759](https://github.com/valentiin123/noolum/actions/runs/51630395759). Vérifié : arm64, ni signature ni profil, `com.valentiin.noolume` 0.5.0 (5), iPhone et iPad, iOS 16.0 ; 6 tests hors écran, 4 références identiques (écart 0), lancement dans les simulateurs iPhone et iPad. Dépôt resté privé.
 
 En jeu : moitié gauche = marcher, moitié droite = regarder. Le point en haut à droite ouvre le panneau : Mode (temporel / MSAA / spatial), Palier (0,5 / 1 / 1,5 M), Essai 10 min, Comparer modes, Comparer paliers. Le bilan tient sur une capture. Dans l'app Fichiers : `reglages.txt`, `journal.txt`, `bilan-*.txt`, `mesure-*.csv`. Si MetalFX temporel plante avant la première image, le lancement suivant passe en MSAA (`temporel-echec.txt`, à effacer pour réessayer).
 
@@ -41,7 +41,7 @@ En jeu : moitié gauche = marcher, moitié droite = regarder. Le point en haut �
 Écarts avec `moteur-metal.md` : `MTKView` et non `CAMetalDisplayLink` ; tri des instances sur CPU (pas d'ICB) ; relief, herbe et plantes générés à l'exécution (pas de paquets) ; pas de `MTLBinaryArchive` ni de simulation à pas fixe ; gestes à deux zones en Swift ; pas de son ; iOS 16 conservé.
 
 ### Précédent : 0.4.0
-`lueur:04-builds/noolume-0.4.0-41e4e3d-unsigned.ipa` (742 385 octets ; SHA-256 `7424b23c43f0db60795c40c71c3e364180bd3c75cb250d9d2d58dbc2eb6817ab`), run [51624034165](https://github.com/valentiin123/lueur/actions/runs/51624034165). Vérifié : arm64, ni `LC_CODE_SIGNATURE` ni `_CodeSignature` ni profil, `com.valentiin.noolume` 0.4.0 (4), iPhone et iPad, iOS 16.0, paysage.
+`lueur:04-builds/noolume-0.4.0-41e4e3d-unsigned.ipa` (742 385 octets ; SHA-256 `7424b23c43f0db60795c40c71c3e364180bd3c75cb250d9d2d58dbc2eb6817ab`), run [51624034165](https://github.com/valentiin123/noolum/actions/runs/51624034165). Vérifié : arm64, ni `LC_CODE_SIGNATURE` ni `_CodeSignature` ni profil, `com.valentiin.noolume` 0.4.0 (4), iPhone et iPad, iOS 16.0, paysage.
 
 L'app : relief, eau, arbres de `core/`, boule blanche à la place du héros (silhouette non validée), ombres. Un toucher affiche FPS, pire image, temps GPU, résolution, état thermique, temps de démarrage, triangles.
 
@@ -93,10 +93,10 @@ Défauts vus sur les images : rivage en dents de scie, fines traînées d'ombre 
 État au 24/12/2026. **Rien n'a été lancé sur un iPhone ou un iPad.** L'IPA est compilée et inspectée, pas testée.
 
 ### Résultat
-- `lueur:04-builds/noolume-0.3.0-45ba040-unsigned.ipa` (49,7 Mo ; SHA-256 `d67299581296d29102cdd13f57b85c11b0078849b96fc19440902ab5e942a5e9`) : **monde** (`monde.md`), run [51615151241](https://github.com/valentiin123/lueur/actions/runs/51615151241), commit `45ba040`, 2 min 08. Vérifié : arm64 (app et extension), ni signature ni profil, `com.valentiin.noolume` 0.3.0 (3), iOS 16.0, monde et assets dans le `.pck`. Pas lancée sur appareil.
+- `lueur:04-builds/noolume-0.3.0-45ba040-unsigned.ipa` (49,7 Mo ; SHA-256 `d67299581296d29102cdd13f57b85c11b0078849b96fc19440902ab5e942a5e9`) : **monde** (`monde.md`), run [51615151241](https://github.com/valentiin123/noolum/actions/runs/51615151241), commit `45ba040`, 2 min 08. Vérifié : arm64 (app et extension), ni signature ni profil, `com.valentiin.noolume` 0.3.0 (3), iOS 16.0, monde et assets dans le `.pck`. Pas lancée sur appareil.
 - La CI télécharge les assets CC0 (`scripts/fetch_assets.py`) avant l'export.
 - `lueur:04-builds/lueur-0.2.0-3583725-unsigned.ipa` (Drive, 26,6 Mo ; SHA-256 `01cf3103b81aed356dfe2aee1b152746bf546bd8aa4acff24d1eb1832de86d16`) : **scène de charge**, mode d'emploi dans `docs/tech/perf.md`.
-- Run [51599923722](https://github.com/valentiin123/lueur/actions/runs/51599923722), commit `3583725`, 1 min 55 ; dépôt resté privé.
+- Run [51599923722](https://github.com/valentiin123/noolum/actions/runs/51599923722), commit `3583725`, 1 min 55 ; dépôt resté privé.
 - Vérifié : arm64 (app et extension), ni `_CodeSignature` ni profil, iOS 16.0, `MetalHudEnabled`, partage de fichiers activé, scène présente dans le `.pck`.
 - Précédente (preuve de chaîne) : `lueur-0.1.0-d0c1170-unsigned.ipa`.
 
@@ -108,7 +108,7 @@ Défauts vus sur les images : rivage en dents de scie, fines traînées d'ombre 
 
 ### Lancer un build
 Manuel uniquement (`workflow_dispatch`) : onglet Actions > `ios-unsigned-ipa` > Run workflow, ou
-`POST /repos/valentiin123/lueur/actions/workflows/ios.yml/dispatches` avec `{"ref":"main"}`.
+`POST /repos/valentiin123/noolum/actions/workflows/ios.yml/dispatches` avec `{"ref":"main"}`.
 Juste après un push, vérifier le `head_sha` du run : un déclenchement immédiat a pris l'ancien commit.
 L'artefact `lueur-ipa` est gardé 3 jours.
 

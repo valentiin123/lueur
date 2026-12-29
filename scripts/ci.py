@@ -21,7 +21,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-REPO = "https://api.github.com/repos/valentiin123/lueur"
+REPO = "https://api.github.com/repos/valentiin123/noolum"
 KEY = "GITHUB_PERSONAL_ACCESS_TOKEN"
 
 
