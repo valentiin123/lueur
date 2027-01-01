@@ -44,8 +44,21 @@ fn reach_covers_every_blade() {
     assert!(slack > 1.0);
 
     // Knee and tip as the kernel places them, per unit of height.
-    has("float3 knee = root + float3(s.lean.x * height * 0.12, height * 0.66, s.lean.y * height * 0.12);", 1);
-    has("float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);", 1);
+    has("knee = root + float3(lean.x * height * 0.12, height * 0.66, lean.y * height * 0.12);", 1);
+    has("tip = root + float3(lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), lean.y * height * 0.75);", 1);
+    has("blade_shape(kind, root, facing, s.lean, height, knee, tip);", 1);
+    // Broken blade, lying straw, rosette: (ahead, blown, up) per unit of height.
+    let shapes: [[[f32; 3]; 2]; 3] = [
+        [[0.0, 0.10, 0.72], [0.40, 0.30, 0.42]],
+        [[0.35, 0.04, 0.20], [0.85, 0.07, 0.10]],
+        [[0.40, 0.0, 0.70], [0.95, 0.0, 0.30]],
+    ];
+    has("knee = root + height * (blown * 0.10 + up * 0.72);", 1);
+    has("tip = root + height * (ahead * 0.40 + blown * 0.30 + up * 0.42);", 1);
+    has("knee = root + height * (ahead * 0.35 + blown * 0.04 + up * 0.20);", 1);
+    has("tip = root + height * (ahead * 0.85 + blown * 0.07 + up * 0.10);", 1);
+    has("knee = root + height * (ahead * 0.40 + up * 0.70);", 1);
+    has("tip = root + height * (ahead * 0.95 + up * 0.30);", 1);
     for k in 0..=4000 {
         let l = k as f32 * 0.001;
         let knee = (l * 0.12).hypot(0.66);
@@ -53,6 +66,9 @@ fn reach_covers_every_blade() {
         let bound = (1.0 + square * l * l).sqrt() * slack;
         // Actual stature `tall`, bounded stature `stature`.
         assert!(tall * knee.max(tip) <= stature * bound, "blade out of reach at lean {l}");
+        for [a, b] in shapes.iter().flatten().map(|p| [p[0] + p[1] * l, p[2]]) {
+            assert!(tall * a.hypot(b) <= stature * bound, "shape out of reach at lean {l}");
+        }
     }
 }
 
