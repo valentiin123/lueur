@@ -2643,7 +2643,7 @@ vertex PompliOut pompli_accessory_vertex(uint id [[vertex_id]], const device Pom
 // stays. It fades as the brightest channel nears `KNEE`: nothing crosses it,
 // so nothing is pushed into the tone curve's shoulder.
 static float3 pompli_brighter(float3 color) {
-    const float GAIN = 0.40, KNEE = 0.75;
+    const float GAIN = 0.40, KNEE = 0.95;
     float peak = max(max(color.r, color.g), color.b);
     return color * (1.0 + GAIN * max(0.0, 1.0 - peak / KNEE));
 }

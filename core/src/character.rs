@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::world::noise::smoothstep;
 use crate::math::V3;
-use crate::residents::{Walker, angle, turn};
+use crate::residents::{Walker, turn};
 use crate::wildlife::{Beast, HOMES};
 use crate::world::terrain::World;
 use crate::routines::ROUTINES;
