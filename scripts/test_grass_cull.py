@@ -38,7 +38,7 @@ def run(typical):
             elif tag == 12 and data:
                 raw = np.frombuffer(data, np.uint8).reshape(-1, 20)
                 root = raw[:, :12].copy().view("<f4").astype(float)
-                shape, kind, n = raw[:, 12:16] / 255.0, raw[:, 15], len(raw)
+                shape, kind, n = raw[:, 12:16] / 255.0, raw[:, 15] & 7, len(raw)
                 width = struct.unpack("<f", struct.pack("<I", c))[0]
                 if typical:   # bends and heights of an ordinary breeze, for the share
                     angle, bend = rng.uniform(0, 2 * np.pi, n), rng.uniform(0.2, 0.8, n)
@@ -54,6 +54,14 @@ def run(typical):
 
                 knee = point(0.12, height * 0.66)
                 tip = point(0.75, height * np.maximum(0.25, 1 - 0.34 * length * length))
+                turn = rng.uniform(0, 2 * np.pi, n)
+                ahead = np.stack([np.cos(turn), np.zeros(n), np.sin(turn)], 1)
+                blown = np.stack([lean[:, 0], np.zeros(n), lean[:, 1]], 1)
+                for k, shapes in ((3, ((0, .10, .72), (.40, .30, .42))), (4, ((.35, .04, .20), (.85, .07, .10))),
+                                  (5, ((.40, 0, .70), (.95, 0, .30)))):
+                    for target, (a, b, up) in zip((knee, tip), shapes):
+                        m = kind == k
+                        target[m] = root[m] + height[m, None] * (ahead[m] * a + blown[m] * b + np.array([0, up, 0]))
                 hull = np.stack([root, knee, tip], 1)
                 farthest = np.linalg.norm(hull - eye, axis=2).max(1)
                 radius = np.maximum(0.02 * width, farthest * 0.00055) * 1.01 + 0.01
@@ -66,6 +74,8 @@ def run(typical):
                     side = 0.0 if i >= segments * 2 else (1.0 if i & 1 else -1.0)
                     a, b = root + (knee - root) * t, knee + (tip - knee) * t
                     p = a + (b - a) * t
+                    fold = root + (knee - root) * (t / 0.6) if t < 0.6 else knee + (tip - knee) * ((t - 0.6) / 0.4)
+                    p = np.where((kind == 3)[:, None], fold, p)
                     half = 0.0068 + shape[:, 2] * 0.0048
                     profile = np.full(n, 1 - t * t * 0.82)
                     stalk, leaf = kind == 1, kind == 2
@@ -73,6 +83,9 @@ def run(typical):
                     profile[stalk] = 1 + 2.6 * np.sin((t - 0.66) / 0.34 * 2.6) if t > 0.66 else 1.0
                     half[leaf] = 0.012 + shape[leaf, 2] * 0.008
                     profile[leaf] = np.sin(0.35 + t * 2.6)
+                    rosette = kind == 5
+                    half[rosette] = 0.009 + shape[rosette, 2] * 0.005
+                    profile[rosette] = np.sin(0.3 + t * 2.7)
                     half = np.maximum(half * width * profile, np.linalg.norm(eye - p, axis=1) * 0.00055)
                     across = rng.normal(size=(n, 3))
                     across /= np.linalg.norm(across, axis=1)[:, None]
