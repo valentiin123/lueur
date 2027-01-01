@@ -999,6 +999,8 @@ def furnished(name):
         far = houses.build(spec, 1)
         meshlib.SMOOTH = True
         room = own[0]
+        if name == "h_mill" and abs(room.off[2] - interiors.SHIFT_Z) > 1e-3:
+            raise ValueError("the mill stair moved: interiors.SHIFT_Z and SPIN_PIVOT no longer fit")
         backs = Piece()
         for kind in ("o", "f"):
             taken = take_inside(getattr(near, kind), room.hx, room.hz, room.height - 0.02)

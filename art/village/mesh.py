@@ -122,7 +122,7 @@ class Mesh:
         """Names the turning part (`spin_part`, Scene.metal) of all that was added
         since `start`. Opaque meshes only."""
         for *_, uv2, _ in self.parts[start:]:
-            uv2[:, 1] = part
+            uv2[:, 1] = -part  # negative: a sway is never mistaken for a part
 
     def quad(self, a, b, c, d, layer, colour, seg=0.0, sway=0.0, uv=None, normal=None, uv_off=(0, 0)):
         """Planar quad a-b (bottom) c-d (top), counter clockwise seen from the front.
@@ -513,7 +513,7 @@ def bake(mesh, occlusion, lamps, foliage=False):
             c[:, 3] = occlusion.ao(p, n)
     # Opaque meshes have no sway: there it names the turning part (`Mesh.spin`),
     # carried above the layer.
-    out2 = np.stack([uv2[:, 1] if foliage else uv2[:, 0] + SPIN * np.round(uv2[:, 1]), light], -1)
+    out2 = np.stack([uv2[:, 1] if foliage else uv2[:, 0] + SPIN * np.round(np.maximum(-uv2[:, 1], 0)), light], -1)
     # Weld identical vertices: smooth surfaces built from separate quads share them again.
     key = np.round(np.concatenate([p * 2000, n * 120, uv * 2000, c * 255, out2 * 100], 1)).astype(np.int64)
     _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)

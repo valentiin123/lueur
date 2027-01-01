@@ -29,11 +29,14 @@ NAMES = ("h_bakery", "h_inn", "h_mill") + tuple(homes.HOMES)
 
 # The mill's gearing, in the frame of its house. The same pivots are written in
 # `spin_part` (Scene.metal); scripts/test_mill.py holds the two together.
-PIT = (0.55, 0.7, -1.26)          # water wheel axle and pit wheel, along +Z
+# The builder works beside the stair, then the room is moved SHIFT_Z along +Z
+# (`build`): z here is before that move. build.py checks the value.
+SHIFT_Z = 0.37
+PIT = (0.55, 0.7, -0.92)          # water wheel axle and pit wheel, along +Z
 WHEEL_Z = -2.37                   # the water wheel on that axle, over the stream
 PIT_PITCH, PIT_TEETH, LANTERN_TEETH = 0.46, 22, 12
 UPRIGHT = (PIT[0], PIT[2] + PIT_PITCH * LANTERN_TEETH / PIT_TEETH)   # x, z
-STONES = (0.0, -0.7)              # x, z of the spindle
+STONES = (0.04, -0.42)            # x, z of the spindle; the stage stays clear of the pit wheel
 SPUR_TEETH, NUT_TEETH = 28, 12
 
 
@@ -523,7 +526,7 @@ def mill(room, rng):
             p.o.tube([c + d * radius, c + d * (radius + depth)], [0.022, 0.015], PLANK, linear("#c89a6c"), 6)
 
     start = len(p.o.parts)
-    p.o.tube([(gx, gy, back - 0.12), (gx, gy, gz + 0.14)], 0.075, PLANK, linear("#7d5640"), 14)
+    p.o.tube([(gx, gy, -room.full[1] - room.off[2] - 0.12), (gx, gy, gz + 0.14)], 0.075, PLANK, linear("#7d5640"), 14)
     gear((gx, gy, gz), PIT_PITCH, "z", PIT_TEETH, math.pi / 2, 0.085)
     p.o.spin(2, start)
     p.o.tube([(gx, 0.0, gz - 0.12), (gx, gy - 0.08, gz - 0.12)], 0.04, PLANK, linear(kit.BEAM), 8)  # bearing post
@@ -544,7 +547,7 @@ def mill(room, rng):
     # the bearing beam over the spindle and the upright shaft
     p.o.box((math.hypot(ux - sx, uz - sz) + 0.25, 0.07, 0.07), ((sx + ux) / 2, 1.6, (sz + uz) / 2), PLANK,
             linear(kit.BEAM), 0.012, rot=math.atan2(-(uz - sz), ux - sx))
-    room.block(gx, back + 0.4, 0.55, 0.36)
+    room.block(gx, gz + 0.1, 0.55, 0.36)
     # stacked sacks, the beam scale, scoop, ladder to the loft, broom, mice
     for i, (x, z, y) in enumerate(((hx - 0.2, -0.6, 0), (hx - 0.2, -0.27, 0), (hx - 0.21, 0.05, 0), (hx - 0.21, -0.43, 0.3),
                                    (hx - 0.22, -0.11, 0.3), (hx - 0.23, -0.26, 0.58))):

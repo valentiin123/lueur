@@ -40,7 +40,8 @@ class Mill(unittest.TestCase):
 
     def test_shader_pivots_rates_and_foam(self):
         pivots = constant("SPIN_PIVOT")[-8:]  # parts 2 to 5
-        want = [*mill.PIT[:2], *mill.UPRIGHT, *mill.STONES, 0.0, 0.0]
+        want = [*mill.PIT[:2], mill.UPRIGHT[0], mill.UPRIGHT[1] + mill.SHIFT_Z,
+                mill.STONES[0], mill.STONES[1] + mill.SHIFT_Z, 0.0, 0.0]
         np.testing.assert_allclose(pivots, want, atol=1e-5)
         rate = constant("SPIN_RATE")
         upright = rate[1] * mill.PIT_TEETH / mill.LANTERN_TEETH
@@ -53,10 +54,9 @@ class Mill(unittest.TestCase):
         self.assertGreater(hub[2] - 0.05, 1.55)                  # the widest of the cap
         self.assertGreater(hub[1] - math.hypot(0.95, 4.2), 0.5)  # the far corner of a sail
 
-    def test_spur_wheel_fits_in_the_room(self):
+    def test_spur_wheel_clears_the_stair_rail(self):
         spur = math.dist(mill.UPRIGHT, mill.STONES) / (1 + mill.NUT_TEETH / mill.SPUR_TEETH)
-        back = -(3.6 / 2 - mill.WALL)
-        self.assertGreater(mill.UPRIGHT[1] - spur - 0.04, back)
+        self.assertGreater(mill.UPRIGHT[1] + mill.SHIFT_Z - spur - 0.01, -0.72)  # the rail of the mill stair
 
 
 if __name__ == "__main__":
