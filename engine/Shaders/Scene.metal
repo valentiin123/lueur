@@ -575,8 +575,11 @@ struct BladeState {
     float2 facing;
     float height, contact;
     half2 cloud;   // at the root and at the tip
-    packed_half3 tint, glow_root, glow_tip;
+    packed_uchar4 tint;     // half the tint: it goes past 1
+    packed_uchar4 meadow;   // square root of the meadow colour at the root
+    packed_half3 glow_root, glow_tip;
 };
+static_assert(sizeof(BladeState) == 56, "bladeStateStride in Renderer.swift");
 
 // A blade stays inside the hull of its root, knee and tip, thickened by its half
 // width: out of view when all three points are beyond one plane by more than it.
@@ -663,8 +666,18 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     visible[atomic_fetch_add_explicit(drawn, 1, memory_order_relaxed)] = instance;
     // Drifts of darker clover green and of sunny straw.
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));
-    s.tint = half3(mix(float3(1), float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r))
-                   * mix(float3(1), float3(1.28, 1.14, 0.74), smoothstep(0.55, 0.72, patch.g)));
+    float3 tint = mix(float3(1), float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r))
+                  * mix(float3(1), float3(1.28, 1.14, 0.74), smoothstep(0.55, 0.72, patch.g));
+    s.tint = packed_uchar4(uchar4(float4(saturate(tint * 0.5), 0) * 255.0 + 0.5));
+    // The colour of the ground this blade grows from, once per blade: the same
+    // five reads the ground makes, with the ground's dryness (the sown tone is
+    // 0.8 of it, plus the noise and the clump of the blade).
+    float dry = saturate(float(blade.tone[0]) / 255.0 * 1.25);
+    float3 meadow = meadow_mix(noise.sample(tiled, root.xz / 13.0, level(0)), patch,
+                               noise.sample(tiled, root.xz / 1.9, level(0)),
+                               noise.sample(tiled, root.xz / 67.0 + 0.53, level(0)),
+                               noise.sample(tiled, root.xz / 5.3, level(0)), dry);
+    s.meadow = packed_uchar4(uchar4(float4(sqrt(saturate(meadow)), 0) * 255.0 + 0.5));
     // Cloud shade and lamp light vary little along a blade: root and tip, then
     // interpolated. (The cloud alone at the root shows: it is read along the
     // sun, so height moves it.)
@@ -750,7 +763,10 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     if (kind == 1 && t > 0.66) { color = mix(float3(0.46, 0.34, 0.13), float3(0.34, 0.17, 0.13), fract(phase * 3.7)); }
     if (kind == 2) { color = mix(color, top * 0.85, 0.45) * float3(0.95, 1.1, 0.95); }
     color = mix(color, color * float3(0.6, 0.75, 0.7), tone.y);
-    color *= float3(s.tint);
+    color *= float4(uchar4(s.tint)).xyz * (2.0 / 255.0);
+    // Out of the ground in the ground's colour, less so towards the tip.
+    float3 meadow = float4(uchar4(s.meadow)).xyz / 255.0;
+    color = mix(color, meadow * meadow * (0.75 + 0.6 * t), mix(0.65, 0.35, t));
 
     if (dot(face, view) < 0) { face = -face; }
     GrassOut o;
@@ -768,16 +784,13 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 
 fragment Surface grass_fragment(GrassOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
-                                texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
+                                texture2d<float> sky [[texture(7)]]) {
     float3 n = normalize(float3(in.normal));
     float lit = shadow_at(in.world, float3(0, 1, 0), u, near, far) * float(in.cloud);
     // Deep in the tuft less sun gets through.
     float along = float(in.shade.x);
     float direct = lit * mix(0.35, 1.0, saturate(along * 1.7)) * mix(0.55, 1.0, float(in.shade.y));
-    float distance = length(in.world - u.eye.xyz);
-    float2 p = in.world.xz;
-    float3 meadow = meadow_here(p, noise.sample(tiled, p / 13.0), 0.3, noise) * (0.75 + 0.6 * along);
-    float3 albedo = mix(float3(in.color), meadow, 0.5);   // the same at any distance
+    float3 albedo = float3(in.color);   // the meadow is already in it
     n = normalize(mix(n, float3(0, 1, 0), 0.3));
     float3 color = light(albedo, n, direct, float(in.shade.y), u);
     float3 view = normalize(u.eye.xyz - in.world);
