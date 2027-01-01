@@ -21,7 +21,9 @@ pub const GRASS_RADIUS: f32 = 88.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blade {
     pub position: [f32; 3],
-    /// yaw, height, width, kind (0 blade, 1 seed stalk, 2 broad leaf).
+    /// yaw, height, width, then the kind in the low 3 bits (0 blade, 1 seed
+    /// stalk, 2 broad leaf, 3 broken blade, 4 lying straw, 5 low rosette) and
+    /// the curve of the clump in the 5 others.
     pub shape: [u8; 4],
     /// dryness, forest shade, tint, sway phase.
     pub tone: [u8; 4],
@@ -53,6 +55,65 @@ fn byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0) as u8
 }
 
+/// Side of the lattice the clumps are scattered on, metres.
+const CLUMP: f32 = 1.9;
+
+/// What the blades of one clump share.
+#[derive(Clone, Copy, Default)]
+struct Clump {
+    at: (f32, f32),
+    tall: f32,
+    tone: f32,
+    dry: f32,
+    yaw: f32,
+    curve: u8,
+}
+
+/// The clumps that can reach a grass cell: one jittered point per lattice
+/// square (Voronoi), in world coordinates so that they cross cell borders.
+struct Clumps {
+    first: (i32, i32),
+    all: [Clump; Self::SIDE * Self::SIDE],
+}
+
+impl Clumps {
+    const SIDE: usize = (CELL / CLUMP) as usize + 4;
+
+    fn new(x0: f32, z0: f32, seed: u32) -> Self {
+        let first = ((x0 / CLUMP).floor() as i32 - 1, (z0 / CLUMP).floor() as i32 - 1);
+        let all = std::array::from_fn(|k| {
+            let (i, j) = (first.0 + (k % Self::SIDE) as i32, first.1 + (k / Self::SIDE) as i32);
+            let (a, b) = (hash2(i, j, seed ^ 39), hash2(i, j, seed ^ 40));
+            let unit = |h: u32, shift: u32| (h >> shift & 255) as f32 / 255.0;
+            Clump {
+                at: ((i as f32 + unit(a, 0)) * CLUMP, (j as f32 + unit(a, 8)) * CLUMP),
+                tall: 0.72 + 0.56 * unit(a, 16),
+                tone: (unit(a, 24) - 0.5) * 0.5,
+                dry: (unit(b, 0) - 0.5) * 0.3,
+                yaw: unit(b, 8),
+                curve: (b >> 16 & 31) as u8,
+            }
+        });
+        Self { first, all }
+    }
+
+    /// The clump whose point is nearest to (`x`, `z`), among the 9 around.
+    fn at(&self, x: f32, z: f32) -> Clump {
+        let i = ((x / CLUMP).floor() as i32 - self.first.0) as usize;
+        let j = ((z / CLUMP).floor() as i32 - self.first.1) as usize;
+        let mut best = (f32::MAX, Clump::default());
+        for row in j - 1..=j + 1 {
+            for c in &self.all[row * Self::SIDE + i - 1..=row * Self::SIDE + i + 1] {
+                let d = (c.at.0 - x).powi(2) + (c.at.1 - z).powi(2);
+                if d < best.0 {
+                    best = (d, *c);
+                }
+            }
+        }
+        best.1
+    }
+}
+
 /// Blades of cell (`cx`, `cz`). The order is a low-discrepancy sequence: any
 /// prefix covers the cell evenly, so the renderer thins grass by drawing
 /// fewer of them, and a near cell starts with exactly the far one.
@@ -70,6 +131,13 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         return Vec::new();
     }
     let mid = world.cover(x0 + CELL * 0.5, z0 + CELL * 0.5, lattice[N * N / 2]);
+    // Dryness as the ground has it, from the corners: continuous across cells.
+    let corner = [0, 1, 2, 3].map(|k| {
+        let (i, j) = (k % 2, k / 2);
+        let h = lattice[j * (N - 1) * N + i * (N - 1)];
+        world.cover(x0 + i as f32 * CELL, z0 + j as f32 * CELL, h).dry
+    });
+    let clumps = Clumps::new(x0, z0, world.seed);
     let seed = hash2(cx, cz, world.seed ^ 0x6a09_e667);
     let start = (seed & 0xffff) as f64 / 65536.0;
     let mut out = Vec::with_capacity(count as usize);
@@ -132,19 +200,30 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         if mid.forest * 0.45 > (r >> 16 & 255) as f32 / 255.0 {
             continue;
         }
-        let dry = (mid.dry * 0.8 + dryness * 0.55).clamp(0.0, 1.0);
+        let clump = clumps.at(x, z);
+        let (u, v) = (lx / CELL, lz / CELL);
+        let ground = (corner[0] * (1.0 - u) + corner[1] * u) * (1.0 - v) + (corner[2] * (1.0 - u) + corner[3] * u) * v;
+        let dry = (ground * 0.8 + dryness * 0.3 + clump.dry).clamp(0.0, 1.0);
+        // A third of the way round to the direction of the clump.
+        let yaw = (yaw + ((clump.yaw - yaw + 1.5).rem_euclid(1.0) - 0.5) * 0.35).rem_euclid(1.0);
         let shore = if lush { 0.75 + 0.6 * (1.0 - smoothstep(0.1, 0.9, h)) } else { smoothstep(0.3, 1.0, h) };
         let high = 1.0 - smoothstep(85.0, 118.0, h) * 0.6;
         // Height in units of 1 m: mostly 0.2 to 0.6, clumped.
         let tall = (0.30 + patch * 0.17 + tuft * 0.11 + (s & 255) as f32 / 255.0 * 0.17).max(0.07) * shore * high * tuft_tall;
         // Inside the village the lawn is kept short.
         let inner = village.map_or(0.0, |v| smoothstep(0.0, 9.0, v.depth(x, z) + noise(x / 6.0, z / 6.0, world.seed ^ 38) * 5.0));
-        let tall = tall * (1.0 - 0.5 * inner);
+        let tall = tall * (1.0 - 0.5 * inner) * clump.tall;
         let pick = (s >> 8 & 1023) as f32 / 1023.0;
         let kind = if pick < 0.035 && stalk_zone > 0.05 {
             1
         } else if pick > 0.91 {
             2
+        } else if pick > 0.85 && inner <= 0.3 {
+            3
+        } else if pick > 0.82 && inner <= 0.3 {
+            4
+        } else if pick > 0.79 {
+            5
         } else {
             0
         };
@@ -152,12 +231,13 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let tall = match kind {
             1 => tall * 1.55 + 0.12,
             2 => tall * 0.55,
+            5 => tall * 0.45,
             _ => tall,
         };
         out.push(Blade {
             position: [x, h - 0.02, z],
-            shape: [byte(yaw), byte(tall / 1.2), (s >> 18) as u8, kind],
-            tone: [byte(dry), byte(mid.forest), byte(patch * 0.5 + 0.5 + tuft * 0.25), (r >> 24) as u8],
+            shape: [byte(yaw), byte(tall / 1.2), (s >> 18) as u8, kind | clump.curve << 3],
+            tone: [byte(dry), byte(mid.forest), byte(patch * 0.35 + 0.5 + tuft * 0.25 + clump.tone), (r >> 24) as u8],
         });
     }
     out
@@ -544,6 +624,21 @@ mod tests {
             bins[(b.position[2] / 2.0) as usize * 4 + (b.position[0] / 2.0) as usize] += 1;
         }
         assert!(bins.iter().all(|&n| (25..=55).contains(&n)), "{bins:?}");
+    }
+
+    #[test]
+    fn clumps_share_their_curve_and_new_shapes_stay_few() {
+        let a = blades(&W, 0, 0, 0);
+        let mut by_curve = [0u32; 32];
+        let mut kinds = [0usize; 8];
+        for b in &a {
+            by_curve[usize::from(b.shape[3] >> 3)] += 1;
+            kinds[usize::from(b.shape[3] & 7)] += 1;
+        }
+        // A clump holds hundreds of blades; a cell meets a few tens of clumps.
+        assert!(by_curve.iter().filter(|&&n| n > 0).count() > 6, "{by_curve:?}");
+        let new = kinds[3] + kinds[4] + kinds[5];
+        assert!(kinds[6] + kinds[7] == 0 && new > a.len() / 20 && new < a.len() * 15 / 100, "{kinds:?}");
     }
 
     #[test]

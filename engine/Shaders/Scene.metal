@@ -568,6 +568,27 @@ static float3 bezier(float3 a, float3 b, float3 c, float t) {
     return mix(mix(a, b, t), mix(b, c, t), t);
 }
 
+// Knee and tip of a blade, shared by the cull kernel and the vertex shader.
+// Kinds: 3 broken blade, 4 lying straw, 5 low rosette. Every shape stays within
+// the reach `grass_cull` assumes (core/tests/grass_cull_bound.rs).
+static void blade_shape(uint kind, float3 root, float2 facing, float2 lean, float height,
+                        thread float3 &knee, thread float3 &tip) {
+    float l = length(lean);
+    knee = root + float3(lean.x * height * 0.12, height * 0.66, lean.y * height * 0.12);
+    tip = root + float3(lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), lean.y * height * 0.75);
+    float3 ahead = float3(facing.x, 0, facing.y), blown = float3(lean.x, 0, lean.y), up = float3(0, 1, 0);
+    if (kind == 3) {
+        knee = root + height * (blown * 0.10 + up * 0.72);
+        tip = root + height * (ahead * 0.40 + blown * 0.30 + up * 0.42);
+    } else if (kind == 4) {
+        knee = root + height * (ahead * 0.35 + blown * 0.04 + up * 0.20);
+        tip = root + height * (ahead * 0.85 + blown * 0.07 + up * 0.10);
+    } else if (kind == 5) {
+        knee = root + height * (ahead * 0.40 + up * 0.70);
+        tip = root + height * (ahead * 0.95 + up * 0.30);
+    }
+}
+
 // Everything that is the same for the 3 to 7 vertices of a blade, computed once
 // per blade and per frame: eleven texture reads that the vertex shader repeated.
 struct BladeState {
@@ -622,7 +643,8 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     float3 root = float3(blade.position);
     float4 shape = float4(uchar4(blade.shape)) / 255.0;
     float phase = float(blade.tone[3]) / 255.0;
-    uint kind = blade.shape[3];
+    uint kind = blade.shape[3] & 7;
+    float curve = float(blade.shape[3] >> 3) / 31.0;   // shared by a clump
     float yaw = shape.x * 6.2831853;
 
     float distance = length(root.xz - u.eye.xz);
@@ -630,7 +652,7 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     height *= 1.0 - smoothstep(g.reach * 0.55, g.reach * 0.96, distance);
     // The last blades of the drawn prefix grow in instead of popping.
     height *= 0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0));
-    float bend = 0.18 + fract(phase * 7.13) * 0.55;
+    float bend = 0.18 + mix(fract(phase * 7.13), curve, 0.65) * 0.55;
     if (kind == 1) { bend *= 0.45; }
     if (kind == 2) { bend = 0.55 + bend * 0.6; }
 
@@ -658,9 +680,8 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     s.contact = contact.x;
     s.lean = facing * bend + wind_at(root.xz, u.eye.w, phase, u.player.w, noise);
     s.before = facing * bend + wind_at(root.xz, u.previousEye.w, phase, u.player.w, noise);
-    float l = length(s.lean);
-    float3 knee = root + float3(s.lean.x * height * 0.12, height * 0.66, s.lean.y * height * 0.12);
-    float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
+    float3 knee, tip;
+    blade_shape(kind, root, facing, s.lean, height, knee, tip);
     // Unlisted blades are never drawn: the rest of their state is not needed.
     if (blade_out(root, knee, tip, g.width, u.eye.xyz, u.viewProjection)) { return; }
     visible[atomic_fetch_add_explicit(drawn, 1, memory_order_relaxed)] = instance;
@@ -699,7 +720,7 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float3 root = float3(blade.position);
     float4 shape = float4(uchar4(blade.shape)) / 255.0;
     float4 tone = float4(uchar4(blade.tone)) / 255.0;
-    uint kind = blade.shape[3];
+    uint kind = blade.shape[3] & 7;
     float phase = tone.w;
     float height = s.height;
     float2 facing = s.facing;
@@ -722,12 +743,14 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float3 tangent = float3(0, 1, 0);
     for (int k = 0; k < 2; k++) {
         float2 lean = k == 0 ? s.lean : s.before;
-        float l = length(lean);
-        float droop = height * max(0.25, 1.0 - 0.34 * l * l);
-        float3 tip = root + float3(lean.x * height * 0.75, droop, lean.y * height * 0.75);
-        float3 knee = root + float3(lean.x * height * 0.12, height * 0.66, lean.y * height * 0.12);
-        points[k] = bezier(root, knee, tip, t);
-        if (k == 0) { tangent = normalize(mix(knee - root, tip - knee, t)); }
+        float3 knee, tip;
+        blade_shape(kind, root, facing, lean, height, knee, tip);
+        // A broken blade is two straight lengths, the fold at six tenths.
+        points[k] = kind == 3 ? (t < 0.6 ? mix(root, knee, t / 0.6) : mix(knee, tip, (t - 0.6) / 0.4))
+                              : bezier(root, knee, tip, t);
+        if (k == 0) {
+            tangent = normalize(kind == 3 ? (t < 0.6 ? knee - root : tip - knee) : mix(knee - root, tip - knee, t));
+        }
     }
 
     float3 view = u.eye.xyz - points[0];
@@ -749,6 +772,9 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     } else if (kind == 2) {
         half_width = 0.012 + shape.z * 0.008;
         profile = sin(0.35 + t * 2.6);
+    } else if (kind == 5) {
+        half_width = 0.009 + shape.z * 0.005;
+        profile = sin(0.3 + t * 2.7);
     }
     half_width *= g.width * profile;
     half_width = max(half_width, view_distance * 0.00055);
@@ -762,11 +788,15 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
     float3 color = mix(base, top, pow(t, 1.15)) * (0.72 + tone.z * 0.45);
     if (kind == 1 && t > 0.66) { color = mix(float3(0.46, 0.34, 0.13), float3(0.34, 0.17, 0.13), fract(phase * 3.7)); }
     if (kind == 2) { color = mix(color, top * 0.85, 0.45) * float3(0.95, 1.1, 0.95); }
+    float3 straw = mix(float3(0.30, 0.22, 0.09), float3(0.58, 0.47, 0.22), tone.z);
+    if (kind == 3) { color = mix(color, straw, smoothstep(0.5, 0.8, t) * 0.7); }
+    if (kind == 4) { color = straw * (0.75 + 0.25 * t); }
+    if (kind == 5) { color = mix(color, top * 0.8, 0.5) * float3(0.8, 1.0, 0.85); }
     color = mix(color, color * float3(0.6, 0.75, 0.7), tone.y);
     color *= float4(uchar4(s.tint)).xyz * (2.0 / 255.0);
     // Out of the ground in the ground's colour, less so towards the tip.
     float3 meadow = float4(uchar4(s.meadow)).xyz / 255.0;
-    color = mix(color, meadow * meadow * (0.75 + 0.6 * t), mix(0.65, 0.35, t));
+    color = mix(color, meadow * meadow * (0.75 + 0.6 * t), kind == 4 ? 0.25 : mix(0.65, 0.35, t));
 
     if (dot(face, view) < 0) { face = -face; }
     GrassOut o;
