@@ -1267,17 +1267,18 @@ static float3 unpack(VillageVertex v, constant MeshBox &box) {
 }
 
 // The mill (`extra[3]`): 1 water wheel, 2 pit wheel, 3 upright shaft with its
-// lantern and spur wheel, 4 runner stone, spindle and nut. rad/s, from the teeth:
+// lantern and spur wheel, 4 runner stone, spindle and nut; 5 windmill rotor
+// (hub at the origin of its mesh). Mill rad/s, from the teeth:
 // 0.55, then x 22/12, then x 28/12. Pivots in the frame of the mesh
 // (art/village/interiors.py, scripts/test_mill.py).
-constant float SPIN_RATE[5] = { 0.0, 0.55, 0.55, 1.008333, -2.352778 };
-constant float2 SPIN_PIVOT[5] = { float2(0.0), float2(0.0, 0.0), float2(0.55, 0.7), float2(0.55, -1.009091), float2(0.0, -0.7) };
+constant float SPIN_RATE[6] = { 0.0, 0.55, 0.55, 1.008333, -2.352778, 0.35 };
+constant float2 SPIN_PIVOT[6] = { float2(0.0), float2(0.0, 0.0), float2(0.55, 0.7), float2(0.55, -1.009091), float2(0.0, -0.7), float2(0.0, 0.0) };
 
 // Turns a position (`pivot` true) or a direction of the mesh at `time`.
 static float3 spin_part(float3 v, uint part, float time, bool pivot) {
     float angle = fmod(time * SPIN_RATE[part], 6.2831853);
     float s = sin(angle), c = cos(angle);
-    bool upright = part > 2;                   // about +Y (x, z), else about +Z (x, y)
+    bool upright = part == 3 || part == 4;     // about +Y (x, z), else about +Z (x, y)
     float2 at = pivot ? SPIN_PIVOT[part] : float2(0.0);
     float2 q = (upright ? v.xz : v.xy) - at;
     q = (upright ? float2(c * q.x + s * q.y, c * q.y - s * q.x) : float2(c * q.x - s * q.y, s * q.x + c * q.y)) + at;
@@ -1300,7 +1301,7 @@ vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance
     float3 normal = float3(char3(in.normal[0], in.normal[1], in.normal[2])) / 127.0;
     float3 tangent = float3(char3(in.tangent[0], in.tangent[1], in.tangent[2])) / 127.0;
     float3 before = base;   // of a turning part, one frame ago
-    uint part = min(uint(in.extra[3]), 4u);
+    uint part = min(uint(in.extra[3]), 5u);
     if (part != 0) {        // textures stay on the part: `rest` and `height` are of the mesh at rest
         world = place(p, spin_part(local, part, u.eye.w, true));
         before = place(p, spin_part(local, part, u.previousEye.w, true));

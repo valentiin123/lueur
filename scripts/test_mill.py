@@ -39,14 +39,19 @@ class Mill(unittest.TestCase):
         self.assertLess(float(build.stream_distance(self.wheel[0], self.wheel[2])), 0.0)
 
     def test_shader_pivots_rates_and_foam(self):
-        pivots = constant("SPIN_PIVOT")[-8:]
-        want = [*mill.PIT[:2], *mill.UPRIGHT, *mill.STONES]
-        np.testing.assert_allclose(pivots[-6:], want, atol=1e-5)
+        pivots = constant("SPIN_PIVOT")[-8:]  # parts 2 to 5
+        want = [*mill.PIT[:2], *mill.UPRIGHT, *mill.STONES, 0.0, 0.0]
+        np.testing.assert_allclose(pivots, want, atol=1e-5)
         rate = constant("SPIN_RATE")
         upright = rate[1] * mill.PIT_TEETH / mill.LANTERN_TEETH
-        np.testing.assert_allclose(rate[1:], [rate[1], rate[1], upright, -upright * mill.SPUR_TEETH / mill.NUT_TEETH],
+        np.testing.assert_allclose(rate[1:], [rate[1], rate[1], upright, -upright * mill.SPUR_TEETH / mill.NUT_TEETH, 0.35],
                                    atol=1e-5)
         np.testing.assert_allclose(constant("WHEEL_AT"), [self.wheel[0], self.wheel[2]], atol=0.02)
+
+    def test_windmill_sails_clear_the_tower_and_the_ground(self):
+        hub = build.HUB
+        self.assertGreater(hub[2] - 0.05, 1.55)                  # the widest of the cap
+        self.assertGreater(hub[1] - math.hypot(0.95, 4.2), 0.5)  # the far corner of a sail
 
     def test_spur_wheel_fits_in_the_room(self):
         spur = math.dist(mill.UPRIGHT, mill.STONES) / (1 + mill.NUT_TEETH / mill.SPUR_TEETH)

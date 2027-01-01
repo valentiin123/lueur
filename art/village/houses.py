@@ -831,6 +831,19 @@ def specs():
     return out
 
 
+def windmill_sails():
+    """Hub and four sails of a windmill around the wind shaft (+Z), turned by the engine."""
+    p = Piece()
+    p.o.tube([(0, 0, -0.2), (0, 0, 0.2)], 0.28, PLANK, linear("#6f5240"), 10)
+    for k in range(4):
+        a = k * math.pi / 2 + 0.5
+        r = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+        p.o.box((0.14, 4.4, 0.1), r @ [0, 2.2, 0], PLANK, linear("#8d684c"), rot=r)
+        p.o.box((0.9, 3.2, 0.04), r @ [0.5, 2.6, 0], FLAT, linear("#f1e3c4"), rot=r)
+    p.o.spin(5)
+    return p
+
+
 def mill_wheel(lod=0):
     """Water wheel around its axle (+Z), turned by the engine."""
     p = Piece()

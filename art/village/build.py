@@ -41,7 +41,7 @@ import lodcolour
 import mesh as meshlib
 import weather
 from kit import Piece
-from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
+from mesh import (COBBLE, FLAT, GLOW, GRASS, METAL, MOSS, PLANK, RUBBLE, SOIL, SPIN, STONE, Mesh, Occlusion, bake, linear, rot_x, rot_y,
                   write_glb)
 
 STARTED = time.time()  # an input written after this may not be the one imported
@@ -667,17 +667,21 @@ def far_house(m, rng, x, z, yaw):
     m.stamp(q, (x, y, z), yaw)
 
 
+HUB = (0.0, 5.6, 1.75)
+
+
 def windmill(m, x, z, yaw):
     y = land(x, z)
     q = Mesh()
     q.lathe([(1.9, 0), (1.3, 5.2)], (0, 0, 0), RUBBLE, linear("#eadfc6"), 10)
     q.lathe([(1.55, 5.2), (0.9, 6.3), (0.0, 7.0)], (0, 0, 0), FLAT, linear("#b95a45"), 10)
-    for k in range(4):
-        r = np.array([[math.cos(a), -math.sin(a), 0] for a in [k * math.pi / 2 + 0.5]] + [[0, 0, 0]] * 2)
-        a = k * math.pi / 2 + 0.5
-        r = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
-        q.box((0.14, 4.4, 0.1), r @ [0, 2.2, 0] + [0, 5.0, 1.75], PLANK, linear("#8d684c"), rot=r)
-        q.box((0.9, 3.2, 0.04), r @ [0.5, 2.6, 0] + [0, 5.0, 1.75], FLAT, linear("#f1e3c4"), rot=r)
+    # the wind shaft, from inside the cap out to the hub
+    q.tube([(0, HUB[1], 0.6), (0, HUB[1], HUB[2])], 0.16, PLANK, linear("#6f5240"), 8)
+    start = len(q.parts)
+    q.stamp(houses.windmill_sails().o, HUB)
+    # The far countryside is one static mesh, which the engine does not draw:
+    # the rotor only turns once placed as its own model, its origin on the hub.
+    q.spin(0, start)
     m.stamp(q, (x, y - 0.2, z), yaw)
 
 
@@ -1488,7 +1492,7 @@ def lighten(name, b):
     far = "_lod1" in name
     module = name.rsplit("_", 2)[0]
     turning = b[5][b[6][:, 0], 0] >= SPIN if name.endswith("_o") else np.zeros(len(b[6]), bool)
-    moving = b[6][turning]  # never stripped, and they hide nothing: they turn
+    whole = b  # turning triangles are never stripped, and they hide nothing
     if turning.any():
         b = (*b[:6], b[6][~turning])
     if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel")):
@@ -1506,8 +1510,10 @@ def lighten(name, b):
                     [(x + i * (w / 2 - 0.35), y, z + j * (d / 2 - 0.35))
                      for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
             b = hidden.strip(b, views)
-    if len(moving):
-        b = (*b[:6], np.concatenate([b[6], moving]))
+    if turning.any():  # put back with their own vertices: strip renumbers the others
+        used, remap = np.unique(whole[6][turning], return_inverse=True)
+        b = (*(np.concatenate([x, w[used]]) for x, w in zip(b[:6], whole[:6])),
+             np.concatenate([b[6], (remap.reshape(-1, 3) + len(b[0])).astype(b[6].dtype)]))
     error = 0.015 if far else 0.005 if name.startswith("ground") else 0.002
     # far ground is flat: only the colour keeps a shaded corner from spreading over metres
     colour = 0.09 if far else simplify.COLOUR
