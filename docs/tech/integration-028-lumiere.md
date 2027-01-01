@@ -9,24 +9,19 @@
 - HDR : seuils inchangés. Estimation : le pic d'une surface claire au soleil ne dépasse à aucun moment
   celui du crépuscule (2,5 en lumière de scène, soit environ ×1,8 à marge 3, déjà vrai avant le cycle).
 
-## Verdict : non livrable en l'état
+## Verdict : livrable à l'intégrateur
 
-- core : tout passe sauf `shadows_are_drawn_again_only_when_something_moved` (immobile : (2, 2) redessins au lieu de (0, 0)).
-  Cause : le soleil de `jour-nuit` avance chaque minute de jeu, donc chaque seconde. Avec `day_minutes = 0`
-  (essai non commité), le test passe. Le test n'a pas été modifié : à décider par Valentin (ombres redessinées
-  une fois par seconde à l'arrêt, ou autre cadence).
-- ffi : passe, après correction d'un emprunt refusé à la compilation (`core/ffi/src/cast.rs`).
-- Restent : compilation Swift et Metal, images de référence, mesures sur iPhone.
+- core : 207 réussis, 0 échec, 1 ignoré ; ffi : 5 réussis, 0 échec.
+- Restent : compilation Swift et Metal, images de référence, mesures sur iPhone. Pas de quoi livrer une IPA avant.
 
-## Test d'ombre à l'arrêt : cause et coût
+## Changement de test (validé)
 
-- Même échec sur `code/jour-nuit` seule (2f74592) : (2, 2), 169 réussis. `code/ombres` n'y est pour rien : sa carte
-  des mobiles est redessinée à chaque image et ne passe pas par ces drapeaux.
-- `shadow_key` inclut la matrice de lumière : le soleil avance d'une minute de jeu par seconde (pas de 24 min),
-  les deux cartes changent, le redessin est nécessaire. Rien à corriger sans retirer de qualité.
-- Le test exige (0, 0) à l'arrêt : faux avec le cycle du jour. Non modifié.
-- Proposé (à valider) : garder (0, 0) avec `day_minutes = 0` et ajouter « soleil mobile : au plus un redessin
-  par seconde et par carte ».
+- Cause : `shadow_key` inclut la matrice de lumière et le soleil avance chaque seconde ; à l'arrêt, les deux cartes
+  sont redessinées. Même échec sur `code/jour-nuit` seule (2f74592).
+- `shadows_are_drawn_again_only_when_something_moved` : temps arrêté (`day_minutes = 0`). Assertions inchangées.
+- Ajouté : `a_moving_sun_draws_each_shadow_map_at_most_once_a_second` (10 s à l'arrêt, au plus un redessin par
+  seconde et par carte, au moins un en tout). En forçant un redessin à chaque image (essai non commité), il échoue :
+  « second 0: 60 near, 60 far ».
 - Coût à l'arrêt (temps iPhone de la capture 0.14.0, `optim-pixels.md`, non remesuré) : proche 0,44 à 0,53 ms et
   lointaine 0,50 à 0,54 ms par passe, une fois par seconde chacune : environ 1 ms de GPU par seconde, soit 0,1 %
   du temps et 0,016 à 0,018 ms par image à 60 images/s ; pointe d'environ +1 ms sur une image. Soleil haut, lune,
