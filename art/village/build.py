@@ -632,7 +632,13 @@ def land(x, z):
     return a + (b - a) * u + (cc - b) * v if u > v else a + (cc - d) * u + (d - a) * v
 
 
+# What stands beyond the village square and stops the walker: x, z, radius.
+FAR_SOLIDS = []
+
+
 def far_tree(m, rng, x, z, s=1.0, pine=False):
+    # Trunk where there is one; else the foot of the crown, down to the ground.
+    FAR_SOLIDS.append([x, z, (0.8 if pine else 0.2 if math.hypot(x, z) < 90 else 0.9) * s])
     y = land(x, z)
     col = linear(rng.choice(["#6f9a52", "#86ab57", "#5c8a55", "#98b55c", "#7aa060"]))
     if rng.random() < 0.05:
@@ -896,8 +902,9 @@ def horizon():
     # the spring: rocks the water comes out of
     for _ in range(26):
         x, z = SPRING - rng.uniform(-1.5, 5), float(stream_z(SPRING)) + rng.uniform(-6, 6)
-        flora.rock(wedge(x, z), rng, (x, land(x, z), z), (rng.uniform(1, 2.6), rng.uniform(0.8, 3.2),
-                                                                    rng.uniform(1, 2.6)), moss=0.6)
+        size = (rng.uniform(1, 2.6), rng.uniform(0.8, 3.2), rng.uniform(1, 2.6))
+        FAR_SOLIDS.append([x, z, 0.9 * min(size[0], size[2])])
+        flora.rock(wedge(x, z), rng, (x, land(x, z), z), size, moss=0.6)
     # hay bales and field fences nearer by
     for _ in range(90):
         x, z = rng.uniform(-60, 60), rng.uniform(-60, 60)
@@ -1903,6 +1910,7 @@ def main():
             radius = 0.2
         if radius:
             circles += [[x, z, radius * s] for x, y, z, yaw, s in list_]
+    circles += FAR_SOLIDS
     boxes = [[cx, cz, hx + 0.12, hz + 0.12, yaw] for cx, cz, hx, hz, yaw, _, _ in BOXES]
     for name, list_ in instances.items():
         half = {"stall_fruit": (0.95, 0.55), "stall_veg": (0.95, 0.55), "stall_potion": (0.95, 0.55),
