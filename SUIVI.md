@@ -80,3 +80,4 @@
 | Montrer les propositions pas encore validées | à présenter | |
 | Choix du 01/01 : démarrage 07 (couleurs exactes), mot 07, icône à refaire (plus blanche, yeux moins droits), accessoires à retoucher, son à refaire | icône deleg_8d0932f5, démarrage deleg_e5357175, accessoires deleg_fbd2bfa4, son deleg_de6f8900 | 8 agents |
 | Code de la feuille de route : objectifs retirés, posture, maisons, collisions, eau et roue, herbe, jour et nuit, ombres, nage, visibilité | lancé : deleg_34094318 (branches code/*), un seul intégrateur ensuite | 10 agents |
+| Bruitages : agent de deleg_de6f8900 tombé (requête trop grosse), 147 fichiers et montage déjà produits | vérification et fin : deleg_2f727621 ; musique et diagnostic toujours dans deleg_de6f8900 | 1 agent |
