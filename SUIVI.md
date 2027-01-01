@@ -93,3 +93,4 @@
 | Musiques v2 (05-son/v2/musique) : 6 thèmes, non écoutés | à écouter par Valentin ; intégration : musicFrames 6144000, thème soir à la place de mus_night, matin et nuit à brancher sur l heure (code/jour-nuit), mixage à concilier avec audio-01 (musique devant) | Valentin |
 | Musique muette : cause non prouvée, mode silencieux seul peu probable | patch 07-etudes/audio-01 ; essai sur 0.27 et choix « son en silencieux » attendus | Valentin |
 | Icône : 13 variantes (08-creations/icones-choix.png), conseillée la 5 (icone-2/a-tendre) | attend le choix de Valentin | Valentin |
+| Visibilité (code/visibilite 2a42933) : cuisson en échec (texture orm.png absente), tests non passés ; ne pas intégrer avant | relancé : deleg_3ffbd5c6 | 1 agent |
