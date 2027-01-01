@@ -24,3 +24,10 @@
 
 ## Non mesuré
 Temps GPU (passe « ombres mobiles » dans le panneau), tout rendu Metal.
+
+## Vérifié le 01/01
+Tests Rust ciblés : cœur (7 filtrés), `cast` et `villagers` (1 + 7), tailles FFI (2) : verts ; `test_baseline_shaders.py` : ok.
+La suite complète n'a pas fini (interrompue). Swift et Metal non compilés.
+
+## Reste à faire
+Relecture (règle 4), images CI avant/après (les images de référence peuvent différer : ne pas les assouplir sans les regarder), temps sur iPhone.

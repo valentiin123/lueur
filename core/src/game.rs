@@ -46,6 +46,10 @@ pub struct Uniforms {
     pub cut: [f32; 4],
     /// The room opened around the walker (`Player::room_cut`).
     pub room: [[f32; 4]; 4],
+    /// Moving casters (docs/tech/ombres-mobiles.md): tight box on the hero,
+    /// wider one for inhabitants and animals.
+    pub shadow_hero: M4,
+    pub shadow_crowd: M4,
 }
 
 #[repr(C)]
@@ -171,6 +175,17 @@ fn world_of(at: V3) -> V3 {
 fn around(at: V3, half: f32) -> M4 {
     let centre = world_of(at);
     mul(&orthographic(half, 1.0, 900.0), &look_at(add(centre, scale(sun(), 400.0)), centre))
+}
+
+/// Half widths of the boxes of the moving casters, across the light: a body and
+/// its whole shadow fall on the same point of that plane, however low the sun.
+const HERO_BOX: f32 = 1.2;
+const CROWD_BOX: f32 = 15.0;
+
+/// Light matrix of a moving caster map of `size` texels, on the texel grid.
+fn mobile_box(focus: V3, half: f32, size: f32) -> M4 {
+    let centre = world_of(light_space(focus, 2.0 * half / size));
+    mul(&orthographic(half, 1.0, 180.0), &look_at(add(centre, scale(sun(), 60.0)), centre))
 }
 
 /// The near map is wider than what it shows, at the same texel size (2560 for
@@ -493,6 +508,12 @@ impl Game {
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
                 cut: self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]),
                 room: self.player.room_cut(),
+                shadow_hero: mobile_box([self.player.x, self.player.foot_height() + 0.5, self.player.z], HERO_BOX, 512.0),
+                shadow_crowd: mobile_box(
+                    [view.eye[0] + forward[0] * 12.0, self.player.foot_height(), view.eye[2] + forward[2] * 12.0],
+                    CROWD_BOX,
+                    1024.0,
+                ),
             },
             mode,
             tier,
@@ -589,6 +610,20 @@ fn comparability((start, max): (u32, u32), held: Option<u32>, changed: bool, res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_and_its_shadow_share_their_place_in_a_moving_box() {
+        let feet = [13.0, 2.0, -7.0];
+        let m = mobile_box(feet, HERO_BOX, 512.0);
+        let s = sun();
+        let head = [feet[0], feet[1] + 0.9, feet[2]];
+        // Where the head's shadow lands on flat ground.
+        let tip: V3 = std::array::from_fn(|k| head[k] - s[k] * 0.9 / s[1]);
+        let (a, b) = (apply(&m, head), apply(&m, tip));
+        assert!((a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3);
+        assert!(a[0].abs() < 0.9 && a[1].abs() < 0.9);
+        assert!(a[2] > 0.0 && a[2] < b[2] && b[2] < 1.0);
+    }
 
     #[test]
     fn shadows_are_drawn_again_only_when_something_moved() {

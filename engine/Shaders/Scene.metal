@@ -6,6 +6,7 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail, cut;
     float4 room[4];
+    float4x4 shadowHero, shadowCrowd;
 };
 struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
                 float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
@@ -229,6 +230,34 @@ static float sun_through(float3 world, float3 n, constant Uniforms &u,
     return lit;
 }
 
+// Moving casters (docs/tech/ombres-mobiles.md): one 1536 x 1024 map, the crowd
+// on the left 1024 x 1024, the hero in the 512 x 512 at the top right.
+static float mobile_box(float4x4 m, float3 world, float2 origin, float2 size, depth2d<float> moving) {
+    float4 q = m * float4(world, 1);
+    float reach = max(abs(q.x), abs(q.y));
+    if (reach >= 0.99 || q.z <= 0.0 || q.z >= 1.0) { return 1.0; }
+    float2 uv = origin + size * float2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+    float2 texel = float2(1.0 / 1536.0, 1.0 / 1024.0);
+    float z = q.z - 0.00006;   // 1 cm: receivers never cast into this map
+    float lit = moving.sample_compare(compare, uv, z) * 2.0;
+    lit += moving.sample_compare(compare, uv + float2(1.4, 0.5) * texel, z);
+    lit += moving.sample_compare(compare, uv + float2(-1.4, -0.5) * texel, z);
+    lit += moving.sample_compare(compare, uv + float2(-0.5, 1.4) * texel, z);
+    lit += moving.sample_compare(compare, uv + float2(0.5, -1.4) * texel, z);
+    return mix(lit / 6.0, 1.0, smoothstep(0.85, 0.99, reach));
+}
+
+// `sun_through` for what stands still: Pompli, inhabitants and animals shade it.
+static float sun_on(float3 world, float3 n, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
+                    depth2d<float> moving, texture2d<float> noise, bool tight = false) {
+    float lit = sun_through(world, n, u, near, far, noise, tight);
+    if (lit > 0.0) {
+        lit *= min(mobile_box(u.shadowHero, world, float2(2.0 / 3.0, 0.0), float2(1.0 / 3.0, 0.5), moving),
+                   mobile_box(u.shadowCrowd, world, float2(0.0), float2(2.0 / 3.0, 1.0), moving));
+    }
+    return lit;
+}
+
 // The light volume holds three slabs along z on one grid of probes.
 static float3 slab_uv(float3 uvw, texture3d<float> volume, int slab) {
     float half_texel = 1.5 / float(volume.get_depth());
@@ -376,7 +405,7 @@ vertex GroundOut ground_vertex(uint id [[vertex_id]], const device Ground *v [[b
 }
 
 fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                  texture2d<float> noise [[texture(2)]], texture2d<float> contacts [[texture(3)]],
                                  constant float4 &rect [[buffer(2)]], constant float4 &area [[buffer(5)]],
                                  texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]],
@@ -545,7 +574,7 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float3 bumped = normalize(n + float3(bump.x, 0, bump.y));
     // Turned from the sun past the wrap of `light_in`: no lookup.
     float lit = 0.0;
-    if (half(dot(bumped, u.sun.xyz)) + 0.12h > 0.0h) { lit = sun_through(in.world, n, u, near, far, noise, true); }
+    if (half(dot(bumped, u.sun.xyz)) + 0.12h > 0.0h) { lit = sun_on(in.world, n, u, near, far, moving, noise, true); }
     float ao = (1.0 - (1.0 - smoothstep(20.0, 60.0, distance)) * (scanned ? 0.0 : 0.22)) * (1.0 - contact.x * 0.68) * cavity;
     float3 color = light_in(albedo, bumped, lit * (1.0 - contact.x * 0.45), ao,
                             indirect(in.world, n, volume, area), u);
@@ -788,10 +817,14 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 }
 
 fragment Surface grass_fragment(GrassOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                 texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
     float3 n = normalize(float3(in.normal));
     float lit = shadow_at(in.world, float3(0, 1, 0), u, near, far, true) * float(in.cloud);
+    if (lit > 0.0) {
+        lit *= min(mobile_box(u.shadowHero, in.world, float2(2.0 / 3.0, 0.0), float2(1.0 / 3.0, 0.5), moving),
+                   mobile_box(u.shadowCrowd, in.world, float2(0.0), float2(2.0 / 3.0, 1.0), moving));
+    }
     // Deep in the tuft less sun gets through.
     float along = float(in.shade.x);
     float direct = lit * mix(0.35, 1.0, saturate(along * 1.7)) * mix(0.55, 1.0, float(in.shade.y));
@@ -881,7 +914,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 
 // `cut`: a literal in both callers, so the solid variant compiles without any
 // discard and keeps hidden surface removal.
-static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
+static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far, depth2d<float> moving,
                                     texture2d<float> noise, texture2d<float> sky, texture3d<float> volume,
                                     float4 area, bool cut) {
     if (cut && faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
@@ -912,7 +945,7 @@ static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<f
         albedo *= 0.55 + leaf * 0.9;
         n = normalize(n + (float3(leaf, noise.sample(tiled, q.xy / 1.3).g, 1.0 - leaf) - 0.5) * 1.1);
     }
-    float lit = sun_through(in.world, n, u, near, far, noise);
+    float lit = sun_on(in.world, n, u, near, far, moving, noise);
     float ao = in.extra.z;
     if (in.extra.y < 0.5) {
         // Contact with the ground: darker, with moss climbing the foot.
@@ -933,18 +966,18 @@ static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<f
 }
 
 fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                 texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                 texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    return plant_surface(in, u, near, far, noise, sky, volume, area, true);
+    return plant_surface(in, u, near, far, moving, noise, sky, volume, area, true);
 }
 
 // Whole instances of meshes without holes (Renderer.swift, drawPlants).
 fragment Surface plant_solid_fragment(PlantOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                      depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                      depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                       texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                       texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
-    return plant_surface(in, u, near, far, noise, sky, volume, area, false);
+    return plant_surface(in, u, near, far, moving, noise, sky, volume, area, false);
 }
 
 // Casters that hand over to another mesh: the dither is on the texels of the
@@ -1019,7 +1052,7 @@ static float3 lamp_streaks(float3 world, float3 r, constant WaterFx &fx) {
 }
 
 fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                               depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                               depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                constant WaterFx &fx [[buffer(6)]]) {
     float2 p = in.world.xz;
@@ -1050,7 +1083,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     }
     float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
     float3 body = mix(float3(0.040, 0.150, 0.140), float3(0.004, 0.035, 0.080), smoothstep(0.0, 1.6, depth));
-    float lit = sun_through(in.world, n, u, near, far, noise);
+    float lit = sun_on(in.world, n, u, near, far, moving, noise);
     // Beer-Lambert along the way down and back: what is left of the bed, which
     // is the ground already drawn underneath. `color` is premultiplied.
     float3 through = exp(-max(in.depth, 0.0) * (1.0 + 1.0 / max(view.y, 0.15)) * float3(0.90, 0.45, 0.35));
@@ -1276,7 +1309,7 @@ vertex VillageOut village_vertex(uint id [[vertex_id]], uint instance [[instance
     return o;
 }
 
-static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
+static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far, depth2d<float> moving,
                                texture2d<float> noise, texture2d_array<float> albedo, texture2d_array<float> normals,
                                texture2d<float> contacts, float4 rect, float4 area,
                                texture2d_array<float> orm, texture2d<float> sky, texture3d<float> volume,
@@ -1408,7 +1441,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         float turned = smoothstep(-0.2, 0.05, dot(n, sun));
         float lit = 0.0;
         if (in.indoor <= 0.5 && turned > 0.0) {
-            lit = sun_through(in.world, n, u, near, far, noise) * turned;
+            lit = sun_on(in.world, n, u, near, far, moving, noise) * turned;
         }
         // Soft contact under whatever stands on the flat ground.
         if (n.y > 0.7 && (in.height < 0.14 || (in.height > 1.0 && in.height < 1.3 && layer < 12.5))) {
@@ -1453,7 +1486,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
 }
 
 fragment Surface village_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                  depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                  depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                   texture2d<float> noise [[texture(2)]],
                                   texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]],
                                   texture2d<float> contacts [[texture(3)]], constant float4 &rect [[buffer(2)]],
@@ -1463,12 +1496,12 @@ fragment Surface village_fragment(VillageOut in [[stage_in]], constant Uniforms 
                                   texture2d_array<float> g_albedo [[texture(13)]],
                                   texture2d_array<float> g_normal [[texture(14)]],
                                   texture2d_array<float> g_orm [[texture(15)]]) {
-    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
+    return village_surface(in, u, near, far, moving, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
                            g_albedo, g_normal, g_orm);
 }
 
 fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                       depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                       depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                        texture2d<float> noise [[texture(2)]],
                                        texture2d_array<float> albedo [[texture(4)]], texture2d_array<float> normals [[texture(5)]],
                                   texture2d<float> contacts [[texture(3)]], constant float4 &rect [[buffer(2)]],
@@ -1479,7 +1512,7 @@ fragment Surface village_fade_fragment(VillageOut in [[stage_in]], constant Unif
                                   texture2d_array<float> g_normal [[texture(14)]],
                                   texture2d_array<float> g_orm [[texture(15)]]) {
     if (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
-    return village_surface(in, u, near, far, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
+    return village_surface(in, u, near, far, moving, noise, albedo, normals, contacts, rect, area, orm, sky, volume,
                            g_albedo, g_normal, g_orm);
 }
 
@@ -1489,7 +1522,7 @@ constexpr sampler leaves(filter::linear, mip_filter::linear, address::clamp_to_e
 constant bool coverage [[function_constant(0)]];
 
 fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                       depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                       depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                        texture2d<float> noise [[texture(2)]],
                                        texture2d_array<float> atlas [[texture(6)]],
                                        constant float4 &area [[buffer(5)]], texture2d<float> sky [[texture(7)]],
@@ -1500,7 +1533,7 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);
-    float lit = in.indoor > 0.5 ? 0.0 : sun_through(in.world, u.sun.xyz, u, near, far, noise);
+    float lit = in.indoor > 0.5 ? 0.0 : sun_on(in.world, u.sun.xyz, u, near, far, moving, noise);
     float ao = 0.35 + 0.65 * float(in.color.a);
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float green = step(base.r, base.g) * step(base.b, base.g);
@@ -1635,14 +1668,14 @@ vertex NatureOut nature_vertex(uint id [[vertex_id]], uint instance [[instance_i
 }
 
 #define NATURE_INPUTS NatureOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
-    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]], texture2d<float> noise [[texture(2)]], \
     constant float4 &area [[buffer(5)]], texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
     texture2d_array<float> albedo [[texture(10)]], texture2d_array<float> normals [[texture(11)]], \
     texture2d_array<float> orm [[texture(12)]], constant ushort *orm_layers [[buffer(6)]]
-#define NATURE_PASS in, u, near, far, noise, area, sky, volume, albedo, normals, orm, orm_layers
+#define NATURE_PASS in, u, near, far, moving, noise, area, sky, volume, albedo, normals, orm, orm_layers
 
 // Rocks, trunks, stumps and pebbles.
-static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
+static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far, depth2d<float> moving,
                             texture2d<float> noise, float4 area, texture2d<float> sky, texture3d<float> volume,
                             texture2d_array<float> albedo, texture2d_array<float> normals, texture2d_array<float> orm,
                             constant ushort *orm_layers) {
@@ -1656,7 +1689,7 @@ static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> n
     float ao = float(in.color.a) * material.r;
     float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
     float lit = 0.0;
-    if (turned > 0.0) { lit = sun_through(in.world, n, u, near, far, noise) * turned; }
+    if (turned > 0.0) { lit = sun_on(in.world, n, u, near, far, moving, noise) * turned; }
     float3 color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, indirect(in.world, n, volume, area), u)
         + base * lamp_light(in.world, bump, volume, area) * ao;
     float3 view = normalize(u.eye.xyz - in.world);
@@ -1687,7 +1720,7 @@ fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float3 view = normalize(u.eye.xyz - in.world);
-    float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
+    float lit = sun_on(in.world, u.sun.xyz, u, near, far, moving, noise);
     float ao = 0.35 + 0.65 * float(in.color.a);
     float3 color = light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
     color += base * (float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
@@ -1787,7 +1820,7 @@ vertex ImpostorOut impostor_vertex(uint id [[vertex_id]], uint instance [[instan
 }
 
 fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                   depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
+                                   depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]],
                                    texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                    texture2d_array<float> albedo [[texture(10)]],
                                    texture2d_array<float> normals [[texture(11)]],
@@ -1806,7 +1839,7 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
                 + normals.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy)).xyz * w.y
                 + normals.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy)).xyz * w.z) / max(covered, 1e-4) * 2.0 - 1.0;
     float3 n = normalize(float3(dot(in.turn0, m), dot(in.turn1, m), dot(in.turn2, m)) + float3(0, 0.6, 0));
-    float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
+    float lit = sun_on(in.world, u.sun.xyz, u, near, far, moving, noise);
     float3 base = tex.rgb * in.tint;
     // The same light as the leaves of the mesh it stands for (mean occlusion of
     // the kits: 0.35 + 0.65 * 0.77), lamps included, or its tint jumps on approach.
@@ -2195,7 +2228,7 @@ static Surface character_surface(CharacterOut in, float3 base, constant Uniforms
 
 #define CHARACTER_INPUTS CharacterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
     constant CharacterDraw &d [[buffer(4)]], constant float4 &area [[buffer(5)]], \
-    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]], texture2d<float> noise [[texture(2)]], \
     texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]], \
     texture2d_array<float> albedo [[texture(10)]]
 
@@ -2219,9 +2252,17 @@ fragment Surface character_cut_fragment(CHARACTER_INPUTS) {
     return character_surface(in, base, u, d, near, far, noise, area, sky, volume);
 }
 
+// Casters of the moving map: cut-outs and hand-overs of the shown level.
+fragment void character_shadow_fragment(CharacterOut in [[stage_in]], constant CharacterDraw &d [[buffer(4)]],
+                                        texture2d_array<float> albedo [[texture(10)]]) {
+    float alpha = d.texture >= 0 ? albedo.sample(aniso, in.uv, 0).a : 1.0;
+    if (((d.flags & 2) && alpha < 0.5) || faded(d.fade, in.position.xy, 0.0)) { discard_fragment(); }
+}
+
 struct BlobOut {
     float4 position [[position]];
     float2 at;
+    float strength;
 };
 
 // Soft shadow under a character: x, y, z, radius.
@@ -2231,13 +2272,16 @@ vertex BlobOut blob_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
     float2 corner = float2(id & 1, id >> 1) * 2.0 - 1.0;
     BlobOut o;
     o.at = corner;
-    o.position = u.viewProjection * float4(blob.xyz + float3(corner.x, 0, corner.y) * blob.w + float3(0, 0.015, 0), 1);
+    // Where a real shadow is cast, only the contact is left to darken.
+    float4 q = u.shadowCrowd * float4(blob.xyz, 1);
+    o.strength = blob.w < 0.0 ? 0.55 : mix(0.32, 0.55, smoothstep(0.85, 0.99, max(abs(q.x), abs(q.y))));
+    o.position = u.viewProjection * float4(blob.xyz + float3(corner.x, 0, corner.y) * abs(blob.w) + float3(0, 0.015, 0), 1);
     return o;
 }
 
 // Blended as ground * (1 - alpha).
 fragment float4 blob_fragment(BlobOut in [[stage_in]]) {
-    return float4(0, 0, 0, 0.55 * (1.0 - smoothstep(0.25, 1.0, length(in.at))));
+    return float4(0, 0, 0, in.strength * (1.0 - smoothstep(0.25, 1.0, length(in.at))));
 }
 
 // ---------------------------------------------------------------- Pompli
@@ -2748,7 +2792,7 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
 
 #define POMPLI_PIXEL PompliOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], \
     constant PompliPose *p [[buffer(10)]], constant float4 &area [[buffer(5)]], \
-    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], texture2d<float> noise [[texture(2)]], \
+    depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]], depth2d<float> moving [[texture(16)]], texture2d<float> noise [[texture(2)]], \
     texture2d<float> sky [[texture(7)]], texture3d<float> volume [[texture(9)]]
 
 // No discard here: hidden surface removal stays on for the common case.
@@ -2767,6 +2811,30 @@ struct PompliQuad {
     float2 at;
     float4 color [[flat]];
 };
+
+// ---- Casters of the moving map: depth only.
+// The far skin, grown by the length of the coat; no strands, no face.
+vertex float4 pompli_cast_vertex(uint id [[vertex_id]], const device PompliSkin *v [[buffer(0)]],
+                                 constant float4x4 &light [[buffer(1)]], constant PompliPose *p [[buffer(10)]],
+                                 constant PompliRig &g [[buffer(11)]]) {
+    PompliSkin in = v[id];
+    float3 n = float3(char4(in.normal).xyz) / 127.0;
+    float3 x = float3(in.position);
+    uint limb = uchar4(in.info).x;
+    float3 at;
+    if (limb == 0) {
+        at = pompli_deform(x + n * 0.016, p[0], g);
+    } else {
+        at = pompli_arm(p[0], limb - 1) * (x + n * 0.016) + pompli_deform(g.arms[4 * (limb - 1)].xyz, p[0], g);
+    }
+    return light * float4(pompli_world(at, p[0]), 1);
+}
+
+vertex float4 pompli_cast_accessory_vertex(uint id [[vertex_id]], const device PompliAccessory *v [[buffer(0)]],
+                                           constant float4x4 &light [[buffer(1)]], constant PompliPose *p [[buffer(10)]],
+                                           constant PompliRig &g [[buffer(11)]]) {
+    return light * float4(pompli_world(pompli_deform(float3(v[id].position), p[0], g), p[0]), 1);
+}
 
 // 0: halo behind him, 1: warm pool on the ground (both added); 2: contact shadow (multiplied).
 vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance_id]],
@@ -2789,8 +2857,11 @@ vertex PompliQuad pompli_quad_vertex(uint id [[vertex_id]], uint kind [[instance
     } else {
         float radius = (kind == 1 ? 0.60 : 0.30 * (0.65 + 0.35 * near)) * scale;
         world = ground + float3(corner.x, 0.0, corner.y) * radius + float3(0.0, kind == 1 ? 0.012 : 0.018, 0.0);
+        // A villager beyond the shadow map keeps the darker contact.
+        float4 q = u.shadowCrowd * float4(ground, 1);
+        float far = p->lod.w > 0.5 ? smoothstep(0.85, 0.99, max(abs(q.x), abs(q.y))) : 0.0;
         o.color = kind == 1 ? float4(tone * (0.10 * p->light.w * near), 2.2)
-                            : float4(0.0, 0.0, 0.0, 0.55 * near * p->extra.x);
+                            : float4(0.0, 0.0, 0.0, mix(0.32, 0.55, max(saturate(p->extra.y), far)) * near * p->extra.x);
     }
     o.at = corner;
     o.position = u.viewProjection * float4(world, 1);
