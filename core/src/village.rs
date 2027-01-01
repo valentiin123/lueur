@@ -1339,8 +1339,9 @@ pub(crate) mod tests {
         assert!(!s.free(x, z, LEVEL));
         let (nx, nz) = s.nearest_free(x, z, LEVEL);
         assert!((nx - (ORIGIN.0 - 5.0)).hypot(nz - ORIGIN.1) >= 0.5 + PLAYER_RADIUS - 0.01);
+        // Water: closed to the routes, open to the player.
         let (x, z) = at(6.0, 9.0);
-        assert!(!s.free(x, z, LEVEL));
+        assert!(!s.free(x, z, LEVEL) && s.passable(x, z, LEVEL));
         let (x, z) = at(0.0, 9.0);
         let h = s.surface(x, z).unwrap();
         assert!(h > LEVEL + 0.5 && s.free(x, z, h));

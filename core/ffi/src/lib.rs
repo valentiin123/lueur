@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn layouts_match_the_header() {
-        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16 + 4 * 16);
+        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16 + 4 * 16 + 16);
         assert_eq!(size_of::<Input>(), 48);
         assert_eq!(size_of::<GrassDraw>(), 24);
         assert_eq!(size_of::<PropDraw>(), 16);

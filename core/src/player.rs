@@ -2,11 +2,9 @@
 
 use crate::math::{V3, add, scale};
 use crate::world::noise::{lerp, smoothstep};
+use crate::swim::{self, DRAUGHT};
 use crate::village;
-use crate::world::terrain::{WATER_LEVEL, World};
-
-/// Lowest ground the player walks on: it wades half a metre deep, no more.
-pub const WADE: f32 = -0.5;
+use crate::world::terrain::World;
 
 /// The one zoom setting of the walking camera (1 is 0.23.0).
 const CAMERA_DISTANCE: f32 = 0.87;
@@ -86,6 +84,11 @@ pub struct Player {
     camera: Camera,
     /// Where the walker is sliding to, out of a slot they jumped into.
     way_out: Option<(f32, f32)>,
+    swimming: bool,
+    /// Fallen in: the spring takes the dive back up.
+    plunge: bool,
+    /// The dive buttons: -1 down, 1 up.
+    dive: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -114,6 +117,11 @@ struct Camera {
     /// The room the view is opened into, and how far (0 to 1).
     room: Option<village::Block>,
     open: f32,
+    /// The eye goes under the surface with the head, and how far it has (0 to 1).
+    sunk: bool,
+    dip: f32,
+    /// Level of the water over the eye, when it is under.
+    sea: Option<f32>,
     focus: V3,
     /// How far the focus sits from the head.
     reach: f32,
@@ -169,6 +177,9 @@ impl Player {
             sprint: false,
             bumped: false,
             way_out: None,
+            swimming: false,
+            plunge: false,
+            dive: 0.0,
             camera: Camera::default(),
         };
         p.place(world, x, z, yaw, pitch);
@@ -193,7 +204,36 @@ impl Player {
     }
 
     pub fn airborne(&self) -> bool {
-        !self.grounded
+        !self.grounded && !self.swimming
+    }
+
+    pub fn swimming(&self) -> bool {
+        self.swimming
+    }
+
+    /// Feet under the surface, m (negative above it).
+    pub fn depth(&self) -> f32 {
+        swim::level(self.x, self.z) - self.height
+    }
+
+    /// Well under the float line: the stick then follows the look.
+    pub fn diving(&self) -> bool {
+        self.swimming && self.depth() > DRAUGHT + 0.15
+    }
+
+    /// Vertical speed while swimming, m/s.
+    pub fn climb(&self) -> f32 {
+        if self.swimming { self.rise } else { 0.0 }
+    }
+
+    /// The dive buttons: -1 down, 1 up, 0 none.
+    pub fn dive(&mut self, way: f32) {
+        self.dive = way.clamp(-1.0, 1.0);
+    }
+
+    /// Level of the water the eye is under.
+    pub fn sea(&self) -> Option<f32> {
+        self.camera.sea
     }
 
     /// Horizontal speed, m/s.
@@ -243,7 +283,10 @@ impl Player {
     /// `speed`: the running speed.
     pub fn step(&mut self, world: &World, dt: f32, stick: [f32; 2], look: [f32; 2], speed: f32) {
         self.yaw = (self.yaw + look[0]).rem_euclid(std::f32::consts::TAU);
-        self.pitch = (self.pitch + look[1]).clamp(-40.0 * RADIANS, 15.0 * RADIANS);
+        // Further up and down under water; back gently on the way out.
+        let (low, high) = if self.diving() { (-65.0 * RADIANS, 55.0 * RADIANS) } else { (-40.0 * RADIANS, 15.0 * RADIANS) };
+        let pitch = (self.pitch + look[1]).clamp(low.min(self.pitch), high.max(self.pitch));
+        self.pitch = pitch + (pitch.clamp(low, high) - pitch) * ease(dt, 0.15);
         let looking = look[0].abs() + look[1].abs() > 1e-5;
         self.since_look = if looking { 0.0 } else { self.since_look + dt };
         let ticks = (dt / TICK - 0.01).ceil().max(1.0);
@@ -263,9 +306,18 @@ impl Player {
         let f = forward(self.heading);
         let r = [-f[1], f[0]];
         let want = [(r[0] * stick[0] + f[0] * stick[1]) / l * pace, (r[1] * stick[0] + f[1] * stick[1]) / l * pace];
-        // Water holds the legs back.
-        let deep = (WATER_LEVEL - self.height).clamp(0.0, -WADE) / -WADE;
-        let want = want.map(|w| w * (1.0 - 0.45 * deep));
+        // Water holds the legs back, down to the pace of the stroke when afloat:
+        // 60 % of the run, 85 % at a sprint.
+        let deep = (self.depth() / DRAUGHT).clamp(0.0, 1.0);
+        let stroke = if pace > speed { 0.85 / SPRINT } else { 0.6 };
+        let mut want = want.map(|w| w * (1.0 - (1.0 - stroke) * deep));
+        // Under water, forward follows the look, past 12 degrees.
+        let mut follow = 0.0;
+        if self.diving() && stick[1] > 0.05 {
+            let tilt = (self.pitch.abs() - 12.0 * RADIANS).max(0.0).copysign(self.pitch);
+            follow = tilt.sin() * pace * stroke * (stick[1] / l);
+            want = want.map(|w| w * tilt.cos());
+        }
         // Accelerate at 14 m/s² up to the run and gently beyond, brake at 20,
         // half of it in the air.
         let now = self.velocity[0].hypot(self.velocity[1]);
@@ -273,7 +325,11 @@ impl Player {
         let grip = if self.grounded { dt } else { dt * 0.5 };
         let most = if faster { 14.0 } else { 20.0 } * grip;
         let gap = [want[0] - self.velocity[0], want[1] - self.velocity[1]];
-        let share = (most / gap[0].hypot(gap[1]).max(1e-6)).min(1.0);
+        let mut share = (most / gap[0].hypot(gap[1]).max(1e-6)).min(1.0);
+        if self.swimming {
+            // 5 m/s² in the stroke, and a glide when it stops.
+            share = if faster { (5.0 * dt / gap[0].hypot(gap[1]).max(1e-6)).min(1.0) } else { ease(dt, 0.35) };
+        }
         for (v, g) in self.velocity.iter_mut().zip(gap) {
             *v += g * share;
         }
@@ -301,13 +357,13 @@ impl Player {
         if dt > 1e-4 {
             let run_up = self.velocity[0].hypot(self.velocity[1]);
             let covered = (self.x - ox).hypot(self.z - oz) / dt;
-            // The deep water's edge stops him too, but is no wall.
-            let ahead = world.height(ox + self.velocity[0] * 0.2, oz + self.velocity[1] * 0.2) >= WADE;
-            self.bumped |= self.grounded && run_up > BUMP && covered < 0.35 * run_up && ahead;
+            self.bumped |= self.grounded && run_up > BUMP && covered < 0.35 * run_up;
             self.velocity = [(self.x - ox) / dt, (self.z - oz) / dt];
         }
-        let airborne = !self.grounded;
-        self.fall(world, dt);
+        let airborne = self.airborne();
+        if !self.swim(world, dt, follow) {
+            self.fall(world, dt);
+        }
         self.keep_out(before);
         if let (true, true, Some(v)) = (airborne, self.grounded, village::site()) {
             let to = v.out_of_slot(self.x, self.z, self.height);
@@ -329,21 +385,60 @@ impl Player {
                 Some(v) => v.walk(self.x, self.z, self.height, dx, dz),
                 None => (self.x + dx, self.z + dz),
             };
-            // Slide along the shore; the stream is crossed on the bridge only.
-            let dry = |x: f32, z: f32| world.height(x, z) >= WADE && village::site().is_none_or(|v| v.free(x, z, self.height));
-            if world.height(nx, nz) >= WADE {
-                (self.x, self.z) = (nx, nz);
-            } else if dry(nx, self.z) {
-                self.x = nx;
-            } else if dry(self.x, nz) {
-                self.z = nz;
-            }
+            (self.x, self.z) = (nx, nz);
             // Round the trunks of the wood, sliding along them.
-            let (tx, tz) = crate::world::forest::trunks(world).push(self.x, self.z, TRUNK_ROOM);
-            if (tx, tz) != (self.x, self.z) && world.height(tx, tz) >= WADE {
-                (self.x, self.z) = (tx, tz);
-            }
+            (self.x, self.z) = crate::world::forest::trunks(world).push(self.x, self.z, TRUNK_ROOM);
         }
+    }
+
+    /// Swims if the water is deep enough here; `false` leaves the tick to `fall`.
+    fn swim(&mut self, world: &World, dt: f32, follow: f32) -> bool {
+        let floor = support(world, self.x, self.z, self.height);
+        let line = swim::level(self.x, self.z) - DRAUGHT;
+        if !self.swimming {
+            // Walked or fallen in.
+            let falling = !self.grounded;
+            if floor >= line || self.rise > 0.0 || self.height > line + if falling { 0.0 } else { 0.05 } {
+                // Off a bank over deep water: a fall, not a step down.
+                self.grounded &= !(floor < line && self.height > line + 0.05);
+                return false;
+            }
+            (self.swimming, self.plunge) = (true, falling && self.rise < -1.0);
+            self.rise = self.rise.max(-6.0);
+        } else if floor >= line {
+            // Back in one's depth.
+            (self.swimming, self.grounded, self.rise, self.height) = (false, true, 0.0, floor);
+            return false;
+        }
+        (self.grounded, self.coyote, self.buffer) = (false, 0.0, 0.0);
+        let x = self.height - line;
+        if std::mem::take(&mut self.pressed) {
+            if x > -0.15 {
+                // A small hop out, 70 % of the jump.
+                (self.swimming, self.rise) = (false, JUMP * 0.7);
+                return false;
+            }
+            self.rise = self.rise.max(1.2);
+        }
+        // A finger held still swims up; so does the button.
+        let way = if self.dive != 0.0 { self.dive } else { f32::from(u8::from(self.held && x < -0.15)) };
+        if way < 0.0 || follow < 0.0 {
+            self.plunge = false;
+        }
+        let near = way >= 0.0 && follow <= 0.0 && (self.plunge || x > if way > 0.0 || follow > 0.0 { -0.15 } else { -0.25 });
+        if near {
+            let (x, v) = swim::float(x, self.rise, dt);
+            (self.height, self.rise) = (line + x, v);
+            self.plunge &= x.abs() > 0.02 || v.abs() > 0.05;
+        } else {
+            let want = if way != 0.0 { way * swim::DIVE } else if follow != 0.0 { follow } else { swim::BUOYANCY };
+            self.rise += (want - self.rise) * ease(dt, 0.12);
+            self.height += self.rise * dt;
+        }
+        if self.height < floor {
+            (self.height, self.rise, self.plunge) = (floor, self.rise.max(0.0), false);
+        }
+        true
     }
 
     fn fall(&mut self, world: &World, dt: f32) {
@@ -377,11 +472,12 @@ impl Player {
             self.rise = 0.0;
         }
         // The head and body stop under what juts out too.
-        let shut = |v: &village::Site| v.in_solid(self.x, height, self.z) || !v.free(self.x, self.z, height) && v.free(self.x, self.z, self.height);
+        let shut = |v: &village::Site| v.in_solid(self.x, height, self.z) || !v.passable(self.x, self.z, height) && v.passable(self.x, self.z, self.height);
         if self.rise > 0.0 && village::site().is_some_and(shut) {
             (height, self.rise) = (self.height, 0.0);
         }
-        if self.rise <= 0.0 && height <= support {
+        let line = swim::level(self.x, self.z) - DRAUGHT;
+        if self.rise <= 0.0 && height <= support && support >= line {
             (height, self.rise, self.grounded) = (support, 0.0, true);
         }
         self.height = height;
@@ -425,7 +521,7 @@ impl Player {
             c.ahead[k] += (self.velocity[k] * lead - c.ahead[k]) * ease(dt, 0.35);
         }
         // In the air the height is held, within a window.
-        if self.grounded {
+        if self.grounded || self.swimming {
             c.anchor += (self.height - c.anchor) * ease(dt, 0.1);
         }
         c.anchor = c.anchor.clamp(self.height - 1.2, self.height + 0.6).clamp(self.height - 0.5, f32::MAX);
@@ -440,7 +536,8 @@ impl Player {
         let settle = dt == 0.0;
         let most = ARM_SPEED * dt;
         c.inside = if settle { inside } else { c.inside + (inside - c.inside) * ease(dt, 0.25) };
-        let lift = 1.15;
+        let immersed = swim::share(self.depth());
+        let lift = lerp(1.15, 0.35, immersed);
         // The same arm indoors as out: walls give way, not the camera.
         let longest = c.boom;
         let free_of_walls = smoothstep(0.0, ROOM_FREE, c.inside);
@@ -527,7 +624,8 @@ impl Player {
             (next, add(next, [x * cos - z * sin, y, x * sin + z * cos]))
         };
         // Never under the land, which the field only knows inside the village.
-        let low = world.height(c.eye[0], c.eye[2]).max(0.0) + 0.35;
+        let (bed, water) = (world.height(c.eye[0], c.eye[2]), swim::level(c.eye[0], c.eye[2]));
+        let low = if bed < water { bed + 0.2 } else { bed.max(0.0) + 0.35 };
         // The highest ground around, less 2 m per metre away: the eye starts
         // rising before a terrace edge instead of jumping onto it.
         let ground = |v: &village::Site| {
@@ -563,6 +661,18 @@ impl Player {
         // Down no faster than it climbs: stopping short of an edge is no drop.
         c.raise = if settle { raise } else { raise.clamp((c.raise - CLIMB * dt).max(0.0), c.raise + 1.5) };
         c.eye[1] += c.raise;
+        // The eye is above the water or under it with the head, never on the line.
+        let head_under = water - (self.height + 0.72);
+        c.sunk = self.swimming && head_under > if c.sunk { 0.1 } else { 0.2 };
+        let to_dip = f32::from(u8::from(c.sunk));
+        c.dip = if settle { to_dip } else { c.dip + (to_dip - c.dip).clamp(-dt / 0.2, dt / 0.2) };
+        let under_ground = site.and_then(|v| v.surface(c.eye[0], c.eye[2])).unwrap_or(bed);
+        let wet = under_ground < water - 0.05;
+        if wet && (immersed > 0.0 || c.dip > 0.0) {
+            let above = c.eye[1].max(water + 0.25);
+            let below = c.eye[1].min(water - 0.15).max(under_ground + 0.1);
+            c.eye[1] = lerp(c.eye[1].max(lerp(c.eye[1], above, immersed)), below, smoothstep(0.0, 1.0, c.dip));
+        }
         // Whatever moved it, the eye never crosses the picture in one step.
         let from = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
         let step = [from[0] - c.offset[0], from[1] - c.offset[1], from[2] - c.offset[2]];
@@ -577,6 +687,7 @@ impl Player {
                 c.eye[1] = c.eye[1].max(g + 0.11);
             }
         }
+        c.sea = (wet && c.eye[1] < water).then_some(water);
         let offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
         c.offset = offset;
         // The eye close to geometry, or the line to it meeting some.
@@ -680,7 +791,12 @@ impl Player {
         (self.yaw, self.heading, self.pitch) = (yaw, yaw, pitch);
         (self.velocity, self.rise, self.grounded) = ([0.0; 2], 0.0, true);
         self.way_out = None;
-        self.height = support(world, self.x, self.z, y);
+        let floor = support(world, self.x, self.z, y);
+        let line = swim::level(self.x, self.z) - DRAUGHT;
+        self.swimming = floor < line;
+        self.height = if self.swimming { line } else { floor };
+        self.grounded = !self.swimming;
+        (self.plunge, self.dive) = (false, 0.0);
         (self.since_look, self.buffer, self.coyote) = (0.0, 0.0, COYOTE);
         (self.sprint, self.bumped) = (false, false);
         let inside = village::site().map_or(0.0, |v| v.indoors(self.x, self.z));
@@ -798,31 +914,79 @@ mod tests {
 
     const W: World = World { seed: 7 };
 
-    #[test]
-    fn walking_never_goes_out_of_its_depth() {
-        let mut p = Player::new(&W);
-        let mut state = 12345u32;
-        let mut stick = [0.0, 1.0];
-        for i in 0..100_000 {
-            if i % 240 == 0 {
-                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                stick = [(state >> 8 & 255) as f32 / 127.5 - 1.0, (state >> 20 & 255) as f32 / 127.5 - 1.0];
-            }
-            p.step(&W, 1.0 / 60.0, stick, [0.0, 0.0], 4.2);
-            assert!(W.height(p.x, p.z) >= WADE);
+    const LAKE: (f32, f32) = crate::world::terrain::LAKE;
+
+    fn run(p: &mut Player, frames: u32, stick: f32, dive: f32) {
+        for _ in 0..frames {
+            p.dive(dive);
+            p.step(&W, 1.0 / 60.0, [0.0, stick], [0.0, 0.0], 4.2);
         }
     }
 
-    #[test]
-    fn walking_into_the_lake_wades() {
+    fn towards_the_lake(from: f32) -> Player {
         let mut p = Player::new(&W);
-        let (lx, lz) = crate::world::terrain::LAKE;
-        let yaw = (lx - p.x).atan2(-(lz - p.z));
-        p.place(&W, p.x, p.z, yaw, 0.0);
-        for _ in 0..1800 {
-            p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0, 0.0], 4.2);
+        p.place(&W, LAKE.0 - from, LAKE.1, std::f32::consts::FRAC_PI_2, 0.0);
+        p
+    }
+
+    #[test]
+    fn the_lake_is_crossed_from_shore_to_shore_without_a_limit_or_a_jolt() {
+        let mut p = towards_the_lake(30.0);
+        let (mut swam, mut last, mut worst) = (0, p.feet()[1], 0.0f32);
+        for _ in 0..1500 {
+            run(&mut p, 1, 1.0, 0.0);
+            swam += u32::from(p.swimming());
+            worst = worst.max((p.feet()[1] - last).abs());
+            last = p.feet()[1];
         }
-        assert!(p.feet()[1] < -0.3, "{:?}", p.feet());
+        assert!(swam > 200, "{swam} {:?}", p.feet());
+        assert!(p.x > LAKE.0 + 20.0 && !p.swimming(), "{:?}", p.feet());
+        assert!(worst < 0.1, "{worst}");
+    }
+
+    #[test]
+    fn he_floats_dives_to_the_bed_and_comes_back_up() {
+        let mut p = towards_the_lake(0.0);
+        let level = swim::level(p.x, p.z);
+        run(&mut p, 120, 0.0, 0.0);
+        assert!(p.swimming() && (p.depth() - DRAUGHT).abs() < 0.01 && !p.airborne(), "{}", p.depth());
+        assert!(p.sea().is_none());
+        run(&mut p, 180, 0.0, -1.0);
+        let bed = W.height(p.x, p.z);
+        assert!((p.feet()[1] - bed).abs() < 0.05 && p.diving(), "{:?} {bed}", p.feet());
+        assert!(p.sea() == Some(level) && p.view(&W).eye[1] < level && p.view(&W).eye[1] > bed);
+        // Nothing pressed: slowly up, as long as it takes, then afloat again.
+        run(&mut p, 1500, 0.0, 0.0);
+        assert!((p.depth() - DRAUGHT).abs() < 0.02, "{}", p.depth());
+        assert!(p.sea().is_none() && p.view(&W).eye[1] > level + 0.2);
+    }
+
+    #[test]
+    fn a_hop_at_the_surface_sinks_and_comes_back() {
+        let mut p = towards_the_lake(0.0);
+        p.jump(true);
+        let (mut top, mut low) = (f32::MIN, f32::MAX);
+        for i in 0..240 {
+            run(&mut p, 1, 0.0, 0.0);
+            p.jump(i < 6);
+            top = top.max(p.feet()[1]);
+            low = low.min(p.feet()[1]);
+        }
+        let line = swim::level(p.x, p.z) - DRAUGHT;
+        assert!(top > line + 0.25 && low < line - 0.05 && low > line - 0.8, "{top} {low} {line}");
+        assert!(p.swimming() && (p.feet()[1] - line).abs() < 0.02);
+    }
+
+    #[test]
+    fn forward_follows_the_look_under_water_only() {
+        let mut p = towards_the_lake(0.0);
+        p.step(&W, 1.0 / 60.0, [0.0, 0.0], [0.0, -0.6], 4.2);
+        run(&mut p, 60, 0.3, 0.0);
+        assert!(!p.diving(), "looking down at the surface does not dive");
+        run(&mut p, 30, 0.0, -1.0);
+        let from = p.feet()[1];
+        run(&mut p, 20, 1.0, 0.0);
+        assert!(p.feet()[1] < from - 0.1, "{from} {:?}", p.feet());
     }
 
     #[test]

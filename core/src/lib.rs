@@ -19,6 +19,7 @@ pub mod residents;
 pub mod routines;
 pub mod settings;
 pub mod sound;
+pub mod swim;
 pub mod touch;
 pub mod trial;
 pub mod village;

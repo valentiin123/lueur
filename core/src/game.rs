@@ -7,7 +7,7 @@ use crate::player::{Player, path};
 use crate::settings::{Mode, Settings};
 use crate::trial::{Cause, Governor, Hitch, Hitches, Live, Run, Sample, thermal_name};
 use crate::water::{Actor, Water};
-use crate::world::terrain::{WATER_LEVEL, World};
+use crate::world::terrain::World;
 
 pub const SEED: u32 = 7;
 /// Height of the character until a hero is in the engine, metres.
@@ -46,6 +46,9 @@ pub struct Uniforms {
     pub cut: [f32; 4],
     /// The room opened around the walker (`Player::room_cut`).
     pub room: [[f32; 4]; 4],
+    /// Level of the water over the eye, 1 when it is under, how much the walker
+    /// swims (for the buttons).
+    pub sea: [f32; 4],
 }
 
 #[repr(C)]
@@ -64,6 +67,8 @@ pub struct Input {
     pub spatial_supported: u32,
     /// The jump finger is down.
     pub jump: u32,
+    /// The dive buttons: -1 down, 1 up.
+    pub dive: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,10 +367,11 @@ impl Game {
             self.idle = 0.0;
         } else {
             self.player.jump(input.jump != 0);
+            self.player.dive(input.dive);
             self.player.step(&self.world, dt, input.stick, input.look, self.settings.move_speed);
             self.idle = if input.touched != 0 { 0.0 } else { self.idle + dt };
         }
-        self.water.step(dt, Actor { at: self.player.feet(), yaw: self.player.yaw, speed: self.player.speed(), water: WATER_LEVEL });
+        self.water.step(dt, Actor { at: self.player.feet(), yaw: self.player.yaw, speed: self.player.speed(), water: crate::swim::level(self.player.x, self.player.z) });
         mode = supported(mode, input.temporal_supported != 0, input.spatial_supported != 0);
         let render = self.settings.render_scale;
         let (w, h) = (render_size(input.width, render), render_size(input.height, render));
@@ -493,6 +499,10 @@ impl Game {
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
                 cut: self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]),
                 room: self.player.room_cut(),
+                sea: {
+                    let sea = self.player.sea();
+                    [sea.unwrap_or(0.0), f32::from(u8::from(sea.is_some())), crate::swim::share(self.player.depth()), 0.0]
+                },
             },
             mode,
             tier,

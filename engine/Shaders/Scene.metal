@@ -6,6 +6,7 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail, cut;
     float4 room[4];
+    float4 sea;   // water level, 1 when the eye is under, share of swimming
 };
 struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
                 float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
@@ -49,9 +50,16 @@ static float3 sky_at(float3 d, texture2d<float> sky, float lod) {
 
 // Aerial perspective: blue is scattered first, so that far ridges turn blue
 // plane after plane, and the haze takes the colour of the sky behind them.
+// Seen from under water: red goes first, then the blue-green of the water.
+constant float3 sea_colour = float3(0.015, 0.115, 0.165);
+static float3 under_water(float3 color, float distance) {
+    return mix(sea_colour, color, exp(-distance * float3(0.34, 0.11, 0.085)));
+}
+
 static float3 apply_fog(float3 color, float3 world, constant Uniforms &u, texture2d<float> sky) {
     float3 v = world - u.eye.xyz;
     float distance = length(v);
+    if (u.sea.y > 0.0) { return under_water(color, distance); }
     if (distance <= 25.0) { return color; }   // nothing of the air shows yet
     float3 d = v / max(distance, 1e-3);
     float low = exp(-max(world.y, 0.0) / 55.0);
@@ -1001,6 +1009,15 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
                                depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                constant WaterFx &fx [[buffer(6)]]) {
+    // From under: the sky through a window overhead, the deep mirrored around it.
+    if (u.sea.y > 0.0) {
+        float3 to = in.world - u.eye.xyz;
+        float distance = length(to);
+        float3 d = to / max(distance, 1e-3);
+        float window = smoothstep(0.62, 0.72, d.y + 0.02 * sin(in.world.x * 5.0 + u.eye.w * 1.7) * sin(in.world.z * 4.0 - u.eye.w));
+        float3 seen = under_water(mix(sea_colour * 1.6, sky_at(d, sky, 2.0), window), distance);
+        return float4(seen * u.sun.w * 0.9, 0.9);
+    }
     float2 p = in.world.xz;
     float t = u.eye.w;
     float2 a = noise.sample(tiled, p / 9.0 + t * float2(0.021, 0.013)).rg;
@@ -1899,6 +1916,7 @@ fragment Surface sky_fragment(SkyOut in [[stage_in]], constant Uniforms &u [[buf
     float4 sample = sky.sample(panorama, uv, level(0));
     float toward = saturate(dot(d, u.sun.xyz));
     float3 color = sample.rgb + float3(26.0, 12.0, 4.5) * smoothstep(0.99955, 0.9998, toward) * (1.0 - sample.a);
+    if (u.sea.y > 0.0) { color = sea_colour; }
 
     Surface s;
     s.color = float4(color * u.sun.w, 1);

@@ -183,6 +183,7 @@ impl Crowd {
                 at: f.at,
                 view_yaw: 0.0,
                 airborne: false,
+                swim: 0.0,
                 ground: y,
                 pushing: false,
                 indoor: around.indoors(x, z),

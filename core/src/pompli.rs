@@ -219,6 +219,17 @@ fn react_over(pose: &mut Pose, target: &Pose, w: f32, stance: f32) {
 }
 
 /// In the air: `t` since the take-off, `rising` from 1 (going up) to 0.
+/// Afloat or under water: breaststroke, quicker with `go` (0 to 1), the body
+/// leaning into it. Only existing pose terms: nothing new bends the coat.
+fn stroke(t: f32, go: f32) -> Pose {
+    let mut p = idle(t);
+    let (s, c) = (TAU * t * (0.55 + 0.75 * go)).sin_cos();
+    both(&mut p, 66.0 + 20.0 * s, 24.0 + (20.0 + 34.0 * go) * c);
+    p[LEAN_Y] = -0.015 - 0.085 * go;
+    p[HOP] = 0.014 * (TAU * 0.5 * t).sin() * (1.0 - go);
+    p
+}
+
 fn airborne(t: f32, rising: f32) -> Pose {
     // The clip of v10 from its take-off (0.62 s); the height is the game's.
     let at = 0.70 + t.min(0.75);
@@ -552,6 +563,8 @@ pub struct Input {
     pub at: V3,
     pub view_yaw: f32,
     pub airborne: bool,
+    /// How much he swims, 0 to 1 (`swim::share`).
+    pub swim: f32,
     pub ground: f32,
     /// The stick asks to move.
     pub pushing: bool,
@@ -974,7 +987,8 @@ impl Pompli {
         // Drawn aside of what is around: the feet bear where he is drawn.
         let at = [input.at[0] + self.room[0], input.at[1], input.at[2] + self.room[1]];
         let shown = Input { at, ..*input };
-        self.steps(dt, &shown, moved, turned, run_share);
+        // No foot bears while swimming.
+        self.steps(dt, &Input { airborne: input.airborne || input.swim > 0.5, ..shown }, moved, turned, run_share);
 
         // Targets: standing, walking, running, then the air and the reaction.
         let (_, duty) = gait_sized(self.speed, self.scale);
@@ -1019,6 +1033,10 @@ impl Pompli {
         } else if self.landed.0 < 0.4 {
             self.landed.0 += dt;
             land(&mut pose, self.landed.0, self.landed.1);
+        }
+        if input.swim > 0.0 {
+            let go = smooth(self.speed.max(vertical.abs()) / 2.0);
+            blend(&mut pose, &stroke(self.time, go), smooth(input.swim));
         }
         // Blinks on their own.
         self.blink.0 -= dt;
@@ -1092,7 +1110,10 @@ impl Pompli {
         }
         let share = if a == b { 0.0 } else { weight(b) / (weight(a) + weight(b)).max(1e-6) };
         let foot = |i: usize, w: f32| {
-            let o = self.feet[i].offset;
+            let mut o = self.feet[i].offset;
+            // The legs beat one after the other.
+            let beat = (TAU * 1.6 * self.time + PI * i as f32).sin() * input.swim;
+            (o[1], o[2]) = (o[1] + 0.025 * beat, o[2] + 0.018 * beat);
             // The hop lifts the body, not the foot that bears.
             [o[0], o[1], o[2] - if input.airborne { 0.0 } else { pose[HOP] }, w]
         };
