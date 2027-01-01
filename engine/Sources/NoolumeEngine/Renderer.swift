@@ -103,6 +103,7 @@ public final class Renderer {
     private let groundShadow, plantShadow, screen: MTLRenderPipelineState
     private let writeDepth, skyDepth, waterDepth, shadowDepth: MTLDepthStencilState
     private let shadowNear, shadowFar, noise, sky: MTLTexture
+    private let skyCycle: SkyCycle
     private let nodeIndices: MTLBuffer
     private let nodeIndexCount: Int
     private let plants: Plants
@@ -203,7 +204,7 @@ public final class Renderer {
         tally.add("personnages", (characters?.resources ?? []) + (pompli?.resources ?? []))
         tally.add("plantes et indices du sol", plants.resources + [nodeIndices])
         tally.add("ombres", [shadowNear, shadowFar])
-        tally.add("ciel, bruit, tons, contact", [sky, noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
+        tally.add("ciel, bruit, tons, contact", skyCycle.textures + [noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
         tally.add("nœuds de sol", nodeCache.resources)
         tally.add("cache d'herbe", grassCache.resources)
         tally.add("herbe par image", (bladeStates + bladeLists + grassArgs).map { $0 as MTLResource? })
@@ -375,7 +376,8 @@ public final class Renderer {
         mips.endEncoding()
         commands.commit()
         self.noise = noise
-        sky = try Renderer.bakeSky(device, queue, library, noise: noise)
+        skyCycle = try SkyCycle(device, library, noise: noise)
+        sky = skyCycle.shown   // baked by the first frame
 
         nodeIndexCount = Int(noolume_node_indices(nil))
         var indices = [UInt16](repeating: 0, count: nodeIndexCount)
@@ -484,36 +486,6 @@ public final class Renderer {
     }
 
     /// Air and clouds, computed once: the sun of the game does not move.
-    private static func bakeSky(_ device: MTLDevice, _ queue: MTLCommandQueue, _ library: MTLLibrary,
-                                noise: MTLTexture) throws -> MTLTexture {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 2048, height: 512, mipmapped: true)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .private
-        let p = MTLRenderPipelineDescriptor()
-        p.vertexFunction = library.makeFunction(name: "screen_vertex")
-        p.fragmentFunction = library.makeFunction(name: "sky_bake_fragment")
-        p.colorAttachments[0].pixelFormat = .rgba16Float
-        let pipeline = try device.makeRenderPipelineState(descriptor: p)
-        let pass = MTLRenderPassDescriptor()
-        guard let sky = device.makeTexture(descriptor: d), let commands = queue.makeCommandBuffer() else {
-            throw EngineError("no sky")
-        }
-        pass.colorAttachments[0].texture = sky
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        guard let e = commands.makeRenderCommandEncoder(descriptor: pass) else { throw EngineError("no sky pass") }
-        var sun = SIMD4<Float>(-0.74, 0.15, 0.40, 0)   // core/src/game.rs
-        e.setRenderPipelineState(pipeline)
-        e.setFragmentBytes(&sun, length: 16, index: 0)
-        e.setFragmentTexture(noise, index: 2)
-        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        e.endEncoding()
-        guard let mips = commands.makeBlitCommandEncoder() else { throw EngineError("no blit") }
-        mips.generateMipmaps(for: sky)
-        mips.endEncoding()
-        commands.commit()
-        return sky
-    }
 
     private static func compile(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Compiled {
         func function(_ name: String) throws -> MTLFunction {
@@ -589,10 +561,14 @@ public final class Renderer {
         defer {
             if !submitted {
                 noolume_forget_shadows(game)
+                skyCycle.forget()
                 semaphore.signal()
             }
         }
-        if lost.take() { noolume_forget_shadows(game) }
+        if lost.take() {
+            noolume_forget_shadows(game)
+            skyCycle.forget()
+        }
         frameNumber += 1
 
         var i = NoolumeInput()
@@ -615,6 +591,7 @@ public final class Renderer {
         var f = noolume_frame(game, &i)
         let planMs = lap()
         step("image 1 : plan du monde")
+        try skyCycle.encode(into: commands, f)
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
