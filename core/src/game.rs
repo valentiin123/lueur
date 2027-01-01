@@ -666,8 +666,31 @@ mod tests {
     }
 
     #[test]
+    fn a_moving_sun_draws_each_shadow_map_at_most_once_a_second() {
+        let mut g = Game::new("");
+        assert!(g.settings.day_minutes > 0.0, "the day goes by");
+        let input = Input { dt: 1.0 / 60.0, width: 844, height: 390, ..Default::default() };
+        // The first two seconds: first draw, everything settles.
+        (0..121).for_each(|_| {
+            g.frame(&input);
+        });
+        let mut total = (0, 0);
+        for second in 0..10 {
+            let (near, far) = (0..60).fold((0, 0), |n, _| {
+                let s = g.frame(&input);
+                (n.0 + u32::from(s.update_near_shadow), n.1 + u32::from(s.update_far_shadow))
+            });
+            assert!(near <= 1 && far <= 1, "second {second}: {near} near, {far} far");
+            total = (total.0 + near, total.1 + far);
+        }
+        assert!(total.0 > 0 && total.1 > 0, "the shadows follow the sun: {total:?}");
+    }
+
+    #[test]
     fn shadows_are_drawn_again_only_when_something_moved() {
         let mut g = Game::new("");
+        // The clock stopped: nothing moves, not even the sun.
+        g.settings.day_minutes = 0.0;
         let mut input = Input { dt: 1.0 / 60.0, width: 844, height: 390, ..Default::default() };
         let run = |g: &mut Game, input: &Input, frames: usize| {
             (0..frames).fold((0, 0), |n, _| {
