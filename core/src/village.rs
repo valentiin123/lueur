@@ -330,6 +330,8 @@ pub struct Site {
     instances: Vec<Instance>,
     clusters: Vec<Cluster>,
     circles: Vec<[f32; 3]>,
+    /// Round shapes further out than the village walk looks (`world::solids`).
+    far: Vec<[f32; 3]>,
     boxes: Vec<Block>,
     occluders: Vec<Block>,
     grid: usize,
@@ -590,6 +592,13 @@ impl Site {
             let p = r.inside.local(c[0], c[1]);
             p[0].abs() < r.inside.half[0] && p[1].abs() < r.inside.half[1]
         }));
+        let (m, ..) = r.section(b"META")?;
+        let meta: [f32; 17] = r.floats(m)?;
+        // Beyond 2 m out `free` asks nothing: those are the world's to keep.
+        let (far, circles): (Vec<_>, Vec<_>) = circles.into_iter().partition(|c| {
+            let dx = ((c[0] - ORIGIN.0).abs() - meta[0]).max(0.0);
+            dx.hypot(((c[1] - ORIGIN.1).abs() - meta[0]).max(0.0)) > 2.0
+        });
         let lintels = rooms
             .iter()
             .map(|r| {
@@ -600,8 +609,6 @@ impl Site {
                 Block { x: r.door_at[0], z: r.door_at[1], half, height: [floor + DOOR_HEIGHT, r.inside.height[1] + 0.3], ..r.inside }
             })
             .collect();
-        let (m, ..) = r.section(b"META")?;
-        let meta: [f32; 17] = r.floats(m)?;
         let (g, size, _) = r.section(b"GRID")?;
         let grid = r.u(g)? as usize;
         let cells = grid.checked_mul(grid)?;
@@ -635,6 +642,7 @@ impl Site {
             instances,
             clusters,
             circles,
+            far,
             boxes,
             occluders,
             rooms,
@@ -689,10 +697,15 @@ impl Site {
         (x - ORIGIN.0).abs() < self.bridge[0] && (self.bridge[1]..self.bridge[2]).contains(&(z - ORIGIN.1))
     }
 
+    /// What stands beyond the reach of the village walk: x, z, radius.
+    pub fn far_solids(&self) -> &[[f32; 3]] {
+        &self.far
+    }
+
     /// Every solid footprint: centre, radius around it, and the distance from a
     /// world point to the shape (0 inside).
     pub fn footprints(&self, mut each: impl FnMut(f32, f32, f32, &dyn Fn(f32, f32) -> f32)) {
-        for &[cx, cz, radius] in &self.circles {
+        for &[cx, cz, radius] in self.circles.iter().chain(&self.far) {
             each(cx, cz, radius, &move |x, z| ((x - cx).hypot(z - cz) - radius).max(0.0));
         }
         // Pots, sacks, mushrooms, posts, people: anything small that stands.
