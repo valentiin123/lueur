@@ -63,6 +63,8 @@ private let bladeStateStride = 56
 /// an off-screen texture in tests. Not thread safe: one thread drives it.
 public final class Renderer {
     public static let targetFormat = MTLPixelFormat.bgra8Unorm_srgb
+    /// The HDR10 layer: same 4 bytes a pixel.
+    public static let hdrFormat = MTLPixelFormat.bgr10a2Unorm
     static let sceneFormat = MTLPixelFormat.rgba16Float
     static let shadowSize = 2048
     /// Wider than it shows, at the texel size of `shadowSize`.
@@ -180,6 +182,11 @@ public final class Renderer {
     private var tables: [ToneCurve: MTLTexture] = [:]
     /// Curve of the final pass; its table is made the first time it is asked.
     public var tone = ToneCurve.neutral
+    /// The brightest the screen can show now, SDR white being 1; read by the
+    /// app every frame. Only used when the target is `hdrFormat`.
+    public var headroom: Float = 1
+    private var shownHeadroom: Float = 1
+    private var hdrScreen: MTLRenderPipelineState?
 
     /// Mean GPU time of each pass since the last reset.
     public var passReport: String {
@@ -1138,12 +1145,21 @@ public final class Renderer {
         last.colorAttachments[0].loadAction = .dontCare
         last.colorAttachments[0].storeAction = .store
         timer?.attach(last, .final, slot: slot)
+        let hdr = destination.pixelFormat == Renderer.hdrFormat
         if tables[tone] == nil { tables[tone] = tone.table(device) }
+        if hdr {
+            if hdrScreen == nil { hdrScreen = try hdrPipeline() }
+            // Three times SDR white at most, none when the phone is hot. The
+            // floor is clipped by the system if it grants nothing. Nothing jumps.
+            let wanted: Float = input.thermal >= 2 ? 1 : min(max(headroom, 1.2), 3)
+            shownHeadroom += (wanted - shownHeadroom) * min(input.dt * 2, 1)
+        }
         if let e = commands.makeRenderCommandEncoder(descriptor: last) {
-            e.setRenderPipelineState(screen)
+            e.setRenderPipelineState(hdr ? hdrScreen! : screen)
             var sharpen: Float = targets.upscales ? 0.12 : (rw < width ? 0.18 : 0)
             e.setFragmentBytes(&sharpen, length: 4, index: 0)
             e.setFragmentTexture(targets.image, index: 0)
+            if hdr { e.setFragmentBytes(&shownHeadroom, length: 4, index: 1) }
             e.setFragmentTexture(tables[tone], index: 1)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             e.endEncoding()
@@ -1187,6 +1203,15 @@ public final class Renderer {
 
     /// Motion target of the last frame (tests of the temporal path).
     var motionTexture: MTLTexture? { targets?.motion }
+
+    /// Made on the first HDR10 frame: an SDR screen never pays for it.
+    private func hdrPipeline() throws -> MTLRenderPipelineState {
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = library.makeFunction(name: "screen_vertex")
+        d.fragmentFunction = library.makeFunction(name: "screen_hdr_fragment")
+        d.colorAttachments[0].pixelFormat = Renderer.hdrFormat
+        return try device.makeRenderPipelineState(descriptor: d)
+    }
 
     /// Renders one frame off screen and reads it back.
     public func render(width: Int, height: Int, input: FrameInput = FrameInput()) throws -> (Image, FrameInfo, gpuMs: Double) {
