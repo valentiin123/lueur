@@ -200,7 +200,7 @@ def railing(p, rails, y):
 
 # what stands upstairs: (quilt, wall colour, pieces, pictures, rug)
 def _beds(q):
-    return (homes.bed(q), 0.56, 0.93, homes.L, False)
+    return (homes.bed(q), *homes.BED, homes.L, False)
 
 
 def _p(fn, width, depth, sides=homes.B, tall=False):
@@ -296,7 +296,8 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     head = storey(volume) - 0.045     # above the upper floor
     up = type(room).__new__(type(room))
     up.__dict__.update(p=Piece(), hx=hx, hz=hz, height=head + 0.045 + 0.02, holes=holes, blocks=[],
-                       door=(0.0, 99.0, 0.1, 0.1, 0.0), rng=rng, hung=[], high=[], missed=[])
+                       door=(0.0, 99.0, 0.1, 0.1, 0.0), rng=rng, hung=[], high=[], missed=[],
+                       keep=[], anchors=[], tools=[], overflow=[])
     quilt, _, pieces, pictures = upstairs_list(name, k)
     who = joinery.household(name, k)
     layer, col = joinery.wall_finish(who)
@@ -342,14 +343,11 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     fit.tight = fit.taken + corridor(got["head"][0], got["head"][2], 0.25)
     fit.taken += corridor(got["head"][0], got["head"][2])
     up.high = [list(r) for r in got["holes"]]
-    left = []
-    for piece in pieces:
-        fn, width, depth, sides, tall = piece
-        if not fit.put(fn, width, depth, sides, tall):
-            left.append(piece)
-        elif tall:
-            up.high.append(fit.taken[-1])
-    fit.again(left)
+    fit.solid = [list(r) for r in got["holes"] + got["rails"] + [got["arrive"]]]
+    fit.entry = 0    # the way up is the arrival, already solid
+    # then what the floor below had no room for
+    fit.again([piece for piece in list(pieces) + room.overflow if not fit.place(piece)])
+    up.missed += [q[0].__qualname__.split(".")[0] for q in up.overflow]
     if up.missed:
         print("upstairs: no room for %s" % ", ".join(up.missed))
     for i in range(pictures):
@@ -367,6 +365,10 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     up.lamp(0.2, 0.15, 0.12 if volume.get("cap") else 0.04, 0.9)
     base = y - 0.045
     room.p.stamp(p, (0, base, 0))
+    lift = np.array([0.0, base, 0.0])
+    room.anchors += [dict(a, level=1, approach=tuple(a["approach"] + lift), target=tuple(a["target"] + lift))
+                     for a in up.anchors]
+    room.tools += [(tool, at + lift, yaw) for tool, at, yaw in up.tools]
     # walls of the storey: the four faces, then the furniture
     t = 0.2
     walls = [[-hx - t, hx + t, -hz - t, -hz], [-hx - t, hx + t, hz, hz + t], [-hx - t, -hx, -hz, hz],

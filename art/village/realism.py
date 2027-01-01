@@ -192,6 +192,9 @@ def clutter(room, rng):
         x, y, z = tri[0] + u * (tri[1] - tri[0]) + v * (tri[2] - tri[0])
         if abs(x) > hx - 0.05 or abs(z) > hz - 0.05 or any(math.hypot(x - a, z - b) < 0.095 for a, b in placed):
             continue
+        # nothing on a bed or on a top one climbs on
+        if y > FLOOR + 0.1 and any(a - 0.04 < x < b + 0.04 and c - 0.04 < z < d + 0.04 for a, b, c, d in room.keep):
+            continue
         r = 0.042
         # only the triangles whose box reaches the five probes (1 mm to spare)
         close = tris[(low[:, 0] <= x + r + 0.001) & (high[:, 0] >= x - r - 0.001)

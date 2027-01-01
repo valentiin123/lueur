@@ -43,6 +43,8 @@ class Room:
                             if not any(abs(h[0] - ox) < ow / 2 and abs(h[1] - oz) < od / 2 for ox, oz, ow, od, _ in others)]
         self.p = Piece()
         self.blocks = []
+        # kept clear of clutter; interaction anchors; tools that are objects of their own
+        self.keep, self.anchors, self.tools, self.overflow, self.missed = [], [], [], [], []
         self.stair = None
         self.full = None
         self.base = Piece()
@@ -171,6 +173,7 @@ class Room:
         for sx in (-1, 1):  # end stretchers carry the long one
             p.o.box((0.035, 0.035, d - 0.08), (x + sx * (w / 2 - 0.07), 0.14, z), PLANK, col * 0.65, 0.008)
         self.block(x, z, w / 2, d / 2)
+        self.keep.append([x - w / 2, x + w / 2, z - d / 2, z + d / 2])
         return h + 0.023
 
     def stool(self, x, z, h=0.24):
@@ -240,11 +243,7 @@ class Room:
         self.p.o.box((0.62, 0.05, 0.025), o, PLANK, linear(kit.BEAM), 0.008, rot=yaw)
         for k in range(4):
             a = o + r @ [-0.23 + k * 0.15, 0, 0.03]
-            self.p.o.tube([a, a - [0, 0.2, 0]], 0.009, PLANK, linear(kit.WOOD), 6)
-            if k % 2:
-                self.p.o.ball(a - [0, 0.23, 0], (0.045, 0.045, 0.014), METAL, linear("#8d8f96"), 5, 10)
-            else:
-                self.p.o.box((0.07, 0.075, 0.008), a - [0, 0.23, 0], PLANK, linear("#c89a70"), 0.003, rot=yaw)
+            self.tools.append(("tool_pan" if k % 2 else "tool_paddle", a, yaw))
 
 
 # ---- the three first rooms ------------------------------------------------
@@ -586,6 +585,8 @@ def build(name, spec, house, k=0):
         moved = Piece()
         moved.stamp(room.p, tuple(off))
         room.p, room.blocks = moved, [[x + off[0], z + off[2], a, b] for x, z, a, b in room.blocks]
+        room.keep = [[a + off[0], b + off[0], c + off[2], d + off[2]] for a, b, c, d in room.keep]
+        room.tools = [(tool, at + off, yaw) for tool, at, yaw in room.tools]
         room.hx, room.hz = full
     else:
         homes.furnish(room, rng, name, k)

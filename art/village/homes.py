@@ -33,22 +33,43 @@ def board(p, at, size, colour=OAK, bevel=0.008):
 
 # ---- furniture: f(piece, rng) -> None ------------------------------------
 
-def bed(quilt="#c8574a"):
-    def f(p, rng):
-        for x in (-0.25, 0.25):
-            for z, h in ((0.04, 0.55), (0.9, 0.34)):
+# wider than the hero (0.82 m): footprint of the bed, head to the wall or along it
+BED = (0.93, 1.09)
+AISLE = 0.5
+
+
+def bed(quilt="#c8574a", side=False):
+    """`side`: the long side against the wall, head to the left, for small rooms."""
+    def frame(p, rng):
+        for x in (-0.43, 0.43):
+            for z, h in ((0.04, 0.55), (1.05, 0.34)):
                 board(p, (x, FLOOR + h / 2, z), (0.055, h, 0.055), DARK)
                 p.o.ball((x, FLOOR + h + 0.025, z), 0.033, PLANK, linear(DARK), 6, 10)
-        board(p, (0, 0.4, 0.035), (0.46, 0.24, 0.03))
-        board(p, (0, 0.24, 0.9), (0.46, 0.14, 0.03))
-        for x in (-0.25, 0.25):
-            board(p, (x, 0.18, 0.47), (0.04, 0.09, 0.82))
-        p.o.box((0.47, 0.1, 0.84), (0, 0.24, 0.47), LINEN, linear("#f4ecd8"), 0.035)
-        for i in range(3):  # patchwork quilt
+        board(p, (0, 0.4, 0.035), (0.82, 0.24, 0.03))
+        board(p, (0, 0.24, 1.05), (0.82, 0.14, 0.03))
+        for x in (-0.43, 0.43):
+            board(p, (x, 0.18, 0.545), (0.04, 0.09, 0.97))
+        p.o.box((0.86, 0.1, 0.99), (0, 0.24, 0.545), LINEN, linear("#f4ecd8"), 0.035)
+        for i in range(5):  # patchwork quilt
             for k in range(4):
                 c = quilt if (i + k) % 2 else rng.choice(["#e8cfa0", "#f4ecd8", "#d9a860"])
-                p.o.box((0.162, 0.035, 0.145), ((i - 1) * 0.16, 0.305, 0.34 + k * 0.142), LINEN, linear(c), 0.012)
-        p.o.ball((0, 0.335, 0.15), (0.17, 0.052, 0.085), LINEN, linear("#fbf6ea"), 8, 14)
+                p.o.box((0.172, 0.035, 0.18), ((i - 2) * 0.174, 0.305, 0.4 + k * 0.178), LINEN, linear(c), 0.012)
+        p.o.ball((0, 0.335, 0.17), (0.28, 0.055, 0.095), LINEN, linear("#fbf6ea"), 8, 14)
+
+    if not side:
+        frame.approach = [(0.47, 0.47 + AISLE, 0.2, 1.09), (-0.47 - AISLE, -0.47, 0.2, 1.09),
+                          (-0.46, 0.46, 1.09, 1.09 + AISLE)]
+        frame.anchor = ("bed", (0.0, 0.33, 0.17))
+        f = frame
+        f.alt = (bed(quilt, True), BED[1], BED[0])
+    else:
+        def f(p, rng):
+            q = Piece()
+            frame(q, rng)
+            p.stamp(q, (-0.545, 0, 0.465), math.pi / 2)
+        f.approach = [(-0.545, 0.545, 0.93, 0.93 + AISLE)]
+        f.anchor = ("bed", (-0.375, 0.33, 0.465))
+    f.__qualname__, f.keep = "bed", True
     return f
 
 
@@ -96,13 +117,14 @@ def hearth(height, pot=True):
     return f
 
 
-def shelves(goods, width=0.62, levels=(0.14, 0.45, 0.76, 1.07)):
+def shelves(goods, width=0.62, levels=(0.14, 0.45, 0.76, 1.07), bare=False):
     """An open rack; `goods` is one of jars, books, vials, cloth, pots, shoes, cheese, plates."""
     def f(p, rng):
         half = width / 2
-        for s in (-1, 1):
-            board(p, (s * half, 0.63, 0.1), (0.035, 1.26, 0.2), DARK)
-        board(p, (0, 0.63, 0.008), (width, 1.26, 0.014), "#8a6246", 0)
+        if not bare:
+            for s in (-1, 1):
+                board(p, (s * half, 0.63, 0.1), (0.035, 1.26, 0.2), DARK)
+            board(p, (0, 0.63, 0.008), (width, 1.26, 0.014), "#8a6246", 0)
         for y in levels:
             board(p, (0, y, 0.1), (width, 0.025, 0.2))
             top, x = y + 0.0125, -half + 0.07
@@ -137,6 +159,7 @@ def shelves(goods, width=0.62, levels=(0.14, 0.45, 0.76, 1.07)):
                 else:
                     jar(p, rng, (x, top, 0.1), rng.uniform(0.75, 1.15))
                 x += step
+    f.goods = goods
     return f
 
 
@@ -185,13 +208,8 @@ def workbench(kind):
                 board(p, (x, 0.23, z), (0.055, 0.4, 0.055), DARK)
         board(p, (0, 0.16, 0.17), (0.74, 0.025, 0.28), OAK)
         board(p, (0, 0.82, 0.015), (0.74, 0.045, 0.025), DARK)
-        for k in range(5):  # tools on their pegs
-            x = -0.3 + k * 0.15
-            p.o.tube([(x, 0.82, 0.035), (x, 0.64, 0.035)], 0.01, PLANK, linear(kit.WOOD), 7)
-            if k % 2:
-                p.o.box((0.08, 0.035, 0.028), (x, 0.635, 0.035), METAL, linear("#8d8f96"), 0.008)
-            else:
-                p.o.box((0.045, 0.09, 0.008), (x, 0.61, 0.035), METAL, linear("#aab4bc"), 0.002)
+        # the tools on their pegs are objects of their own (TOOLS), to be picked up
+        p.tools = [("tool_hammer" if k % 2 else "tool_blade", (-0.3 + k * 0.15, 0.82, 0.035), 0.0) for k in range(5)]
         top = 0.468
         if kind == "clock":
             for k in range(5):
@@ -217,15 +235,34 @@ def workbench(kind):
     return f
 
 
+def _tool(head):
+    """A tool hanging from its peg at the origin, facing +Z."""
+    def f(p):
+        long = 0.18 if head in ("hammer", "blade") else 0.2
+        p.o.tube([(0, 0, 0), (0, -long, 0)], 0.01 if long < 0.2 else 0.009, PLANK, linear(kit.WOOD), 7)
+        if head == "hammer":
+            p.o.box((0.08, 0.035, 0.028), (0, -0.185, 0), METAL, linear("#8d8f96"), 0.008)
+        elif head == "blade":
+            p.o.box((0.045, 0.09, 0.008), (0, -0.21, 0), METAL, linear("#aab4bc"), 0.002)
+        elif head == "pan":
+            p.o.ball((0, -0.23, 0), (0.045, 0.045, 0.014), METAL, linear("#8d8f96"), 5, 10)
+        else:
+            p.o.box((0.07, 0.075, 0.008), (0, -0.23, 0), PLANK, linear("#c89a70"), 0.003)
+    return f
+
+
+TOOLS = {"tool_" + k: _tool(k) for k in ("hammer", "blade", "pan", "paddle")}
+
+
 def table(p, rng, z=0.24, round_=False):
     top = 0.4
     if round_:
         cyl(p, (0, top - 0.02, z), 0.21, 0.04, PLANK, PALE, 28)
         p.o.lathe([(0.11, 0), (0.035, 0.05), (0.028, top - FLOOR - 0.02)], (0, FLOOR, z), PLANK, linear(DARK), 14)
     else:
-        board(p, (0, top, z), (0.62, 0.04, 0.36), PALE, 0.012)
-        for x in (-0.26, 0.26):
-            for dz in (-0.13, 0.13):
+        board(p, (0, top, z), (0.88, 0.04, 0.44), PALE, 0.012)
+        for x in (-0.39, 0.39):
+            for dz in (-0.17, 0.17):
                 board(p, (x, 0.21, z + dz), (0.045, 0.36, 0.045), DARK)
     return top + 0.02
 
@@ -244,22 +281,27 @@ def dining(round_=False, spread="meal"):
     def f(p, rng):
         z = 0.24
         top = table(p, rng, z, round_)
-        reach = 0.3 if round_ else 0.41
+        reach = 0.3 if round_ else 0.47
         for s in (-1, 1):
             stool(p, s * reach, z, rng.choice(CLOTHS))
         for s in (-1, 1):
-            x = s * (0.1 if round_ else 0.17)
-            p.o.lathe([(0.001, 0), (0.035, 0.002), (0.062, 0.028), (0.052, 0.028), (0.03, 0.01)], (x, top, z), CLAY,
+            x, zp = s * (0.1 if round_ else 0.3), z if round_ else 0.13
+            p.o.lathe([(0.001, 0), (0.035, 0.002), (0.062, 0.028), (0.052, 0.028), (0.03, 0.01)], (x, top, zp), CLAY,
                       linear("#e3cfae"), 18)
-            p.o.ball((x, top + 0.016, z), (0.04, 0.012, 0.04), FLAT,
+            p.o.ball((x, top + 0.016, zp), (0.04, 0.012, 0.04), FLAT,
                      linear("#c9823c" if spread == "meal" else "#e9a79a"), 5, 12)
             p.o.lathe([(0.001, 0), (0.022, 0.002), (0.026, 0.055), (0.02, 0.055), (0.001, 0.04)],
-                      (x + s * 0.03, top, z + 0.1), CLAY, linear("#8fb0c0"), 14)
-        jar(p, rng, (0, top, z - 0.06), 0.95, "#8fb0c0")
+                      (x + s * 0.03 if round_ else s * 0.17, top, z + 0.1 if round_ else 0.09), CLAY, linear("#8fb0c0"), 14)
+        zv = z - 0.06 if round_ else 0.08
+        jar(p, rng, (0, top, zv), 0.95, "#8fb0c0")
         for k in range(5):
-            tip = np.array([rng.uniform(-0.05, 0.05), top + rng.uniform(0.17, 0.23), z - 0.06 + rng.uniform(-0.04, 0.04)])
-            p.o.tube([(0, top + 0.1, z - 0.06), tip], 0.004, FLAT, linear("#6f9a58"), 5)
+            tip = np.array([rng.uniform(-0.05, 0.05), top + rng.uniform(0.17, 0.23), zv + rng.uniform(-0.04, 0.04)])
+            p.o.tube([(0, top + 0.1, zv), tip], 0.004, FLAT, linear("#6f9a58"), 5)
             p.o.ball(tip, 0.022, FLAT, linear(rng.choice(flora.PETALS)), 6, 9)
+    f.__qualname__, f.keep = "dining", True
+    if not round_:
+        f.approach = [(-0.44, 0.44, 0.47, 0.47 + AISLE)]
+        f.anchor = ("table", (0.0, 0.42, 0.34))
     return f
 
 
@@ -386,6 +428,8 @@ class Fitter:
         # [x0, x1, z0, z1] already taken; the first is the way in
         self.taken = [[dx - dw / 2 - 0.2, dx + dw / 2 + 0.2, room.hz - 0.85, room.hz],
                       [min(dx, 0) - 0.24, max(dx, 0) + 0.24, -0.12, room.hz - 0.8]]  # and on to the middle
+        self.solid = []  # furniture and stairs: what an approach may not cross
+        self.entry = 1   # how many of the first `taken` are the way in
         # the same with slimmer ways, only for what finds no place otherwise
         self.tight = [[dx - dw / 2 - 0.1, dx + dw / 2 + 0.1, room.hz - 0.85, room.hz], list(self.taken[1])]
 
@@ -419,11 +463,28 @@ class Fitter:
                 x0, x1, z0, z1 = self.rect(wall, u, width, depth)
                 if any(x0 < t[1] - 0.01 and x1 > t[0] + 0.01 and z0 < t[3] - 0.01 and z1 > t[2] + 0.01 for t in (self.taken if taken is None else taken)):
                     continue
-                q = Piece()
-                fn(q, self.room.rng)
                 r = rot_y(WALLS[wall])
                 origin = r @ [u, 0, -(self.hz if wall in ("back", "front") else self.hx)]
+                way = None
+                if hasattr(fn, "approach"):  # one side must stay free to come to it
+                    way = next((a for a in (self.area(r, origin, q) for q in fn.approach) if self.free(a)), None)
+                    if way is None:
+                        continue
+                q = Piece()
+                fn(q, self.room.rng)
                 self.room.p.stamp(q, (origin[0], 0, origin[2]), WALLS[wall])
+                for tool, at, turn in getattr(q, "tools", []):
+                    self.room.tools.append((tool, r @ at + origin, WALLS[wall] + turn))
+                self.solid.append([x0, x1, z0, z1])
+                if getattr(fn, "keep", False):
+                    self.room.keep.append([x0, x1, z0, z1])
+                if way:
+                    self.taken.append(way)
+                    self.tight.append(way)
+                    kind, target = fn.anchor
+                    self.room.anchors.append({"kind": kind, "footprint": [x0, x1, z0, z1], "way": way,
+                                              "approach": ((way[0] + way[1]) / 2, FLOOR, (way[2] + way[3]) / 2),
+                                              "target": tuple(r @ target + origin)})
                 self.taken.append([x0, x1, z0, z1])
                 self.tight.append([x0, x1, z0, z1])
                 if block:
@@ -431,13 +492,60 @@ class Fitter:
                 return True
         return False
 
+    def area(self, r, origin, q):
+        pts = np.array([r @ [x, 0, z] + origin for x in q[:2] for z in q[2:]])
+        return [float(v) for v in (pts[:, 0].min(), pts[:, 0].max(), pts[:, 2].min(), pts[:, 2].max())]
+
+    def free(self, a):
+        inside = a[0] >= -self.hx - 0.01 and a[1] <= self.hx + 0.01 and a[2] >= -self.hz - 0.01 and a[3] <= self.hz + 0.01
+        return inside and not any(a[0] < t[1] - 0.01 and a[1] > t[0] + 0.01 and a[2] < t[3] - 0.01 and a[3] > t[2] + 0.01
+                                  for t in self.solid)
+
+    def place(self, piece, front=False):
+        """The piece, else its other form (a bed turned along the wall)."""
+        fn, width, depth, sides, tall = piece
+        forms = [(fn, width, depth)] + ([fn.alt] if hasattr(fn, "alt") else [])
+        sides = (*sides, "front") if front else sides
+        tries = (self.taken, self.tight) if front else (self.taken,)
+        # a bed or a trade may take the way through, never the entry or the stair
+        if front and getattr(fn, "goods", None) is None and fn.__qualname__.split(".")[0] in ("bed", "loom", "workbench", "dining"):
+            tries = (*tries, self.solid + self.taken[:self.entry])
+        if not any(self.put(f, w, d, sides, tall, taken=t) for t in tries for f, w, d in forms):
+            return False
+        if tall:
+            self.room.high.append(self.solid[-1])
+        return True
+
+    def ledge(self, fn):
+        """What has no floor left goes, smaller, on a bracket shelf above the others."""
+        name = fn.__qualname__.split(".")[0]
+        goods = getattr(fn, "goods", None)
+        if goods is None and name not in ("plant", "basket", "barrel", "chest"):
+            return False
+
+        def shelf(p, rng, at):
+            y = at[1]
+            board(p, (0, y - 0.012, 0.1), (0.46, 0.025, 0.2))
+            for x in (-0.18, 0.18):
+                board(p, (x, y - 0.07, 0.04), (0.03, 0.1, 0.07), DARK)
+            q = Piece()
+            if goods:
+                shelves(goods, 0.46, (0.0,), bare=True)(q, rng)
+                s, drop = 1.0, 0.0125
+            else:
+                fn(q, rng)
+                s, drop = 0.55, FLOOR
+            for mesh in (q.o, q.f):
+                mesh.parts = [((part[0] - [0, drop, 0]) * s + [0, y, 0], *part[1:]) for part in mesh.parts]
+            p.stamp(q, (0, 0, 0))
+        return self.hang(shelf, 0.48, 0.96, ("back", "left", "right", "front"))
+
     def again(self, left):
-        """What found no place: the front wall too, then past the slimmer ways."""
-        for fn, width, depth, sides, tall in left:
-            if not any(self.put(fn, width, depth, (*sides, "front"), tall, taken=t) for t in (self.taken, self.tight)):
-                self.room.missed.append(getattr(fn, "__qualname__", "?").split(".")[0])
-            elif tall:
-                self.room.high.append(self.taken[-1])
+        """What found no place: the front wall and the slimmer ways, a wall shelf,
+        else the floor above (room.overflow)."""
+        for piece in left:
+            if not (self.place(piece, front=True) or self.ledge(piece[0])):
+                self.room.overflow.append(piece)
 
     def hang(self, fn, width, y=1.02, walls=("back", "left", "right")):
         """Something flat on a free stretch of wall, above the furniture."""
@@ -482,10 +590,17 @@ def clocks(n):
 
 def drying(room, kinds, z=None):
     z = -room.hz + 0.45 if z is None else z
-    room.rail(-room.hx, room.hx, z)
+    # the pole stops where the stair begins, or it would bar the flight
+    left, right = -room.hx, room.hx
+    for x0, x1, z0, z1 in (room.stair["taken"] if room.stair else ()):
+        if z0 < z < z1:
+            left, right = (left, min(right, x0)) if x0 + x1 > 0 else (max(left, x1), right)
+    room.rail(left, right, z)
     n = int(1.3 * room.hx / 0.17)
+    step = min(0.17, (right - left - 0.1) / n)
     for k in range(n):
-        kit.bunch(room.p, room.rng, (-(n - 1) * 0.085 + k * 0.17, room.height - 0.14, z), kinds[k % len(kinds)])
+        kit.bunch(room.p, room.rng, ((left + right) / 2 - (n - 1) * step / 2 + k * step, room.height - 0.14, z),
+                  kinds[k % len(kinds)])
 
 
 # (floor, household (its walls: joinery.STYLES), [(piece, width, depth, walls, tall)], [wall decorations], drying, rug colours)
@@ -508,7 +623,7 @@ HOMES = {
             (barrel, 0.38, 0.38, B, False), (basket("yarn"), 0.32, 0.32, F, False)],
             [pictures(1)], ("herbs",), ["#6f9a58", "#f2d58a", "#e9a79a"]),
         ("plank", "painter", [
-            (bed("#5d86a8"), 0.56, 0.93, L, False), (easel, 0.44, 0.34, B, True), (workbench("leather"), 0.82, 0.36, B, False),
+            (bed("#5d86a8"), *BED, L, False), (easel, 0.44, 0.34, B, True), (workbench("leather"), 0.82, 0.36, B, False),
             (shelves("pots"), 0.66, 0.21, R, True), (chest, 0.48, 0.3, R, False), (plant, 0.28, 0.28, F, False)],
             [pictures(4)], (), ["#e0a043", "#8f6a9c", "#e8cfa0"])],
     "h_narrow": [
@@ -523,8 +638,8 @@ HOMES = {
             [pictures(2)], (), ["#8f4f5a", "#d9a860", "#e8cfa0"])],
     "h_thatch_a": [
         ("plank", "granny", [
-            (hearth(1.55), 0.8, 0.36, B, True), (bed(), 0.56, 0.93, L, False), (shelves("plates"), 0.66, 0.21, R, True),
-            (dining(), 1.02, 0.45, R, False), (chest, 0.48, 0.3, B, False), (basket("apples"), 0.32, 0.32, F, False)],
+            (hearth(1.55), 0.8, 0.36, B, True), (bed(), *BED, L, False), (shelves("plates"), 0.66, 0.21, R, True),
+            (dining(), 1.14, 0.47, R, False), (chest, 0.48, 0.3, B, False), (basket("apples"), 0.32, 0.32, F, False)],
             [pictures(2)], ("onion", "garlic"), ["#b9654f", "#e8cfa0", "#6f8f86"]),
         ("flag", "potter", [
             (hearth(1.55, False), 0.8, 0.36, B, True), (wheel, 0.55, 0.4, L, False), (shelves("pots"), 0.66, 0.21, R, True),
@@ -533,9 +648,9 @@ HOMES = {
             [pictures(1)], (), ["#8a6a5a", "#d9c0a0"])],
     "h_thatch_b": [
         ("plank", "weaver", [
-            (loom, 0.74, 0.44, B, True), (shelves("cloth"), 0.66, 0.21, L, True), (bed("#8f6a9c"), 0.56, 0.93, R, False),
+            (loom, 0.74, 0.44, B, True), (shelves("cloth"), 0.66, 0.21, L, True), (bed("#8f6a9c"), *BED, R, False),
             (basket("yarn"), 0.32, 0.32, B, False), (basket("yarn"), 0.32, 0.32, L, False), (chest, 0.48, 0.3, F, False),
-            (dining(), 1.02, 0.45, B, False)],
+            (dining(), 1.14, 0.47, B, False)],
             [pictures(2)], ("herbs",), ["#8f6a9c", "#e8cfa0", "#6f9a58"]),
         ("plank", "joiner", [
             (workbench("wood"), 0.82, 0.48, B, False), (workbench("wood"), 0.82, 0.48, L, False),
@@ -543,19 +658,19 @@ HOMES = {
             (cradle, 0.45, 0.55, F, False)],
             [clocks(1), pictures(1)], (), [])],
     "h_tall": [("plank", "clock", [
-        (clock, 0.28, 0.2, B, True), (workbench("clock"), 0.82, 0.36, B, False), (bed("#e0a043"), 0.56, 0.93, L, False),
+        (clock, 0.28, 0.2, B, True), (workbench("clock"), 0.82, 0.36, B, False), (bed("#e0a043"), *BED, L, False),
         (shelves("books"), 0.66, 0.21, R, True), (clock, 0.28, 0.2, R, True), (chest, 0.48, 0.3, F, False)],
         [clocks(6)], (), ["#8f4f5a", "#d9a860", "#4f5a8f"])],
     "h_long": [("plank", "nanny", [
-        (bed("#c8574a"), 0.56, 0.93, ("back",), False), (bed("#5d86a8"), 0.56, 0.93, ("back",), False),
-        (bed("#6f9a58"), 0.56, 0.93, ("back",), False), (hearth(1.55), 0.8, 0.36, L, True),
+        (bed("#c8574a"), *BED, ("back",), False), (bed("#5d86a8"), *BED, ("back",), False),
+        (bed("#6f9a58"), *BED, ("back",), False), (hearth(1.55), 0.8, 0.36, L, True),
         (shelves("books"), 0.66, 0.21, R, True), (cradle, 0.45, 0.55, R, False), (chest, 0.48, 0.3, F, False),
-        (dining(False, "cake"), 1.02, 0.45, F, False)],
+        (dining(False, "cake"), 1.14, 0.47, F, False)],
         [pictures(3)], (), ["#e0a043", "#fbf0dc", "#5d86a8", "#fbf0dc"])],
     "h_ell": [("flag", "cook", [
-        (hearth(1.55), 0.8, 0.36, B, True), (shelves("plates"), 0.66, 0.21, B, True), (dining(), 1.02, 0.45, L, False),
+        (hearth(1.55), 0.8, 0.36, B, True), (shelves("plates"), 0.66, 0.21, B, True), (dining(), 1.14, 0.47, L, False),
         (shelves("cheese"), 0.66, 0.21, R, True), (barrel, 0.38, 0.38, R, False), (basket("apples"), 0.32, 0.32, F, False),
-        (bed("#6f9a58"), 0.56, 0.93, R, False), (chest, 0.48, 0.3, B, False)],
+        (bed("#6f9a58"), *BED, R, False), (chest, 0.48, 0.3, B, False)],
         [pictures(2)], ("onion", "garlic", "herbs"), ["#b9654f", "#e8cfa0", "#b9654f"])],
     "h_tower": [("flag", "clock", [
         (workbench("clock"), 0.82, 0.36, B, False), (shelves("books"), 0.66, 0.21, L, True),
@@ -567,8 +682,8 @@ HOMES = {
         (basket("wool"), 0.32, 0.32, B, False), (chest, 0.48, 0.3, F, False)],
         [], ("onion", "garlic"), [])],
     "h_stone": [("flag", "shepherd", [
-        (hearth(1.55), 0.8, 0.36, B, True), (bed("#e8cfa0"), 0.56, 0.93, L, False), (shelves("cheese"), 0.66, 0.21, R, True),
-        (basket("wool"), 0.32, 0.32, B, False), (basket("wool"), 0.32, 0.32, R, False), (dining(), 1.02, 0.45, R, False),
+        (hearth(1.55), 0.8, 0.36, B, True), (bed("#e8cfa0"), *BED, L, False), (shelves("cheese"), 0.66, 0.21, R, True),
+        (basket("wool"), 0.32, 0.32, B, False), (basket("wool"), 0.32, 0.32, R, False), (dining(), 1.14, 0.47, R, False),
         (barrel, 0.38, 0.38, F, False), (chest, 0.48, 0.3, F, False)],
         [pictures(1), clocks(1)], ("garlic", "herbs"), ["#d9cdb8", "#8a7a6a", "#d9cdb8"])],
 }
@@ -578,7 +693,7 @@ def furnish(room, rng, name, k):
     import upstairs  # upstairs imports this module
 
     floor, _, pieces, walls, herbs, rug = HOMES[name][k]
-    room.rng, room.hung, room.high, room.missed = rng, [], [], []
+    room.rng, room.hung, room.high, room.missed, room.overflow = rng, [], [], [], []
     room.shell(rng, floor)
     fit = Fitter(room)
     if room.stair:
@@ -588,14 +703,14 @@ def furnish(room, rng, name, k):
         fit.tight += [list(r) for r in room.stair["taken"]]
         fit.tight += upstairs.corridor(foot[0], foot[2], 0.25)
         room.high += [list(r) for r in room.stair["taken"]]
-    left = []
-    for piece in pieces:
-        fn, width, depth, sides, tall = piece
-        if not fit.put(fn, width, depth, sides, tall):
-            left.append(piece)
-        elif tall:
-            room.high.append(fit.taken[-1])
-    fit.again(left)
+        fit.solid += [list(r) for r in room.stair["taken"]]
+    # hearth and beds first, then the table, the trade, the rest
+    rank = {"hearth": 0, "bed": 1, "dining": 2, "workbench": 3, "loom": 3, "counter": 3, "easel": 3, "wheel": 3,
+            "shelves": 4}
+    pieces = sorted(pieces, key=lambda q: rank.get(q[0].__qualname__.split(".")[0], 5))
+    fit.again([piece for piece in pieces if not fit.place(piece)])
+    if not room.stair or room.stair["kind"] == "loft":  # no storey to take the rest
+        room.missed += [q[0].__qualname__.split(".")[0] for q in room.overflow]
     for decorate in walls:
         decorate(fit)
     if herbs:

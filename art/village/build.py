@@ -31,6 +31,7 @@ import folk
 import houses
 import coplanar
 import hidden
+import homes
 import interiors
 from jobs import parallel
 import simplify
@@ -1045,6 +1046,8 @@ def modules():
         add("door_" + name, lambda lod, a=(near, far): a[lod].leaf, near=6.0)
         add("backs_" + name, lambda lod, b=furnished(name)["backs"]: b, far=False, shadow=False, near=6.0)
     add("mill_wheel", houses.mill_wheel, cluster=False, shadow=False, near=14.0)
+    for tool, model in homes.TOOLS.items():  # never clustered: each one can be taken
+        add(tool, single(lambda p, lod, f=model: f(p)), far=False, shadow=False, sight=14, near=6.0, cluster=False)
     for name, seed, colours, kind in (("stall_fruit", 2, ("#e8705f", "#fbf0dc"), "fruit"),
                                       ("stall_veg", 6, ("#7ba85a", "#f4e6b8"), "veg"),
                                       ("stall_potion", 8, ("#8a78b8", "#f0dff0"), "potion")):
@@ -1235,6 +1238,11 @@ def scatter():
             q = rot_y(yaw) @ [hx, 0, hz]
             put("door_" + name, x + q[0], z + q[2], yaw + face, 1.0, y)
             put("backs_" + name, x, z, yaw, 1.0, y)
+            # in the order of rooms(), which names each instance
+            k = len(out["door_" + name]) - 1
+            for tool, at, turn in furnished(name)["rooms"][k].tools:
+                wx, wy, wz = rot_y(yaw) @ at + [x, y, z]
+                put(tool, float(wx), float(wz), yaw + turn, 1.0, float(wy))
     put("mill_wheel", -13.1, float(stream_z(-13.1)) + 0.75, 0.0, 1.0, 0.62)
     put("stall_fruit", 5.7, -4.6, W, y=0)
     put("stall_veg", 6.1, -1.9, W + 0.15, y=0)
@@ -1484,7 +1492,7 @@ def lighten(name, b):
         return coplanar.clip(b)
     far = "_lod1" in name
     module = name.rsplit("_", 2)[0]
-    if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel")):
+    if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel", "tool_")):
         if name.startswith("in_"):
             lo, hi = b[0].min(0), b[0].max(0)
             xs, zs = (np.linspace(lo[a] + 0.33, hi[a] - 0.33, 4) for a in (0, 2))
@@ -1559,7 +1567,7 @@ def emit(name, level, piece, occlusion):
 def rooms(boxes, only=None):
     """`interiors` of placement.json. World coordinates, except the mesh, which
     is in the frame of its house (`transform`). `boxes` is the collision list."""
-    out, first, seen = [], 0, {}
+    out, first, seen, tools = [], 0, {}, {}
     places = PLACES if only is None else [p for p in PLACES if p[0] == only]
     for name, x, y, z, yaw in places:
         count = len(houses.footprints(SPECS[name]))
@@ -1634,6 +1642,15 @@ def rooms(boxes, only=None):
                           walls + [box(*b) for b in room.blocks]},
         })
         out[-1].update(levels=[floors.ground_level(out[-1])], stairs=[])
+        # where the hero comes to a bed or a table, and the tools that can be taken
+        out[-1]["anchors"] = [{"id": f"{label_}/{a['kind']}/{i}", "kind": a["kind"], "level": a.get("level", 0),
+                               "approach": world(*a["approach"]), "target": world(*a["target"])}
+                              for i, a in enumerate(room.anchors)]
+        out[-1]["tools"] = []
+        for i, (tool, at, turn) in enumerate(room.tools):
+            tools[tool] = tools.get(tool, -1) + 1
+            out[-1]["tools"].append({"id": f"{label_}/tool/{i}", "module": tool, "instance": tools[tool],
+                                     "position": world(*at), "yaw": round(yaw + turn, 4)})
         up = room.upper
         if not up:
             continue
