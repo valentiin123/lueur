@@ -63,3 +63,4 @@ Ce document prime sur le cahier des charges quand ils se contredisent.
 ## Ajouts du 01/01 (soir)
 - Couleurs : exploiter réellement toute la gamme Display P3 ; bien prendre en charge le HDR (HDR10).
 - Mixage : les pas (herbe comprise) et les autres bruitages sont bien trop forts par rapport à la musique.
+- Grimpe (accord du 01/01) : les bras peuvent s’étirer jusqu’à environ 1,7 fois, seulement pendant la grimpe.
