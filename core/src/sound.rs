@@ -75,8 +75,8 @@ pub struct Scene<'a> {
     pub forest_at: &'a dyn Fn(f32, f32) -> f32,
     /// Metres outside the village square, 0 inside.
     pub outside: f32,
-    /// How far the evening has gone (lanterns given their glows), 0 to 1.
-    pub evening: f32,
+    /// Night, 0 to 1: plays the night theme. 0 until the game has a time of day.
+    pub night: f32,
 }
 
 /// Seconds for the zone weights to cover 63 % of a change.
@@ -226,7 +226,7 @@ fn zones(s: &Scene, water: Option<V3>) -> [f32; 4] {
     }
     let forest = smoothstep(0.05, 0.6, cover) * (1.0 - village) * (1.0 - water);
     let rest = 1.0 - water - forest;
-    let night = s.evening.clamp(0.0, 1.0);
+    let night = s.night.clamp(0.0, 1.0);
     [rest * (1.0 - night), forest, water, rest * night]
 }
 
@@ -253,7 +253,7 @@ mod tests {
         let dry = |_: f32, _: f32| false;
         s.step(1.0 / 60.0, Scene { at: [0.0; 3], yaw: 0.0, eye: [0.0; 3], speed, planted, surface, indoors: 0.0,
             hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3], water_at: &dry,
-            forest_at: &|_, _| 0.0, outside: 0.0, evening: 0.0 })
+            forest_at: &|_, _| 0.0, outside: 0.0, night: 0.0 })
     }
 
     fn kinds(f: &Frame) -> Vec<u32> {
@@ -274,13 +274,13 @@ mod tests {
 
     /// Runs `seconds` at one place; returns the last music levels and the
     /// largest change of a level between two frames.
-    fn stay(s: &mut Sound, seconds: f32, outside: f32, forest: f32, water: bool, evening: f32) -> ([f32; 4], f32) {
+    fn stay(s: &mut Sound, seconds: f32, outside: f32, forest: f32, water: bool, night: f32) -> ([f32; 4], f32) {
         let (mut last, mut jump) = (None::<[f32; 4]>, 0.0f32);
         for _ in 0..(seconds * 60.0) as u32 {
             let mut doors = std::iter::empty();
             let music = s.step(1.0 / 60.0, Scene { at: [0.0; 3], yaw: 0.0, eye: [0.0; 3], speed: 1.0, planted: [true; 2],
                 surface: 0, indoors: 0.0, hearth: None, room: None, doors: &mut doors, door_at: &|_| [0.0; 3],
-                water_at: &|_, _| water, forest_at: &|_, _| forest, outside, evening }).music;
+                water_at: &|_, _| water, forest_at: &|_, _| forest, outside, night }).music;
             if let Some(last) = last {
                 jump = (0..4).fold(jump, |j, i| j.max((music[i] - last[i]).abs()));
             }
@@ -295,10 +295,10 @@ mod tests {
 
     #[test]
     fn each_place_has_its_theme() {
-        for (outside, forest, water, evening, theme) in
+        for (outside, forest, water, night, theme) in
             [(0.0, 1.0, false, 0.0, 0), (60.0, 1.0, false, 0.0, 1), (60.0, 0.0, true, 0.0, 2), (0.0, 0.0, false, 1.0, 3)]
         {
-            let (m, _) = stay(&mut Sound::default(), 1.0, outside, forest, water, evening);
+            let (m, _) = stay(&mut Sound::default(), 1.0, outside, forest, water, night);
             assert!(m[theme] > 0.99, "{theme}: {m:?}");
             assert!((power(m) - 1.0).abs() < 0.01);
         }

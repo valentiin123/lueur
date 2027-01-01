@@ -1,3 +1,5 @@
+> Abandonné le 01/01/2027 : aucun objectif de jeu (`docs/02-feuille-de-route.md`). Gardé pour l'historique.
+
 # Première tranche de jeu : les lueurs du soir
 
 Écrit avant le code. Proposition, jamais essayée sur iPhone. Revue après le retour du 27/12 : `jeu-v2.md` prime (récompense, première minute, dessin).
