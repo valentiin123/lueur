@@ -88,3 +88,4 @@
 | Houpin : foulard noué ou balai présentés (08-creations/accessoires/houpin-options.png) | attend le choix de Valentin | Valentin |
 | Mixage : musique devant, pas environ 20 dB dessous (07-etudes/audio-01-musique-muette.patch) | correctif prêt, non compilé ni écouté ; à intégrer | intégrateur |
 | Grimpe aux arbres, bras étirables (accord du 01/01) | lancée : deleg_0493a12c (code/grimpe) ; tables après code/interieurs | 1 agent |
+| Démarrage 07 porté (08-creations/demarrage), non compilé | relecture et intégration : deleg_ef10f56d (code/demarrage) | 1 agent |
