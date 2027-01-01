@@ -75,3 +75,6 @@
 | 0.27.0 (build 27, 5d6dfa5) livrée dans `04-builds`, non essayée sur iPhone ; lapins peu lisibles dans l'herbe, chevreuils petits (docs/tech/relecture-027.md) | à essayer par Valentin |
 | 0.26.0 (26) : habitants à accessoires, animaux de la forêt, décor corrigé | livrée (3a25dc8, run 52276107566), non essayée sur iPhone ; images de référence iphone, ipad, square, meadow refaites (nouveau village) ; restent : points dans les murs 916 contre 656, plusieurs accessoires non reconnaissables sur les images de la CI, surface brune de la boulangerie non retrouvée, corrections de livraison non relues | terminé |
 | 0.25.0 (25) : contrôles, Pomplis, jeu et son, mémoire, essai exposition MetalFX ; halo des habitants blanc tiède ; indoor_view bloquant (décor exclu) | livrée (c0ddd0a, run 52226060174), non essayée sur iPhone ; référence square et shaders de référence refaits (changements voulus), seuils inchangés | terminé |
+| Feuille de route du 01/01 (docs/02-feuille-de-route.md) : plus aucun objectif, corrections, mouvements, lumière et ciel, monde, tank à part | consignée ; études puis développement à lancer | |
+| Historique GitHub : retirer adresse e-mail personnelle et messages recopiés | à lancer avant les agents qui codent | |
+| Montrer les propositions pas encore validées | à présenter | |
