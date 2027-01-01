@@ -28,6 +28,12 @@ instances dans `main`, `"tool_"` exclu du nettoyage des faces, `anchors` et `too
 `pegs_and_tools` change aussi le râtelier du moulin (la fonction `mill` n'est pas touchée).
 
 ## Reste
-Escaliers de 0,66 m (potions, fleuriste, tour), bar de l'auberge, tables de l'auberge sans ancre, tables
-rondes sans ancre, couette non séparée, râteliers muraux de `joinery`, pelle et balai encore fixes, outils
-sans l'éclairage cuit de la pièce.
+`test_interiors.py` échoue encore (6 fautes, aucune retirée du test) :
+- `h_long` : le métier à tisser de l'étage, présent avant, n'a plus de place (6 lits et une table posés). À corriger avant fusion.
+- `h_stone` : un lit et la table du rez-de-chaussée (absents avant aussi).
+- `h_flower` (peintre) : un chevalet et l'établi (rez-de-chaussée, absents avant aussi).
+
+Aussi : un métier sans mur libre passe devant une fenêtre ; décor mural au-dessus de l'escalier du salon de thé ;
+escaliers de 0,66 m (potions, fleuriste, tour) ; bar de l'auberge ; tables rondes et de l'auberge sans ancre ;
+couette non séparée ; râteliers de `joinery`, pelle et balai fixes ; outils sans l'éclairage cuit de la pièce.
+Non lancés : `build.py` complet, `check.py`, tests Rust.

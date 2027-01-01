@@ -430,6 +430,7 @@ class Fitter:
                       [min(dx, 0) - 0.24, max(dx, 0) + 0.24, -0.12, room.hz - 0.8]]  # and on to the middle
         self.solid = []  # furniture and stairs: what an approach may not cross
         self.entry = 1   # how many of the first `taken` are the way in
+        self.ways = []   # free sides of the beds and tables already placed
         # the same with slimmer ways, only for what finds no place otherwise
         self.tight = [[dx - dw / 2 - 0.1, dx + dw / 2 + 0.1, room.hz - 0.85, room.hz], list(self.taken[1])]
 
@@ -479,6 +480,7 @@ class Fitter:
                 if getattr(fn, "keep", False):
                     self.room.keep.append([x0, x1, z0, z1])
                 if way:
+                    self.ways.append(way)
                     self.taken.append(way)
                     self.tight.append(way)
                     kind, target = fn.anchor
@@ -509,8 +511,10 @@ class Fitter:
         tries = (self.taken, self.tight) if front else (self.taken,)
         # a bed or a trade may take the way through, never the entry or the stair
         if front and getattr(fn, "goods", None) is None and fn.__qualname__.split(".")[0] in ("bed", "loom", "workbench", "dining"):
-            tries = (*tries, self.solid + self.taken[:self.entry])
-        if not any(self.put(f, w, d, sides, tall, taken=t) for t in tries for f, w, d in forms):
+            tries = (*tries, self.solid + self.ways + self.taken[:self.entry])
+        # a loom with no windowless wall left stands before a window rather than vanish
+        blind = (tall, False) if front and fn.__qualname__ == "loom" else (tall,)
+        if not any(self.put(f, w, d, sides, high, taken=t) for high in blind for t in tries for f, w, d in forms):
             return False
         if tall:
             self.room.high.append(self.solid[-1])
@@ -539,6 +543,13 @@ class Fitter:
                 mesh.parts = [((part[0] - [0, drop, 0]) * s + [0, y, 0], *part[1:]) for part in mesh.parts]
             p.stamp(q, (0, 0, 0))
         return self.hang(shelf, 0.48, 0.96, ("back", "left", "right", "front"))
+
+    def fill(self, pieces):
+        """In order; what must stand on the floor gets its second try at once,
+        before baskets and chests take the room it needs."""
+        big = ("bed", "loom")
+        self.again([p for p in pieces if not (self.place(p) or (p[0].__qualname__.split(".")[0] in big
+                                                                and self.place(p, front=True)))])
 
     def again(self, left):
         """What found no place: the front wall and the slimmer ways, a wall shelf,
@@ -708,7 +719,7 @@ def furnish(room, rng, name, k):
     rank = {"hearth": 0, "bed": 1, "dining": 2, "workbench": 3, "loom": 3, "counter": 3, "easel": 3, "wheel": 3,
             "shelves": 4}
     pieces = sorted(pieces, key=lambda q: rank.get(q[0].__qualname__.split(".")[0], 5))
-    fit.again([piece for piece in pieces if not fit.place(piece)])
+    fit.fill(pieces)
     if not room.stair or room.stair["kind"] == "loft":  # no storey to take the rest
         room.missed += [q[0].__qualname__.split(".")[0] for q in room.overflow]
     for decorate in walls:

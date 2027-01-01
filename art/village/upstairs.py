@@ -346,7 +346,7 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     fit.solid = [list(r) for r in got["holes"] + got["rails"] + [got["arrive"]]]
     fit.entry = 0    # the way up is the arrival, already solid
     # then what the floor below had no room for
-    fit.again([piece for piece in list(pieces) + room.overflow if not fit.place(piece)])
+    fit.fill(sorted(list(pieces) + room.overflow, key=lambda q: q[0].__qualname__.split(".")[0] != "bed"))
     up.missed += [q[0].__qualname__.split(".")[0] for q in up.overflow]
     if up.missed:
         print("upstairs: no room for %s" % ", ".join(up.missed))

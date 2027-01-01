@@ -11,6 +11,7 @@ import sys
 import numpy as np
 
 import build
+import homes
 import houses
 import interiors
 import upstairs
@@ -89,6 +90,15 @@ def check(name, k):
     for a, ok in zip(ground, reachable(room, [(a["approach"][0], a["approach"][2]) for a in ground])):
         if not ok:
             faults.append("%s not reached from the door" % a["kind"])
+    listed = [q[0] for q in homes.HOMES.get(name, [([], [], [])] * 2)[k][2]] if name not in interiors.BUILDERS else []
+    if name in upstairs.PLANS and name != "h_barn":
+        listed += [q[0] for q in upstairs.upstairs_list(name, k)[2]]
+    want = sum(f.__qualname__.split(".")[0] == "bed" for f in listed)
+    got = sum(a["kind"] == "bed" for a in room.anchors)
+    if got < want:
+        faults.append("%d of %d beds placed" % (got, want))
+    for gone in room.missed + ((room.upper or {}).get("missed") or []):
+        faults.append("no room for " + gone)
     tris = sum(len(p[-1].reshape(-1, 3)) for m in (room.p.o, room.p.f) for p in m.parts)
     print(name, k, "beds", sum(a["kind"] == "bed" for a in room.anchors), "tables",
           sum(a["kind"] == "table" for a in room.anchors), "tools", len(room.tools), "tris", tris,
