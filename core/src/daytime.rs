@@ -188,6 +188,16 @@ pub fn hour(start: f32, day_minutes: f32, seconds: f32) -> f32 {
     (start + passed).rem_euclid(24.0)
 }
 
+/// How far into the night the music is, 0 to 1: the evening theme comes in from
+/// 18:30 to 19:54 and leaves from 04:42 to 05:54. 0 at the dusk the game opens on.
+pub fn nightness(hour: f32) -> f32 {
+    let ramp = |from: f32, to: f32| {
+        let x = ((hour - from) / (to - from)).clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    if hour < 12.0 { 1.0 - ramp(4.7, 5.9) } else { ramp(18.5, 19.9) }
+}
+
 /// The three skies the renderer keeps: shown, next, and the one being baked.
 /// Returns them with their slot and how far the fade from the first to the
 /// second is. Slots are counted in game minutes from the dusk.
@@ -235,6 +245,13 @@ mod tests {
             }
             assert!(light_at(a)[1] > -0.02, "light from below at {a}");
         }
+    }
+
+    #[test]
+    fn the_evening_theme_follows_the_hour() {
+        assert_eq!([DUSK_HOUR, 12.0, 23.0, 2.0].map(nightness), [0.0, 0.0, 1.0, 1.0]);
+        assert!(nightness(19.2) > 0.0 && nightness(19.2) < 1.0);
+        assert!((0..24 * 60).all(|m| (nightness(m as f32 / 60.0) - nightness((m + 1) as f32 % 1440.0 / 60.0)).abs() < 0.03));
     }
 
     #[test]

@@ -11,6 +11,10 @@ Première tranche : table des moments, ciel, soleil. Swift et Metal **non compil
 - Ciel (`SkyCycle.swift`) : trois panoramas. Un ciel toutes les 8 s, cuit en 64 tuiles, fondu en 32 pas avec leurs mips. Lecture par pixel inchangée. Mémoire **+22 Mo** (calculé).
 - Écartés : ciel recuit d'un coup (à-coup), lecture de deux panoramas par pixel (coût sur tout le ciel et la brume).
 
+## Son (audit-09)
+
+Le thème du soir suit l'heure (`daytime::nightness` : monte de 18 h 30 à 19 h 54, redescend de 4 h 42 à 5 h 54), plus les lueurs. À la fusion avec `code/sans-objectifs`, dans `core/ffi/src/sound.rs`, garder leur version et remplacer `night: 0.0,` par `night: game.night(),` (leur champ `evening` s'appelle `night`). `Game::night()` et `daytime::nightness` viennent de cette branche.
+
 ## Avant / après attendu
 
 | Poste | Avant | Après (estimé, non mesuré) |

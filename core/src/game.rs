@@ -344,6 +344,11 @@ impl Game {
         (self.near_key, self.far_key) = (0, 0);
     }
 
+    /// How far into the night the hour is, for the music (`daytime::nightness`).
+    pub fn night(&self) -> f32 {
+        daytime::nightness(daytime::hour(self.settings.start_hour, self.settings.day_minutes, self.time))
+    }
+
     /// Eye of the last frame.
     pub fn last_eye(&self) -> Option<V3> {
         self.previous.map(|p| p.1)

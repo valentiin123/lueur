@@ -46,7 +46,7 @@ pub unsafe extern "C" fn noolume_sound(h: *mut Handle, dt: f32) -> Frame {
         water_at: &water,
         forest_at: &forest,
         outside: site.map_or(f32::MAX, |v| v.outside(x, z)),
-        evening: h.glows.as_ref().map_or(0.0, |g| g.evening()),
+        evening: game.night(),
     };
     h.sound.step(dt, scene)
 }
