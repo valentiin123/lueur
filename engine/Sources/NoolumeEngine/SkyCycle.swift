@@ -52,7 +52,8 @@ final class SkyCycle {
 
     func encode(into commands: MTLCommandBuffer, _ frame: NoolumeFrame) throws {
         let (a, b, c) = frame.sky
-        if let old = slot, frame.sky_slot != old, frame.sky_slot == (old + 1) % 180   // 24 h of 8 minutes {
+        // 180: the slots of 8 game minutes in 24 h.
+        if let old = slot, frame.sky_slot != old, frame.sky_slot == (old + 1) % 180 {
             // Finish what is left, then the next sky is the shown one.
             if baked < SkyCycle.tiles { try bake(commands, into: baking, b, tiles: baked..<SkyCycle.tiles) }
             if faded < 1 { try blend(commands, alpha: 1) }

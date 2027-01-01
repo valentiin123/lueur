@@ -500,8 +500,6 @@ public final class Renderer {
         let scene: Pipelines
     }
 
-    /// Air and clouds, computed once: the sun of the game does not move.
-
     private static func compile(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Compiled {
         func function(_ name: String) throws -> MTLFunction {
             guard let f = library.makeFunction(name: name) else { throw EngineError("missing shader \(name)") }
