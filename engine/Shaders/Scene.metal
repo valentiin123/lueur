@@ -167,9 +167,22 @@ static float cloud_shade(float3 world, constant Uniforms &u, texture2d<float> no
     return 1.0 - smoothstep(0.50, 0.70, c) * 0.55;
 }
 
+// Depth (NDC) gained per texture coordinate along the receiving plane of
+// normal `n`, for an orthographic light matrix: each PCF read then compares
+// with the depth of the plane where it reads.
+static float2 receiver_slope(float4x4 m, float3 n) {
+    float3 x = float3(m[0][0], m[1][0], m[2][0]), y = float3(m[0][1], m[1][1], m[2][1]);
+    float3 z = float3(m[0][2], m[1][2], m[2][2]);   // away from the sun
+    float facing = min(dot(n, z), -0.15 * length(z));
+    float2 ndc = -float2(dot(n, x) / dot(x, x), dot(n, y) / dot(y, y)) * dot(z, z) / facing;
+    return ndc * float2(2.0, -2.0);
+}
+
+// `tight`: a receiver that is exactly its own caster (ground, grass): 3 cm of
+// bias instead of 22, so that shadows touch the foot of what casts them.
 static float shadow_at(float3 world, float3 n, constant Uniforms &u,
-                       depth2d<float> near, depth2d<float> far) {
-    float4 p = u.shadowNear * float4(world + n * 0.07, 1);
+                       depth2d<float> near, depth2d<float> far, bool tight = false) {
+    float4 p = u.shadowNear * float4(world + n * (tight ? 0.02 : 0.07), 1);
     // The map is a quarter wider than what it shows and centred near the
     // focus, not on it (`core/src/game.rs`): the fade stays around the focus.
     float edge = max(abs(p.x - u.detail.y), abs(p.y - u.detail.z)) * 1.25;
@@ -178,11 +191,19 @@ static float shadow_at(float3 world, float3 n, constant Uniforms &u,
     if (out < 1.0) {
         float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
         float texel = 1.0 / near.get_width();
-        lit = near.sample_compare(compare, uv, p.z - 0.00025) * 2.0;
-        lit += near.sample_compare(compare, uv + float2(1.4, 0.5) * texel, p.z - 0.00025);
-        lit += near.sample_compare(compare, uv + float2(-1.4, -0.5) * texel, p.z - 0.00025);
-        lit += near.sample_compare(compare, uv + float2(-0.5, 1.4) * texel, p.z - 0.00025);
-        lit += near.sample_compare(compare, uv + float2(0.5, -1.4) * texel, p.z - 0.00025);
+        float2 slope = 0.0;
+        float bias = 0.00025;
+        if (tight) {
+            float4x4 m = u.shadowNear;
+            slope = receiver_slope(m, n);
+            bias = 0.03 * length(float3(m[0][2], m[1][2], m[2][2]));
+        }
+        float z = p.z - bias;
+        lit = near.sample_compare(compare, uv, z) * 2.0;
+        lit += near.sample_compare(compare, uv + float2(1.4, 0.5) * texel, z + dot(slope, float2(1.4, 0.5) * texel));
+        lit += near.sample_compare(compare, uv + float2(-1.4, -0.5) * texel, z + dot(slope, float2(-1.4, -0.5) * texel));
+        lit += near.sample_compare(compare, uv + float2(-0.5, 1.4) * texel, z + dot(slope, float2(-0.5, 1.4) * texel));
+        lit += near.sample_compare(compare, uv + float2(0.5, -1.4) * texel, z + dot(slope, float2(0.5, -1.4) * texel));
         lit /= 6.0;
     }
     // One cascade melts into the next, and the last one into full light.
@@ -202,8 +223,8 @@ static float shadow_at(float3 world, float3 n, constant Uniforms &u,
 // Sun left after the shadow maps and the clouds. Where the maps already give
 // nothing, the two cloud reads cannot change it (docs/tech/optim-pixels.md, A). Non compilé.
 static float sun_through(float3 world, float3 n, constant Uniforms &u,
-                         depth2d<float> near, depth2d<float> far, texture2d<float> noise) {
-    float lit = shadow_at(world, n, u, near, far);
+                         depth2d<float> near, depth2d<float> far, texture2d<float> noise, bool tight = false) {
+    float lit = shadow_at(world, n, u, near, far, tight);
     if (lit > 0.0) { lit *= cloud_shade(world, u, noise); }
     return lit;
 }
@@ -524,7 +545,7 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
     float3 bumped = normalize(n + float3(bump.x, 0, bump.y));
     // Turned from the sun past the wrap of `light_in`: no lookup.
     float lit = 0.0;
-    if (half(dot(bumped, u.sun.xyz)) + 0.12h > 0.0h) { lit = sun_through(in.world, n, u, near, far, noise); }
+    if (half(dot(bumped, u.sun.xyz)) + 0.12h > 0.0h) { lit = sun_through(in.world, n, u, near, far, noise, true); }
     float ao = (1.0 - (1.0 - smoothstep(20.0, 60.0, distance)) * (scanned ? 0.0 : 0.22)) * (1.0 - contact.x * 0.68) * cavity;
     float3 color = light_in(albedo, bumped, lit * (1.0 - contact.x * 0.45), ao,
                             indirect(in.world, n, volume, area), u);
@@ -770,7 +791,7 @@ fragment Surface grass_fragment(GrassOut in [[stage_in]], constant Uniforms &u [
                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                 texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]]) {
     float3 n = normalize(float3(in.normal));
-    float lit = shadow_at(in.world, float3(0, 1, 0), u, near, far) * float(in.cloud);
+    float lit = shadow_at(in.world, float3(0, 1, 0), u, near, far, true) * float(in.cloud);
     // Deep in the tuft less sun gets through.
     float along = float(in.shade.x);
     float direct = lit * mix(0.35, 1.0, saturate(along * 1.7)) * mix(0.55, 1.0, float(in.shade.y));
