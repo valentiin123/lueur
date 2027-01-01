@@ -189,6 +189,22 @@ Dehors inchangé aux arrondis près (bras court 4, saut 0). Traversées, immobil
 ### Relecture et correction (0.21)
 Relu par un second agent ; nombres refaits : 624, 366, géométrie 2 704 confirmés. Le retrait du recul ne regardait que le dernier pas : après une image immobile, le retour passait (89 → 125). Jugement : un aller-retour isolé de 1 à 3 cm avec une pause se voit peu (environ 0,07 % des images), mais il est corrigé car peu coûteux : la direction du dernier pas est retenue pendant une image immobile (pas ≤ 8 mm), une seule fois. Aucun état en plus, quelques opérations par pas. Essayés (mêmes lieux ; > 1 cm / retours après pause) : 5 mm 627 / 92, 7 mm 627 / 76, 8 mm 626 / 65, 10 mm 628 / 53 (au-dessus du plafond). Plafond ajouté au robot : 73 retours après pause (0.19.0). Limite : une partie des retours est seulement retardée (2 à 3 images immobiles : 539 → 585 avec > 1 cm, sonde temporaire ; au plus 3 images : 998 → 981). Non jugé à l'œil, non essayé sur iPhone.
 
+## Dehors et en pente (code/camera, 01/01/2027)
+Algorithme (audit 03, points 1 à 3) :
+- La découpe vise le torse (pieds + 0,6 m) partout, et non plus le point visé au-dessus de la tête.
+- Dehors, une seconde ligne de vue part de 0,3 m au-dessus des pieds (seuil 5 cm : le sol passe près).
+- Arbres et rochers : les formes de `world::solids` ; une ligne qui passe à moins de 1,6 m d'un tronc (houppier) ou près d'un rocher assez haut ouvre la vue. `nature_*`, `impostor` et les plantes passent par `cut_away` ; les tracés sans `discard` sont repris seulement quand la vue n'est pas ouverte.
+- Pente : hors village le sol est lu en avance (`CLIMB_AHEAD`) et à 3 points entre torse et œil ; quand le sol remonte l'œil, le regard s'incline d'autant.
+
+Coût : triangles 0 ; mémoire : les carrés de `solids` déjà gardés pour les collisions ; CPU : une marche de champ de plus dehors, un parcours des formes proches, au plus 10 lectures de `world.height` ; GPU : tant que la vue est ouverte, rochers et plantes pleines perdent le test de profondeur anticipé (non mesuré sur iPhone).
+
+Mesures (Linux, village cuit du 01/01, grille `ROBOT_CELL=0.5`, mêmes 3 839 lieux), avant → après :
+- Bas du corps masqué sans découpe, dehors : 409 → 301 vues sur 293 514 ; tête : 11 → 11. Pièces et étages : inchangés. Tous les plafonds du robot tenus.
+- Derrière 57 troncs et 5 rochers : découpe ouverte sur le torse 0 → 62 sur 62.
+- 1 865 pentes de 10 à 35° : pire écart au centre de l'écran 0,95 → 0,56 (1 = bord) ; aucune sortie, ni avant ni après. Pas de pente au-delà de 35° dans les lieux essayés.
+- Dedans : tête jamais masquée ; jambes masquées 133 vues sur 2 470, avant comme après (meubles à moins de 0,35 m devant lui). Nouveau plafond : 133.
+- Non prouvé : Swift et Metal non compilés, rien vu à l'écran ni chronométré sur iPhone ; habitants et animaux non traités.
+
 ## Critères et nombres
 Test : `robot_walks_the_cooked_village` (`core/src/robot.rs`). Il échoue si une mesure de caméra est pire que celle de `main` (mêmes lieux, mêmes images), si la caméra saute, recule brusquement ou passe sous le sol, si une valeur atteinte ci-dessous est dépassée, ou si : cellules sans retour, chutes, pièces manquées > 0 ; héros immobile > 0 ; traversées > 6 à la marche, 23 en saut. Il n'est pas lancé par la CI et se passe en silence sans `NOOLUME_VILLAGE`.
 

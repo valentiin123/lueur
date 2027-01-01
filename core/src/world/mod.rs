@@ -4,5 +4,6 @@ pub mod meadow;
 pub mod nature;
 pub mod noise;
 pub mod scatter;
+pub mod solids;
 pub mod terrain;
 pub mod tile;
