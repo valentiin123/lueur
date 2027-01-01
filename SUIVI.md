@@ -82,3 +82,5 @@
 | Code de la feuille de route : objectifs retirés, posture, maisons, collisions, eau et roue, herbe, jour et nuit, ombres, nage, visibilité | lancé : deleg_34094318 (branches code/*), un seul intégrateur ensuite | 10 agents |
 | Bruitages refaits (05-son/v2/bruitages, 147 fichiers) | vérifiés par mesures, non écoutés ; à écouter par Valentin, puis intégration | Valentin |
 | Accessoires retravaillés (08-creations/accessoires) : présentés ; foulard de Houpin raté, deux options (balai ou foulard) | deleg_ee3c28c8 ; intégration après son choix | 1 agent |
+| Couleurs P3 sur toute la gamme et HDR10 | à lancer (branche code/hdr-p3) | |
+| Bruitages bien trop forts par rapport à la musique | à transmettre aux agents du son | |

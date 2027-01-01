@@ -59,3 +59,7 @@ Ce document prime sur le cahier des charges quand ils se contredisent.
 
 ## Plus tard
 - Parler aux personnages, missions, noyade.
+
+## Ajouts du 01/01 (soir)
+- Couleurs : exploiter réellement toute la gamme Display P3 ; bien prendre en charge le HDR (HDR10).
+- Mixage : les pas (herbe comprise) et les autres bruitages sont bien trop forts par rapport à la musique.
