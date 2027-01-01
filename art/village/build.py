@@ -55,6 +55,24 @@ TERRACE_H = 1.2
 TERRACE = (-10.6, 10.6, -17.0, -9.4)  # x0, x1, z0, z1
 STAIRS = (-1.2, 1.2, -9.4, -7.2)
 TREE = (-2.6, -2.6)
+# The trees one climbs, as built below (seed, height, crown, leaves), and their wood.
+CLIMBABLE = {"tree_square": (31, 5.0, 2.35, ["#8fb955"]), "tree_blossom": (32, 3.4, 1.35, ["#8fb35c"]),
+             "tree_green": (33, 4.0, 1.6, ["#5c8a4e"]), "tree_apple": (34, 3.0, 1.25, ["#7aa449"])}
+WOOD = {}
+
+
+def climbs(instances):
+    """One record per tree: x, z, fork from the foot, bark radius low and high, three limb ends."""
+    out = []
+    for name, wood in WOOD.items():
+        for x, y, z, yaw, s in instances.get(name, []):
+            turn = rot_y(yaw)
+            limbs = sorted(wood["limbs"], key=lambda v: (v[1] - wood["fork"][1]) / max(math.hypot(v[0], v[2]), 0.1))
+            record = [x, z, *(turn @ wood["fork"] * s), *(r * s for r in wood["radius"])]
+            for end in (limbs[0], limbs[1], limbs[2]):
+                record += list(turn @ end * s)
+            out.append(record)
+    return out
 BRIDGE_X = 1.25
 BRIDGE_Z = (7.6, 11.3)
 BRIDGE_H = 0.62
@@ -1099,6 +1117,9 @@ def modules():
                     p.o.tube([crown + (q - crown) * 0.2 + [0, 0.5, 0], q + [0, 0.05, 0], q - [0, drop, 0]], 0.005, FLAT, linear("#6b5a4a"), 3)
         return single(f)
 
+    for name, (seed, h, r, colours) in CLIMBABLE.items():
+        flora.tree(Piece(), random.Random(seed), (0, 0, 0), h, r, 0, colours, None,
+                   "#e2574c" if name == "tree_apple" else None, WOOD.setdefault(name, {}))
     add("tree_square", tree(31, 5.0, 2.35, ["#8fb955", "#a6c862", "#78a552"], None, None, True), near=13.0)
     add("tree_blossom", tree(32, 3.4, 1.35, ["#8fb35c"], "#f7b9cd"), near=11.0)
     add("tree_green", tree(33, 4.0, 1.6, ["#5c8a4e", "#6f9d4c", "#85ad55"]), near=11.0)
@@ -1964,7 +1985,7 @@ def main():
         "walks": {"mimo_wave": [[0.85, 17.3], [0.3, 12.5], [0, 9.4], [0.4, 5], [1.2, 1.5]],
                   "mimo_child": [[-0.55, 5.35], [-1, 2.2], [0.8, 0.6], [1.4, 3.4]],
                   "duck": [[x, round(float(stream_z(x)), 2)] for x in (-9, -6, -3, -6)]},
-        "collision": {"circles_xz_r": r3(circles), "boxes_x_z_hx_hz_yaw": r3(boxes),
+        "collision": {"circles_xz_r": r3(circles), "boxes_x_z_hx_hz_yaw": r3(boxes), "climb": r3(climbs(instances)),
                       "terrace": {"rect_x0_x1_z0_z1": TERRACE, "height": TERRACE_H, "stairs_x0_x1_z0_z1": STAIRS},
                       "bridge": {"half_width": BRIDGE_X, "z": BRIDGE_Z, "height": BRIDGE_H},
                       "ground_height": {"cell": 1.0, "origin": [-HALF, -HALF],

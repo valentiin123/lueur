@@ -622,6 +622,7 @@ def main():
         (b"INST", b"".join(struct.pack("<I5fiI", *i, 0) for i in instances), len(instances)),
         (b"CLUS", b"".join(struct.pack("<Ifi", *c) for c in clusters), len(clusters)),
         (b"CIRC", b"".join(struct.pack("<3f", *c) for c in col["circles_xz_r"]), len(col["circles_xz_r"])),
+        (b"CLMB", b"".join(struct.pack("<16f", *c) for c in col.get("climb", [])), len(col.get("climb", []))),
         (b"BOXS", b"".join(struct.pack("<5f", *b) for b in boxes), len(boxes)),
         (b"OCCL", b"".join(struct.pack("<7f", *o["center"], o["yaw"], *o["size"]) for o in p["occluders"]),
          len(p["occluders"])),

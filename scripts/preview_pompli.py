@@ -33,6 +33,7 @@ def block(start):
 
 
 def glsl(s):
+    s = s.replace("rsqrt(", "inversesqrt(")
     s = re.sub(r"//.*", "", s)
     s = re.sub(r"constant (\w+) &(\w+) = ", r"\1 \2 = ", s)
     s = re.sub(r"constant (\w+) [&*]", r"\1 ", s)
@@ -66,7 +67,7 @@ out float v_gloss, v_wet, v_glint;
 out vec3 v_spark;
 """
 COMMON = "\n".join(glsl(block(s)) for s in ("static float pompli_bend", "static float pompli_slope", "static float3 pompli_deform", "static float3 pompli_turn", "static float3 pompli_world",
-                                               "static float3x3 pompli_arm", "static float3 pompli_glow",
+                                               "static float3x3 pompli_arm", "static float3x3 pompli_arm_turn", "static float3 pompli_arm_normal", "static float3 pompli_glow",
                                                "static float pompli_noise", "static float2 pompli_water"))
 COMMON += "\n" + glsl(block("struct PompliSheen")) + ";\n" + glsl(block("static PompliSheen pompli_sheen"))
 COMMON += "\n" + glsl(block("struct PompliCurve")) + ";\n" + glsl(block("static PompliCurve pompli_curve"))
@@ -365,10 +366,36 @@ def main():
     bead_prog = ctx.program(vertex_shader=BEAD, fragment_shader=BEAD_PIXEL)
     sheet = ctx.program(vertex_shader=SHEET, fragment_shader=SHEET_PIXEL)
     frames = water_states(opt["water"]) if "water" in opt else [("", np.zeros(164, "f4"))]
+    # A climbing film (`pompli_poses ... climb`): trunk, limb and ground, and a
+    # camera that follows his height. No bark, leaves or game light.
+    tree = shots.pop("tree", None)
+    if tree is not None:
+        wood = ctx.program(vertex_shader="#version 330\nuniform mat4 vp; in vec3 a_position, a_normal; out vec3 n; void main() { n = a_normal; gl_Position = vp * vec4(a_position, 1.0); }",
+                           fragment_shader="#version 330\nuniform vec3 colour; in vec3 n; out vec4 o; void main() { o = vec4(colour * (0.35 + 0.65 * max(dot(normalize(n), normalize(vec3(0.4, 0.7, 0.6))), 0.0)), 1.0); }")
+
+        def tube(a, b, ra, rb, sides=24):
+            axis = (b - a) / np.linalg.norm(b - a)
+            u = np.cross(axis, (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0))
+            u /= np.linalg.norm(u)
+            v = np.cross(axis, u)
+            ring = [math.cos(t) * u + math.sin(t) * v for t in np.linspace(0, math.tau, sides + 1)]
+            return [x for n in ring for x in ((*(a + n * ra), *n), (*(b + n * rb), *n))]
+
+        fork, end, (low, high) = tree[0:3].astype("f8"), tree[3:6].astype("f8"), tree[6:8]
+        meshes = [(ctx.buffer(np.array(m, "f4").tobytes()), c) for m, c in (
+            (tube(np.zeros(3), fork, low, high), (0.16, 0.09, 0.05)),
+            (tube(fork, end, high * 0.6, high * 0.4), (0.16, 0.09, 0.05)),
+            (tube(np.array((0.0, -0.05, 0.0)), np.array((0.0, -0.001, 0.0)), 3.0, 3.0, 48), (0.05, 0.10, 0.04)))]
     names = args[2].split(",") if len(args) > 2 else list(shots)
     for name, state, w in [(n, s, w) for n in names for s, w in frames]:
         q = shots[name].copy().reshape(21, 4)
         vp, eye = camera(dist, az, 8)
+        if tree is not None:
+            at = q[0, :3]
+            aim = np.array((at[0] * 0.5, at[1] + 0.45, at[2] * 0.5))
+            vp, eye = camera(dist, az, 8, 0.0)
+            shift = np.eye(4); shift[:3, 3] = -aim
+            vp, eye = vp @ shift, eye + aim
         count = int(opt.get("strands", len(strands)))
         q[1, 3] = count
         q[17, 3] = 1.0
@@ -388,6 +415,11 @@ def main():
         for prog in progs:
             set_pose(prog, q, rig, vp, eye)
         skin_vao(ctx, progs[0], skin, skin_far if q[19, 0] >= 1 else skin_i).render()
+        if tree is not None:
+            put(wood, "vp", vp.T)
+            for buf, colour in meshes:
+                wood["colour"].value = colour
+                ctx.vertex_array(wood, [(buf, "3f 3f", "a_position", "a_normal")]).render(moderngl.TRIANGLE_STRIP)
         a, b = int(q[15, 0]), int(q[15, 1])
         kind = face["info"][:, 0]
         mouth = (kind == 2) | (kind == 3)
@@ -435,7 +467,7 @@ def main():
         # Halo, as `pompli_quad_vertex`: a soft warm disc behind him, only where he is not.
         yy, xx = np.mgrid[0:size, 0:size]
         t = 0.55 / dist
-        mid = vp @ np.array((0, 0.375, 0, 1))
+        mid = vp @ np.array((*(q[0, :3] + (0, 0.375, 0) if tree is not None else (0, 0.375, 0)), 1))
         cx, cy = (mid[0] / mid[3] + 1) / 2 * size, (1 - mid[1] / mid[3]) / 2 * size
         rad = np.hypot(xx - cx, yy - cy) / (0.825 / dist / t * size / 2)
         sky = np.all(np.abs(img - (0.035, 0.04, 0.075)) < 0.002, -1)[..., None]

@@ -6,6 +6,9 @@ use crate::village;
 use crate::world::solids;
 use crate::world::terrain::{WATER_LEVEL, World};
 
+mod grip;
+pub use grip::{Grip, Place};
+
 /// Lowest ground the player walks on: it wades half a metre deep, no more.
 pub const WADE: f32 = -0.5;
 
@@ -85,6 +88,11 @@ pub struct Player {
     camera: Camera,
     /// Where the walker is sliding to, out of a slot they jumped into.
     way_out: Option<(f32, f32)>,
+    /// The tree held (`grip.rs`), the one just leapt from, and the wait before
+    /// another can be caught.
+    grip: Option<grip::Grip>,
+    leaving: Option<crate::climb::Tree>,
+    regrab: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -168,6 +176,9 @@ impl Player {
             sprint: false,
             bumped: false,
             way_out: None,
+            grip: None,
+            leaving: None,
+            regrab: 0.0,
             camera: Camera::default(),
         };
         p.place(world, x, z, yaw, pitch);
@@ -257,6 +268,12 @@ impl Player {
         if looking || push < 0.05 || self.since_look < 1.5 {
             self.heading = self.yaw;
         }
+        self.regrab = (self.regrab - dt).max(0.0);
+        if self.grip.is_some() {
+            self.climb(world, dt, stick);
+            self.follow(world, dt, stick, speed);
+            return;
+        }
         let pace = if self.sprint && push > 0.95 { speed * SPRINT } else { speed };
         let l = push.max(1.0);
         let f = forward(self.heading);
@@ -312,6 +329,8 @@ impl Player {
             let to = v.out_of_slot(self.x, self.z, self.height);
             self.way_out = (to != (self.x, self.z)).then_some(to);
         }
+        self.keep_off(world);
+        self.catch(world, stick);
         self.follow(world, dt, stick, speed);
     }
 
@@ -407,6 +426,15 @@ impl Player {
             let turn = (to - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
             let most = 60.0 * RADIANS * dt;
             self.yaw = (self.yaw + (turn * ease(dt, 1.2)).clamp(-most, most)).rem_euclid(std::f32::consts::TAU);
+        }
+        // Holding a tree: behind the climber, so the trunk is never in front.
+        if let Some(tree) = self.grip.map(|g| g.tree).filter(|_| self.since_look > 0.8) {
+            let ([x, z], _) = tree.at(self.height);
+            if (x - self.x).hypot(z - self.z) > 0.25 {
+                let turn = crate::residents::angle(self.yaw, (x - self.x).atan2(-(z - self.z)));
+                let most = 90.0 * RADIANS * dt;
+                self.yaw = (self.yaw + (turn * ease(dt, 0.5)).clamp(-most, most)).rem_euclid(std::f32::consts::TAU);
+            }
         }
         let mut c = self.camera;
         // Distance outdoors: 4.6 m still, 5 running, 5.6 sprinting, all brought
@@ -586,7 +614,8 @@ impl Player {
         let in_the_way = |room: f32, near: f32| free < c.arm - 0.02 || gets_in(head, c.eye, room, near);
         // In a room the view to the walker is always kept open: furniture and
         // beams in front of them give way too.
-        let mut blocked = c.open > 0.5 || in_the_way(0.3, SEEN_NEAR);
+        // In a tree the foliage gives way for as long as he is in it.
+        let mut blocked = self.grip.is_some() || c.open > 0.5 || in_the_way(0.3, SEEN_NEAR);
         // About to be: the same test where the motion leads, so that the view
         // is open on arrival (`docs/tech/camera-collisions.md`).
         if let (false, true, Some((v, turn))) = (blocked, c.cut < 1.0 || c.hold <= dt, moving) {
@@ -677,6 +706,7 @@ impl Player {
         (self.yaw, self.heading, self.pitch) = (yaw, yaw, pitch);
         (self.velocity, self.rise, self.grounded) = ([0.0; 2], 0.0, true);
         self.way_out = None;
+        (self.grip, self.leaving, self.regrab) = (None, None, 0.0);
         self.height = support(world, self.x, self.z, y);
         (self.since_look, self.buffer, self.coyote) = (0.0, 0.0, COYOTE);
         (self.sprint, self.bumped) = (false, false);

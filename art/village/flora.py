@@ -294,7 +294,7 @@ def reeds(m, rng, at, spread=0.16):
                np.tile(linear("#8d5f3c"), (3, 1)), 0.2, 0.3)
 
 
-def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=None):
+def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=None, wood=None):
     """Trunk, roots, branches and a crown made of leaf clumps."""
     at = np.asarray(at, float)
     base = radius * 0.15
@@ -302,6 +302,8 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
     trunk = [at + [0, -0.15, 0], at + lean * 0.2 + [0, height * 0.22, 0], at + lean * 0.7 + [0, height * 0.42, 0],
              at + lean * 0.5 + [0, height * 0.62, 0]]
     p.o.tube(trunk, [base * 1.5, base, base * 0.82, base * 0.55], BARK, linear("#b59a86"), 11 if lod == 0 else 5)
+    if wood is not None:  # what a climber holds: fork, bark radii, limb ends
+        wood.update(fork=trunk[2] - at, radius=(base, base * 0.82), limbs=[])
     for k in range(6 if lod == 0 else 0):
         a = k * math.tau / 6 + rng.uniform(-0.4, 0.4)
         d = np.array([math.cos(a), 0, math.sin(a)])
@@ -318,6 +320,8 @@ def tree(p, rng, at, height, radius, lod=0, colours=GREENS, blossom=None, fruit=
         clumps.append((end, radius * rng.uniform(0.36, 0.52)))
         if lod == 0:
             mid = (trunk[2] + end) / 2 + [0, radius * 0.2, 0]
+            if wood is not None:
+                wood["limbs"].append(mid - at)
             p.o.tube([trunk[2], mid, end], [base * 0.45, base * 0.28, 0.015], BARK, linear("#a98f7c"), 6)
             for side in (-1, 1):  # twigs that carry the outer leaves
                 tip = end + [math.cos(a + side) * radius * 0.34, radius * rng.uniform(0.05, 0.3),

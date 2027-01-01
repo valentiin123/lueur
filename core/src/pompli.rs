@@ -578,6 +578,51 @@ pub struct Input {
     pub room: [f32; 3],
 }
 
+/// A tree held (`player/grip.rs`): where he faces, what his hands hold.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hold {
+    pub heading: f32,
+    /// Seconds since the catch.
+    pub age: f32,
+    /// World points held, left then right.
+    pub hands: Option<[V3; 2]>,
+    /// Offset of each foot, model frame.
+    pub feet: [V3; 2],
+    pub roll: f32,
+    /// On the trunk.
+    pub climbing: bool,
+    /// Sat on a limb, 0 to 1.
+    pub sit: f32,
+}
+
+/// Shoulder (aside, up) and length of an arm, model metres (`pompli.npom`).
+const SHOULDER: (f32, f32) = (0.186, 0.224);
+const ARM: f32 = 0.14;
+/// The most an arm stretches, only to hold a tree.
+pub const STRETCH: f32 = 1.7;
+
+/// The shoulder once the body is squashed, arced and rolled, as `pompli_deform`.
+fn shoulder(side: f32, sq: f32, roll: f32, bow: f32, trail: f32) -> V3 {
+    let u = ((SHOULDER.1 / TOP - 0.12) / 0.88).clamp(0.0, 1.0);
+    let bend = -bow * 16.0 * (u * (1.0 - u)).powi(2) + trail * u * u * (3.0 - 2.0 * u);
+    let (x, z) = (side * SHOULDER.0 / sq.sqrt(), SHOULDER.1 * sq);
+    let (s, c) = roll.sin_cos();
+    [c * x + s * z, bend, -s * x + c * z]
+}
+
+/// Angles (degrees, as `arm_matrix`) and stretch that put the hand on `to`
+/// from `from`, model frame.
+fn reach(side: f32, from: V3, to: V3, roll: f32) -> (f32, f32, f32) {
+    let d: V3 = std::array::from_fn(|c| to[c] - from[c]);
+    let (s, c) = roll.sin_cos();
+    let d = [c * d[0] - s * d[2], d[1], s * d[0] + c * d[2]];
+    let long = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-5);
+    let fwd = (-d[1] / long).clamp(-1.0, 1.0).asin().to_degrees();
+    let out = (side * d[0]).atan2(-d[2]).to_degrees();
+    // Up is 180 from either side: never the long way through the body.
+    (if out < -90.0 { out + 360.0 } else { out }, fwd, (long / ARM).clamp(1.0, STRETCH))
+}
+
 /// Half width and half depth as drawn, arms included.
 pub const HALF: [f32; 2] = [0.43, 0.30];
 /// Share of that width with the arms tucked in, and the arms' angle then, degrees.
@@ -646,6 +691,12 @@ pub struct Pompli {
     blink: (f32, f32),
     /// `Input::room`, eased.
     room: [f32; 3],
+    held: Option<Hold>,
+    /// Came off a tree: the reception is a joy, not a fall.
+    off_tree: bool,
+    stretch: [f32; 2],
+    /// Seconds sat on a limb.
+    sat: f32,
     pub around: Room,
     pub uniform: Uniform,
     pub previous: Uniform,
@@ -694,6 +745,10 @@ impl Default for Pompli {
             seed: 0x9e37_79b9,
             blink: (1.5, 1.0),
             room: [0.0, 0.0, 1.0],
+            held: None,
+            off_tree: false,
+            stretch: [1.0; 2],
+            sat: 0.0,
             around: Room::default(),
             uniform: Uniform::default(),
             previous: Uniform::default(),
@@ -757,6 +812,100 @@ impl Pompli {
             self.fading = (old, t, 1.0);
         }
         (self.reaction, self.priority) = (Some((r, 0.0)), priority);
+    }
+
+    /// The tree held this frame, if any: call before `update`.
+    pub fn hold(&mut self, hold: Option<Hold>) {
+        if self.held.is_some() && hold.is_none() {
+            self.off_tree = true;
+        }
+        self.held = hold;
+    }
+
+    /// World position of a hand, as the shader places it (the body's squash
+    /// taken as even).
+    pub fn hand(&self, i: usize) -> V3 {
+        let u = &self.uniform;
+        let side = if i == 0 { -1.0 } else { 1.0 };
+        let at = shoulder(side, u.shape[0], u.shape[3], u.arms[0][1][3], u.arms[0][2][3]);
+        let m: V3 = std::array::from_fn(|c| at[c] + u.arms[i][2][c] * ARM);
+        let (x, y) = (m[0] * u.arms[0][0][3], m[1] * u.arms[0][0][3]);
+        let (sin, cos) = (u.turn[0], u.turn[1]);
+        [
+            u.root[0] + (cos * x - sin * y) * self.scale,
+            u.root[1] + (m[2] + u.body[0]) * self.scale,
+            u.root[2] + (-sin * x - cos * y) * self.scale,
+        ]
+    }
+
+    /// How far each arm is stretched, 1 to `STRETCH`.
+    pub fn stretch(&self) -> [f32; 2] {
+        self.stretch
+    }
+
+    /// Feet and face of the hold, over whatever else he was doing.
+    fn cling(&mut self, dt: f32, hold: &Hold, pose: &mut Pose) {
+        let k = 1.0 - (-dt * 18.0).exp();
+        for (foot, goal) in self.feet.iter_mut().zip(hold.feet) {
+            foot.anchor = None;
+            for c in 0..3 {
+                foot.offset[c] += (goal[c] - foot.offset[c]) * k;
+            }
+            foot.lifted_from = foot.offset;
+        }
+        (pose[HOP], pose[LEAN_X], pose[LEAN_Y], pose[TRAIL], pose[SPLAY]) = (0.0, 0.0, 0.0, 0.0, 0.012);
+        pose[ROLL] = hold.roll;
+        // The catch: squashed against the bark, eyes squeezed a moment.
+        let catch = pulse(hold.age, 0.02, 0.34);
+        pose[SQUASHED] = 1.0 + 0.02 * (TAU * self.time / 3.0).sin() - 0.26 * catch - 0.07 * hold.sit;
+        pose[BLINK] = pose[BLINK].max(0.9 * catch);
+        pose[BOW] = if hold.climbing { 0.05 } else { 0.0 };
+        if hold.climbing && self.reaction.is_none() {
+            mouth(pose, STRAIN, 0.35 * smooth((hold.age - 0.3) / 0.3));
+        }
+        if hold.sit > 0.0 {
+            // Arms resting aside, a hand or so on the limb.
+            let sway = 5.0 * (TAU * 0.45 * self.time).sin();
+            let w = hold.sit;
+            for (a, rest) in [(ARM_L, 48.0 + sway), (ARM_R, 48.0 - sway)] {
+                pose[a] += (rest - pose[a]) * w;
+                pose[a + 1] += (18.0 - pose[a + 1]) * w;
+            }
+        }
+        // Sat long enough, he laughs, and again later.
+        self.sat = if hold.sit > 0.9 { self.sat + dt } else { 0.0 };
+        if self.sat > 3.5 {
+            self.sat = -4.0;
+            self.start(Reaction::Laugh, 1);
+        }
+    }
+
+    /// The hands go to what they hold, at once once there: a bearing hand does
+    /// not wait for a spring.
+    fn grasp(&mut self, dt: f32, root: V3, pose: &Pose) {
+        let hands = self.held.and_then(|h| h.hands.map(|to| (h.age, to)));
+        let (sin, cos) = self.yaw.sin_cos();
+        let sq = self.pos[0].clamp(SQ.0, SQ.1);
+        for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+            let Some((age, to)) = hands else {
+                self.stretch[i] = 1.0 + (self.stretch[i] - 1.0 - dt / 0.12 * (STRETCH - 1.0)).max(0.0);
+                continue;
+            };
+            let d: V3 = std::array::from_fn(|c| (to[i][c] - root[c]) / self.scale);
+            let local = [cos * d[0] - sin * d[2], -(sin * d[0] + cos * d[2]), d[1]];
+            let from = shoulder(side, sq, pose[ROLL], pose[BOW], self.pos[9]);
+            let (out, fwd, k) = reach(side, from, local, pose[ROLL]);
+            let w = smooth(age / 0.12);
+            let a = 1 + 3 * i;
+            for (c, goal) in [out, fwd, 0.0].into_iter().enumerate() {
+                self.pos[a + c] += (goal - self.pos[a + c]) * w;
+                self.vel[a + c] = 0.0;
+            }
+            self.stretch[i] += (k - self.stretch[i]) * w;
+        }
+        if hands.is_some() {
+            (self.pos[7], self.vel[7]) = (0.0, 0.0);
+        }
     }
 
     /// Where he faces, as `Site::fit` expects it.
@@ -938,7 +1087,11 @@ impl Pompli {
         }
         self.time = (self.time + dt) % 600.0;
         let share = if teleport { 1.0 } else { 1.0 - (-dt / ROOM_EASE).exp() };
-        for (now, want) in self.room.iter_mut().zip(input.room) {
+        let held = self.held;
+        // Against the bark he is drawn where he is.
+        let (share, room) = if held.is_some() { (1.0, [0.0, 0.0, 1.0]) } else { (share, input.room) };
+        let moved = if held.is_some() { [0.0; 2] } else { moved };
+        for (now, want) in self.room.iter_mut().zip(room) {
             *now += (want - *now) * share;
         }
         let mut turned = 0.0;
@@ -951,7 +1104,11 @@ impl Pompli {
             if !teleport {
                 forward = (self.speed - was) / dt;
             }
-            if let Some(s) = self.script {
+            if let Some(h) = held {
+                let gap = (h.heading - self.yaw + PI).rem_euclid(TAU) - PI;
+                self.yaw += gap.clamp(-20.0 * dt, 20.0 * dt);
+                (self.speed, forward) = (0.0, 0.0);
+            } else if let Some(s) = self.script {
                 // The walker turns him, at its own rate.
                 turned = (s.heading - self.yaw + PI).rem_euclid(TAU) - PI;
                 self.yaw = s.heading;
@@ -962,7 +1119,7 @@ impl Pompli {
                 turned = gap.clamp(-most, most);
                 self.yaw += turned;
             }
-            if !teleport {
+            if !teleport && held.is_none() {
                 vertical = (input.at[1] - from[1]) / dt;
             }
         }
@@ -982,6 +1139,15 @@ impl Pompli {
             self.landed = (0.0, hard);
         }
         self.was_airborne = input.airborne;
+        if self.off_tree && held.is_none() && !input.airborne {
+            // Down from a tree: no fall to speak of, a little joy.
+            self.off_tree = false;
+            (self.top, self.took_off) = (input.at[1], input.at[1]);
+            self.start(Reaction::Joy, 1);
+        }
+        if held.is_some() {
+            self.still = 0.0;
+        }
         if self.script.is_none() {
             self.mood(dt, input, moving, landed);
         }
@@ -991,7 +1157,9 @@ impl Pompli {
         // Drawn aside of what is around: the feet bear where he is drawn.
         let at = [input.at[0] + self.room[0], input.at[1], input.at[2] + self.room[1]];
         let shown = Input { at, ..*input };
-        self.steps(dt, &shown, moved, turned, run_share);
+        if held.is_none() {
+            self.steps(dt, &shown, moved, turned, run_share);
+        }
 
         // Targets: standing, walking, running, then the air and the reaction.
         let (_, duty) = gait_sized(self.speed, self.scale);
@@ -1043,6 +1211,9 @@ impl Pompli {
             self.landed.0 += dt;
             land(&mut pose, self.landed.0, self.landed.1);
         }
+        if let Some(h) = held {
+            self.cling(dt, &h, &mut pose);
+        }
         // Blinks on their own.
         self.blink.0 -= dt;
         if self.blink.0 < -0.18 {
@@ -1080,6 +1251,7 @@ impl Pompli {
                 self.pos[i] += self.vel[i] * DT;
             }
         }
+        self.grasp(dt, shown.at, &pose);
         self.write(&pose, &shown, eye, strands, teleport);
     }
 
@@ -1101,7 +1273,9 @@ impl Pompli {
             let out = out + (out.min(TUCK_OUT) - out) * tuck;
             let m = arm_matrix(side, out, self.pos[a + 1], self.pos[a + 2], pose[ROLL]);
             for c in 0..3 {
-                arms[k][c] = [m[0][c], m[1][c], m[2][c], 0.0];
+                // The third column is the arm's own axis.
+                let long = if c == 2 { self.stretch[k] } else { 1.0 };
+                arms[k][c] = [m[0][c] * long, m[1][c] * long, m[2][c] * long, 0.0];
             }
         }
         // Free column: how wide the whole of him is drawn.

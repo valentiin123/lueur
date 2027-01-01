@@ -1,5 +1,6 @@
 //! Pure game logic, free of any engine or GPU dependency.
 
+pub mod climb;
 pub mod accessories;
 mod accessories_data;
 pub mod character;

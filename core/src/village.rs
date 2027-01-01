@@ -306,6 +306,16 @@ pub mod main_camera;
 #[path = "indoor_view.rs"]
 mod indoor_view;
 
+/// A village tree, world coordinates (`climb.rs`).
+#[derive(Clone, Copy, Debug)]
+pub struct Climb {
+    pub foot: [f32; 3],
+    pub fork: [f32; 3],
+    pub radius: [f32; 2],
+    pub clear: f32,
+    pub limbs: [[f32; 3]; 3],
+}
+
 pub struct Site {
     /// Levels of the buildings (`LEVL`): floors and stairs, the openings in the
     /// floors, the walls and rails of each storey, the rooms the camera keeps to.
@@ -330,6 +340,8 @@ pub struct Site {
     instances: Vec<Instance>,
     clusters: Vec<Cluster>,
     circles: Vec<[f32; 3]>,
+    /// Trees to climb (`CLMB`, absent from an older village).
+    climbs: Vec<Climb>,
     /// Round shapes further out than the village walk looks (`world::solids`).
     far: Vec<[f32; 3]>,
     boxes: Vec<Block>,
@@ -512,6 +524,8 @@ impl Site {
             let [x, z, radius] = r.floats(a)?;
             Some([x + ORIGIN.0, z + ORIGIN.1, radius])
         })?;
+        // x, z, fork from the foot, bark radius low and high, three limb ends.
+        let climbs: Vec<[f32; 16]> = r.records(b"CLMB", 64, |a| r.floats(a)).unwrap_or_default();
         let block = |x: f32, z: f32, half: [f32; 2], yaw: f32, height: [f32; 2]| {
             let (sin, cos) = yaw.sin_cos();
             Block { x: x + ORIGIN.0, z: z + ORIGIN.1, half, sin, cos, height }
@@ -617,7 +631,7 @@ impl Site {
             return None;
         }
         let floats = |at: usize| (0..cells).map(|i| r.f(at + i * 4)).collect::<Option<Vec<f32>>>();
-        Some(Self {
+        let mut site = Self {
             decks,
             holes,
             storeys,
@@ -641,12 +655,25 @@ impl Site {
             models,
             instances,
             clusters,
+            climbs: Vec::new(),
             circles,
             far,
             boxes,
             occluders,
             rooms,
-        })
+        };
+        site.climbs = climbs
+            .iter()
+            .map(|c| {
+                let (x, z) = (c[0] + ORIGIN.0, c[1] + ORIGIN.1);
+                let foot = [x, site.surface(x, z).unwrap_or(0.0), z];
+                let from = |k: usize| std::array::from_fn(|i| foot[i] + c[k + i]);
+                // Clear of the trunk's circle (`CIRC`).
+                let circle = site.circles.iter().filter(|o| (o[0] - x).hypot(o[1] - z) < 0.05).map(|o| o[2]).fold(c[5], f32::max);
+                Climb { foot, fork: from(2), radius: [c[5], c[6]], clear: circle + 0.41, limbs: [from(7), from(10), from(13)] }
+            })
+            .collect();
+        Some(site)
     }
 
     /// Metres outside the village square (0 inside).
@@ -695,6 +722,11 @@ impl Site {
 
     fn on_bridge(&self, x: f32, z: f32) -> bool {
         (x - ORIGIN.0).abs() < self.bridge[0] && (self.bridge[1]..self.bridge[2]).contains(&(z - ORIGIN.1))
+    }
+
+    /// The trees of the village that can be climbed.
+    pub fn climbs(&self) -> &[Climb] {
+        &self.climbs
     }
 
     /// What stands beyond the reach of the village walk: x, z, radius.
@@ -1309,6 +1341,7 @@ pub(crate) mod tests {
             (b"MODL", [model([0, -1, 1, -1], 10.0, 0.0, 0), model([2, -1, -1, -1], 0.0, 0.0, 2)].concat(), 2),
             (b"INST", [u(&[0]), f(&[5.0, 0.0, 0.0, 0.0, 1.0]), u(&[u32::MAX, 0]), u(&[1]), f(&[0.0, 0.0, 9.0, 0.0, 1.0]), u(&[u32::MAX, 0])].concat(), 2),
             (b"CLUS", Vec::new(), 0),
+            (b"CLMB", f(&[-5.0, 0.0, 0.1, 2.0, 0.0, 0.3, 0.25, 1.0, 2.5, 0.0, 0.0, 2.5, 1.0, -1.0, 2.5, 0.0]), 1),
             (b"CIRC", f(&[-5.0, 0.0, 0.5]), 1),
             (b"BOXS", f(&[5.0, 0.0, 1.0, 1.0, 0.0]), 1),
             (b"OCCL", f(&[5.0, 1.5, 0.0, 0.0, 1.5, 3.0, 1.5]), 1),

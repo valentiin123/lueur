@@ -915,6 +915,7 @@ fragment Surface plant_fragment(PlantOut in [[stage_in]], constant Uniforms &u [
                                 depth2d<float> near [[texture(0)]], depth2d<float> far [[texture(1)]],
                                 texture2d<float> noise [[texture(2)]], texture2d<float> sky [[texture(7)]],
                                 texture3d<float> volume [[texture(9)]], constant float4 &area [[buffer(5)]]) {
+    if (cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     return plant_surface(in, u, near, far, noise, sky, volume, area, true);
 }
 
@@ -1661,7 +1662,7 @@ fragment Surface nature_fade_fragment(NATURE_INPUTS) {
 fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float4 tex = albedo.sample(tiled, in.uv, in.layer, bias(u.detail.x));
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
@@ -2293,6 +2294,18 @@ static float3x3 pompli_arm(constant PompliPose &p, uint arm) {
     return float3x3(p.arms[3 * arm].xyz, p.arms[3 * arm + 1].xyz, p.arms[3 * arm + 2].xyz);
 }
 
+// An arm stretched to hold a tree has a longer third column (core `pompli.rs`):
+// strands keep their own shape, and normals turn the other way.
+static float3x3 pompli_arm_turn(constant PompliPose &p, uint arm) {
+    float3x3 m = pompli_arm(p, arm);
+    m[2] *= rsqrt(dot(m[2], m[2]));
+    return m;
+}
+static float3 pompli_arm_normal(constant PompliPose &p, uint arm, float3 n) {
+    float3x3 m = pompli_arm(p, arm);
+    return m * float3(n.xy, n.z / dot(m[2], m[2]));
+}
+
 // Light from inside (v9), per vertex: what the coat emits towards the eye.
 static float3 pompli_glow(float3 at, float3 n, float3 world, constant PompliPose &p, constant PompliRig &g,
                           constant Uniforms &u) {
@@ -2441,7 +2454,7 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
         float3 shoulder = g.arms[4 * arm].xyz;
         at = pompli_arm(p[0], arm) * x + pompli_deform(shoulder, p[0], g);
         before = pompli_arm(p[1], arm) * x + pompli_deform(shoulder, p[1], g);
-        turned = pompli_arm(p[0], arm) * n;
+        turned = normalize(pompli_arm_normal(p[0], arm, n));
         gain = 1.45;
     }
     float3 world = pompli_world(at, p[0]);
@@ -2487,9 +2500,10 @@ static PompliCurve pompli_curve(float3 root, float3 mid, float3 tip, float3 n, i
         float3 shoulder = g.arms[4 * arm].xyz;
         base = m * root + pompli_deform(shoulder, p, g);
         before = pompli_arm(was, arm) * root + pompli_deform(shoulder, was, g);
-        mid = m * mid;
-        tip = m * tip;
-        n = m * n;
+        float3x3 own = pompli_arm_turn(p, arm);
+        mid = own * mid;
+        tip = own * tip;
+        n = own * n;
     }
     float long_ = length(mid) + length(tip - mid);
     float lag = phase * (2.0 * M_PI_F / 256.0);
