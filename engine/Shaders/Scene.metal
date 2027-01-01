@@ -1037,7 +1037,7 @@ static float2 ripple_slope(float2 p, constant WaterFx &fx) {
 // The mill wheel stands in the village stream here (art/village/build.py,
 // scripts/test_mill.py): foam where the paddles enter and leave, then a wake
 // opening downstream, beating with the 16 paddles (1.4 a second).
-constant float2 WHEEL_AT = float2(-12.77, 10.31);
+constant float2 WHEEL_AT = float2(-24.77, 38.31);   // world: the village stands at village::ORIGIN
 
 static float wheel_foam(float2 p, float t, float lace) {
     float2 d = p - WHEEL_AT;

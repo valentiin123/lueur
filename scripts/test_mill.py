@@ -47,7 +47,10 @@ class Mill(unittest.TestCase):
         upright = rate[1] * mill.PIT_TEETH / mill.LANTERN_TEETH
         np.testing.assert_allclose(rate[1:], [rate[1], rate[1], upright, -upright * mill.SPUR_TEETH / mill.NUT_TEETH, 0.35],
                                    atol=1e-5)
-        np.testing.assert_allclose(constant("WHEEL_AT"), [self.wheel[0], self.wheel[2]], atol=0.02)
+        # the shader compares it with world positions: the core places the village at ORIGIN
+        core = (ROOT / "core" / "src" / "village.rs").read_text()
+        origin = [float(v) for v in re.search(r"const ORIGIN[^=]*= \((.*?), (.*?)\);", core).groups()]
+        np.testing.assert_allclose(constant("WHEEL_AT"), [self.wheel[0] + origin[0], self.wheel[2] + origin[1]], atol=0.02)
 
     def test_windmill_sails_clear_the_tower_and_the_ground(self):
         hub = build.HUB
