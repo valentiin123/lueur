@@ -90,3 +90,5 @@
 | Grimpe aux arbres, bras étirables (accord du 01/01) | lancée : deleg_0493a12c (code/grimpe) ; tables après code/interieurs | 1 agent |
 | Démarrage 07 porté (08-creations/demarrage), non compilé | relecture et intégration : deleg_ef10f56d (code/demarrage) | 1 agent |
 | Maisons (code/maisons 96fed75) : construction complète en échec sur h_tower (2 triangles de façade partent avec les fausses pièces) | relancé : deleg_cc11991b ; ne pas intégrer avant | 1 agent |
+| Musiques v2 (05-son/v2/musique) : 6 thèmes, non écoutés | à écouter par Valentin ; intégration : musicFrames 6144000, thème soir à la place de mus_night, matin et nuit à brancher sur l heure (code/jour-nuit), mixage à concilier avec audio-01 (musique devant) | Valentin |
+| Musique muette : cause non prouvée, mode silencieux seul peu probable | patch 07-etudes/audio-01 ; essai sur 0.27 et choix « son en silencieux » attendus | Valentin |
