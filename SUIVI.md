@@ -94,3 +94,4 @@
 | Musique muette : cause non prouvée, mode silencieux seul peu probable | patch 07-etudes/audio-01 ; essai sur 0.27 et choix « son en silencieux » attendus | Valentin |
 | Icône : 13 variantes (08-creations/icones-choix.png), conseillée la 5 (icone-2/a-tendre) | attend le choix de Valentin | Valentin |
 | Visibilité (code/visibilite 2a42933) : cuisson en échec (texture orm.png absente), tests non passés ; ne pas intégrer avant | relancé : deleg_3ffbd5c6 | 1 agent |
+| Château : agent tombé (erreur du serveur de modèle), 7 fichiers conservés | relancé pour finir : deleg_49240d98 | 1 agent |
