@@ -15,16 +15,16 @@ MSAA (résolu avant) et MetalFX (`rgba16Float` linéaire, avant la courbe) : inc
 
 ## Algorithme (dernière passe)
 1. `p = M(sRGB→P3) · scène` : une couleur P3 hors sRGB (composantes négatives en `float16`) reste entière.
-2. Table 48³ à axes P3, cuite sur le CPU : dans sRGB, exactement la courbe actuelle convertie en P3 (aucune saturation ajoutée) ; hors sRGB, l'excédent suit la courbe.
+2. La table 48³ du chemin SDR (axes sRGB), puis `M` : dans sRGB, au bit près la même couleur (aucune saturation ajoutée) ; la part négative en sRGB, que la table ignore, suit la courbe. (Une seconde table à axes P3 donnait jusqu'à 10 pas sRGB 8 bits d'écart par interpolation.)
 3. Poids `w = smoothstep(log2 1,5 ; log2 5 ; log2 max(scène))`, nul pour ce qui n'est pas une lumière. Dans le shader : luminance × `1 + (H−1)·w`.
 4. `H` = marge courante bornée à [1,2 ; 3], 1 si l'état thermique est sérieux, variation progressive.
 5. Vignettage, matrice P3→2020, PQ (`nits = 100 × valeur`), tramage sur 10 bits.
 
 ## Coût (écrit avant le code ; non mesuré sur iPhone)
-- Mémoire : 0 octet de plus (4 o/px comme aujourd'hui ; une table de 442 Ko à la place de l'autre). Un état de rendu de plus.
+- Mémoire : 0 octet de plus (4 o/px comme aujourd'hui ; la même table de 442 Ko). Un état de rendu de plus.
 - Bande passante : inchangée.
-- GPU, par pixel de sortie (2,96 Mpx) : 3 matrices 3×3, 1 `log2`, 1 `smoothstep`, 6 `pow` en 32 bits. Estimé 0,2 à 0,6 ms.
-- Démarrage : table cuite une fois, comme avant. CPU par image : une lecture de marge.
+- GPU, par pixel de sortie (2,96 Mpx) : 4 produits matrice 3×3, 1 `log2`, 1 `smoothstep`, 6 `pow` en 32 bits. Estimé 0,2 à 0,6 ms.
+- Démarrage : table cuite une fois, comme avant ; un état de rendu compilé à la première image HDR. CPU par image : une lecture de marge.
 - Batterie, chaleur : le GPU compte peu ; l'écran consomme plus sur les zones plus lumineuses (lumières, petites surfaces). Coupé en état thermique sérieux.
 
 ## Ce qui gagne réellement
@@ -36,4 +36,4 @@ MSAA (résolu avant) et MetalFX (`rgba16Float` linéaire, avant la courbe) : inc
 Blanc SDR identique avant/après (100 nits PQ = EDR 1.0 est dit par WWDC21, pas vérifié sur iOS actuel) ; marge réellement accordée ; coût de la passe « final » ; crépuscule ; valeurs négatives dans MetalFX ; captures et enregistrement d'écran.
 
 ## Fusion
-`Scene.metal` : un seul bloc ajouté après `screen_fragment` (plus `sharpened()` sorti de celle-ci). Aucun ciel, matériau ni couleur touché. `Renderer.swift` : passe finale et deux propriétés. `ToneTable.swift` : paramètre `wide`. `GameViewController.swift` : couche et marge.
+`Scene.metal` : un seul bloc ajouté après `screen_fragment` (plus `sharpened()` sorti de celle-ci). Aucun ciel, matériau ni couleur touché. `Renderer.swift` : passe finale et deux propriétés. `GameViewController.swift` : couche, marge et sa ligne dans le panneau. `RenderTests.swift` : deux tests de la passe HDR.

@@ -186,7 +186,6 @@ public final class Renderer {
     public var headroom: Float = 1
     private var shownHeadroom: Float = 1
     private var hdrScreen: MTLRenderPipelineState?
-    private var wideTables: [ToneCurve: MTLTexture] = [:]
 
     /// Mean GPU time of each pass since the last reset.
     public var passReport: String {
@@ -1170,15 +1169,13 @@ public final class Renderer {
         last.colorAttachments[0].storeAction = .store
         timer?.attach(last, .final, slot: slot)
         let hdr = destination.pixelFormat == Renderer.hdrFormat
+        if tables[tone] == nil { tables[tone] = tone.table(device) }
         if hdr {
             if hdrScreen == nil { hdrScreen = try hdrPipeline() }
-            if wideTables[tone] == nil { wideTables[tone] = tone.table(device, wide: true) }
             // Three times SDR white at most, none when the phone is hot. The
             // floor is clipped by the system if it grants nothing. Nothing jumps.
             let wanted: Float = input.thermal >= 2 ? 1 : min(max(headroom, 1.2), 3)
             shownHeadroom += (wanted - shownHeadroom) * min(input.dt * 2, 1)
-        } else if tables[tone] == nil {
-            tables[tone] = tone.table(device)
         }
         if let e = commands.makeRenderCommandEncoder(descriptor: last) {
             e.setRenderPipelineState(hdr ? hdrScreen! : screen)
@@ -1186,7 +1183,7 @@ public final class Renderer {
             e.setFragmentBytes(&sharpen, length: 4, index: 0)
             e.setFragmentTexture(targets.image, index: 0)
             if hdr { e.setFragmentBytes(&shownHeadroom, length: 4, index: 1) }
-            e.setFragmentTexture(hdr ? wideTables[tone] : tables[tone], index: 1)
+            e.setFragmentTexture(tables[tone], index: 1)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             e.endEncoding()
         }

@@ -58,24 +58,9 @@ public enum ToneCurve: Int, CaseIterable {
 
     static let size = 48
 
-    // Linear, D65. Columns.
-    static let srgbToP3 = simd_float3x3(SIMD3(0.822462, 0.033194, 0.017083), SIMD3(0.177538, 0.966806, 0.072397),
-                                        SIMD3(0, 0, 0.910520))
-
-    /// Linear P3 scene colour to linear P3 display colour, 0…1. Inside sRGB it
-    /// is `map`, converted: the same colour on screen. Nothing is saturated.
-    public func wide(_ p: SIMD3<Float>) -> SIMD3<Float> {
-        let inside = simd_max(ToneCurve.srgbToP3.inverse * p, .zero)
-        let v = map(inside)
-        // What sRGB cannot hold follows the curve in the same proportion.
-        let excess = p - ToneCurve.srgbToP3 * inside
-        let kept = ToneCurve.srgbToP3 * v + excess * (v.max() / Swift.max(inside.max(), 1e-6))
-        return simd_clamp(kept, .zero, .one)
-    }
-
     /// The table read by `develop` in the shaders: log2 axes from -12 to 4,
     /// square root of the result in 10 bits.
-    func table(_ device: MTLDevice, wide: Bool = false) -> MTLTexture? {
+    func table(_ device: MTLDevice) -> MTLTexture? {
         let n = ToneCurve.size
         let d = MTLTextureDescriptor()
         d.textureType = .type3D
@@ -90,8 +75,7 @@ public enum ToneCurve: Int, CaseIterable {
             DispatchQueue.concurrentPerform(iterations: n) { b in
                 for g in 0..<n {
                     for r in 0..<n {
-                        let at = SIMD3(axis[r], axis[g], axis[b])
-                        let v = wide ? self.wide(at) : self.map(at)
+                        let v = self.map(SIMD3(axis[r], axis[g], axis[b]))
                         let q = SIMD3<UInt32>(SIMD3(sqrt(v.x), sqrt(v.y), sqrt(v.z)) * 1023 + 0.5)
                         out[(b * n + g) * n + r] = q.x | q.y << 10 | q.z << 20 | 3 << 30
                     }

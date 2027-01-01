@@ -2071,8 +2071,8 @@ fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpe
     return half4(c, 1);
 }
 
-// HDR10 screens (docs/tech/hdr-p3.md): the layer is 10-bit PQ, BT.2020. The
-// table is the wide one, with P3 axes. Lights alone go above SDR white.
+// HDR10 screens (docs/tech/hdr-p3.md): the layer is 10-bit PQ, BT.2020. Same
+// table as the SDR pass, so the same colours; lights alone go above SDR white.
 fragment float4 screen_hdr_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
                                     constant float &headroom [[buffer(1)]],
                                     texture2d<half> image [[texture(0)]], texture3d<half> table [[texture(1)]]) {
@@ -2082,9 +2082,12 @@ fragment float4 screen_hdr_fragment(ScreenOut in [[stage_in]], constant float &s
     const float3x3 to_2020 = float3x3(float3(0.753833, 0.045744, -0.001210), float3(0.198597, 0.941777, 0.017602),
                                       float3(0.047570, 0.012479, 0.983609));
     float3 scene = float3(sharpened(in.uv, sharpen, image));
-    float3 d = float3(develop(half3(to_p3 * scene), table));
-    // Lights only: nothing below 1.5 in scene light, the whole headroom at 5.
+    // `develop` drops what is negative, outside sRGB: it follows the curve in
+    // the same proportion and stays in P3. Nothing of it inside sRGB.
     float peak = max(scene.r, max(scene.g, scene.b));
+    float3 inside = float3(develop(half3(scene), table));
+    float3 d = saturate(to_p3 * inside + to_p3 * min(scene, 0.0) * (max(inside.r, max(inside.g, inside.b)) / max(peak, 1.0e-6)));
+    // Lights only: nothing below 1.5 in scene light, the whole headroom at 5.
     d *= 1.0 + (headroom - 1.0) * smoothstep(0.0, 1.0, (log2(max(peak, 1.0e-6)) - log2(1.5)) / log2(5.0 / 1.5));
     float2 v = in.uv - 0.5;
     d *= 1.0 - dot(v, v) * 0.22;

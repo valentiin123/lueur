@@ -518,7 +518,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             \(renderer.text(4))
             \(probe.live)
             \(probe.report)
-            courbe des couleurs : \(renderer.tone.name)
+            courbe des couleurs : \(renderer.tone.name) · \(screenName)
             \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non") · expo MetalFX \(renderer.fixedExposure ? "fixe" : "auto")
             GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
@@ -532,6 +532,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             print("NOOLUME \(renderer.text(0)) | \(Journal.shared.startupText)")
             fflush(stdout)
         }
+    }
+
+    /// What the iPhone grants, to be read on a capture of the panel.
+    private var screenName: String {
+        guard metalView.colorPixelFormat == Renderer.hdrFormat else { return "écran SDR" }
+        return String(format: "écran HDR10, marge %.2f", Double(view.window?.screen.currentEDRHeadroom ?? 1))
     }
 
     private var thermalName: String {
