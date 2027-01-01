@@ -88,7 +88,7 @@
 | Houpin : foulard noué ou balai présentés (08-creations/accessoires/houpin-options.png) | attend le choix de Valentin | Valentin |
 | Mixage : musique devant, pas environ 20 dB dessous (07-etudes/audio-01-musique-muette.patch) | correctif prêt, non compilé ni écouté ; à intégrer | intégrateur |
 | Grimpe aux arbres, bras étirables (accord du 01/01) | lancée : deleg_0493a12c (code/grimpe) ; tables après code/interieurs | 1 agent |
-| Démarrage 07 intégré sur code/demarrage (f6774a8), non compilé ; jeu visible à 2,05 s, entier à 2,40 s | écart de l image 51 : deleg_242f736d ; raccourcir la pause : choix de Valentin | 1 agent |
+| Démarrage 07 intégré sur code/demarrage (400b9e6), non compilé ; image 51 corrigée (écart restant 4 niveaux au plus) | à réunir à la 0.28 par l intégrateur ; raccourcir la pause : choix de Valentin | intégrateur |
 | Maisons (code/maisons 96fed75) : construction complète en échec sur h_tower (2 triangles de façade partent avec les fausses pièces) | relancé : deleg_cc11991b ; ne pas intégrer avant | 1 agent |
 | Musiques v2 (05-son/v2/musique) : 6 thèmes, non écoutés | à écouter par Valentin ; intégration : musicFrames 6144000, thème soir à la place de mus_night, matin et nuit à brancher sur l heure (code/jour-nuit), mixage à concilier avec audio-01 (musique devant) | Valentin |
 | Musique muette : cause non prouvée, mode silencieux seul peu probable | patch 07-etudes/audio-01 ; essai sur 0.27 et choix « son en silencieux » attendus | Valentin |
