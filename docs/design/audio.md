@@ -1,3 +1,5 @@
+> 01/01/2027 : les parties sur l'apprentissage, les porteurs de savoir, l'éveil et la priorité à la pensée sont abandonnées (`docs/02-feuille-de-route.md`).
+
 # Direction musicale et sonore
 
 État au 24/12/2026. **Aucun audio généré, aucun crédit dépensé, rien mesuré sur iPhone.** Les choix sont des propositions à prototyper. Les numéros [n] renvoient aux sources en fin de document (pages ouvertes pendant la rédaction).
