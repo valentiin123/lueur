@@ -78,3 +78,5 @@
 | Feuille de route du 01/01 (docs/02-feuille-de-route.md) | études deleg_8792c59a, créations deleg_17e30083, audits et README deleg_51dace3e ; code après la réécriture de l historique | 30 agents |
 | Historique GitHub : retirer adresse e-mail personnelle et messages recopiés | fait le 01/01 sur toutes les branches, anciens runs Actions supprimés ; les SHA ont changé ; reste la purge côté GitHub (demande au support à envoyer par Valentin) | terminé |
 | Montrer les propositions pas encore validées | à présenter | |
+| Choix du 01/01 : démarrage 07 (couleurs exactes), mot 07, icône à refaire (plus blanche, yeux moins droits), accessoires à retoucher, son à refaire | icône deleg_8d0932f5, démarrage deleg_e5357175, accessoires deleg_fbd2bfa4, son deleg_de6f8900 | 8 agents |
+| Code de la feuille de route : objectifs retirés, posture, maisons, collisions, eau et roue, herbe, jour et nuit, ombres, nage, visibilité | lancé : deleg_34094318 (branches code/*), un seul intégrateur ensuite | 10 agents |
