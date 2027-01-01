@@ -55,11 +55,14 @@ fn byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0) as u8
 }
 
+/// Side of a tuft, metres.
+const TUFT: f32 = 0.42;
+
 /// Side of the lattice the clumps are scattered on, metres.
 const CLUMP: f32 = 1.9;
 
 /// What the blades of one clump share.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Clump {
     at: (f32, f32),
     tall: f32,
@@ -77,10 +80,10 @@ struct Clumps {
 }
 
 impl Clumps {
-    const SIDE: usize = (CELL / CLUMP) as usize + 4;
+    const SIDE: usize = (CELL / CLUMP) as usize + 6;
 
     fn new(x0: f32, z0: f32, seed: u32) -> Self {
-        let first = ((x0 / CLUMP).floor() as i32 - 1, (z0 / CLUMP).floor() as i32 - 1);
+        let first = ((x0 / CLUMP).floor() as i32 - 2, (z0 / CLUMP).floor() as i32 - 2);
         let all = std::array::from_fn(|k| {
             let (i, j) = (first.0 + (k % Self::SIDE) as i32, first.1 + (k / Self::SIDE) as i32);
             let (a, b) = (hash2(i, j, seed ^ 39), hash2(i, j, seed ^ 40));
@@ -97,16 +100,17 @@ impl Clumps {
         Self { first, all }
     }
 
-    /// The clump whose point is nearest to (`x`, `z`), among the 9 around.
-    fn at(&self, x: f32, z: f32) -> Clump {
+    /// Index of the clump whose point is nearest to (`x`, `z`), among the 9 around.
+    fn nearest(&self, x: f32, z: f32) -> u8 {
         let i = ((x / CLUMP).floor() as i32 - self.first.0) as usize;
         let j = ((z / CLUMP).floor() as i32 - self.first.1) as usize;
-        let mut best = (f32::MAX, Clump::default());
+        let mut best = (f32::MAX, 0);
         for row in j - 1..=j + 1 {
-            for c in &self.all[row * Self::SIDE + i - 1..=row * Self::SIDE + i + 1] {
+            for k in row * Self::SIDE + i - 1..=row * Self::SIDE + i + 1 {
+                let c = &self.all[k];
                 let d = (c.at.0 - x).powi(2) + (c.at.1 - z).powi(2);
                 if d < best.0 {
-                    best = (d, *c);
+                    best = (d, k as u8);
                 }
             }
         }
@@ -138,6 +142,10 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         world.cover(x0 + i as f32 * CELL, z0 + j as f32 * CELL, h).dry
     });
     let clumps = Clumps::new(x0, z0, world.seed);
+    // A whole tuft belongs to one clump: searched once, at its first blade.
+    const TUFTS: usize = (CELL / TUFT) as usize + 2;
+    let first_tuft = ((x0 / TUFT).floor(), (z0 / TUFT).floor());
+    let mut clump_of = [u8::MAX; TUFTS * TUFTS];
     let seed = hash2(cx, cz, world.seed ^ 0x6a09_e667);
     let start = (seed & 0xffff) as f64 / 65536.0;
     let mut out = Vec::with_capacity(count as usize);
@@ -158,7 +166,6 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         let lx = (u * CELL + jitter(r)).clamp(0.0, CELL - 0.001);
         let lz = (v * CELL + jitter(r >> 8)).clamp(0.0, CELL - 0.001);
         // Tufts: blades gather around jittered centres and lean outwards.
-        const TUFT: f32 = 0.42;
         let (tx0, tz0) = (((x0 + lx) / TUFT).floor(), ((z0 + lz) / TUFT).floor());
         let h2 = hash2(tx0 as i32, tz0 as i32, world.seed ^ 35);
         let centre_x = (tx0 + 0.2 + 0.6 * (h2 & 255) as f32 / 255.0) * TUFT - x0;
@@ -200,12 +207,18 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
         if mid.forest * 0.45 > (r >> 16 & 255) as f32 / 255.0 {
             continue;
         }
-        let clump = clumps.at(x, z);
+        let slot = &mut clump_of[(tz0 - first_tuft.1) as usize * TUFTS + (tx0 - first_tuft.0) as usize];
+        if *slot == u8::MAX {
+            *slot = clumps.nearest((tx0 + 0.5) * TUFT, (tz0 + 0.5) * TUFT);
+        }
+        let clump = clumps.all[usize::from(*slot)];
         let (u, v) = (lx / CELL, lz / CELL);
         let ground = (corner[0] * (1.0 - u) + corner[1] * u) * (1.0 - v) + (corner[2] * (1.0 - u) + corner[3] * u) * v;
         let dry = (ground * 0.8 + dryness * 0.3 + clump.dry).clamp(0.0, 1.0);
         // A third of the way round to the direction of the clump.
-        let yaw = (yaw + ((clump.yaw - yaw + 1.5).rem_euclid(1.0) - 0.5) * 0.35).rem_euclid(1.0);
+        let turn = clump.yaw - yaw + 1.5;
+        let yaw = yaw + (turn - turn.floor() - 0.5) * 0.35;
+        let yaw = yaw - yaw.floor();
         let shore = if lush { 0.75 + 0.6 * (1.0 - smoothstep(0.1, 0.9, h)) } else { smoothstep(0.3, 1.0, h) };
         let high = 1.0 - smoothstep(85.0, 118.0, h) * 0.6;
         // Height in units of 1 m: mostly 0.2 to 0.6, clumped.
