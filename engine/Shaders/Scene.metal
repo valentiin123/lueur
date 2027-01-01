@@ -2254,7 +2254,7 @@ static Surface character_surface(CharacterOut in, float3 base, constant Uniforms
         if ((d.flags & 2) && dot(n, view) < 0) { n = -n; }
         float lit = 0.0;
         if (d.indoor > 0.5) {
-            color = indoor_light(base, n, 1.0, 0.6);
+            color = indoor_light(base, n, 1.0, 0.6, u);
         } else {
             float turned = smoothstep(-0.2, 0.05, dot(n, u.sun.xyz));
             if (turned > 0) { lit = sun_through(in.world, n, u, near, far, noise) * turned; }
