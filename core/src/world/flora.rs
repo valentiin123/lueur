@@ -206,16 +206,26 @@ impl Mesh {
 
 const BARK: V = [0.33, 0.23, 0.16];
 
-/// Broad-leaved tree (species 0), birch (2) or the great tree (3).
-fn broadleaf(species: u32, lod: u32) -> Mesh {
-    let mut m = Mesh::default();
-    let mut rng = Rng(hash2(species as i32, 3, 0x51) | 1);
-    let great = species == 3;
-    let (height, spread, leaf_color, bark, trunk) = match species {
+/// Height, spread, leaf colour, bark and trunk radius of a broad-leaved tree.
+fn shape(species: u32) -> (f32, f32, V, V, f32) {
+    match species {
         2 => (8.0, 2.0, [0.55, 0.63, 0.22], [0.78, 0.75, 0.68], 0.17),
         3 => (21.0, 8.5, [0.36, 0.52, 0.18], [0.36, 0.25, 0.18], 1.25),
         _ => (7.5, 2.8, [0.30, 0.49, 0.16], BARK, 0.3),
-    };
+    }
+}
+
+/// Middle of the limb that carries the leaf cluster at `c`.
+fn elbow(fork: V, c: V) -> V {
+    [c[0] * 0.45 + fork[0] * 0.55, (c[1] + fork[1]) * 0.5 + 0.3, c[2] * 0.45 + fork[2] * 0.55]
+}
+
+/// Broad-leaved tree (species 0), birch (2) or the great tree (3).
+fn broadleaf(species: u32, lod: u32, limbs: &mut Vec<(V, V, f32)>) -> Mesh {
+    let mut m = Mesh::default();
+    let mut rng = Rng(hash2(species as i32, 3, 0x51) | 1);
+    let great = species == 3;
+    let (height, spread, leaf_color, bark, trunk) = shape(species);
     let sides = match lod {
         0 => {
             if great {
@@ -255,7 +265,8 @@ fn broadleaf(species: u32, lod: u32) -> Mesh {
     }
     for &c in &centers {
         if lod < 2 {
-            let elbow = [c[0] * 0.45 + fork[0] * 0.55, (c[1] + fork[1]) * 0.5 + 0.3, c[2] * 0.45 + fork[2] * 0.55];
+            let elbow = elbow(fork, c);
+            limbs.push((fork, elbow, trunk * 0.27));
             m.limb(fork, elbow, trunk * 0.42, trunk * 0.27, sides.min(8), bark, (0.08, 0.2));
             m.limb(elbow, c, trunk * 0.27, 0.03, 5, bark, (0.2, 0.5));
         }
@@ -403,6 +414,16 @@ fn reed() -> Mesh {
     m
 }
 
+/// The first half of every main limb of a broad-leaved tree, from the fork:
+/// start, end, radius at the end, as in its finest mesh. Allocates.
+pub fn limbs(species: u32) -> Vec<(V, V, f32)> {
+    let mut out = Vec::new();
+    if matches!(species, 0 | 2 | 3) {
+        broadleaf(species, 1, &mut out);
+    }
+    out
+}
+
 /// Number of detail levels a species has a mesh for.
 pub const LODS: u32 = 4;
 
@@ -411,7 +432,7 @@ pub const LODS: u32 = 4;
 pub fn mesh(species: u32, lod: u32) -> Mesh {
     let mut m = match species {
         1 => conifer(lod),
-        0 | 2 | 3 => broadleaf(species, lod),
+        0 | 2 | 3 => broadleaf(species, lod, &mut Vec::new()),
         4 => rock(lod.min(2)),
         5..=8 => flower(species - 5),
         9 => bush(lod.min(1)),
