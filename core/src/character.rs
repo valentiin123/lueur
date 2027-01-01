@@ -636,6 +636,8 @@ pub struct Cast {
     /// Set when the villagers are Pomplis (`villagers.rs`): the creatures cooked
     /// in an older file are neither drawn nor in the way.
     pub hide_residents: bool,
+    /// What the buildings hide, copied from the plan of the frame.
+    pub cover: crate::village::Cover,
     last: Option<V3>,
     speed: f32,
     /// Village origin, where the routines' coordinates start.
@@ -703,6 +705,7 @@ impl Cast {
             draws: Vec::with_capacity(draws),
             blobs: Vec::with_capacity(blobs),
             hide_hero: false,
+            cover: Default::default(),
             hide_residents: false,
             last: None,
             speed: 0.0,
@@ -939,6 +942,14 @@ impl Cast {
                 Role::Animal => lod_levels(d, OTHER_NEAR, OTHER_FAR),
             };
             actor.posed = true;
+            // Behind a building: posed (no jump in the motion when it comes
+            // out), not drawn. Nobody here casts a sun shadow.
+            if model.role != Role::Hero {
+                let radius = actor.beast.map_or_else(|| actor.walker.map_or(0.3, |w| w.routine.radius), |b| b.species.radius);
+                if self.cover.hides_standing(actor.at, (radius * 3.0).max(1.5), height + 1.0) {
+                    continue;
+                }
+            }
             // Very close to the eye the hero is dithered away, gone at 0.35 m.
             let mut shown = 1.0;
             if model.role == Role::Hero {

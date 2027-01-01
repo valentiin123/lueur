@@ -76,6 +76,12 @@ fn kept_runs(parts: &[Part], rows: &[[f32; 4]; 3], frustum: &Frustum, pad: f32, 
 
 #[derive(Default)]
 pub struct Visible {
+    /// Set before `Site::visible`, as in the uniforms: the sight line cut
+    /// (`cut`) and the opened room (`room[0].xy`, `room[3].w`, `room[2].z`):
+    /// a wall that is dissolved must not hide anything.
+    pub cut: [f32; 4],
+    pub opened: [[f32; 4]; 4],
+    pub cover: Cover,
     pub draws: Vec<Draw>,
     pub shadow: Vec<Draw>,
     pub far_shadow: Vec<Draw>,
@@ -170,7 +176,44 @@ fn sphere_of(low: V3, high: V3) -> (V3, f32) {
     (centre, radius + 0.5)
 }
 
+/// What the buildings hide from the eye of the last `Site::visible`.
+///
+/// Per box: O(blocks x 8 corners), early reject, no allocation once warm. The
+/// default hides nothing. Used for what casts no sun shadow (inhabitants,
+/// animals): leaving such a thing out of the view cannot change a pixel.
+/// Left out: GPU queries (a frame late, so things would pop), Hi-Z (keeps the
+/// depth and splits the pass).
+#[derive(Default)]
+pub struct Cover {
+    eye: V3,
+    shades: Vec<Shade>,
+}
+
+impl Clone for Cover {
+    fn clone(&self) -> Self {
+        Self { eye: self.eye, shades: self.shades.clone() }
+    }
+
+    fn clone_from(&mut self, from: &Self) {
+        self.eye = from.eye;
+        self.shades.clone_from(&from.shades);
+    }
+}
+
+impl Cover {
+    pub fn hides(&self, low: V3, high: V3) -> bool {
+        !self.shades.is_empty() && site().is_some_and(|s| s.hidden(&self.shades, self.eye, low, high))
+    }
+
+    /// `hides` for something standing at `at`: `half` metres around, from
+    /// half a metre under the feet to `top` above (blob, halo, ground pool).
+    pub fn hides_standing(&self, at: V3, half: f32, top: f32) -> bool {
+        self.hides([at[0] - half, at[1] - 0.5, at[2] - half], [at[0] + half, at[1] + top, at[2] + half])
+    }
+}
+
 /// An occluder as the eye of this frame sees it.
+#[derive(Clone, Copy)]
 struct Shade {
     block: usize,
     /// Distance of its centre from the eye, on the ground.
@@ -190,7 +233,6 @@ struct Scratch {
     houses: Vec<(f32, usize)>,
     forced_far: Vec<bool>,
     swung: Vec<(usize, Instance)>,
-    shades: Vec<Shade>,
     /// Runs of the parts kept of one instance.
     runs: Vec<(u32, u32)>,
 }
@@ -814,6 +856,24 @@ impl Site {
         }));
     }
 
+    /// Drops the occluders the shader may dissolve this frame (`cut_line`,
+    /// `cut_room` in `Scene.metal`): through the hole, what stands behind shows.
+    fn keep_solid(&self, eye: V3, cut: [f32; 4], opened: &[[f32; 4]; 4], shades: &mut Vec<Shade>) {
+        // The walls stand outside the block (0.45 m), the hole reaches 0.75 m.
+        const REACH: f32 = 1.25;
+        let [room, _, strength, ring] = *opened;
+        shades.retain(|shade| {
+            let b = &self.occluders[shade.block];
+            if strength[2] > 0.0 && (b.x - room[0]).hypot(b.z - room[1]) < ring[3] + shade.reach + REACH {
+                return false;
+            }
+            let (sin, cos) = (b.sin.abs(), b.cos.abs());
+            let (x, z) = (cos * b.half[0] + sin * b.half[1] + REACH, sin * b.half[0] + cos * b.half[1] + REACH);
+            let (low, high) = ([b.x - x, b.height[0] - REACH, b.z - z], [b.x + x, b.height[1] + REACH + 2.0, b.z + z]);
+            cut[3] <= 0.0 || !crosses(eye, [cut[0], cut[1], cut[2]], low, high)
+        });
+    }
+
     /// Whether one building hides the whole box from `eye`. A box is convex
     /// and so is its shadow: all eight corners behind the same one is enough.
     fn hidden(&self, shades: &[Shade], eye: V3, low: V3, high: V3) -> bool {
@@ -879,7 +939,9 @@ impl Site {
         // (mesh, fading) -> instances, for the view and for the shadow.
         let slots = self.meshes.len() * 2;
         let mut scratch = std::mem::take(&mut out.scratch);
-        let Scratch { lists, merged, houses, forced_far, swung, shades, runs } = &mut scratch;
+        let Scratch { lists, merged, houses, forced_far, swung, runs } = &mut scratch;
+        out.cover.eye = eye;
+        let shades = &mut out.cover.shades;
         let [main, shadow, far_shadow] = lists;
         for list in [&mut *main, &mut *shadow, &mut *far_shadow] {
             list.resize_with(slots, Vec::new);
@@ -890,6 +952,7 @@ impl Site {
         if self.rooms.iter().any(|r| r.depth_in(hero[0], hero[1]) > 0.0) {
             shades.clear();
         }
+        self.keep_solid(eye, out.cut, &out.opened, shades);
         let prop = |i: &Instance, fade: f32| Prop { rows: i.rows, info: [0.0, fade, 0.0, 0.0] };
         let push = |list: &mut Vec<Vec<Prop>>, i: &Instance, lod: usize, fade: f32| {
             let model = &self.models[i.model];
@@ -965,7 +1028,15 @@ impl Site {
             [room.room, room.door, room.backs].iter().for_each(|&i| special[i] = true);
             let t = state.shown;
             let room_box = &self.instances[room.room];
-            if t > 0.0 && (seen(room_box) || seen(&self.instances[room.backs])) {
+            // Out of the picture (box out of view, or behind a building): not
+            // drawn, still counted so that the grass share does not move.
+            let shows = |i: &Instance| boxed(i) && !self.hidden(shades, eye, i.low, i.high);
+            let mut drawn = t > 0.0 && (seen(room_box) || seen(&self.instances[room.backs]));
+            if drawn && !shows(room_box) {
+                culled += weight(room_box, 0);
+                drawn = false;
+            }
+            if drawn {
                 push(main, room_box, 0, t);
                 // Marks the indoor lighting.
                 let model = &self.models[room_box.model];
@@ -978,7 +1049,11 @@ impl Site {
             let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).map_or(0.0, |s| (s - 1.0).clamp(0.0, 1.0));
             let backs = &self.instances[room.backs];
             if t < 1.0 && group(backs) < 1.0 && seen(backs) {
-                push(main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
+                if shows(backs) {
+                    push(main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
+                } else {
+                    culled += weight(backs, 0);
+                }
             }
             // The leaf swings on its hinge, which is the origin of its mesh.
             if group(&self.instances[room.door]) < 1.0 && frustum.sphere([room.hinge[0] + ORIGIN.0, room.hinge[1] + LEVEL + 0.6, room.hinge[2] + ORIGIN.1], 1.6) {
@@ -1318,6 +1393,61 @@ pub(crate) mod tests {
     }
 
     /// A cluster box grows after it is made: its sphere must follow.
+    /// Measure, not a check: of the places a person in view could stand along
+    /// the walk, how many the buildings hide.
+    #[test]
+    fn count_hidden_standing_places() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
+        let s = Site::parse(&data).unwrap();
+        let mut out = Visible { step: 1.0, ..Default::default() };
+        let (mut seen, mut hidden) = (0u32, 0u32);
+        for n in 0..300 {
+            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.3);
+            let f = crate::player::forward(yaw);
+            let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
+            let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]));
+            s.visible(eye, &m, [&m, &m], &m, p, 0.9, false, &mut out);
+            let frustum = Frustum::new(&m);
+            for k in 0..60 {
+                let (q, ..) = crate::player::village_path(k as f32 * 1.5);
+                if frustum.sphere([q[0], LEVEL + 0.5, q[1]], 1.2) {
+                    seen += 1;
+                    hidden += u32::from(s.hidden(&out.cover.shades, eye, [q[0] - 1.5, LEVEL - 0.5, q[1] - 1.5], [q[0] + 1.5, LEVEL + 2.0, q[1] + 1.5]));
+                }
+            }
+        }
+        println!("HIDDEN standing places {hidden}/{seen}");
+    }
+
+    #[test]
+    fn a_dissolved_wall_hides_nothing() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let (mut all, mut kept) = (Vec::new(), Vec::new());
+        let none = [[0.0; 4]; 4];
+        for (n, b) in s.occluders.iter().enumerate() {
+            let y = (b.height[0] + b.height[1]) * 0.5;
+            let eye = [b.x - 20.0, y, b.z];
+            s.shades(eye, &mut all);
+            if !all.iter().any(|x| x.block == n) {
+                continue;
+            }
+            let has = |list: &[Shade]| list.iter().any(|x| x.block == n);
+            // No cut: every occluder stays.
+            kept.clone_from(&all);
+            s.keep_solid(eye, [0.0; 4], &none, &mut kept);
+            assert_eq!(kept.len(), all.len());
+            // The sight line goes through the block: it no longer hides.
+            s.keep_solid(eye, [b.x + 20.0, y, b.z, 1.0], &none, &mut kept);
+            assert!(!has(&kept), "block {n} cut by the sight line");
+            // A room opened around it: the same.
+            kept.clone_from(&all);
+            s.keep_solid(eye, [0.0; 4], &[[b.x, b.z, 1.0, 0.0], [1.0; 4], [2.0, 2.0, 1.0, 0.0], [0.0, 3.0, 1.0, 6.0]], &mut kept);
+            assert!(!has(&kept), "block {n} in an opened room");
+        }
+    }
+
     #[test]
     fn spheres_hold_their_boxes() {
         let s = Site::parse(&tiny()).unwrap();
