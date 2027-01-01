@@ -1,9 +1,6 @@
-# CPU : village à l'arrêt, ombre lointaine, semis d'herbe (audit-08, points 0 à 3)
+# CPU : village à l'arrêt, semis d'herbe (audit-08, points 0 à 3)
 
 ## Algorithmes et coûts
-- **Liste lointaine du village** : construite seulement quand la carte lointaine est redessinée
-  (`Visible::skip_far`). Elle ne dépend que de la lumière lointaine et des vantaux (même sphère,
-  même nombre de triangles) : le compte gardé est celui d'un calcul complet.
 - **Village à l'arrêt** : si toutes les entrées de `Site::visible` sont identiques et qu'aucun
   fondu, voile ou porte n'a bougé à l'appel précédent, les listes sont gardées. Une comparaison
   d'environ 300 octets au lieu de O(instances), sans allocation. Écarté : hacher les listes.
@@ -22,10 +19,14 @@
 Hors `frame()` (point 0) : pompli, villageois, personnages, son et lueurs font ensemble
 environ 60 à 75 µs sur 1,5 ms. Rien à y gagner d'important.
 
+## Écarté après mesure
+Point 3 (liste lointaine du village construite une image sur six) : 145,4 contre 144,4 µs par
+appel en marche, 1057 contre 1009 instances. Gain dans le bruit, code retiré.
+
 ## Preuves
 - `bench`, empreinte `read` (tout ce que le GPU lit, chaque image, cinq scènes) identique avant/après.
-  Les empreintes `kept` et `key` diffèrent : la liste lointaine non lue n'est plus écrite.
-- `village::tests::kept_and_skipped_lists_are_the_recomputed_ones`.
+  Les empreintes `kept` et `key` sont identiques aussi.
+- `village::tests::kept_lists_are_the_recomputed_ones`.
 - `meadow::tests::a_completed_coarser_level_is_the_whole_sowing`, `examples/grass_complete`.
 - `examples/rest` : sorties des autres appels identiques.
 

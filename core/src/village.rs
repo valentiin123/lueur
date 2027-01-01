@@ -101,13 +101,6 @@ pub struct Visible {
     /// Instances drawn by the rooms themselves, kept to avoid an allocation.
     special: Vec<bool>,
     scratch: Scratch,
-    /// Set before `Site::visible`: the far cascade is not drawn this frame, so
-    /// its list is not built (`far_shadow` stays empty; its triangle count is
-    /// the one of the same far light, which only moves when it is drawn).
-    pub skip_far: bool,
-    far_light: Option<[u32; 16]>,
-    far_triangles: u32,
-    far_listed: bool,
     /// Inputs of the lists held, once nothing fades any more.
     rest: Option<Rest>,
     /// Tests only: draw what the box test would drop, to have a reference.
@@ -883,13 +876,11 @@ impl Site {
         #[cfg(test)]
         let flags = flags | u32::from(out.unboxed) << 2 | u32::from(out.unparted) << 3;
         let rest = Rest { site: std::ptr::from_ref(self) as usize, bits, flags };
-        if out.rest == Some(rest) && (out.skip_far || out.far_listed) {
+        if out.rest == Some(rest) {
             return;
         }
         // Whether a fade, a veil or a door changed in this call.
         let mut moved = false;
-        let far_bits = lights[1].map(f32::to_bits);
-        let list_far = !out.skip_far || out.far_light != Some(far_bits);
         let tier = self.tiers[usize::from(lean)];
         let frustum = Frustum::new(view_projection);
         // A caster is kept when its box meets the light's box, seen or not.
@@ -1053,7 +1044,7 @@ impl Site {
                         push(shadow, i, usize::from(has_far), 1.0);
                         counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                     }
-                    if list_far && far_light.sphere(c, r) {
+                    if far_light.sphere(c, r) {
                         push(far_shadow, i, usize::from(has_far), 1.0);
                     }
                 }
@@ -1127,7 +1118,7 @@ impl Site {
                     push(shadow, i, usize::from(has_far), 1.0);
                     counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                 }
-                if list_far && far_light.sphere(c, r) {
+                if far_light.sphere(c, r) {
                     push(far_shadow, i, usize::from(has_far), 1.0);
                 }
             }
@@ -1139,7 +1130,7 @@ impl Site {
                     push(shadow, s, 0, 1.0);
                     counted += if inner.sphere(c, r) { weight(s, 0) } else { 0 };
                 }
-                if list_far && far_light.sphere(c, r) {
+                if far_light.sphere(c, r) {
                     push(far_shadow, s, 0, 1.0);
                 }
             }
@@ -1229,13 +1220,9 @@ impl Site {
             }
         }
         out.culled = culled;
-        if list_far {
-            (out.far_triangles, out.far_light) = (far_triangles, Some(far_bits));
-        }
-        out.far_listed = list_far;
         // With no step nothing can move, settled or not.
         out.rest = (!moved && step > 0.0).then_some(rest);
-        out.shadow_triangles += counted + out.far_triangles / 6;
+        out.shadow_triangles += counted + far_triangles / 6;
         // Opaque first, then cut-outs, water last (it blends).
         out.draws.sort_unstable_by_key(|d| (d.flags & 3, d.flags >> 2, d.mesh, d.first, d.index_first));
         out.scratch = scratch;
@@ -1368,10 +1355,10 @@ pub(crate) mod tests {
     }
 
     /// A cluster box grows after it is made: its sphere must follow.
-    /// Kept lists and the skipped far list against everything listed anew:
+    /// Kept lists against everything listed anew:
     /// walks, stops, turns and doors, on the cooked village.
     #[test]
-    fn kept_and_skipped_lists_are_the_recomputed_ones() {
+    fn kept_lists_are_the_recomputed_ones() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
         let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
         let s = Site::parse(&data).unwrap();
@@ -1408,9 +1395,8 @@ pub(crate) mod tests {
                 let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, target));
                 let step = if n == 0 { 1.0 } else { 1.0 / 21.0 };
                 (kept.step, whole.step, kept.focus, whole.focus) = (step, step, Some(target), Some(target));
-                kept.skip_far = !update_far;
                 whole.rest = None;
-                reused += u32::from(kept.rest.is_some() && !update_far);
+                reused += u32::from(kept.rest.is_some());
                 s.visible(eye, &m, [&m, &far], &m, hero, 0.9, lean, &mut kept);
                 s.visible(eye, &m, [&m, &far], &m, hero, 0.9, lean, &mut whole);
                 assert_eq!((kept.triangles, kept.shadow_triangles, kept.culled), (whole.triangles, whole.shadow_triangles, whole.culled), "frame {n}");

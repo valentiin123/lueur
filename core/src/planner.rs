@@ -1114,7 +1114,6 @@ impl Planner {
         plan.shadow_triangles += near_triangles + self.far_triangles;
 
         if let Some(site) = village::site() {
-            plan.village.skip_far = !update_far;
             site.visible(eye, view_projection, [near_light, far_light], inner, plan.hero, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
             plan.triangles += plan.village.triangles + plan.village.culled;
             culled += plan.village.culled;
