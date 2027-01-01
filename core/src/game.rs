@@ -1,6 +1,7 @@
 //! One frame of the game: input or automatic walk, camera, sun cascades,
 //! temporal jitter, quality, and what to draw. The renderer only executes it.
 
+use crate::daytime::{self, SkyParams};
 use crate::math::{M4, V3, add, apply, dot, invert, look_at, mul, norm, orthographic, perspective_reversed, cross, scale};
 use crate::planner::{Plan, Planner};
 use crate::player::{Player, path};
@@ -46,6 +47,11 @@ pub struct Uniforms {
     pub cut: [f32; 4],
     /// The room opened around the walker (`Player::room_cut`).
     pub room: [[f32; 4]; 4],
+    /// The moment of the day (`daytime`): direct light as a ratio to the dusk;
+    /// ambient ratio; colour of the disc.
+    pub tint_sun: [f32; 4],
+    pub tint_sky: [f32; 4],
+    pub disc: [f32; 4],
 }
 
 #[repr(C)]
@@ -85,6 +91,11 @@ pub struct Settled {
     pub update_near_shadow: bool,
     pub reset_history: bool,
     pub level: u32,
+    pub sky_slot: u32,
+    /// How far the fade from the shown sky to the next is.
+    pub sky_phase: f32,
+    /// Shown, next, and the one to bake.
+    pub sky: [SkyParams; 3],
 }
 
 pub struct Game {
@@ -122,6 +133,8 @@ pub struct Game {
     /// Where the near cascade is centred (light space), and what each cascade
     /// held when it was last drawn.
     near_centre: Option<V3>,
+    /// The light the shadow maps were placed for.
+    light: V3,
     near_key: u64,
     far_key: u64,
     last_slice: usize,
@@ -139,38 +152,37 @@ fn halton(mut i: u32, base: u32) -> f32 {
     out
 }
 
-/// Direction to the sun: late morning, over the left shoulder.
+/// Direction to the sun at the dusk (`daytime` moves it through the day).
 pub fn sun() -> V3 {
-    norm([-0.74, 0.15, 0.40])
+    norm(daytime::DUSK_SUN)
 }
 
 /// Sun matrix for a box centred near `focus`, moved by whole texels so that
 /// shadow edges do not crawl when walking.
-fn cascade(focus: V3, half: f32) -> M4 {
-    around(light_space(focus, 2.0 * half / SHADOW_SIZE), half)
+fn cascade(sun: V3, focus: V3, half: f32) -> M4 {
+    around(sun, light_space(sun, focus, 2.0 * half / SHADOW_SIZE), half)
 }
 
-fn light_axes() -> [V3; 3] {
-    let sun = sun();
+fn light_axes(sun: V3) -> [V3; 3] {
     let side = norm(cross(scale(sun, -1.0), [0.0, 1.0, 0.0]));
     [side, cross(side, scale(sun, -1.0)), sun]
 }
 
 /// `focus` along the axes of the light, on the texel grid across it.
-fn light_space(focus: V3, texel: f32) -> V3 {
-    let [side, up, sun] = light_axes();
+fn light_space(sun: V3, focus: V3, texel: f32) -> V3 {
+    let [side, up, sun] = light_axes(sun);
     let snap = |v: f32| (v / texel).floor() * texel;
     [snap(dot(focus, side)), snap(dot(focus, up)), dot(focus, sun)]
 }
 
-fn world_of(at: V3) -> V3 {
-    let [side, up, sun] = light_axes();
+fn world_of(sun: V3, at: V3) -> V3 {
+    let [side, up, sun] = light_axes(sun);
     add(add(scale(side, at[0]), scale(up, at[1])), scale(sun, at[2]))
 }
 
-fn around(at: V3, half: f32) -> M4 {
-    let centre = world_of(at);
-    mul(&orthographic(half, 1.0, 900.0), &look_at(add(centre, scale(sun(), 400.0)), centre))
+fn around(sun: V3, at: V3, half: f32) -> M4 {
+    let centre = world_of(sun, at);
+    mul(&orthographic(half, 1.0, 900.0), &look_at(add(centre, scale(sun, 400.0)), centre))
 }
 
 /// The near map is wider than what it shows, at the same texel size (2560 for
@@ -231,6 +243,7 @@ impl Game {
             previous: None,
             shadow_far: [0.0; 16],
             near_centre: None,
+            light: sun(),
             near_key: 0,
             far_key: 0,
             last_slice: 0,
@@ -331,6 +344,11 @@ impl Game {
         (self.near_key, self.far_key) = (0, 0);
     }
 
+    /// How far into the night the hour is, for the music (`daytime::nightness`).
+    pub fn night(&self) -> f32 {
+        daytime::nightness(daytime::hour(self.settings.start_hour, self.settings.day_minutes, self.time))
+    }
+
     /// Eye of the last frame.
     pub fn last_eye(&self) -> Option<V3> {
         self.previous.map(|p| p.1)
@@ -397,19 +415,28 @@ impl Game {
         let near_focus = add(view.eye, scale(forward, SHADOW_NEAR * 0.7));
         // Centred on the eye: turning does not move the far shadows.
         let far_focus = view.eye;
+        // The hour of the day, by whole game minutes.
+        let hour = daytime::step(daytime::hour(self.settings.start_hour, self.settings.day_minutes, self.time));
+        let moment = daytime::moment(hour);
+        let light = daytime::light_at(hour);
+        // A new direction of light has new axes: the near box is placed again.
+        if light != self.light {
+            self.light = light;
+            self.near_centre = None;
+        }
         // Near cascade: moved only when the margin is used up.
-        let focus = light_space(near_focus, 2.0 * SHADOW_NEAR / SHADOW_SIZE);
+        let focus = light_space(light, near_focus, 2.0 * SHADOW_NEAR / SHADOW_SIZE);
         let centre = match self.near_centre {
             Some(c) if !self.reset && (0..3).all(|k| (focus[k] - c[k]).abs() <= NEAR_MARGIN) => c,
             _ => focus,
         };
         self.near_centre = Some(centre);
-        let shadow_near = around(centre, SHADOW_NEAR * NEAR_WIDER);
-        let offset = apply(&shadow_near, world_of(focus));
-        let shadow_shown = cascade(near_focus, SHADOW_NEAR);
+        let shadow_near = around(light, centre, SHADOW_NEAR * NEAR_WIDER);
+        let offset = apply(&shadow_near, world_of(light, focus));
+        let shadow_shown = cascade(light, near_focus, SHADOW_NEAR);
         let update_far = self.reset || self.frame.is_multiple_of(6);
         if update_far {
-            self.shadow_far = cascade(far_focus, SHADOW_FAR);
+            self.shadow_far = cascade(light, far_focus, SHADOW_FAR);
         }
 
         let reset = std::mem::take(&mut self.reset);
@@ -474,7 +501,8 @@ impl Game {
         {
             self.slowed_at = Some((run.elapsed(), why));
         }
-        let s = sun();
+        let (sky_slot, sky_phase, sky) = daytime::skies(hour);
+        let tint = |c: V3, w: f32| [c[0], c[1], c[2], w];
         Settled {
             uniforms: Uniforms {
                 view_projection,
@@ -485,7 +513,7 @@ impl Game {
                 shadow_far: self.shadow_far,
                 eye: [view.eye[0], view.eye[1], view.eye[2], self.time],
                 previous_eye: [previous_eye[0], previous_eye[1], previous_eye[2], previous_time],
-                sun: [s[0], s[1], s[2], self.settings.exposure],
+                sun: [light[0], light[1], light[2], self.settings.exposure * moment.exposure],
                 screen: [jitter[0] * self.settings.jitter_sign_x, jitter[1] * self.settings.jitter_sign_y, w as f32, h as f32],
                 player: [self.player.x, view.target[1], self.player.z, self.settings.wind],
                 // With temporal accumulation the textures can be read finer
@@ -493,6 +521,9 @@ impl Game {
                 detail: [if mode == Mode::Temporal { (render.log2() - 0.5).max(-1.3) } else { 0.0 }, offset[0], offset[1], f32::from(u8::from(self.planner.nature()))],
                 cut: self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]),
                 room: self.player.room_cut(),
+                tint_sun: tint(moment.direct, 0.0),
+                tint_sky: tint(moment.ambient, 0.0),
+                disc: tint(moment.disc, 0.0),
             },
             mode,
             tier,
@@ -504,6 +535,9 @@ impl Game {
             update_near_shadow: update_near,
             reset_history: reset,
             level: u32::from(heat.is_some()),
+            sky_slot,
+            sky_phase,
+            sky,
         }
     }
 

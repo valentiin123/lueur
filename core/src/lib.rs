@@ -4,6 +4,7 @@ pub mod accessories;
 mod accessories_data;
 pub mod character;
 pub mod contact;
+pub mod daytime;
 mod gait;
 pub mod pompli;
 pub mod reactions;

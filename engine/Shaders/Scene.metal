@@ -6,6 +6,13 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail, cut;
     float4 room[4];
+    // The moment of the day (core/src/daytime.rs), ratios to the dusk: direct
+    // light, ambient light; colour of the disc.
+    float4 tintSun, tintSky, disc;
+};
+// What the sky is baked from.
+struct SkyParams {
+    float4 sun, key, bandSun, bandAway, zenith, veilAway, veilSun, cloudLit, cloudShade, floor_;
 };
 struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
                 float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
@@ -58,8 +65,8 @@ static float3 apply_fog(float3 color, float3 world, constant Uniforms &u, textur
     float depth = max(distance - 25.0, 0.0) * (0.00022 + 0.00050 * low);
     float3 through = exp(-depth * float3(0.72, 0.98, 1.38));
     float3 haze = sky_at(float3(d.x, 0.03 + max(d.y, 0.0) * 0.3, d.z), sky, 4.0);
-    haze = mix(haze, float3(0.16, 0.20, 0.40), 0.30 * (1.0 - smoothstep(900.0, 3500.0, distance)));
-    haze += float3(0.55, 0.24, 0.10) * pow(saturate(dot(d, u.sun.xyz)), 8.0) * 0.5;
+    haze = mix(haze, float3(0.16, 0.20, 0.40) * u.tintSky.rgb, 0.30 * (1.0 - smoothstep(900.0, 3500.0, distance)));
+    haze += float3(0.55, 0.24, 0.10) * pow(saturate(dot(d, u.sun.xyz)), 8.0) * 0.5 * u.tintSun.rgb;
     return color * through + haze * (1.0 - through);
 }
 
@@ -264,21 +271,23 @@ static float4 indirect(float3 world, float3 n, texture3d<float> volume, float4 a
 }
 
 // Lighting is colour: computed in 16 bits, as Apple GPUs prefer.
-static half3 ambient_light(half3 n, half4 gi) {
-    half3 sky = half3(0.23, 0.32, 0.66) * (0.62h + 0.55h * n.y) * gi.a;
+static half3 ambient_light(half3 n, half4 gi, constant Uniforms &u) {
+    half3 sky = half3(0.23, 0.32, 0.66) * (0.62h + 0.55h * n.y) * gi.a * half3(u.tintSky.rgb);
     // Bounced light keeps a little of the colour it left, not all of it.
     half3 ground = mix(half3(dot(gi.rgb, half3(0.2126, 0.7152, 0.0722))), gi.rgb, 0.6h) * (1.0h - 0.35h * n.y);
+    // The bounce was baked for the dusk: sun and sky share its change.
+    ground *= half3((u.tintSun.rgb + u.tintSky.rgb) * 0.5);
     return sky * 0.80h + ground * 1.15h + half3(0.028, 0.028, 0.040);
 }
 
-static float3 indoor_light(float3 albedo, float3 n, float ao, float lamp) {
-    half3 day = half3(0.22, 0.24, 0.34) * (0.82h + 0.18h * half(n.y));
+static float3 indoor_light(float3 albedo, float3 n, float ao, float lamp, constant Uniforms &u) {
+    half3 day = half3(0.22, 0.24, 0.34) * (0.82h + 0.18h * half(n.y)) * half3(u.tintSky.rgb);
     return float3(half3(albedo) * (day * half(ao) + half3(1.95, 1.18, 0.55) * half(lamp) * mix(0.35h, 1.0h, half(ao))));
 }
 
 static float3 light_in(float3 albedo, float3 n, float lit, float ao, float4 gi, constant Uniforms &u) {
     half wrap = saturate((half(dot(n, u.sun.xyz)) + 0.12h) / 1.12h);
-    return float3(half3(albedo) * (half3(2.90, 1.80, 1.08) * wrap * half(lit) + ambient_light(half3(n), half4(gi)) * half(ao)));
+    return float3(half3(albedo) * (half3(2.90, 1.80, 1.08) * half3(u.tintSun.rgb) * wrap * half(lit) + ambient_light(half3(n), half4(gi), u) * half(ao)));
 }
 
 static float3 light(float3 albedo, float3 n, float lit, float ao, constant Uniforms &u) {
@@ -782,9 +791,9 @@ fragment Surface grass_fragment(GrassOut in [[stage_in]], constant Uniforms &u [
     float3 color = light(albedo, n, direct, float(in.shade.y), u);
     float3 view = normalize(u.eye.xyz - in.world);
     float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 4.0);
-    color += albedo * float3(1.2, 1.15, 0.4) * back * along * lit + albedo * float3(in.glow) * float(in.shade.y);
+    color += albedo * float3(1.2, 1.15, 0.4) * u.tintSun.rgb * back * along * lit + albedo * float3(in.glow) * float(in.shade.y);
     float gloss = pow(saturate(dot(n, normalize(view + u.sun.xyz))), 40.0);
-    color += float3(0.14, 0.11, 0.07) * gloss * along * lit;
+    color += float3(0.14, 0.11, 0.07) * u.tintSun.rgb * gloss * along * lit;
 
     Surface s;
     s.color = finish(color, in.world, u, sky);
@@ -903,7 +912,7 @@ static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<f
     float3 color = light(albedo, n, lit * (0.35 + 0.65 * ao), ao, u);
     float3 view = normalize(u.eye.xyz - in.world);
     float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0);
-    color += albedo * float3(1.1, 1.0, 0.4) * back * in.extra.y * ao * (0.25 + 0.75 * lit);
+    color += albedo * float3(1.1, 1.0, 0.4) * u.tintSun.rgb * back * in.extra.y * ao * (0.25 + 0.75 * lit);
     color += albedo * lamp_light(in.world, n, volume, area) * ao;
     Surface s;
     s.color = finish(color, in.world, u, sky);
@@ -1024,11 +1033,11 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
         float2 heading = normalize(r.xz);
         float skyline = 0.035 + noise.sample(tiled, heading * 1.7, level(0)).g * 0.09
             + noise.sample(tiled, heading * 5.0 + slope, level(0)).g * 0.025;
-        float3 bank = mix(float3(0.030, 0.075, 0.040), float3(0.11, 0.20, 0.13), smoothstep(0.0, skyline, r.y));
+        float3 bank = mix(float3(0.030, 0.075, 0.040), float3(0.11, 0.20, 0.13), smoothstep(0.0, skyline, r.y)) * u.tintSky.rgb;
         reflection = mix(bank, reflection, smoothstep(skyline - 0.035, skyline + 0.045, r.y));
     }
     float depth = max(in.depth + (b.x - 0.5) * 0.12, 0.0);
-    float3 body = mix(float3(0.040, 0.150, 0.140), float3(0.004, 0.035, 0.080), smoothstep(0.0, 1.6, depth));
+    float3 body = mix(float3(0.040, 0.150, 0.140), float3(0.004, 0.035, 0.080), smoothstep(0.0, 1.6, depth)) * u.tintSky.rgb;
     float lit = sun_through(in.world, n, u, near, far, noise);
     // Beer-Lambert along the way down and back: what is left of the bed, which
     // is the ground already drawn underneath. `color` is premultiplied.
@@ -1039,7 +1048,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     float alpha = 1.0 - (1.0 - mirror) * left;
     color += lamp_streaks(in.world, r, fx) * max(fresnel, 0.06) * smoothstep(0.0, 0.05, in.depth);
     float spark = pow(saturate(dot(r, u.sun.xyz)), 260.0);
-    color += float3(6.5, 3.8, 2.0) * spark * lit;
+    color += float3(6.5, 3.8, 2.0) * u.tintSun.rgb * spark * lit;
     // Foam: a lacy line at the shore and a second one a little further out.
     float lace = c.x * 0.6 + b.y * 0.6;
     float foam = (1.0 - smoothstep(0.02, 0.12, depth)) * smoothstep(0.54, 0.78, lace) * 0.65;
@@ -1049,7 +1058,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
     if (fx.state.x > 0.02) {
         foam += (1.0 - smoothstep(0.02, 0.10, abs(around_legs - 0.26 * fx.body.w))) * smoothstep(0.50, 0.75, lace) * 0.5;
     }
-    color = mix(color, float3(0.50, 0.50, 0.58) * (0.5 + 0.7 * lit), saturate(foam));
+    color = mix(color, float3(0.50, 0.50, 0.58) * u.tintSky.rgb * (0.5 + 0.7 * lit), saturate(foam));
     alpha = mix(alpha, 1.0, saturate(foam));
     // Lily pads in the quiet water near the banks, a few in flower.
     float2 cell = p / 0.62;
@@ -1065,7 +1074,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
             if (fract(pick * 17.0) > 0.66 && length(q) < 0.09 * (0.75 + 0.25 * cos(angle * 7.0))) {
                 pad = mix(float3(1.0, 0.75, 0.15), float3(0.95, 0.55, 0.68), smoothstep(0.015, 0.04, length(q))) * (0.7 + 0.6 * lit);
             }
-            color = mix(color, pad * 0.45, inside);
+            color = mix(color, pad * u.tintSky.rgb * 0.45, inside);
             alpha = mix(alpha, 1.0, inside);
         }
     }
@@ -1145,7 +1154,7 @@ fragment float4 drop_fragment(DropOut in [[stage_in]], constant Uniforms &u [[bu
     through.y = 0.35 - in.corner.y * 0.3;
     float spark = pow(saturate(1.0 - length(in.corner - float2(-0.35, 0.35)) * 2.5), 2.0);
     float alpha = (0.18 + 0.5 * d * d) * inside;
-    float3 color = sky_at(through, sky, 2.0) * (0.5 + d * d) * alpha + float3(2.5, 1.7, 1.0) * spark;
+    float3 color = sky_at(through, sky, 2.0) * (0.5 + d * d) * alpha + float3(2.5, 1.7, 1.0) * u.tintSun.rgb * spark;
     return float4(color * u.sun.w, saturate(alpha + spark));
 }
 
@@ -1295,7 +1304,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         color = mix(glass, float3(2.4, 1.30, 0.48) * (0.35 + glow * 1.1) + tint * warm * 0.3, 0.86);
         // The sun only glints where it reaches; looked up for glinting pixels only.
         float glint = pow(saturate(dot(r, sun)), 60.0);
-        if (glint > 0.004 && in.indoor < 0.5) { color += float3(2.6, 1.6, 0.9) * glint * shadow_at(in.world, n, u, near, far); }
+        if (glint > 0.004 && in.indoor < 0.5) { color += float3(2.6, 1.6, 0.9) * u.tintSun.rgb * glint * shadow_at(in.world, n, u, near, far); }
         // Old glass is never even: grain of the paint layer (12), by world position
         // (`art/village/render.py`). One sample, on pane pixels only.
         float g = albedo.sample(aniso, float2(in.world.x + in.world.z, in.world.y) / 0.7, 12).r;
@@ -1404,7 +1413,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         bool inside = in.indoor > 0.5;
         float4 gi = float4(0);
         if (inside) {      // no sun through the roof, no sky to mirror
-            color = indoor_light(base, bump, ao, in.lamp);
+            color = indoor_light(base, bump, ao, in.lamp, u);
         } else {
             gi = indirect(in.world, n, volume, area);
             color = light_in(base, bump, lit * mix(1.0, ao, 0.35), ao, gi, u)
@@ -1417,7 +1426,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
             float nh = saturate(dot(bump, h)), lh = saturate(dot(sun, h));
             float spread = nh * nh * (rough4 - 1.0) + 1.0;
             float highlight = rough4 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
-            color += float3(2.60, 1.70, 1.05) * 0.04 * min(highlight, 12.0) * saturate(dot(bump, sun)) * lit;
+            color += float3(2.60, 1.70, 1.05) * u.tintSun.rgb * 0.04 * min(highlight, 12.0) * saturate(dot(bump, sun)) * lit;
         }
         if (!inside) {
             float grazing = pow(1.0 - saturate(dot(bump, view)), 5.0);
@@ -1500,9 +1509,9 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     lit = mix(lit, max(lit, 0.75), low);
     facing = normalize(mix(facing, float3(0, 1, 0), low));
     ao = mix(ao, max(ao, 0.85), low);
-    float3 color = in.indoor > 0.5 ? indoor_light(base, facing, ao, in.lamp)
+    float3 color = in.indoor > 0.5 ? indoor_light(base, facing, ao, in.lamp, u)
         : light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
-    color += base * float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao;
+    color += base * float3(1.0, 0.95, 0.35) * u.tintSun.rgb * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao;
     if (in.indoor <= 0.5) { color += base * lamp_light(in.world, facing, volume, area) * ao; }
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
@@ -1641,7 +1650,7 @@ static Surface nature_solid(NatureOut in, constant Uniforms &u, depth2d<float> n
     float3 view = normalize(u.eye.xyz - in.world);
     float rough = clamp(material.g, 0.35, 1.0);
     float gloss = pow(saturate(dot(bump, normalize(view + u.sun.xyz))), 2.0 / (rough * rough * rough * rough));
-    color += float3(0.10, 0.07, 0.045) * gloss * (1.0 - rough) * lit;
+    color += float3(0.10, 0.07, 0.045) * u.tintSun.rgb * gloss * (1.0 - rough) * lit;
     Surface s;
     s.color = finish(color, in.world, u, sky);
     s.motion = motion_of(in.current, in.previous);
@@ -1669,7 +1678,7 @@ fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float lit = sun_through(in.world, u.sun.xyz, u, near, far, noise);
     float ao = 0.35 + 0.65 * float(in.color.a);
     float3 color = light_in(base, facing, lit * ao, ao, indirect(in.world, facing, volume, area), u);
-    color += base * (float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
+    color += base * (float3(1.0, 0.95, 0.35) * u.tintSun.rgb * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
                      + lamp_light(in.world, facing, volume, area) * ao);
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
@@ -1792,7 +1801,7 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
     const float ao = 0.85;
     float3 color = light_in(base, n, lit * ao, ao, indirect(in.world, n, volume, area), u);
     float3 view = normalize(u.eye.xyz - in.world);
-    color += base * (float3(1.0, 0.95, 0.35) * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
+    color += base * (float3(1.0, 0.95, 0.35) * u.tintSun.rgb * pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0) * lit * ao
                      + lamp_light(in.world, n, volume, area) * ao);
     Surface s;
     s.color = float4(finish(color, in.world, u, sky).rgb, coverage ? alpha : 1.0);
@@ -1898,7 +1907,7 @@ fragment Surface sky_fragment(SkyOut in [[stage_in]], constant Uniforms &u [[buf
     float2 uv = sky_uv(d) + float2(u.eye.w * 0.00006, 0);
     float4 sample = sky.sample(panorama, uv, level(0));
     float toward = saturate(dot(d, u.sun.xyz));
-    float3 color = sample.rgb + float3(26.0, 12.0, 4.5) * smoothstep(0.99955, 0.9998, toward) * (1.0 - sample.a);
+    float3 color = sample.rgb + u.disc.rgb * smoothstep(0.99955, 0.9998, toward) * (1.0 - sample.a);
 
     Surface s;
     s.color = float4(color * u.sun.w, 1);
@@ -1965,15 +1974,20 @@ static float cloud_density(float3 at, texture2d<float> noise, bool detail, float
     return saturate(d * edge);
 }
 
-fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &sun_ [[buffer(0)]],
+fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant SkyParams &p [[buffer(0)]],
                                   texture2d<float> noise [[texture(2)]]) {
-    float3 sun = normalize(sun_.xyz);
+    float3 sun = normalize(p.sun.xyz);
+    float3 key = normalize(p.key.xyz);   // what lights the clouds: sun or moon
     float y = max((1.0 - in.uv.y) * (1.0 - in.uv.y), 0.0004);
     float phi = (in.uv.x - 0.5) * 6.2831853;
     float3 d = float3(cos(phi) * sqrt(1.0 - y * y), y, sin(phi) * sqrt(1.0 - y * y));
-    float3 color = air(d, sun);
-    float3 horizon = air(normalize(float3(d.x, 0.04, d.z)), sun);
-    float3 zenith = air(float3(0, 1, 0), sun);
+    // Nothing to march once the moment has no scattering left (night).
+    float3 color = 0.0, horizon = 0.0, zenith = 0.0;
+    if (p.sun.w > 0.0) {
+        color = air(d, sun) * p.sun.w;
+        horizon = air(normalize(float3(d.x, 0.04, d.z)), sun) * p.sun.w;
+        zenith = air(float3(0, 1, 0), sun) * p.sun.w;
+    }
 
     color *= float3(0.74, 0.93, 1.22);   // the curve would otherwise grey the blue
     // Dusk: deeper zenith, a band of fire towards the sun and a rose one
@@ -1981,21 +1995,23 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
     float facing_sun = saturate(dot(normalize(float3(d.x, 0, d.z)), normalize(float3(sun.x, 0, sun.z))) * 0.5 + 0.5);
     float low_sky = pow(1.0 - y, 6.0);
     color *= mix(1.0, 0.62, smoothstep(0.0, 0.7, y));
-    color += float3(1.10, 0.40, 0.10) * low_sky * pow(facing_sun, 4.0)
-        + float3(0.20, 0.08, 0.16) * low_sky * (1.0 - facing_sun)
-        + float3(0.02, 0.03, 0.09) * smoothstep(0.1, 0.8, y);
+    color += p.bandSun.rgb * low_sky * pow(facing_sun, 4.0)
+        + p.bandAway.rgb * low_sky * (1.0 - facing_sun)
+        + p.zenith.rgb * smoothstep(0.1, 0.8, y)
+        + p.floor_.rgb * (1.0 - 0.35 * y);
+    horizon += p.floor_.rgb;
 
     // High thin streaks.
     float2 q = d.xz / (y + 0.06);
     float wisps = noise.sample(tiled, float2(q.x * 0.11 + q.y * 0.03, q.y * 0.55) + 0.37, level(0)).g * 0.7
         + noise.sample(tiled, q * float2(0.6, 1.9), level(0)).b * 0.3;
     float veil = smoothstep(0.62, 0.86, wisps) * 0.22 * smoothstep(0.04, 0.3, y);
-    color = mix(color, mix(float3(0.55, 0.45, 0.62), float3(1.5, 0.70, 0.40), facing_sun * facing_sun), veil * 1.5);
+    color = mix(color, mix(p.veilAway.rgb, p.veilSun.rgb, facing_sun * facing_sun), veil * 1.5);
 
     float near = 1500.0 / max(y, 0.035), far = 2700.0 / max(y, 0.035);
     float step = (far - near) / 48.0;
     float jitter = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715))));
-    float mu = dot(d, sun);
+    float mu = dot(d, key);
     float phase = 0.75 + 0.9 * pow(saturate(mu), 6.0);
     float through = 1.0;
     float3 gathered = 0.0;
@@ -2008,11 +2024,11 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
         if (density <= 0.0) { continue; }
         float shade = 0.0;
         for (int j = 1; j <= 5; j++) {
-            shade += cloud_density(at + sun * float(j * j) * 40.0, noise, false, edge) * float(j) * 80.0;
+            shade += cloud_density(at + key * float(j * j) * 40.0, noise, false, edge) * float(j) * 80.0;
         }
         float height = saturate((at.y - 1500.0) / 1200.0);
-        float3 lit = float3(3.1, 1.40, 0.72) * phase * (exp(-shade * 0.0042) + 0.22 * exp(-shade * 0.0007))
-            + mix(float3(0.13, 0.13, 0.27), zenith * 1.1 + float3(0.18, 0.12, 0.20), height * height);
+        float3 lit = p.cloudLit.rgb * phase * (exp(-shade * 0.0042) + 0.22 * exp(-shade * 0.0007))
+            + mix(p.cloudShade.rgb, zenith * 1.1 + p.cloudShade.rgb + float3(0.05, -0.01, -0.07) * p.sun.w, height * height);
         float kept = exp(-density * step * 0.0065);
         gathered += through * (1.0 - kept) * lit * 0.72;
         through *= kept;
@@ -2021,6 +2037,11 @@ fragment float4 sky_bake_fragment(ScreenOut in [[stage_in]], constant float4 &su
     float3 clouded = color * through + gathered;
     color = mix(color, mix(horizon, clouded, 0.25 + 0.75 * fade), smoothstep(0.0, 0.07, y));
     return float4(color, (1.0 - through) * fade);
+}
+
+// The shown panorama goes towards the next one: constant-alpha blend.
+fragment float4 sky_blend_fragment(ScreenOut in [[stage_in]], texture2d<float> next [[texture(0)]]) {
+    return next.read(uint2(in.position.xy));
 }
 
 // ---------------------------------------------------------------- to the screen
@@ -2158,7 +2179,7 @@ static Surface character_surface(CharacterOut in, float3 base, constant Uniforms
             float nh = saturate(dot(n, h)), lh = saturate(dot(u.sun.xyz, h));
             float spread = nh * nh * (a2 - 1.0) + 1.0;
             float highlight = a2 / (spread * spread * max(lh * lh, 0.1) * (rough * 4.0 + 2.0));
-            color += float3(2.60, 1.70, 1.05) * 0.04 * min(highlight, 12.0) * saturate(dot(n, u.sun.xyz)) * lit;
+            color += float3(2.60, 1.70, 1.05) * u.tintSun.rgb * 0.04 * min(highlight, 12.0) * saturate(dot(n, u.sun.xyz)) * lit;
             // Glossy parts only (eyes): the sky they mirror.
             if (rough < 0.4) {
                 float mirror = 0.03 + (1.0 - rough) * (1.0 - rough) * pow(1.0 - saturate(dot(n, view)), 5.0);
@@ -2692,7 +2713,7 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
               + half_ * lamp_light(in.world, n, volume, area);
     }
     if (inside > 0.0) {
-        float3 room = indoor_light(albedo * 0.34, n, 1.0, 0.6);
+        float3 room = indoor_light(albedo * 0.34, n, 1.0, 0.6, u);
         color = inside < 1.0 ? mix(color, room, inside) : room;
     }
     color += float3(in.glow);
@@ -2706,7 +2727,7 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
             color += sky_at(float3(up.x, abs(up.y), up.z), sky, 2.0) * (mirror * float(in.wet) * (1.0 - inside));
             if (in.glint > 0.0h) {
                 if (through < 0.0) { through = sun_through(in.world, n, u, near, far, noise); }
-                color += float3(2.20, 2.30, 2.50) * (float(in.glint) * through * (1.0 - inside));
+                color += float3(2.20, 2.30, 2.50) * u.tintSun.rgb * (float(in.glint) * through * (1.0 - inside));
             }
         }
     }

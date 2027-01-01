@@ -14,7 +14,13 @@ typedef struct NoolumePlant NoolumePlant;
 typedef struct {
     float view_projection[16], current[16], previous[16], inverse[16], shadow_near[16], shadow_far[16];
     float eye[4], previous_eye[4], sun[4], screen[4], player[4], detail[4], cut[4], room[4][4];
+    float tint_sun[4], tint_sky[4], disc[4];
 } NoolumeUniforms;
+
+typedef struct {
+    float sun[4], key[4], band_sun[4], band_away[4], zenith[4], veil_away[4], veil_sun[4];
+    float cloud_lit[4], cloud_shade[4], floor[4];
+} NoolumeSkyParams;
 
 typedef struct {
     float dt;
@@ -47,6 +53,9 @@ typedef struct { float at[4], motion[4]; } NoolumeDrop;
 
 typedef struct {
     NoolumeUniforms uniforms;
+    uint32_t sky_slot;
+    float sky_phase;
+    NoolumeSkyParams sky[3];
     uint32_t mode, tier, render_width, render_height, msaa, fps, update_far_shadow, update_near_shadow, reset_history, level;
     const NoolumeNode *nodes; uint32_t node_count;
     const NoolumeGrass *grass; uint32_t grass_count;
