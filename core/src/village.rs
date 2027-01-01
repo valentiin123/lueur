@@ -1420,6 +1420,81 @@ pub(crate) mod tests {
         println!("HIDDEN standing places {hidden}/{seen}");
     }
 
+    /// What is left out for standing behind a building (people, rooms, fake
+    /// rooms): every sight line to it inside the view meets real triangles
+    /// first, so no pixel of it could have passed the depth test.
+    #[test]
+    fn what_the_buildings_hide_is_behind_real_walls() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
+        let s = Site::parse(&data).unwrap();
+        let mut walls: Vec<Vec<[V3; 3]>> = vec![Vec::new(); s.instances.len()];
+        s.solid_triangles(&data).into_iter().for_each(|(t, n)| walls[n as usize].push(t));
+        let sub = |a: V3, b: V3| -> V3 { std::array::from_fn(|k| a[k] - b[k]) };
+        let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // Whether the segment meets the triangle, either face.
+        let meets = |from: V3, to: V3, t: &[V3; 3]| {
+            let (d, e1, e2) = (sub(to, from), sub(t[1], t[0]), sub(t[2], t[0]));
+            let p = cross(d, e2);
+            let det = dot(e1, p);
+            if det.abs() < 1e-12 {
+                return false;
+            }
+            let o = sub(from, t[0]);
+            let u = dot(o, p) / det;
+            let q = cross(o, e1);
+            let v = dot(d, q) / det;
+            u >= -1e-5 && v >= -1e-5 && u + v <= 1.0 + 2e-5 && (0.0..1.0).contains(&(dot(e2, q) / det))
+        };
+        let mut out = Visible { step: 1.0, ..Default::default() };
+        let (mut people, mut rooms, mut rays) = (0u32, 0u32, 0u64);
+        let mut last = (0, 0);
+        for n in 0..150 {
+            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.6);
+            let f = crate::player::forward(yaw);
+            let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
+            let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]));
+            s.visible(eye, &m, [&m, &m], &m, p, 0.9, false, &mut out);
+            let frustum = Frustum::new(&m);
+            // The box left out, and the instance it is (its own triangles do not count).
+            let mut gone: Vec<(V3, V3, usize)> = Vec::new();
+            for k in 0..60 {
+                let (q, ..) = crate::player::village_path(k as f32 * 1.5);
+                if frustum.sphere([q[0], LEVEL + 0.9, q[1]], 1.2) && s.hidden(&out.cover.shades, eye, [q[0] - 1.5, LEVEL - 0.5, q[1] - 1.5], [q[0] + 1.5, LEVEL + 2.0, q[1] + 1.5]) {
+                    people += 1;
+                    gone.push(([q[0] - 0.8, LEVEL + 0.03, q[1] - 0.8], [q[0] + 0.8, LEVEL + 1.9, q[1] + 0.8], usize::MAX));
+                }
+            }
+            for i in s.rooms.iter().flat_map(|r| [r.room, r.backs]) {
+                let b = &s.instances[i];
+                if frustum.boxed(b.low, b.high) && s.hidden(&out.cover.shades, eye, b.low, b.high) {
+                    rooms += 1;
+                    gone.push((b.low, b.high, i));
+                }
+            }
+            for (low, high, own) in gone {
+                for c in 0..125usize {
+                    let w: V3 = [c % 5, c / 5 % 5, c / 25].map(|v| v as f32 / 4.0);
+                    let at: V3 = std::array::from_fn(|k| low[k] + (high[k] - low[k]) * w[k]);
+                    // Only what would be on screen.
+                    let clip: [f32; 4] = std::array::from_fn(|r| m[r] * at[0] + m[4 + r] * at[1] + m[8 + r] * at[2] + m[12 + r]);
+                    if clip[3] <= 0.15 || clip[0].abs() > clip[3] || clip[1].abs() > clip[3] {
+                        continue;
+                    }
+                    rays += 1;
+                    if last.0 != own && walls[last.0].get(last.1).is_some_and(|t| meets(eye, at, t)) {
+                        continue;
+                    }
+                    let found = s.instances.iter().enumerate().filter(|&(n, i)| n != own && crosses(eye, at, i.low, i.high)).find_map(|(n, _)| walls[n].iter().position(|t| meets(eye, at, t)).map(|t| (n, t)));
+                    assert!(found.is_some(), "view {n}: {at:?} left out but seen from {eye:?}");
+                    last = found.unwrap();
+                }
+            }
+        }
+        println!("HIDDEN proof: {people} people, {rooms} rooms left out, {rays} sight lines all blocked");
+    }
+
     #[test]
     fn a_dissolved_wall_hides_nothing() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
