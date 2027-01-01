@@ -393,7 +393,7 @@ def main():
         vp, eye = camera(dist, az, 8)
         if tree is not None:
             at = q[0, :3]
-            aim = np.array((at[0] * 0.5, at[1] + 0.45, at[2] * 0.5))
+            aim = np.array((at[0] * 0.85, at[1] + 0.4, at[2] * 0.85))
             vp, eye = camera(dist, -math.degrees(seen_from) if "follow" in opt else az, 8, 0.0)
             shift = np.eye(4); shift[:3, 3] = -aim
             vp, eye = vp @ shift, eye + aim
