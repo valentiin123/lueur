@@ -81,3 +81,4 @@
 | Choix du 01/01 : démarrage 07 (couleurs exactes), mot 07, icône à refaire (plus blanche, yeux moins droits), accessoires à retoucher, son à refaire | icône deleg_8d0932f5, démarrage deleg_e5357175, accessoires deleg_fbd2bfa4, son deleg_de6f8900 | 8 agents |
 | Code de la feuille de route : objectifs retirés, posture, maisons, collisions, eau et roue, herbe, jour et nuit, ombres, nage, visibilité | lancé : deleg_34094318 (branches code/*), un seul intégrateur ensuite | 10 agents |
 | Bruitages refaits (05-son/v2/bruitages, 147 fichiers) | vérifiés par mesures, non écoutés ; à écouter par Valentin, puis intégration | Valentin |
+| Accessoires retravaillés (08-creations/accessoires) : présentés ; foulard de Houpin raté, deux options (balai ou foulard) | deleg_ee3c28c8 ; intégration après son choix | 1 agent |
