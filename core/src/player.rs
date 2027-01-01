@@ -3,6 +3,7 @@
 use crate::math::{V3, add, scale};
 use crate::world::noise::{lerp, smoothstep};
 use crate::village;
+use crate::world::solids;
 use crate::world::terrain::{WATER_LEVEL, World};
 
 /// Lowest ground the player walks on: it wades half a metre deep, no more.
@@ -18,8 +19,6 @@ const BUMP: f32 = 3.0;
 /// Speed (m/s) of the slide out of a slot.
 const SLIDE: f32 = 4.0;
 const RADIANS: f32 = std::f32::consts::PI / 180.0;
-/// Room kept from a trunk of the wood.
-const TRUNK_ROOM: f32 = 0.3;
 /// Simulation step: longer frames are cut into these.
 const TICK: f32 = 1.0 / 60.0;
 /// Jump 1.1 m in 0.32 s (`docs/design/camera-mouvement.md` §3).
@@ -330,18 +329,15 @@ impl Player {
                 None => (self.x + dx, self.z + dz),
             };
             // Slide along the shore; the stream is crossed on the bridge only.
-            let dry = |x: f32, z: f32| world.height(x, z) >= WADE && village::site().is_none_or(|v| v.free(x, z, self.height));
+            // Round the trees and the rocks, sliding along them.
+            let (nx, nz) = solids::slide(world, (self.x, self.z), (nx, nz), self.height);
+            let dry = |x: f32, z: f32| world.height(x, z) >= WADE && solids::free(world, x, z, self.height) && village::site().is_none_or(|v| v.free(x, z, self.height));
             if world.height(nx, nz) >= WADE {
                 (self.x, self.z) = (nx, nz);
             } else if dry(nx, self.z) {
                 self.x = nx;
             } else if dry(self.x, nz) {
                 self.z = nz;
-            }
-            // Round the trunks of the wood, sliding along them.
-            let (tx, tz) = crate::world::forest::trunks(world).push(self.x, self.z, TRUNK_ROOM);
-            if (tx, tz) != (self.x, self.z) && world.height(tx, tz) >= WADE {
-                (self.x, self.z) = (tx, tz);
             }
         }
     }
@@ -677,6 +673,7 @@ impl Player {
 
     fn settle(&mut self, world: &World, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
         (self.x, self.z) = village::site().map_or((x, z), |v| v.nearest_free(x, z, y));
+        (self.x, self.z) = solids::nearest_free(world, self.x, self.z, world.height(self.x, self.z).max(y));
         (self.yaw, self.heading, self.pitch) = (yaw, yaw, pitch);
         (self.velocity, self.rise, self.grounded) = ([0.0; 2], 0.0, true);
         self.way_out = None;
@@ -710,12 +707,13 @@ fn crosses_near(v: &village::Site, from: V3, dir: V3, far: f32, near: f32) -> bo
     false
 }
 
-/// Height under the feet: what the village built, else the land.
+/// Height under the feet: what the village built, else the land and its rocks.
 fn support(world: &World, x: f32, z: f32, feet: f32) -> f32 {
-    match village::site() {
+    let ground = match village::site() {
         Some(v) if v.outside(x, z) == 0.0 => v.support(x, z, feet, 0.0),
         _ => world.height(x, z),
-    }
+    };
+    ground.max(solids::support(world, x, z, feet))
 }
 
 /// The walk through the village: lane, bridge, square, then out to the meadow.
@@ -797,6 +795,67 @@ mod tests {
     use super::*;
 
     const W: World = World { seed: 7 };
+
+    /// Walks at every tree and rock of the open country, from eight sides,
+    /// through the real walk and fall: never inside one, never shut in.
+    #[test]
+    fn trees_and_rocks_are_solid() {
+        let w = World { seed: crate::game::SEED };
+        let mut targets = Vec::new();
+        for (cx, cz) in [(-24.0, -46.0), (-96.0, 32.0), (60.0, 90.0), (150.0, -120.0), (-200.0, -180.0)] {
+            solids::near(&w, cx, cz, |s| {
+                let [x, z] = s.centre();
+                if (x - cx).hypot(z - cz) < 45.0 && w.height(x, z) > 0.5 {
+                    targets.push(*s);
+                }
+            });
+        }
+        let (mut walks, mut inside, mut shut, mut met) = (0, 0, 0, [0, 0]);
+        let mut p = Player::new(&w);
+        for s in &targets {
+            let [x, z] = s.centre();
+            for k in 0..8 {
+                let (sin, cos) = (k as f32 * std::f32::consts::TAU / 8.0).sin_cos();
+                let (sx, sz) = (x + cos * 7.5, z + sin * 7.5);
+                let ground = support(&w, sx, sz, w.height(sx, sz));
+                if w.height(sx, sz) < 0.5 || !solids::free(&w, sx, sz, ground) {
+                    continue;
+                }
+                (p.x, p.z, p.height, p.rise, p.grounded) = (sx, sz, ground, 0.0, true);
+                walks += 1;
+                // Straight at its middle for 9 m, at the run.
+                for _ in 0..270 {
+                    p.walk(&w, -cos / 30.0, -sin / 30.0);
+                    p.fall(&w, 1.0 / 120.0);
+                    if !solids::free(&w, p.x, p.z, p.height + 0.01) {
+                        inside += 1;
+                        break;
+                    }
+                }
+                met[usize::from(matches!(s, solids::Solid::Rock { .. }))] += 1;
+                // The way back is open.
+                let at = (p.x, p.z);
+                for _ in 0..30 {
+                    p.walk(&w, cos / 30.0, sin / 30.0);
+                    p.fall(&w, 1.0 / 120.0);
+                }
+                shut += usize::from((p.x - at.0).hypot(p.z - at.1) < 0.1);
+            }
+        }
+        println!("SOLIDS targets {} walks {walks} (trunks {}, rocks {}) inside {inside} shut {shut}", targets.len(), met[0], met[1]);
+        assert!(walks > 500 && met[0] > 0 && met[1] > 0);
+        assert_eq!((inside, shut), (0, 0));
+    }
+
+    #[test]
+    fn a_climber_finds_the_limbs_of_a_tree() {
+        let w = World { seed: crate::game::SEED };
+        let (x, z) = crate::world::terrain::GREAT_TREE;
+        let great = solids::trees(&w, x - 1.0, z - 1.0, 2.0).into_iter().find(|t| t.species == 3).unwrap();
+        let limbs: Vec<_> = great.limbs().collect();
+        assert_eq!(limbs.len(), 17);
+        assert!(limbs.iter().all(|&(a, b, r)| a[1] > great.base[1] + 8.0 && b[1] > a[1] - 3.0 && r > 0.2));
+    }
 
     #[test]
     fn walking_never_goes_out_of_its_depth() {
