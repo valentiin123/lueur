@@ -106,6 +106,8 @@ public final class Renderer {
     private let writeDepth, skyDepth, waterDepth, shadowDepth: MTLDepthStencilState
     private let shadowNear, shadowFar, noise, sky: MTLTexture
     private let skyCycle: SkyCycle
+    /// Moving casters, redrawn every frame (docs/tech/ombres-mobiles.md).
+    private let shadowMoving: MTLTexture
     private let nodeIndices: MTLBuffer
     private let nodeIndexCount: Int
     private let plants: Plants
@@ -210,7 +212,7 @@ public final class Renderer {
         }
         tally.add("personnages", (characters?.resources ?? []) + (pompli?.resources ?? []))
         tally.add("plantes et indices du sol", plants.resources + [nodeIndices])
-        tally.add("ombres", [shadowNear, shadowFar])
+        tally.add("ombres", [shadowNear, shadowFar, shadowMoving])
         tally.add("ciel, bruit, tons, contact", skyCycle.textures + [noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
         tally.add("nœuds de sol", nodeCache.resources)
         tally.add("cache d'herbe", grassCache.resources)
@@ -368,6 +370,12 @@ public final class Renderer {
         guard let near = device.makeTexture(descriptor: s), let far
         else { throw EngineError("no shadow map") }
         (shadowNear, shadowFar) = (near, far)
+        let m = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth16Unorm, width: 1536, height: 1024,
+                                                          mipmapped: false)
+        m.usage = [.renderTarget, .shaderRead]
+        m.storageMode = .private
+        guard let moving = device.makeTexture(descriptor: m) else { throw EngineError("no moving shadow map") }
+        shadowMoving = moving
 
         let size = 256
         let n = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: size, height: size, mipmapped: true)
@@ -874,6 +882,31 @@ public final class Renderer {
         }
 
         timer?.begin(slot: slot)
+        do {
+            let pass = MTLRenderPassDescriptor()
+            timer?.attach(pass, .shadowMoving, slot: slot)
+            pass.depthAttachment.texture = shadowMoving
+            pass.depthAttachment.loadAction = .clear
+            pass.depthAttachment.clearDepth = 1
+            pass.depthAttachment.storeAction = .store
+            if let e = commands.makeRenderCommandEncoder(descriptor: pass) {
+                e.setDepthStencilState(shadowDepth)
+                e.setDepthBias(1, slopeScale: 1.6, clamp: 0.002)
+                // `view_projection` holds the light matrix of the box; no allocation.
+                func box(_ x: Double, _ side: Double, _ u: inout NoolumeUniforms, crowd: Bool) {
+                    e.setViewport(MTLViewport(originX: x, originY: 0, width: side, height: side, znear: 0, zfar: 1))
+                    e.setScissorRect(MTLScissorRect(x: Int(x), y: 0, width: Int(side), height: Int(side)))
+                    pompli?.drawCasters(e, uniforms: u, crowdToo: crowd)
+                    if crowd { characters?.drawCasters(e, slot: slot, uniforms: &u) }
+                }
+                var u = f.uniforms
+                u.view_projection = u.shadow_crowd
+                box(0, 1024, &u, crowd: true)
+                u.view_projection = u.shadow_hero
+                box(1024, 512, &u, crowd: false)
+                e.endEncoding()
+            }
+        }
         if f.update_near_shadow != 0 {
             shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
         }
@@ -966,6 +999,7 @@ public final class Renderer {
         e.setVertexTexture(noise, index: 2)
         e.setFragmentTexture(shadowNear, index: 0)
         e.setFragmentTexture(shadowFar, index: 1)
+        e.setFragmentTexture(shadowMoving, index: 16)
         e.setFragmentTexture(noise, index: 2)
         e.setDepthStencilState(writeDepth)
         inScene = true
