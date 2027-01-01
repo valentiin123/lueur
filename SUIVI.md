@@ -82,7 +82,7 @@
 | Code de la feuille de route : objectifs retirés, posture, maisons, collisions, eau et roue, herbe, jour et nuit, ombres, nage, visibilité | lancé : deleg_34094318 (branches code/*), un seul intégrateur ensuite | 10 agents |
 | Bruitages refaits (05-son/v2/bruitages, 147 fichiers) | vérifiés par mesures, non écoutés ; à écouter par Valentin, puis intégration | Valentin |
 | Accessoires retravaillés (08-creations/accessoires) : présentés ; foulard de Houpin raté, deux options (balai ou foulard) | deleg_ee3c28c8 ; intégration après son choix | 1 agent |
-| Couleurs P3 sur toute la gamme et HDR10 | code/hdr-p3 (995d418) non compilé ; relecture deleg_43d6d534 ; vraies couleurs P3 à proposer deleg_fc706d80, son accord avant intégration | 2 agents |
+| Couleurs P3 sur toute la gamme et HDR10 | HDR relu : intégrer relecture/hdr-p3 (e3b0d03) ; conflit de ombres avec HDR + jour-nuit (Scene.metal, Renderer.swift, noolume_core.h, game.rs, ffi/lib.rs) ; seuils HDR à revoir après jour-nuit ; couleurs P3 : deleg_fc706d80 | intégrateur, 1 agent |
 | Bruitages bien trop forts par rapport à la musique | mixage : deleg_0082a003 ; transmis à la musique | 2 agents |
 | Audits du 01/01 rendus (07-etudes) ; suite : intérieurs, caméra, CPU, README ; moulin à vent ajouté à l agent de l eau ; musique du soir à brancher sur l heure | lancé : deleg_42976c1f ; grimpe et tables après posture et collisions | 4 agents |
 | Houpin : foulard noué ou balai présentés (08-creations/accessoires/houpin-options.png) | attend le choix de Valentin | Valentin |
