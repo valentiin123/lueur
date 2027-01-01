@@ -2244,7 +2244,22 @@ struct PompliOut {
     half3 spark;        // lamps and running water, only ever added
 };
 
-// Squash and stretch at constant volume, lean, feet, roll, hop.
+// Walking posture (docs/tech/posture.md): the middle pulls forward, the top
+// trails. A horizontal shear in the rest height, nothing below h = 0.12 (feet).
+// BOW and TRAIL ride in the free `arms[1].w` and `arms[2].w`; -y is forward.
+static float pompli_bend(float z, constant PompliPose &p, constant PompliRig &g) {
+    float u = saturate((z / g.bulge.z - 0.12) / 0.88);
+    float a = u * (1.0 - u);
+    return -p.arms[1].w * 16.0 * a * a + p.arms[2].w * u * u * (3.0 - 2.0 * u);
+}
+// dy/dz of that shear on the squashed body, for normals and strand tangents.
+static float pompli_slope(float z, constant PompliPose &p, constant PompliRig &g) {
+    float u = saturate((z / g.bulge.z - 0.12) / 0.88);
+    return u * (1.0 - u) * (6.0 * p.arms[2].w - 32.0 * p.arms[1].w * (1.0 - 2.0 * u))
+        / (0.88 * g.bulge.z * p.shape.x);
+}
+
+// Squash and stretch at constant volume, lean, posture, feet, roll, hop.
 static float3 pompli_deform(float3 x, constant PompliPose &p, constant PompliRig &g) {
     float height = g.bulge.z, sq = p.shape.x;
     float top = saturate(x.z / height);
@@ -2257,6 +2272,7 @@ static float3 pompli_deform(float3 x, constant PompliPose &p, constant PompliRig
     float3 y = x * float3(wide, wide, sq);
     y.xy += p.shape.yz * top;
     y.z -= dot(p.shape.yz, p.shape.yz) * top / (2.0 * height);
+    y.y += pompli_bend(x.z, p, g);
     y += p.feet[0].xyz * left + p.feet[1].xyz * right;
     y.x += p.body.y * (right - left);
     float c = cos(p.shape.w), s = sin(p.shape.w);
@@ -2414,7 +2430,9 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
         before = pompli_deform(x, p[1], g);
         float k = g.bulge.w * (1.0 - p[0].shape.x);
         float wide = (1.0 + k * (sin(M_PI_F * saturate(x.z / g.bulge.z)) - g.bulge.x));
-        turned = normalize(n / float3(wide, wide, p[0].shape.x));
+        turned = n / float3(wide, wide, p[0].shape.x);
+        turned.z -= turned.y * pompli_slope(x.z, p[0], g);
+        turned = normalize(turned);
         float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
         turned.xz = float2(c * turned.x + s * turned.z, -s * turned.x + c * turned.z);
         gain = 1.0 - 0.30 * shadow;
@@ -2452,11 +2470,17 @@ static PompliCurve pompli_curve(float3 root, float3 mid, float3 tip, float3 n, i
         before = pompli_deform(root, was, g);
         float c = cos(p.shape.w), s = sin(p.shape.w);
         n.z /= p.shape.x;
+        float slope = pompli_slope(root.z, p, g);
+        n.z -= n.y * slope;
         n = normalize(float3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z));
         float3x3 roll = float3x3(float3(c, 0, -s), float3(0, 1, 0), float3(s, 0, c));
         float3 stretch = float3(1.0, 1.0, p.shape.x);
-        mid = roll * (mid * stretch);
-        tip = roll * (tip * stretch);
+        mid *= stretch;
+        tip *= stretch;
+        mid.y += slope * mid.z;   // the strand leans with the skin under it
+        tip.y += slope * tip.z;
+        mid = roll * mid;
+        tip = roll * tip;
     } else {
         int arm = part - 1;
         float3x3 m = pompli_arm(p, arm);
