@@ -96,3 +96,4 @@
 | Visibilité (code/visibilite 2a42933) : cuisson en échec (texture orm.png absente), tests non passés ; ne pas intégrer avant | relancé : deleg_3ffbd5c6 | 1 agent |
 | Château : agent tombé (erreur du serveur de modèle), 7 fichiers conservés | relancé pour finir : deleg_49240d98 | 1 agent |
 | Créations rendues (08-creations) : tank, destruction, mines, aéroport, petit avion, lac, île, arc-outils-lit, vie ; château en cours (deleg_49240d98) | aucune intégrée ; avis de Valentin attendu. Arc : bras étirés jusqu à 2,8, à ramener (accord limité à 1,7 en grimpe) | Valentin |
+| Vague de code rendue (10 branches code/*) ; posture trop arquée en course et sprint | posture : deleg_fb9ea7ef ; relecture et réunion release/028-jeu, 028-lumiere, 028-monde : deleg_a268228c ; 0.28 ensuite, avec un seul intégrateur | 4 agents |
