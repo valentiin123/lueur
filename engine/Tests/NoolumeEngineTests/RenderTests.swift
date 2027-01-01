@@ -2,6 +2,7 @@ import CNoolumeCore
 import Foundation
 import Metal
 import XCTest
+import simd
 @testable import NoolumeEngine
 
 /// Environment: NOOLUME_METALLIB (required), NOOLUME_OUT (actual images),
@@ -11,6 +12,17 @@ final class RenderTests: XCTestCase {
         ("iphone", 844, 390, "village"), ("ipad", 590, 410, "village"), ("tree", 844, 390, "tree"), ("lake", 844, 390, "lake"),
         ("square", 844, 390, "square"), ("meadow", 844, 390, "start"),
     ]
+
+    /// Inside sRGB the wide table is the SDR curve converted to P3; a
+    /// P3 primary outside sRGB stays outside it.
+    func testWideCurveKeepsSRGBAndReachesP3() {
+        let m = ToneCurve.srgbToP3
+        for x: SIMD3<Float> in [SIMD3(0.18, 0.18, 0.18), SIMD3(0.9, 0.3, 0.05), SIMD3(0, 0.6, 1.2)] {
+            XCTAssertLessThan(simd_distance(ToneCurve.neutral.wide(m * x), m * ToneCurve.neutral.map(x)), 0.001)
+        }
+        let red = ToneCurve.neutral.wide(SIMD3(0.5, 0, 0))
+        XCTAssertLessThan((m.inverse * red).y, 0)
+    }
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("reference")

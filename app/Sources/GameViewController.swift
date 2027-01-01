@@ -47,6 +47,16 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     override func loadView() {
         let view = MTKView(frame: UIScreen.main.bounds, device: MTLCreateSystemDefaultDevice())
         view.colorPixelFormat = Renderer.targetFormat
+        // HDR10 where the screen can go above SDR white (docs/tech/hdr-p3.md);
+        // any other screen keeps the sRGB layer.
+        #if !targetEnvironment(simulator)
+        if UIScreen.main.potentialEDRHeadroom > 1, let layer = view.layer as? CAMetalLayer,
+           let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ) {
+            view.colorPixelFormat = Renderer.hdrFormat
+            layer.wantsExtendedDynamicRangeContent = true
+            layer.colorspace = pq
+        }
+        #endif
         view.preferredFramesPerSecond = 60
         view.isMultipleTouchEnabled = true
         view.delegate = self
@@ -290,6 +300,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         input.touched = fingers.touched != 0
         // The very first frame waits for the whole world around the player.
         renderer.blocking = first
+        renderer.headroom = Float(view.window?.screen.currentEDRHeadroom ?? 1)
 
         var drawable: CAMetalDrawable?
         var waited: CFTimeInterval = 0

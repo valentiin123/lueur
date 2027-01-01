@@ -2041,21 +2041,27 @@ static half3 develop(half3 c, texture3d<half> table) {
 static half3 squeeze(half3 c) { return c / (1.0h + max(c.r, max(c.g, c.b))); }
 static half3 unsqueeze(half3 c) { return c / max(1.0h - max(c.r, max(c.g, c.b)), 1.0h / 64.0h); }
 
-fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
-                               texture2d<half> image [[texture(0)]], texture3d<half> table [[texture(1)]]) {
+// The picture read and sharpened, still in linear scene light.
+static half3 sharpened(float2 uv, float sharpen, texture2d<half> image) {
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float2 texel = 1.0 / float2(image.get_width(), image.get_height());
-    half3 c = image.sample(linear, in.uv).rgb;
+    half3 c = image.sample(linear, uv).rgb;
     if (sharpen > 0) {
         half3 m = squeeze(c);
-        half3 a = squeeze(image.sample(linear, in.uv + float2(texel.x, 0)).rgb);
-        half3 b = squeeze(image.sample(linear, in.uv - float2(texel.x, 0)).rgb);
-        half3 d = squeeze(image.sample(linear, in.uv + float2(0, texel.y)).rgb);
-        half3 e = squeeze(image.sample(linear, in.uv - float2(0, texel.y)).rgb);
+        half3 a = squeeze(image.sample(linear, uv + float2(texel.x, 0)).rgb);
+        half3 b = squeeze(image.sample(linear, uv - float2(texel.x, 0)).rgb);
+        half3 d = squeeze(image.sample(linear, uv + float2(0, texel.y)).rgb);
+        half3 e = squeeze(image.sample(linear, uv - float2(0, texel.y)).rgb);
         half3 low = min(m, min(min(a, b), min(d, e)));
         half3 high = max(m, max(max(a, b), max(d, e)));
         c = unsqueeze(clamp(m + (m * 4.0h - a - b - d - e) * half(sharpen), low, high));
     }
+    return c;
+}
+
+fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
+                               texture2d<half> image [[texture(0)]], texture3d<half> table [[texture(1)]]) {
+    half3 c = sharpened(in.uv, sharpen, image);
     c = develop(c, table);
     float2 v = in.uv - 0.5;
     c *= half(1.0 - dot(v, v) * 0.22);
@@ -2063,6 +2069,30 @@ fragment half4 screen_fragment(ScreenOut in [[stage_in]], constant float &sharpe
     half noise = half(fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))));
     c = max(c + (noise - 0.5h) / 255.0h * sqrt(max(c, 0.0h)), 0.0h);
     return half4(c, 1);
+}
+
+// HDR10 screens (docs/tech/hdr-p3.md): the layer is 10-bit PQ, BT.2020. The
+// table is the wide one, with P3 axes. Lights alone go above SDR white.
+fragment float4 screen_hdr_fragment(ScreenOut in [[stage_in]], constant float &sharpen [[buffer(0)]],
+                                    constant float &headroom [[buffer(1)]],
+                                    texture2d<half> image [[texture(0)]], texture3d<half> table [[texture(1)]]) {
+    // Linear, D65, columns.
+    const float3x3 to_p3 = float3x3(float3(0.822462, 0.033194, 0.017083), float3(0.177538, 0.966806, 0.072397),
+                                    float3(0.0, 0.0, 0.910520));
+    const float3x3 to_2020 = float3x3(float3(0.753833, 0.045744, -0.001210), float3(0.198597, 0.941777, 0.017602),
+                                      float3(0.047570, 0.012479, 0.983609));
+    float3 scene = float3(sharpened(in.uv, sharpen, image));
+    float3 d = float3(develop(half3(to_p3 * scene), table));
+    // Lights only: nothing below 1.5 in scene light, the whole headroom at 5.
+    float peak = max(scene.r, max(scene.g, scene.b));
+    d *= 1.0 + (headroom - 1.0) * smoothstep(0.0, 1.0, (log2(max(peak, 1.0e-6)) - log2(1.5)) / log2(5.0 / 1.5));
+    float2 v = in.uv - 0.5;
+    d *= 1.0 - dot(v, v) * 0.22;
+    // PQ (SMPTE ST 2084): 1.0 here is SDR white, 100 nits of the 10 000 of PQ.
+    float3 y = pow(max(to_2020 * d, 0.0) * 0.01, 0.1593017578125);
+    float3 e = pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715))));
+    return float4(e + (noise - 0.5) / 1023.0, 1.0);
 }
 
 // ---------------------------------------------------------------- characters

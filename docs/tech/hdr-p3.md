@@ -15,8 +15,8 @@ MSAA (résolu avant) et MetalFX (`rgba16Float` linéaire, avant la courbe) : inc
 
 ## Algorithme (dernière passe)
 1. `p = M(sRGB→P3) · scène` : une couleur P3 hors sRGB (composantes négatives en `float16`) reste entière.
-2. Table 48³ à axes P3, cuite sur le CPU : dans sRGB, exactement la courbe actuelle convertie en P3 ; hors sRGB, l'excédent suit la courbe.
-3. Poids `w = smoothstep(log2 1,5 ; log2 5 ; log2 max(scène))`, nul pour ce qui n'est pas une lumière. Dans la table : la chromaticité va de sRGB vers les mêmes chiffres lus en P3. Dans le shader : luminance × `1 + (H−1)·w`.
+2. Table 48³ à axes P3, cuite sur le CPU : dans sRGB, exactement la courbe actuelle convertie en P3 (aucune saturation ajoutée) ; hors sRGB, l'excédent suit la courbe.
+3. Poids `w = smoothstep(log2 1,5 ; log2 5 ; log2 max(scène))`, nul pour ce qui n'est pas une lumière. Dans le shader : luminance × `1 + (H−1)·w`.
 4. `H` = marge courante bornée à [1,2 ; 3], 1 si l'état thermique est sérieux, variation progressive.
 5. Vignettage, matrice P3→2020, PQ (`nits = 100 × valeur`), tramage sur 10 bits.
 
@@ -28,12 +28,12 @@ MSAA (résolu avant) et MetalFX (`rgba16Float` linéaire, avant la courbe) : inc
 - Batterie, chaleur : le GPU compte peu ; l'écran consomme plus sur les zones plus lumineuses (lumières, petites surfaces). Coupé en état thermique sérieux.
 
 ## Ce qui gagne réellement
-- Gamme : les **lumières** (scène > 1,5 : fenêtres allumées, lanternes, lampes, reflets du soleil, bords de nuages très éclairés) peuvent atteindre les bords de P3. C'est un élargissement artistique, pas une donnée retrouvée.
-- Le pipeline accepte maintenant une couleur P3 écrite par un auteur (`c = float3x3 inverse · p3`) ; aucune n'est ajoutée ici.
-- Ne gagne rien : textures (ASTC sRGB), couleurs des sommets et palettes (8 bits sRGB), ciel ordinaire, interface UIKit, image de démarrage. Les convertir redonnerait la même couleur.
+- **Gamme : aucune couleur actuelle du jeu ne sort de sRGB.** Textures (ASTC sRGB), sommets et palettes (8 bits sRGB), lumières et ciel (constantes sRGB positives), interface, démarrage : le rendu de chaque couleur est le même qu'avant. Les étiqueter P3 n'aurait fait que les sursaturer.
+- Le pipeline, lui, porte maintenant toute la gamme P3 jusqu'à l'écran : une couleur écrite hors sRGB (`inverse(M) · p3`, composante négative en `float16`) n'est plus coupée. Choisir ces couleurs (lanternes, fleurs, effets) est une décision d'art, à faire ensuite. Passage de valeurs négatives par MetalFX : à vérifier sur iPhone.
+- **Luminosité (HDR)** : tout pixel de scène > 1,5 monte jusqu'à 3 fois le blanc SDR (fenêtres, lanternes, lampes, reflets du soleil, bords de nuages très éclairés). Le reste est identique.
 
 ## À vérifier sur iPhone 13
-Blanc SDR identique avant/après (100 nits PQ = EDR 1.0 est dit par WWDC21, pas vérifié sur iOS actuel) ; marge réellement accordée ; coût de la passe « final » ; crépuscule ; captures et enregistrement d'écran.
+Blanc SDR identique avant/après (100 nits PQ = EDR 1.0 est dit par WWDC21, pas vérifié sur iOS actuel) ; marge réellement accordée ; coût de la passe « final » ; crépuscule ; valeurs négatives dans MetalFX ; captures et enregistrement d'écran.
 
 ## Fusion
 `Scene.metal` : un seul bloc ajouté après `screen_fragment` (plus `sharpened()` sorti de celle-ci). Aucun ciel, matériau ni couleur touché. `Renderer.swift` : passe finale et deux propriétés. `ToneTable.swift` : paramètre `wide`. `GameViewController.swift` : couche et marge.
