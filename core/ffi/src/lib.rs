@@ -5,10 +5,10 @@
 //! A `Game` belongs to one thread. `noolume_blades`, `noolume_node` and
 //! `noolume_plant` are pure and may run on any thread.
 
-mod cast;
-mod glow;
-mod sound;
-mod pompli;
+pub mod cast;
+pub mod glow;
+pub mod sound;
+pub mod pompli;
 
 use std::ffi::{CStr, CString, c_char};
 
@@ -495,6 +495,18 @@ pub extern "C" fn noolume_blade_capacity(level: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn noolume_blades(seed: u32, cx: i32, cz: i32, level: u32, out: *mut Blade) -> u32 {
     let blades = meadow::blades(&World { seed }, cx, cz, level);
+    unsafe { std::ptr::copy_nonoverlapping(blades.as_ptr(), out, blades.len()) };
+    blades.len() as u32
+}
+
+/// The blades of that sowing from candidate `from` on (the capacity of a
+/// coarser level already sown). Returns the number written.
+///
+/// # Safety
+/// `out` has room for `noolume_blade_capacity(level) - from` blades.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn noolume_blades_from(seed: u32, cx: i32, cz: i32, level: u32, from: u32, out: *mut Blade) -> u32 {
+    let blades = meadow::blades_from(&World { seed }, cx, cz, level, from);
     unsafe { std::ptr::copy_nonoverlapping(blades.as_ptr(), out, blades.len()) };
     blades.len() as u32
 }

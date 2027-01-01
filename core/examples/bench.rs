@@ -144,6 +144,28 @@ fn hash_kept(h: &mut u64, p: &lueur_core::planner::Plan) {
     }
 }
 
+/// Only what the GPU reads of a plan: every list drawn this frame, draw by
+/// draw (the far cascade only when it is redrawn).
+fn hash_read(h: &mut u64, s: &lueur_core::game::Settled, p: &lueur_core::planner::Plan) {
+    hash(h, std::slice::from_ref(&s.uniforms));
+    hash(h, &[s.tier, u32::from(s.update_far_shadow), u32::from(s.update_near_shadow), p.triangles, p.shadow_triangles, p.green_vertices]);
+    hash(h, &p.nodes);
+    hash(h, &p.grass);
+    hash(h, &p.instances);
+    hash(h, &p.props);
+    hash(h, &p.near_shadow);
+    hash(h, &p.far_shadow);
+    let v = &p.village;
+    let far: &[_] = if s.update_far_shadow { &v.far_shadow } else { &[] };
+    for list in [&v.draws[..], &v.shadow[..], far] {
+        hash(h, &[list.len() as u32]);
+        for d in list {
+            hash(h, &[d.mesh, d.flags, d.index_first, d.index_count, d.count]);
+            hash(h, &v.instances[d.first as usize..(d.first + d.count) as usize]);
+        }
+    }
+}
+
 /// The engine meshes the nodes of a plan; the core learns their boxes from it.
 fn build_nodes(g: &Game, built: &mut std::collections::HashSet<[u32; 3]>) {
     for n in &g.plan.nodes {
@@ -225,6 +247,7 @@ fn main() {
             h = 0xcbf2_9ce4_8422_2325;
             kept = h;
             let mut built = std::collections::HashSet::new();
+            let mut read = h;
             // Loading and the first fades are not the steady state.
             for _ in 0..60 {
                 frame(&mut g, &input(), &mut h);
@@ -247,6 +270,9 @@ fn main() {
                 total += d;
                 worst = worst.max(d);
                 build_nodes(&g, &mut built);
+                if rep == 0 {
+                    hash_read(&mut read, &s, &g.plan);
+                }
                 if rep == 0 && n % 7 == 0 {
                     hash_kept(&mut kept, &g.plan);
                 }
@@ -278,6 +304,7 @@ fn main() {
             }
             if rep == 0 {
                 println!("  = {name} kept {kept:016x}");
+                println!("  = {name} read {read:016x}");
             }
             best = best.min(total / f64::from(frames));
             (allocs, bytes) = (a / u64::from(frames), b / u64::from(frames));

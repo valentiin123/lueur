@@ -57,6 +57,13 @@ fn byte(v: f32) -> u8 {
 /// prefix covers the cell evenly, so the renderer thins grass by drawing
 /// fewer of them, and a near cell starts with exactly the far one.
 pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
+    blades_from(world, cx, cz, level, 0)
+}
+
+/// The blades of `blades(level)` from candidate `from` on. With `from` the
+/// capacity of a coarser level, that level followed by this result is the whole
+/// sowing: a skipped candidate only advances the generator (two xorshifts).
+pub fn blades_from(world: &World, cx: i32, cz: i32, level: u32, from: u32) -> Vec<Blade> {
     let count = capacity(level);
     let (x0, z0) = (cx as f32 * CELL, cz as f32 * CELL);
     const N: usize = 9; // height lattice, one point per metre
@@ -72,7 +79,7 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
     let mid = world.cover(x0 + CELL * 0.5, z0 + CELL * 0.5, lattice[N * N / 2]);
     let seed = hash2(cx, cz, world.seed ^ 0x6a09_e667);
     let start = (seed & 0xffff) as f64 / 65536.0;
-    let mut out = Vec::with_capacity(count as usize);
+    let mut out = Vec::with_capacity(count.saturating_sub(from) as usize);
     let mut rng = seed | 1;
     let mut next = move || {
         rng ^= rng << 13;
@@ -83,6 +90,9 @@ pub fn blades(world: &World, cx: i32, cz: i32, level: u32) -> Vec<Blade> {
     for i in 0..count {
         let r = next();
         let s = next();
+        if i < from {
+            continue;
+        }
         // R2 sequence plus a little jitter.
         let u = (start + i as f64 * 0.754_877_666_246_692_8).fract() as f32;
         let v = (start + i as f64 * 0.569_840_290_998_053_3).fract() as f32;
@@ -533,6 +543,17 @@ mod tests {
             let levels = [0, 1, 2].map(|l| blades(&W, x, z, l));
             assert!(levels[0].starts_with(&levels[1]), "{x} {z}");
             assert!(levels[1].starts_with(&levels[2]), "{x} {z}");
+        }
+    }
+
+    #[test]
+    fn a_completed_coarser_level_is_the_whole_sowing() {
+        for (x, z) in [(0, 0), (-2, 1), (7, 7), (-5, 3), (12, -9), (3, -5)] {
+            for (have, want) in [(2, 1), (2, 0), (1, 0)] {
+                let mut made = blades(&W, x, z, have);
+                made.extend(blades_from(&W, x, z, want, capacity(have)));
+                assert_eq!(made, blades(&W, x, z, want), "{x} {z} {have}->{want}");
+            }
         }
     }
 

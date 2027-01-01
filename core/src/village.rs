@@ -101,6 +101,15 @@ pub struct Visible {
     /// Instances drawn by the rooms themselves, kept to avoid an allocation.
     special: Vec<bool>,
     scratch: Scratch,
+    /// Set before `Site::visible`: the far cascade is not drawn this frame, so
+    /// its list is not built (`far_shadow` stays empty; its triangle count is
+    /// the one of the same far light, which only moves when it is drawn).
+    pub skip_far: bool,
+    far_light: Option<[u32; 16]>,
+    far_triangles: u32,
+    far_listed: bool,
+    /// Inputs of the lists held, once nothing fades any more.
+    rest: Option<Rest>,
     /// Tests only: draw what the box test would drop, to have a reference.
     #[cfg(test)]
     unboxed: bool,
@@ -123,6 +132,16 @@ struct RoomState {
     wanted_open: bool,
     /// Share of the room forced by its door, in time; the rest is distance.
     held: f32,
+}
+
+/// Everything `Site::visible` reads besides the state that runs in time. A new
+/// input of the lists has to be added here.
+#[derive(Clone, Copy, PartialEq)]
+struct Rest {
+    site: usize,
+    /// Eye, view, near light, far light, inner, hero, k, focus.
+    bits: [u32; 74],
+    flags: u32,
 }
 
 /// A level hand-over or appearance runs in time, so that standing still never
@@ -852,6 +871,25 @@ impl Site {
     /// What to draw from `eye`; `k` scales the distances with the tier, `lean`
     /// takes the sober level written in the village file.
     pub fn visible(&self, eye: V3, view_projection: &[f32; 16], lights: [&[f32; 16]; 2], inner: &[f32; 16], hero: [f32; 2], k: f32, lean: bool, out: &mut Visible) {
+        // Standing still: same inputs and nothing fading, the lists are the
+        // ones held. Cost: one comparison of 300 bytes instead of O(instances).
+        let focus = out.focus.unwrap_or_default();
+        let mut bits = [0; 74];
+        let inputs = eye.iter().chain(view_projection).chain(lights[0]).chain(lights[1]).chain(inner).chain(&hero).chain([&k]).chain(&focus);
+        for (to, from) in bits.iter_mut().zip(inputs) {
+            *to = from.to_bits();
+        }
+        let flags = u32::from(lean) | u32::from(out.focus.is_some()) << 1;
+        #[cfg(test)]
+        let flags = flags | u32::from(out.unboxed) << 2 | u32::from(out.unparted) << 3;
+        let rest = Rest { site: std::ptr::from_ref(self) as usize, bits, flags };
+        if out.rest == Some(rest) && (out.skip_far || out.far_listed) {
+            return;
+        }
+        // Whether a fade, a veil or a door changed in this call.
+        let mut moved = false;
+        let far_bits = lights[1].map(f32::to_bits);
+        let list_far = !out.skip_far || out.far_light != Some(far_bits);
         let tier = self.tiers[usize::from(lean)];
         let frustum = Frustum::new(view_projection);
         // A caster is kept when its box meets the light's box, seen or not.
@@ -949,6 +987,7 @@ impl Site {
         for (room, state) in self.rooms.iter().zip(&mut out.doors) {
             let inside = room.depth_in(hero[0], hero[1]) > 0.0;
             let near = (hero[0] - room.door_at[0]).hypot(hero[1] - room.door_at[1]);
+            let before = (state.open, state.shown, state.held, state.wanted_open);
             state.wanted_open = inside || near < if state.wanted_open { 3.8 } else { 3.2 };
             let box_ = &self.instances[room.room];
             let far = distance_to(eye, box_.low, box_.high);
@@ -962,6 +1001,7 @@ impl Site {
             state.shown = state.held.max(share);
             // The leaf stays shut until the room has faded in behind it.
             state.open = go(state.open, state.wanted_open && state.shown >= 1.0, step * 0.55);
+            moved |= before != (state.open, state.shown, state.held, state.wanted_open);
             [room.room, room.door, room.backs].iter().for_each(|&i| special[i] = true);
             let t = state.shown;
             let room_box = &self.instances[room.room];
@@ -1013,7 +1053,7 @@ impl Site {
                         push(shadow, i, usize::from(has_far), 1.0);
                         counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                     }
-                    if far_light.sphere(c, r) {
+                    if list_far && far_light.sphere(c, r) {
                         push(far_shadow, i, usize::from(has_far), 1.0);
                     }
                 }
@@ -1031,12 +1071,14 @@ impl Site {
             let fresh = fade.frame == 0 || fade.frame + 1 != frame || step >= 1.0;
             // The house budget runs in time; the distance hand-over follows the
             // distance itself, over a wide band.
+            let before = fade.far;
             if has_far && switch > 0.0 {
                 let forced = forced_far[index];
                 fade.far = if fresh { f32::from(u8::from(forced)) } else { towards(fade.far, forced) };
             } else {
                 fade.far = 0.0;
             }
+            moved |= fade.far != before;
             fade.frame = frame;
             let t = if has_far && switch > 0.0 { fade.far.max(handover(d, switch, if model.max_distance > 0.0 { SHORT_BAND_END } else { BAND_END })) } else { 0.0 };
             // Gone to the far level before its cluster starts taking over.
@@ -1046,7 +1088,9 @@ impl Site {
             if self.thin[index] {
                 let hides = out.focus.is_some_and(|focus| crosses(eye, focus, i.low, i.high));
                 let veil = &mut out.veils[index];
+                let before = *veil;
                 *veil = if hides { (*veil + step).min(1.0) } else { (*veil - step).max(0.0) };
+                moved |= *veil != before;
                 keep = 1.0 - 0.7 * *veil;
             }
             // Nothing is ever cut by distance: an object only gives way to the
@@ -1083,7 +1127,7 @@ impl Site {
                     push(shadow, i, usize::from(has_far), 1.0);
                     counted += if inner.sphere(c, r) { weight(i, usize::from(has_far)) } else { 0 };
                 }
-                if far_light.sphere(c, r) {
+                if list_far && far_light.sphere(c, r) {
                     push(far_shadow, i, usize::from(has_far), 1.0);
                 }
             }
@@ -1095,7 +1139,7 @@ impl Site {
                     push(shadow, s, 0, 1.0);
                     counted += if inner.sphere(c, r) { weight(s, 0) } else { 0 };
                 }
-                if far_light.sphere(c, r) {
+                if list_far && far_light.sphere(c, r) {
                     push(far_shadow, s, 0, 1.0);
                 }
             }
@@ -1185,7 +1229,13 @@ impl Site {
             }
         }
         out.culled = culled;
-        out.shadow_triangles += counted + far_triangles / 6;
+        if list_far {
+            (out.far_triangles, out.far_light) = (far_triangles, Some(far_bits));
+        }
+        out.far_listed = list_far;
+        // With no step nothing can move, settled or not.
+        out.rest = (!moved && step > 0.0).then_some(rest);
+        out.shadow_triangles += counted + out.far_triangles / 6;
         // Opaque first, then cut-outs, water last (it blends).
         out.draws.sort_unstable_by_key(|d| (d.flags & 3, d.flags >> 2, d.mesh, d.first, d.index_first));
         out.scratch = scratch;
@@ -1318,6 +1368,59 @@ pub(crate) mod tests {
     }
 
     /// A cluster box grows after it is made: its sphere must follow.
+    /// Kept lists and the skipped far list against everything listed anew:
+    /// walks, stops, turns and doors, on the cooked village.
+    #[test]
+    fn kept_and_skipped_lists_are_the_recomputed_ones() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
+        let s = Site::parse(&data).unwrap();
+        let drawn = |v: &Visible, far: bool| {
+            let far: &[Draw] = if far { &v.far_shadow } else { &[] };
+            [&v.draws[..], &v.shadow[..], far].map(|list| {
+                list.iter()
+                    .map(|d| {
+                        let props = &v.instances[d.first as usize..(d.first + d.count) as usize];
+                        let bits: Vec<u32> = props.iter().flat_map(|p| p.rows.iter().flatten().chain(&p.info).map(|f| f.to_bits())).collect();
+                        (d.mesh, d.flags, d.index_first, d.index_count, bits)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let door = s.rooms[0].door_at;
+        for lean in [false, true] {
+            let (mut kept, mut whole) = (Visible::default(), Visible::default());
+            let (mut reused, mut eye, mut far, mut hero) = (0, [0.0; 3], [0.0; 16], [0.0; 2]);
+            let mut target = [0.0; 3];
+            for n in 0..3000u32 {
+                // 100 frames moving, 200 standing; every third stop is at a door.
+                if n % 300 < 100 {
+                    let (p, yaw, _) = crate::player::village_path(n as f32 * 0.25);
+                    let p = if (n / 300) % 3 == 2 { [door[0] + (n % 300) as f32 * 0.01 - 1.0, door[1]] } else { p };
+                    let f = crate::player::forward(yaw);
+                    (hero, target) = (p, [p[0], LEVEL + 1.25, p[1]]);
+                    eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
+                }
+                let update_far = n % 6 == 0;
+                if update_far {
+                    far = crate::math::mul(&crate::math::perspective_reversed(1.4, 1.0, 1.0, 300.0), &crate::math::look_at([eye[0], eye[1] + 60.0, eye[2] + 20.0], eye));
+                }
+                let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, target));
+                let step = if n == 0 { 1.0 } else { 1.0 / 21.0 };
+                (kept.step, whole.step, kept.focus, whole.focus) = (step, step, Some(target), Some(target));
+                kept.skip_far = !update_far;
+                whole.rest = None;
+                reused += u32::from(kept.rest.is_some() && !update_far);
+                s.visible(eye, &m, [&m, &far], &m, hero, 0.9, lean, &mut kept);
+                s.visible(eye, &m, [&m, &far], &m, hero, 0.9, lean, &mut whole);
+                assert_eq!((kept.triangles, kept.shadow_triangles, kept.culled), (whole.triangles, whole.shadow_triangles, whole.culled), "frame {n}");
+                assert!(drawn(&kept, update_far) == drawn(&whole, update_far), "frame {n}");
+                assert!(kept.door_wanted().eq(whole.door_wanted()), "frame {n}");
+            }
+            assert!(reused > 500, "lists kept on {reused} frames");
+        }
+    }
+
     #[test]
     fn spheres_hold_their_boxes() {
         let s = Site::parse(&tiny()).unwrap();
