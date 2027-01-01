@@ -389,11 +389,12 @@ def main():
     names = args[2].split(",") if len(args) > 2 else list(shots)
     for name, state, w in [(n, s, w) for n in names for s, w in frames]:
         q = shots[name].copy().reshape(21, 4)
+        seen_from = float(q[1, 3])   # a climbing film: the yaw of the game camera
         vp, eye = camera(dist, az, 8)
         if tree is not None:
             at = q[0, :3]
             aim = np.array((at[0] * 0.5, at[1] + 0.45, at[2] * 0.5))
-            vp, eye = camera(dist, az, 8, 0.0)
+            vp, eye = camera(dist, -math.degrees(seen_from) if "follow" in opt else az, 8, 0.0)
             shift = np.eye(4); shift[:3, 3] = -aim
             vp, eye = vp @ shift, eye + aim
         count = int(opt.get("strands", len(strands)))

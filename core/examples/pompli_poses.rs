@@ -148,7 +148,7 @@ fn climbing(out: &mut std::fs::File) {
                     u.root[c] -= tree.foot[c];
                 }
                 u.halo[2] = 0.0;
-                u.turn[3] = 1e9;
+                u.turn[3] = p.yaw;
                 let raw = unsafe { std::slice::from_raw_parts((&u as *const Uniform).cast::<u8>(), size_of::<Uniform>()) };
                 record(out, &format!("f{kept:04}"), raw);
                 kept += 1;

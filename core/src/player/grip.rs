@@ -19,12 +19,13 @@ const DOWN: f32 = 1.2;
 const ROUND: f32 = 1.6;
 const ALONG: f32 = 0.8;
 /// Gap between the bark and his axis.
-const GAP: f32 = 0.24;
+const GAP: f32 = 0.25;
 /// Height climbed in one cycle of the hands, and the highest hold over the feet.
-pub const CYCLE: f32 = 0.36;
-const GRIP_UP: f32 = 0.46;
-/// His shoulders, world metres aside and up.
-const SHOULDER: f32 = 0.279;
+pub const CYCLE: f32 = 0.28;
+const GRIP_UP: f32 = 0.44;
+/// How far aside of his middle the hands hold, round the bark: out of his
+/// silhouette, where the arms are seen.
+const WIDE: f32 = 0.23;
 /// Seconds to reach the bark, and to pass between trunk and limb.
 const CATCH: f32 = 0.12;
 const PASS: f32 = 0.45;
@@ -85,7 +86,7 @@ impl Grip {
     }
 
     /// World point held by hand `i` (0 left), feet at `feet`.
-    pub fn hand(&self, i: usize, feet: V3, heading: f32) -> V3 {
+    pub fn hand(&self, i: usize, feet: V3) -> V3 {
         let side = if i == 0 { -1.0 } else { 1.0 };
         // A hold stays put while its hand bears (70 % of the cycle), then the
         // hand goes up to the next one; the other hand is half a cycle apart.
@@ -94,10 +95,12 @@ impl Grip {
         let reach = smoothstep(0.7, 1.0, f);
         let y = self.tree.foot[1] + (n + reach - 0.5 * i as f32) * CYCLE + GRIP_UP;
         let ([x, z], radius) = self.tree.at(y);
-        let shoulder = [feet[0] + heading.cos() * side * SHOULDER, feet[2] - heading.sin() * side * SHOULDER];
-        let (dx, dz) = (shoulder[0] - x, shoulder[1] - z);
+        // Round the bark from the side he is on.
+        let (dx, dz) = (feet[0] - x, feet[2] - z);
+        let angle = dx.atan2(dz) - side * (WIDE / radius).min(0.87).asin();
         // Off the bark while it moves.
-        let out = (radius + 0.05 * (PI * reach).sin()) / dx.hypot(dz).max(1e-4);
+        let out = radius + 0.05 * (PI * reach).sin();
+        let (dx, dz) = (angle.sin(), angle.cos());
         [x + dx * out, y, z + dz * out]
     }
 }
@@ -301,7 +304,7 @@ impl Player {
         match g.place {
             Place::Trunk => {
                 let feet = self.feet();
-                hold.hands = Some([g.hand(0, feet, g.heading), g.hand(1, feet, g.heading)]);
+                hold.hands = Some([g.hand(0, feet), g.hand(1, feet)]);
                 let phase = TAU * (feet[1] - g.tree.foot[1]) / CYCLE;
                 // Feet raised and apart, each pushing as the other hand holds.
                 for (i, foot) in hold.feet.iter_mut().enumerate() {

@@ -427,11 +427,14 @@ impl Player {
             let most = 60.0 * RADIANS * dt;
             self.yaw = (self.yaw + (turn * ease(dt, 1.2)).clamp(-most, most)).rem_euclid(std::f32::consts::TAU);
         }
-        // Holding a tree: behind the climber, so the trunk is never in front.
+        // Holding a tree: three quarters from behind, on the nearer side, so the
+        // trunk is never in front and the arms reaching for it are seen.
         if let Some(tree) = self.grip.map(|g| g.tree).filter(|_| self.since_look > 0.8) {
             let ([x, z], _) = tree.at(self.height);
             if (x - self.x).hypot(z - self.z) > 0.25 {
-                let turn = crate::residents::angle(self.yaw, (x - self.x).atan2(-(z - self.z)));
+                let behind = (x - self.x).atan2(-(z - self.z));
+                let side = if crate::residents::angle(behind, self.yaw) < 0.0 { -1.0 } else { 1.0 };
+                let turn = crate::residents::angle(self.yaw, behind + side * 80.0 * RADIANS);
                 let most = 90.0 * RADIANS * dt;
                 self.yaw = (self.yaw + (turn * ease(dt, 0.5)).clamp(-most, most)).rem_euclid(std::f32::consts::TAU);
             }

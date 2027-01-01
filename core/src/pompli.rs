@@ -1149,7 +1149,9 @@ impl Pompli {
             self.still = 0.0;
         }
         if self.script.is_none() {
-            self.mood(dt, input, moving, landed);
+            // Climbing is no push against a wall.
+            let felt = Input { pushing: input.pushing && held.is_none(), bump: input.bump && held.is_none(), ..*input };
+            self.mood(dt, &felt, moving, landed);
         }
 
         let walk_share = smooth((self.speed - 0.1) / 0.6);

@@ -128,7 +128,12 @@ fn up_out_along_the_limb_and_back_down() {
             run(&mut p, 5, [0.0, 0.0]);
             assert_eq!(p.grip().unwrap().place, Place::Trunk, "{tree:?}");
         }
-        run(&mut p, 360, [0.0, -1.0]);
+        // Down until he lets go at the foot, not walking on from there.
+        for _ in 0..360 {
+            if p.grip().is_some() {
+                run(&mut p, 1, [0.0, -1.0]);
+            }
+        }
         run(&mut p, 60, [0.0, 0.0]);
         assert!(p.grip().is_none() && !p.airborne(), "{tree:?} {:?}", p.feet());
         assert!(solids::free(&W, p.x, p.z, p.height + 0.01), "inside {tree:?}");
@@ -180,13 +185,15 @@ fn hands_hold_the_bark_and_stay_put() {
                 view_yaw: p.yaw,
                 airborne: p.airborne(),
                 ground: tree.foot[1],
-                pushing: false,
+                // The stick held forward, as the game reports it.
+                pushing: true,
                 indoor: 0.0,
                 bump: false,
                 resident: None,
                 room: [0.0, 0.0, 1.0],
             };
             pompli.update(DT, &input, p.view(&W).eye, 24_000);
+            assert!(p.grip().is_none() || pompli.reaction() != Some(crate::pompli::Reaction::Effort), "pushing a wall while climbing");
             most = most.max(pompli.stretch()[0]).max(pompli.stretch()[1]);
             let Some(hands) = p.hold().filter(|h| h.age > 0.4).and_then(|h| h.hands) else {
                 was = [None; 2];
