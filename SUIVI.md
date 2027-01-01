@@ -87,3 +87,4 @@
 | Audits du 01/01 rendus (07-etudes) ; suite : intérieurs, caméra, CPU, README ; moulin à vent ajouté à l agent de l eau ; musique du soir à brancher sur l heure | lancé : deleg_42976c1f ; grimpe et tables après posture et collisions | 4 agents |
 | Houpin : foulard noué ou balai présentés (08-creations/accessoires/houpin-options.png) | attend le choix de Valentin | Valentin |
 | Mixage : musique devant, pas environ 20 dB dessous (07-etudes/audio-01-musique-muette.patch) | correctif prêt, non compilé ni écouté ; à intégrer | intégrateur |
+| Grimpe aux arbres, bras étirables (accord du 01/01) | lancée : deleg_0493a12c (code/grimpe) ; tables après code/interieurs | 1 agent |
