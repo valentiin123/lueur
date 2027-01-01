@@ -8,6 +8,10 @@ import UIKit
 final class GameViewController: UIViewController, MTKViewDelegate {
     private var renderer: Renderer?
     private let panel = Panel()
+    /// Dive and climb, shown in the water; they take their own fingers.
+    private let down = UIButton(type: .system), up = UIButton(type: .system)
+    private let dip = UIImpactFeedbackGenerator(style: .light)
+    private var swimming = false
     private let cover = UIImageView(image: UIImage(named: "LaunchImage"))
     private var failure: String?
 
@@ -64,6 +68,22 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             view.addSubview(v)
         }
         panel.act = { [weak self] in self?.act($0) }
+        view.isMultipleTouchEnabled = true
+        for (button, symbol, name, above) in [(down, "chevron.down", "Plonger", 16.0), (up, "chevron.up", "Monter", 88.0)] {
+            button.setImage(UIImage(systemName: symbol), for: .normal)
+            button.tintColor = .white
+            button.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+            button.layer.cornerRadius = 28
+            button.accessibilityLabel = name
+            button.alpha = 0
+            button.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 56), button.heightAnchor.constraint(equalToConstant: 56),
+                button.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+                button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -above),
+            ])
+        }
         Journal.shared.phase("vue")
 
         let settingsURL = Journal.shared.folder.appendingPathComponent("reglages.txt")
@@ -273,6 +293,13 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         input.stick = SIMD2(fingers.stick.0, fingers.stick.1)
         input.look = SIMD2(fingers.drag.0, fingers.drag.1) * 0.0055 * noolume_look_speed(renderer.game)
         input.jump = fingers.jump != 0
+        input.dive = (up.isHighlighted ? 1 : 0) - (down.isHighlighted ? 1 : 0)
+        let wet = info.swim > 0.5
+        if wet != swimming {
+            swimming = wet
+            dip.impactOccurred()
+            UIView.animate(withDuration: 0.25) { [down, up] in (down.alpha, up.alpha) = wet ? (1, 1) : (0, 0) }
+        }
         let state = ProcessInfo.processInfo.thermalState
         if state != thermal {
             thermal = state

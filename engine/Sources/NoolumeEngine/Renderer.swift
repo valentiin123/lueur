@@ -16,6 +16,8 @@ public struct FrameInput {
     public var thermal: UInt32 = 0
     public var touched = false
     public var jump = false
+    /// Dive buttons: -1 down, 1 up.
+    public var dive: Float = 0
     public init() {}
 }
 
@@ -23,6 +25,7 @@ public struct FrameInput {
 public struct FrameInfo {
     public var mode = DisplayMode.msaa
     public var tier: UInt32 = 0
+    public var swim: Float = 0
     public var renderWidth = 0
     public var renderHeight = 0
     public var fps = 60
@@ -591,6 +594,7 @@ public final class Renderer {
         i.thermal = input.thermal
         i.touched = input.touched ? 1 : 0
         i.jump = input.jump ? 1 : 0
+        i.dive = input.dive
         i.temporal_supported = (Targets.supportsTemporal(device) && !temporalBroken) || forceTemporalPath ? 1 : 0
         i.spatial_supported = Targets.supportsSpatial(device) ? 1 : 0
         var mark = DispatchTime.now().uptimeNanoseconds
@@ -1080,6 +1084,7 @@ public final class Renderer {
         e.setFragmentBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 6)
 
         e.setRenderPipelineState(set.water)
+        e.setCullMode(.none)   // seen from under too
         e.setDepthStencilState(waterDepth)
         // Only the quads that reach the water: elsewhere the ground hides it.
         for node in nodes where node.flags & 1 != 0 && node.low < 0.05 && node.water != 0 {
@@ -1160,6 +1165,7 @@ public final class Renderer {
         var info = FrameInfo()
         info.mode = mode
         info.tier = f.tier
+        info.swim = f.uniforms.sea.2
         info.renderWidth = rw
         info.renderHeight = rh
         info.fps = Int(f.fps)
