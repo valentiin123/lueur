@@ -171,6 +171,10 @@ public final class Renderer {
     }
     /// Back faces of the closed scanned meshes are not rasterised (tests compare).
     var cullsBackFaces = true
+    /// Scene pass: what never discards first, what may discard after, so that
+    /// hidden surfaces go unshaded. Off only for the test that compares both.
+    /// Per frame: one more pass over the plant draws, no allocation.
+    var sortedByVisibility = true
     /// Set by a command buffer the GPU rejected.
     private let lost = Flag()
     private var temporalBroken = false
@@ -735,7 +739,7 @@ public final class Renderer {
 
         /// `scene`: the scene pipelines, to pick one per draw; nil for shadows.
         func drawPlants(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
-                        scene: Pipelines? = nil, faded: Bool? = nil) {
+                        scene: Pipelines? = nil, faded: Bool? = nil, opaqueOnly: Bool? = nil) {
             var solid: Bool?
             var bound = false
             for d in draws where d.species < UInt32(Plants.species) {
@@ -745,6 +749,7 @@ public final class Renderer {
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
                     let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes
+                    if let opaqueOnly, opaqueOnly != opaque { continue }
                     if opaque && inScene { solidTriangles += mesh.count / 3 * Int(d.count) }
                     if opaque != solid {
                         solid = opaque
@@ -1012,12 +1017,19 @@ public final class Renderer {
         // Opaque first, alpha tested after: the depth they leave spares the
         // shading of hidden leaves.
         var villageBound = false
-        for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
-            // Discarding only while the view is cut open: it costs the early depth test.
-            // Non compilé (fusion fix/camera-3 + main).
-            if !villageBound { e.setRenderPipelineState(f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0 ? set.villageFade : set.village) }
-            drawVillage(e, d, bound: &villageBound)
+        // Discarding only while the view is cut open: it costs the early depth test.
+        // Non compilé (fusion fix/camera-3 + main).
+        let cutOpen = f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0
+        let housePipeline = f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0 ? set.villageFade : set.village
+        func drawHouses() {
+            for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
+                if !villageBound { e.setRenderPipelineState(housePipeline) }
+                drawVillage(e, d, bound: &villageBound)
+            }
         }
+        // Cut open, the houses discard: they wait for the opaque surfaces.
+        let lateHouses = sortedByVisibility && cutOpen
+        if !lateHouses { drawHouses() }
         // Counted with the village in the triangle report.
         load[2] += characters?.draw(e, samples: samples, slot: slot) ?? 0
         load[2] += pompli?.draw(e, samples: samples) ?? 0
@@ -1057,7 +1069,13 @@ public final class Renderer {
             drawNode(e, node)
         }
 
-        drawPlants(e, props, scene: set)
+        if sortedByVisibility {
+            drawPlants(e, props, scene: set, opaqueOnly: true)
+            if lateHouses { drawHouses() }
+            drawPlants(e, props, scene: set, opaqueOnly: false)
+        } else {
+            drawPlants(e, props, scene: set)
+        }
         var leaf: Bool?
         var fadeBound = false
         for d in villageDraws where d.flags & 3 != 2 && (d.flags & 3 == 1 || d.flags & 4 != 0) {
