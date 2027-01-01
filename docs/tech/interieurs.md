@@ -27,13 +27,15 @@ atteintes depuis la porte avec le disque de 0,23 m.
 instances dans `main`, `"tool_"` exclu du nettoyage des faces, `anchors` et `tools` dans `rooms`.
 `pegs_and_tools` change aussi le râtelier du moulin (la fonction `mill` n'est pas touchée).
 
-## Reste
-`test_interiors.py` échoue encore (6 fautes, aucune retirée du test) :
-- `h_long` : le métier à tisser de l'étage, présent avant, n'a plus de place (6 lits et une table posés). À corriger avant fusion.
-- `h_stone` : un lit et la table du rez-de-chaussée (absents avant aussi).
-- `h_flower` (peintre) : un chevalet et l'établi (rez-de-chaussée, absents avant aussi).
+## Passages (02/01)
+- Maisons agrandies pour des volées de 0,90 m : potions (+0,4 × 0,3 m), fleuriste, tour, berger (+0,4 × 0,4),
+  longère (+0,4 en profondeur). La façade sur rue ne bouge pas (`PLACES` recule de la moitié). `NARROW` est vide.
+- Les meubles indispensables sont arrangés ensemble (`Fitter.arrange`, retour arrière, 4 000 nœuds au plus,
+  à la génération seulement). Aucune pose ne coupe le chemin d'un lit, d'une table ou de l'escalier.
+- Auberge : 0,86 m derrière le comptoir ; lune peinte sur le mur gauche ; ancres aux deux grandes tables.
+- Tables rondes : plateau de 0,60 m, ancre. Les lampes sortent du volume des volées.
 
-Aussi : un métier sans mur libre passe devant une fenêtre ; décor mural au-dessus de l'escalier du salon de thé ;
-escaliers de 0,66 m (potions, fleuriste, tour) ; bar de l'auberge ; tables rondes et de l'auberge sans ancre ;
-couette non séparée ; râteliers de `joinery`, pelle et balai fixes ; outils sans l'éclairage cuit de la pièce.
-Non lancés : `build.py` complet, `check.py`, tests Rust.
+## Reste
+- `h_mill` : des dents du rouet dépassent de quelques cm sur la volée. `code/eau-roue` réécrit tout le mécanisme.
+- Couette non séparée ; râteliers de `joinery`, pelle et balai fixes ; outils sans l'éclairage cuit de la pièce.
+- `core` ne lit pas encore `anchors` ni `tools`. Tests Rust et rendu du jeu non lancés.

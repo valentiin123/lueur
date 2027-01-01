@@ -257,7 +257,7 @@ TOOLS = {"tool_" + k: _tool(k) for k in ("hammer", "blade", "pan", "paddle")}
 def table(p, rng, z=0.24, round_=False):
     top = 0.4
     if round_:
-        cyl(p, (0, top - 0.02, z), 0.21, 0.04, PLANK, PALE, 28)
+        cyl(p, (0, top - 0.02, z), 0.3, 0.04, PLANK, PALE, 32)
         p.o.lathe([(0.11, 0), (0.035, 0.05), (0.028, top - FLOOR - 0.02)], (0, FLOOR, z), PLANK, linear(DARK), 14)
     else:
         board(p, (0, top, z), (0.88, 0.04, 0.44), PALE, 0.012)
@@ -276,16 +276,19 @@ def stool(p, x, z, seat="#c8574a"):
                   (x + math.cos(a) * 0.085, FLOOR - 0.01, z + math.sin(a) * 0.085)], 0.016, PLANK, linear(DARK), 7)
 
 
+ROUND = (1.02, 0.62)    # footprint of the round table and its stools
+
+
 def dining(round_=False, spread="meal"):
     """A table against its wall with a stool at each end."""
     def f(p, rng):
-        z = 0.24
+        z = 0.32 if round_ else 0.24
         top = table(p, rng, z, round_)
-        reach = 0.3 if round_ else 0.47
+        reach = 0.41 if round_ else 0.47
         for s in (-1, 1):
             stool(p, s * reach, z, rng.choice(CLOTHS))
         for s in (-1, 1):
-            x, zp = s * (0.1 if round_ else 0.3), z if round_ else 0.13
+            x, zp = s * (0.17 if round_ else 0.3), z - 0.04 if round_ else 0.13
             p.o.lathe([(0.001, 0), (0.035, 0.002), (0.062, 0.028), (0.052, 0.028), (0.03, 0.01)], (x, top, zp), CLAY,
                       linear("#e3cfae"), 18)
             p.o.ball((x, top + 0.016, zp), (0.04, 0.012, 0.04), FLAT,
@@ -299,9 +302,9 @@ def dining(round_=False, spread="meal"):
             p.o.tube([(0, top + 0.1, zv), tip], 0.004, FLAT, linear("#6f9a58"), 5)
             p.o.ball(tip, 0.022, FLAT, linear(rng.choice(flora.PETALS)), 6, 9)
     f.__qualname__, f.keep = "dining", True
-    if not round_:
-        f.approach = [(-0.44, 0.44, 0.47, 0.47 + AISLE)]
-        f.anchor = ("table", (0.0, 0.42, 0.34))
+    edge = ROUND[1] if round_ else 0.47
+    f.approach = [(-0.44, 0.44, edge, edge + AISLE)]
+    f.anchor = ("table", (0.0, 0.42, 0.5 if round_ else 0.34))
     return f
 
 
@@ -421,6 +424,17 @@ def painting(p, rng, at, w=0.3, h=0.24):
 WALLS = {"back": 0.0, "left": math.pi / 2, "right": -math.pi / 2, "front": math.pi}
 
 
+MUST = ("hearth", "bed", "loom", "dining", "workbench", "easel")
+
+
+def hit(a, b):
+    return a[0] < b[1] - 0.01 and a[1] > b[0] + 0.01 and a[2] < b[3] - 0.01 and a[3] > b[2] + 0.01
+
+
+def kind_of(piece):
+    return piece[0].__qualname__.split(".")[0]
+
+
 class Fitter:
     def __init__(self, room):
         self.room, self.hx, self.hz = room, room.hx, room.hz
@@ -431,6 +445,8 @@ class Fitter:
         self.solid = []  # furniture and stairs: what an approach may not cross
         self.entry = 1   # how many of the first `taken` are the way in
         self.ways = []   # free sides of the beds and tables already placed
+        self.furniture = []           # what `arrange` placed, for its walk
+        self.start, self.goals, self.reach = (dx, room.hz), [], []
         # the same with slimmer ways, only for what finds no place otherwise
         self.tight = [[dx - dw / 2 - 0.1, dx + dw / 2 + 0.1, room.hz - 0.85, room.hz], list(self.taken[1])]
 
@@ -450,8 +466,8 @@ class Fitter:
         pts = np.array([base + r @ [u + s * width / 2, 0, d] for s in (-1, 1) for d in (0, depth)])
         return [pts[:, 0].min(), pts[:, 0].max(), pts[:, 2].min(), pts[:, 2].max()]
 
-    def put(self, fn, width, depth, walls=("back", "left", "right"), tall=False, block=True, taken=None):
-        """Sets a piece against the first wall that has room for it."""
+    def spots(self, fn, width, depth, walls, tall):
+        """Every place against those walls: (wall, u, footprint, free side or None)."""
         for wall in walls:
             half = self.hx if wall in ("back", "front") else self.hz
             span = half - width / 2 - 0.04
@@ -461,38 +477,129 @@ class Fitter:
             for u in sorted(steps, key=lambda v: (-abs(round(v, 2)), v)):
                 if tall and any(u - width / 2 < b and u + width / 2 > a for a, b, _, _ in self.windows(wall)):
                     continue
-                x0, x1, z0, z1 = self.rect(wall, u, width, depth)
-                if any(x0 < t[1] - 0.01 and x1 > t[0] + 0.01 and z0 < t[3] - 0.01 and z1 > t[2] + 0.01 for t in (self.taken if taken is None else taken)):
+                rect = [float(v) for v in self.rect(wall, u, width, depth)]
+                if not hasattr(fn, "approach"):
+                    yield wall, u, rect, None
                     continue
-                r = rot_y(WALLS[wall])
-                origin = r @ [u, 0, -(self.hz if wall in ("back", "front") else self.hx)]
-                way = None
-                if hasattr(fn, "approach"):  # one side must stay free to come to it
-                    way = next((a for a in (self.area(r, origin, q) for q in fn.approach) if self.free(a)), None)
-                    if way is None:
-                        continue
-                q = Piece()
-                fn(q, self.room.rng)
-                self.room.p.stamp(q, (origin[0], 0, origin[2]), WALLS[wall])
-                for tool, at, turn in getattr(q, "tools", []):
-                    self.room.tools.append((tool, r @ at + origin, WALLS[wall] + turn))
-                self.solid.append([x0, x1, z0, z1])
-                if getattr(fn, "keep", False):
-                    self.room.keep.append([x0, x1, z0, z1])
-                if way:
-                    self.ways.append(way)
-                    self.taken.append(way)
-                    self.tight.append(way)
-                    kind, target = fn.anchor
-                    self.room.anchors.append({"kind": kind, "footprint": [x0, x1, z0, z1], "way": way,
-                                              "approach": ((way[0] + way[1]) / 2, FLOOR, (way[2] + way[3]) / 2),
-                                              "target": tuple(r @ target + origin)})
-                self.taken.append([x0, x1, z0, z1])
-                self.tight.append([x0, x1, z0, z1])
-                if block:
-                    self.room.block((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)
+                r, origin = self.at(wall, u)  # one side must stay free to come to it
+                way = next((a for a in (self.area(r, origin, q) for q in fn.approach) if self.free(a)), None)
+                if way is not None:
+                    yield wall, u, rect, way
+
+    def at(self, wall, u):
+        r = rot_y(WALLS[wall])
+        return r, r @ [u, 0, -(self.hz if wall in ("back", "front") else self.hx)]
+
+    def put(self, fn, width, depth, walls=("back", "left", "right"), tall=False, block=True, taken=None):
+        """Sets a piece against the first wall that has room for it."""
+        for spot in self.spots(fn, width, depth, walls, tall):
+            if not any(hit(spot[2], t) for t in (self.taken if taken is None else taken)) and self.connected([spot]):
+                self.commit(fn, spot, block)
                 return True
         return False
+
+    def commit(self, fn, spot, block=True):
+        wall, u, rect, way = spot
+        x0, x1, z0, z1 = rect
+        r, origin = self.at(wall, u)
+        q = Piece()
+        fn(q, self.room.rng)
+        self.room.p.stamp(q, (origin[0], 0, origin[2]), WALLS[wall])
+        for tool, at, turn in getattr(q, "tools", []):
+            self.room.tools.append((tool, r @ at + origin, WALLS[wall] + turn))
+        self.solid.append(rect)
+        self.furniture.append(rect)
+        if getattr(fn, "keep", False):
+            self.room.keep.append(rect)
+        if way:
+            self.ways.append(way)
+            self.reach.append(((way[0] + way[1]) / 2, (way[2] + way[3]) / 2))
+            self.taken.append(way)
+            self.tight.append(way)
+            kind, target = fn.anchor
+            self.room.anchors.append({"kind": kind, "footprint": rect, "way": way,
+                                      "approach": ((way[0] + way[1]) / 2, FLOOR, (way[2] + way[3]) / 2),
+                                      "target": tuple(r @ target + origin)})
+        self.taken.append(rect)
+        self.tight.append(rect)
+        if block:
+            self.room.block((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)
+
+    def connected(self, spots):
+        """The hero's disc goes from `self.start` to every goal and free side."""
+        cell, radius = 0.05, 0.23
+        xs = np.arange(-self.hx + radius, self.hx - radius + 1e-6, cell)
+        zs = np.arange(-self.hz + radius, self.hz - radius + 1e-6, cell)
+        gx, gz = np.meshgrid(xs, zs, indexing="ij")
+        free = np.ones(gx.shape, bool)
+        for x0, x1, z0, z1 in self.furniture + [s[2] for s in spots]:
+            dx = np.maximum(np.maximum(x0 - gx, gx - x1), 0)
+            dz = np.maximum(np.maximum(z0 - gz, gz - z1), 0)
+            free &= dx * dx + dz * dz >= radius * radius - 1e-9
+        if not free.any():
+            return False
+        d = np.where(free, np.hypot(gx - self.start[0], gz - self.start[1]), np.inf)
+        seen = np.zeros_like(free)
+        seen[np.unravel_index(d.argmin(), d.shape)] = True
+        while True:
+            grown = seen.copy()
+            grown[1:] |= seen[:-1]
+            grown[:-1] |= seen[1:]
+            grown[:, 1:] |= seen[:, :-1]
+            grown[:, :-1] |= seen[:, 1:]
+            grown &= free
+            if (grown == seen).all():
+                break
+            seen = grown
+        ways = [((s[3][0] + s[3][1]) / 2, (s[3][2] + s[3][3]) / 2) for s in spots if s[3]]
+        return all(np.hypot(gx - x, gz - z)[seen].min() < 0.25 for x, z in self.goals + self.reach + ways)
+
+    def arrange(self, musts, budget=4000):
+        """Places all of `musts` at once, by backtracking, or none: a greedy
+        first fit leaves no room for the last one in a small room. Candidates are
+        listed once; each node only filters rectangles. `budget` nodes at most."""
+        lists = []
+        for fn, width, depth, sides, tall in musts:
+            forms = [(fn, width, depth)] + ([fn.alt] if hasattr(fn, "alt") else [])
+            highs = (tall, False) if tall and fn.__qualname__ == "loom" else (tall,)
+            fixed = self.solid + self.ways + self.taken[:self.entry]
+            found, seen = [], set()
+            for high in highs:
+                for f, w, d in forms:
+                    for spot in self.spots(f, w, d, (*sides, "front"), high):
+                        key = (f, spot[0], round(float(spot[1]), 2))
+                        if key not in seen and not any(hit(spot[2], t) for t in fixed):
+                            seen.add(key)
+                            # clear of the ways through first
+                            found.append((sum(hit(spot[2], t) for t in self.taken), len(found), f, spot, high))
+            lists.append([(f, s, high) for _, _, f, s, high in sorted(found, key=lambda c: c[:2])])
+        nodes = [budget]
+
+        def search(rest, chosen):
+            if not rest:
+                return chosen if self.connected([s for _, (_, s, _) in chosen]) else None
+            i, options = min(rest.items(), key=lambda kv: len(kv[1]))
+            for option in options:
+                nodes[0] -= 1
+                if nodes[0] < 0:
+                    return None
+                _, _, rect, way = option[1]
+                left = {j: [o for o in other if not hit(o[1][2], rect) and not (way and hit(o[1][2], way))
+                            and not (o[1][3] and hit(o[1][3], rect))] for j, other in rest.items() if j != i}
+                if all(left.values()):
+                    got = search(left, chosen + [(i, option)])
+                    if got:
+                        return got
+            return None
+
+        got = search(dict(enumerate(lists)), []) if all(lists) else None
+        if got is None:
+            return False
+        for i, (f, spot, high) in sorted(got, key=lambda c: c[0]):
+            self.commit(f, spot)
+            if musts[i][4]:
+                self.room.high.append(spot[2])
+        return True
 
     def area(self, r, origin, q):
         pts = np.array([r @ [x, 0, z] + origin for x in q[:2] for z in q[2:]])
@@ -545,11 +652,15 @@ class Fitter:
         return self.hang(shelf, 0.48, 0.96, ("back", "left", "right", "front"))
 
     def fill(self, pieces):
-        """In order; what must stand on the floor gets its second try at once,
-        before baskets and chests take the room it needs."""
+        """What must stand on the floor is arranged together, as much of it as
+        fits (beds and the hearth given up last); then the rest around it."""
+        musts = sorted((p for p in pieces if kind_of(p) in MUST), key=lambda p: MUST.index(kind_of(p)))
+        keep = list(musts)
+        while keep and not self.arrange(keep):
+            keep.pop()
+        left = [p for p in pieces if not any(p is q for q in keep)]
         big = ("bed", "loom")
-        self.again([p for p in pieces if not (self.place(p) or (p[0].__qualname__.split(".")[0] in big
-                                                                and self.place(p, front=True)))])
+        self.again([p for p in left if not (self.place(p) or (kind_of(p) in big and self.place(p, front=True)))])
 
     def again(self, left):
         """What found no place: the front wall and the slimmer ways, a wall shelf,
@@ -624,7 +735,7 @@ HOMES = {
         [pictures(2)], ("herbs", "herbs", "garlic"), ["#4f5a8f", "#e8cfa0", "#4f5a8f"])],
     "h_tea": [("plank", "tea", [
         (hearth(1.55), 0.8, 0.36, B, True), (shelves("jars"), 0.66, 0.21, B, True), (counter("tea"), 0.8, 0.33, R, False),
-        (dining(True, "cake"), 0.82, 0.46, L, False), (dining(True, "cake"), 0.82, 0.46, ("right", "front", "back"), False),
+        (dining(True, "cake"), *ROUND, L, False), (dining(True, "cake"), *ROUND, ("right", "front", "back"), False),
         (shelves("plates"), 0.66, 0.21, L, True), (plant, 0.28, 0.28, F, False)],
         [pictures(3)], ("herbs",), ["#5fb3a8", "#fbf0dc", "#e8705f", "#fbf0dc"])],
     "h_flower": [
@@ -644,7 +755,7 @@ HOMES = {
             [pictures(1), clocks(1)], (), ["#8a5a3c", "#d9a860", "#8a5a3c"]),
         ("plank", "reader", [
             (shelves("books"), 0.66, 0.21, B, True), (shelves("books"), 0.66, 0.21, B, True),
-            (shelves("books"), 0.66, 0.21, L, True), (dining(True, "cake"), 0.82, 0.46, R, False),
+            (shelves("books"), 0.66, 0.21, L, True), (dining(True, "cake"), *ROUND, R, False),
             (chest, 0.48, 0.3, L, False), (plant, 0.28, 0.28, F, False)],
             [pictures(2)], (), ["#8f4f5a", "#d9a860", "#e8cfa0"])],
     "h_thatch_a": [
@@ -715,10 +826,11 @@ def furnish(room, rng, name, k):
         fit.tight += upstairs.corridor(foot[0], foot[2], 0.25)
         room.high += [list(r) for r in room.stair["taken"]]
         fit.solid += [list(r) for r in room.stair["taken"]]
-    # hearth and beds first, then the table, the trade, the rest
-    rank = {"hearth": 0, "bed": 1, "dining": 2, "workbench": 3, "loom": 3, "counter": 3, "easel": 3, "wheel": 3,
-            "shelves": 4}
-    pieces = sorted(pieces, key=lambda q: rank.get(q[0].__qualname__.split(".")[0], 5))
+    # the trade and the shelves before the small things
+    rank = {"counter": 0, "wheel": 0, "shelves": 1}
+    pieces = sorted(pieces, key=lambda q: rank.get(kind_of(q), 2))
+    if room.stair:
+        fit.goals.append((room.stair["foot"][0], room.stair["foot"][2]))
     fit.fill(pieces)
     if not room.stair or room.stair["kind"] == "loft":  # no storey to take the rest
         room.missed += [q[0].__qualname__.split(".")[0] for q in room.overflow]

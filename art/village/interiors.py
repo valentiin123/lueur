@@ -149,10 +149,24 @@ class Room:
 
     # ---- shared furniture ------------------------------------------------
     def lamp(self, x, z, drop=0.28, power=1.0):
+        x, z = self.beside_stair(x, z)
         top = self.height - 0.11
         self.p.o.tube([(x, self.height - 0.02, z), (x, top - drop, z)], 0.005, METAL, linear(kit.IRON), 4)
         kit.lantern(self.p, (x, top - drop + 0.02, z), 0, light=False)
         self.p.lamps.append((np.array([x, top - drop - 0.16, z]), 3.0, power * 1.25))
+
+    def beside_stair(self, x, z, m=0.14):
+        """(x, z) moved the shortest way out of the stair: nothing hangs in it."""
+        off = getattr(self, "off", (0, 0, 0))
+        zones = [(a - off[0] - m, b - off[0] + m, c - off[2] - m, d - off[2] + m)
+                 for a, b, c, d in (self.stair["taken"] if self.stair else ())]
+        out = lambda u, v: not any(a < u < b and c < v < d for a, b, c, d in zones)
+        if out(x, z):
+            return x, z
+        moves = [(u, z) for a, b, _, _ in zones for u in (a, b)] + [(x, v) for _, _, c, d in zones for v in (c, d)]
+        moves += [(u, v) for a, b, _, _ in zones for _, _, c, d in zones for u in (a, b) for v in (c, d)]
+        moves = [q for q in moves if out(*q) and abs(q[0]) < self.hx - 0.15 and abs(q[1]) < self.hz - 0.15]
+        return min(moves, key=lambda q: math.hypot(q[0] - x, q[1] - z), default=(x, z))
 
     def rail(self, x0, x1, z):
         """A pole under the joists for what dries there."""
@@ -387,8 +401,12 @@ def inn(room, rng):
     room.rug(rng, ox, back + 0.92, 0.55, 0.36, ["#8f4f5a", "#d9a860", "#8f4f5a", "#e8cfa0"])
     kit.cat(p, rng, (ox - 0.2, FLOOR + 0.012, back + 0.9), -0.7, "#8d8794")
     # two long tables with benches, set and half cleared
-    for tx, tz in ((-hx + 1.0, 0.55), (0.45, -0.35)):
+    for tx, tz, side in ((-hx + 1.0, 0.55, -1), (-0.15, -0.35, 1)):
         top = room.table(rng, tx, tz, 1.15, 0.46, 0.4, "#a87850")
+        # the side one comes to: past its bench
+        way = [tx - 0.55, tx + 0.55, *sorted((tz + side * 0.46, tz + side * 0.96))]
+        room.anchors.append({"kind": "table", "footprint": [tx - 0.575, tx + 0.575, tz - 0.23, tz + 0.23], "way": way,
+                             "approach": (tx, FLOOR, (way[2] + way[3]) / 2), "target": (tx, top, tz)})
         for s in (-1, 1):
             z = tz + s * 0.38
             p.o.box((1.1, 0.045, 0.16), (tx, 0.24, z), PLANK, linear("#b98a62"), 0.012)
@@ -413,7 +431,7 @@ def inn(room, rng):
         p.o.lathe([(0.001, 0.165), (0.011, 0.182), (0.001, 0.215)], (tx - 0.14, top, tz - 0.02), GLOW, linear("#ffc25a"), 7)
         p.lamps.append((np.array([tx - 0.14, top + 0.24, tz - 0.02]), 1.4, 0.6))
     # the bar at the far right, casks on their rack, bottles and mugs
-    bx = hx - 0.92
+    bx = hx - 1.49       # 0.86 m between the counter and the casks
     p.o.box((0.36, 0.055, 1.5), (bx, 0.56, -0.3), PLANK, linear("#8d5f3c"), 0.018)
     for i in range(9):
         z = -0.98 + i * 0.17
@@ -442,16 +460,21 @@ def inn(room, rng):
         room.stool(bx - 0.34, -0.8 + k * 0.45, 0.3)
     # stairs to the rooms above (roped off), a painted moon, coats, lamps
     for i in range(6):
-        p.o.box((0.5, 0.045, 0.19), (hx - 0.12 - i * 0.17, 0.14 + i * 0.2, hz - 0.3), PLANK, linear(kit.WOOD), 0.01,
+        p.o.box((0.5, 0.045, 0.19), (hx - 1.47 - i * 0.17, 0.14 + i * 0.2, hz - 0.3), PLANK, linear(kit.WOOD), 0.01,
                 rot=math.pi / 2)
-        p.o.box((0.17, 0.14 + i * 0.2, 0.04), (hx - 0.12 - i * 0.17, (0.14 + i * 0.2) / 2, hz - 0.07), PLANK,
+        p.o.box((0.17, 0.14 + i * 0.2, 0.04), (hx - 1.47 - i * 0.17, (0.14 + i * 0.2) / 2, hz - 0.07), PLANK,
                 linear("#8a6246"), 0.006)
-    room.block(hx - 0.55, hz - 0.3, 0.55, 0.27)
-    p.o.box((0.56, 0.4, 0.03), (0.75, 1.12, back + 0.02), PLANK, linear(kit.BEAM), 0.012)
-    p.o.box((0.48, 0.32, 0.012), (0.75, 1.12, back + 0.038), LINEN, linear("#3f4f7a"))
-    arc = [(0.75 + math.cos(a) * 0.09, 1.12 + math.sin(a) * 0.09, back + 0.052) for a in np.linspace(1.2, 5.1, 12)]
-    p.o.tube(arc, [0.004, 0.02, 0.028, 0.033, 0.035, 0.035, 0.035, 0.035, 0.033, 0.028, 0.02, 0.004], FLAT, linear("#f4d35e"), 7)
-    for x, z in ((-hx + 1.0, 0.55), (0.45, -0.35), (hx - 0.85, -0.3)):
+    room.block(hx - 1.9, hz - 0.3, 0.55, 0.27)   # left of the way behind the bar
+    # the moon hangs on the left wall, clear of its windows (the back one is the stair's)
+    spans = homes.Fitter(room).windows("left")
+    u = next(u for u in (-0.9, -0.5, -0.1, 0.3) if not any(u - 0.3 < b and u + 0.3 > a for a, b, _, _ in spans))
+    q = Piece()
+    q.o.box((0.56, 0.4, 0.03), (0, 1.12, 0.02), PLANK, linear(kit.BEAM), 0.012)
+    q.o.box((0.48, 0.32, 0.012), (0, 1.12, 0.038), LINEN, linear("#3f4f7a"))
+    arc = [(math.cos(a) * 0.09, 1.12 + math.sin(a) * 0.09, 0.052) for a in np.linspace(1.2, 5.1, 12)]
+    q.o.tube(arc, [0.004, 0.02, 0.028, 0.033, 0.035, 0.035, 0.035, 0.035, 0.033, 0.028, 0.02, 0.004], FLAT, linear("#f4d35e"), 7)
+    p.stamp(q, (-hx, 0, -u - room.off[2]), math.pi / 2)
+    for x, z in ((-hx + 1.0, 0.55), (-0.15, -0.35), (bx + 0.07, -0.3)):
         room.lamp(x, z, 0.22, 0.95)
     room.rail(-hx, hx, back + 0.3)
     for k in range(6):
@@ -586,6 +609,10 @@ def build(name, spec, house, k=0):
         moved.stamp(room.p, tuple(off))
         room.p, room.blocks = moved, [[x + off[0], z + off[2], a, b] for x, z, a, b in room.blocks]
         room.keep = [[a + off[0], b + off[0], c + off[2], d + off[2]] for a, b, c, d in room.keep]
+        shift = lambda q: [q[0] + off[0], q[1] + off[0], q[2] + off[2], q[3] + off[2]]
+        room.anchors = [dict(a, footprint=shift(a["footprint"]), way=shift(a["way"]),
+                             approach=tuple(np.add(a["approach"], off)), target=tuple(np.add(a["target"], off)))
+                        for a in room.anchors]
         room.tools = [(tool, at + off, yaw) for tool, at, yaw in room.tools]
         room.hx, room.hz = full
     else:

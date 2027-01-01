@@ -36,6 +36,7 @@ def furnish(name, k):
         spec["flight"], spec["stair"] = got, got["taken"]
     with contextlib.redirect_stdout(io.StringIO()) as said:
         room = interiors.build(name, spec, houses.build(spec, 0), k)
+    room.flight = spec.get("flight")
     return room, [line for line in said.getvalue().splitlines() if "no room" in line]
 
 
@@ -69,13 +70,31 @@ def reachable(room, points):
     return out
 
 
+def headroom(room, got):
+    """Vertices standing in the hero's way above the flights, clear of the wall
+    finish (3 cm) and of the steps and rails (the middle of the width)."""
+    count = 0
+    for a, b in got["flights"]:
+        a, b = np.array(a, float), np.array(b, float)
+        d = b - a
+        run = float(np.hypot(d[0], d[2]))
+        along = np.array([d[0], d[2]]) / run
+        for part in room.p.o.parts + room.p.f.parts:
+            rel = part[0][:, [0, 2]] - a[[0, 2]]
+            u, s = rel @ along, rel @ np.array([-along[1], along[0]])
+            y = part[0][:, 1] - (a[1] + d[1] * np.clip(u / run, 0, 1))
+            count += int(((u > 0.15) & (u < run - 0.15) & (np.abs(s) < got["width"] / 2 - 0.08) & (y > 0.25)
+                          & (y < 0.8) & (part[0][:, 1] < room.height - 0.2)).sum())
+    return count
+
+
 def overlap(a, b):
     return a[0] < b[1] - 0.01 and a[1] > b[0] + 0.01 and a[2] < b[3] - 0.01 and a[3] > b[2] + 0.01
 
 
 def check(name, k):
     room, said = furnish(name, k)
-    faults = []
+    faults, flight = [], room.flight
     ground = [a for a in room.anchors if not a.get("level")]
     for a in room.anchors:
         x0, x1, z0, z1 = a["footprint"]
@@ -100,6 +119,14 @@ def check(name, k):
     for gone in room.missed + ((room.upper or {}).get("missed") or []):
         faults.append("no room for " + gone)
     tris = sum(len(p[-1].reshape(-1, 3)) for m in (room.p.o, room.p.f) for p in m.parts)
+    if name == "h_inn":   # behind the bar: between the counter and the casks
+        off = room.off
+        if not reachable(room, [(room.hx - 0.88 + off[0], -0.3 + off[2])])[0]:
+            faults.append("no way behind the bar")
+    if flight:
+        over = headroom(room, flight)
+        if over:
+            faults.append("%d vertices of decor over a flight" % over)
     print(name, k, "beds", sum(a["kind"] == "bed" for a in room.anchors), "tables",
           sum(a["kind"] == "table" for a in room.anchors), "tools", len(room.tools), "tris", tris,
           "missed", room.missed, "up", (room.upper or {}).get("missed"), "FAULTS" if faults else "ok", faults, flush=True)

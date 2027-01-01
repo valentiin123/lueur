@@ -17,11 +17,10 @@ from mesh import THATCH, linear, rot_y, rot_z
 
 PLANK = kit.PLANK
 # stair widths, widest first: 0.90 m lets the hero (0.82 m) up, 0.86 where it
-# leaves more furniture, 0.66 m is what the smallest houses can hold
-WIDTHS = (0.90, 0.86, 0.66)
-# 0.90 m fits nowhere in these; 0.86 to 0.88 m fits, but sends the hero through
-# the floor above (h_potion), loses a bed (h_flower) or crowds the camera (h_tower)
-NARROW = ("h_potion", "h_flower", "h_tower")
+# leaves more furniture
+WIDTHS = (0.90, 0.86)
+# the houses are sized for it: none is left with the narrow one
+NARROW = ()
 WIDE = WIDTHS[0]
 CLEAR = WIDE + 0.03
 TAN = math.tan(math.radians(39))
@@ -210,7 +209,7 @@ def _p(fn, width, depth, sides=homes.B, tall=False):
 def upstairs_list(name, k):
     shelf = lambda what: _p(homes.shelves(what), 0.66, 0.21, homes.R, True)
     chest, plant = _p(homes.chest, 0.48, 0.3, homes.L), _p(homes.plant, 0.28, 0.28, homes.F)
-    table = _p(homes.dining(True, "cake"), 0.82, 0.46, homes.R)
+    table = _p(homes.dining(True, "cake"), *homes.ROUND, homes.R)
     sets = {
         "h_bakery": ("#c2704a", "#cbb89a", [_beds("#c2704a"), _p(homes.cradle, 0.45, 0.55, homes.R), chest, plant], 2),
         "h_inn": ("#5d86a8", "#b7a78c", [_beds("#5d86a8"), _beds("#c8574a"), _beds("#6f9a58"), _beds("#d9a860"),
@@ -297,7 +296,7 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     up = type(room).__new__(type(room))
     up.__dict__.update(p=Piece(), hx=hx, hz=hz, height=head + 0.045 + 0.02, holes=holes, blocks=[],
                        door=(0.0, 99.0, 0.1, 0.1, 0.0), rng=rng, hung=[], high=[], missed=[],
-                       keep=[], anchors=[], tools=[], overflow=[])
+                       keep=[], anchors=[], tools=[], overflow=[], stair=None)
     quilt, _, pieces, pictures = upstairs_list(name, k)
     who = joinery.household(name, k)
     layer, col = joinery.wall_finish(who)
@@ -346,7 +345,8 @@ def room_upstairs(room, got, name, k, volume, holes, jetty):
     fit.solid = [list(r) for r in got["holes"] + got["rails"] + [got["arrive"]]]
     fit.entry = 0    # the way up is the arrival, already solid
     # then what the floor below had no room for
-    fit.fill(sorted(list(pieces) + room.overflow, key=lambda q: q[0].__qualname__.split(".")[0] != "bed"))
+    fit.start, fit.goals, fit.reach = (float(got["head"][0]), float(got["head"][2])), [], []
+    fit.fill(list(pieces) + room.overflow)
     up.missed += [q[0].__qualname__.split(".")[0] for q in up.overflow]
     if up.missed:
         print("upstairs: no room for %s" % ", ".join(up.missed))
