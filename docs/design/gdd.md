@@ -1,5 +1,7 @@
 # Game design (GDD)
 
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné et « Noolume » est l'ancien nom : le jeu s'appelle Noolum. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
+
 État au 24/12/2026. **Proposition : rien n'est prototypé ni testé.** Tous les chiffres sont des réglages de départ, à ajuster manette en main. Ce document tranche le jeu ; le détail reste dans `apprentissage.md`, `direction-artistique.md` (DA) et `audio.md`. Les arbitrages entre eux sont résumés au §13.
 
 Jeu **Noolume**, héros **Pompli**, porteurs de savoir : les **Lumis** (un Lumi).

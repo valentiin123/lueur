@@ -1,5 +1,7 @@
 # Décisions
 
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné : ce qui s'y rapporte dans D8 à D17 ne s'applique plus. « Noolume » est l'ancien nom : le jeu s'appelle Noolum. Voir la [feuille de route](02-feuille-de-route.md). Texte conservé pour l'historique.
+
 Statut : **provisoire** = à confirmer par une preuve ou une recherche ; **acté** = en vigueur.
 
 | # | Décision | Statut | Raison |

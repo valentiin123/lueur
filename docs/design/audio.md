@@ -1,5 +1,7 @@
 # Direction musicale et sonore
 
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné : les passages qui s'y rapportent ne s'appliquent plus. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
+
 État au 24/12/2026. **Aucun audio généré, aucun crédit dépensé, rien mesuré sur iPhone.** Les choix sont des propositions à prototyper. Les numéros [n] renvoient aux sources en fin de document (pages ouvertes pendant la rédaction).
 
 ## 1. Intentions

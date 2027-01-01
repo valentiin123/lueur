@@ -1,5 +1,7 @@
 # Interagir avec les villageois
 
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné : les passages qui s'y rapportent ne s'appliquent plus. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
+
 27/12/2026. **Proposition : rien n'est branché au jeu, aucun joueur ne l'a essayée, aucune interface ni art.** Cœur : `core/src/interactions.rs`. Toutes les durées et distances sont des réglages de départ.
 
 Les habitants sont neuf **Pomplis de couleur** (cahier, 27/12 ; `village-pomplis.md`, branche `art/village-pomplis`) ; Pompli, le héros, reste le seul blanc. Ils sont désignés ici par leur métier ; noms et couleurs restent des données d'art.
