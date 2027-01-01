@@ -15,10 +15,15 @@ Rien ne change jusqu'à 2,05 s. Pendant la sortie de la référence (2,05 à 2,4
 transparente (`dm_sortie`, alpha prémultiplié) : le jeu apparaît dès 2,05 s, entier à 2,40 s. Posée sur la nuit,
 l'image reste celle de la référence. Le fondu de 0,25 s ne sert plus que si l'animation ne peut pas se préparer.
 
+## Fidélité du mot
+La demi-résolution écartait le mot de la référence jusqu'à 14 niveaux (image 51, rayon 3,4) et le mélange
+0,5 → 1 jusqu'à 15 (image 63). Jusqu'au rayon 12 le mot est lu dans 12 couches pleine résolution en bicubique
+(32 lectures sur les seuls pixels de bord, 2 de plus qu'au-dessous de 3) ; au-delà, demi-résolution.
+Coût : textures GPU 12,4 Mo au lieu de 6,6 (libérées à la fin) ; temps GPU non mesuré.
+
 ## Fichier
-Seul le rectangle non nul de chaque texture est gardé : 2 704 125 octets au lieu de 6 639 295. Les textures
-reconstituées sont identiques octet pour octet (`rendu f.bin textures 0 0 0 0 sortie.bin`, banc). Même mémoire GPU ;
-l'IPA compressée ne change presque pas (environ 370 Ko avant comme après pour les données).
+Seul le rectangle non nul de chaque texture est gardé : 5 167 183 octets (13,9 Mo sans rognage). Même rectangles
+dans `cuire.py`, `DemarrageView.swift` et le banc.
 
 ## HDR (`relecture/hdr-p3`)
 La couche de l'animation reste en sRGB 8 bits, indépendante de la couche PQ du jeu : mêmes couleurs tant qu'elle

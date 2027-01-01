@@ -9,11 +9,11 @@ W = 2532; ECH = 0.44*W/623.0; SS = 3
 BW, BH = int(663*ECH)+240, int(190*ECH)+240                  # 1425 x 579
 DW, DH = (BW+1)//2, (BH+1)//2                                # 713 x 290
 HW, HH = BW//6, BH//6                                        # 237 x 96
-NETS = (0, 1, 1.5, 2, 3)                                          # rayons de flou, pleine résolution
+NETS = (0, .9142136, 1, 1.5, 2, 3, 4, 5, 6.5, 8, 10, 12)          # rayons de flou, pleine résolution
 FLOUS = (3, 4, 5, 6.5, 8, 10, 12, 14, 16.5, 19, 22.5, 26)    # demi-résolution
 # Seuls ces rectangles (x, y, l, h) des textures sont non nuls : le fichier ne garde qu'eux.
 # Mêmes valeurs dans DemarrageView.swift et banc/rendu.cpp ; la cuisson échoue si le mot en sort.
-R_NETS, R_FLOUS, R_HALO = (151, 137, 1123, 274), (63, 56, 587, 162), (13, 11, 211, 69)
+R_NETS, R_FLOUS, R_HALO = (142, 128, 1142, 292), (63, 56, 587, 162), (13, 11, 211, 69)
 
 def masque():
     P = lambda x, y: (((x+20)*ECH+120)*SS, ((y+60)*ECH+120)*SS)

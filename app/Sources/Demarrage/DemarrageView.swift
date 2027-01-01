@@ -236,7 +236,7 @@ final class DemarrageView: UIView {
         // Format, size, layers, bytes per texel, and the only rectangle (x, y, w, h)
         // that is not zero: the file holds that one alone (cuire.py).
         let shapes: [(MTLPixelFormat, Int, Int, Int?, Int, (Int, Int, Int, Int))] = [
-            (.r8Unorm, 1425, 579, 5, 1, (151, 137, 1123, 274)), (.r8Unorm, 713, 290, 12, 1, (63, 56, 587, 162)),
+            (.r8Unorm, 1425, 579, 12, 1, (142, 128, 1142, 292)), (.r8Unorm, 713, 290, 12, 1, (63, 56, 587, 162)),
             (.r8Unorm, 237, 96, nil, 1, (13, 11, 211, 69)), (.rgba16Unorm, 1241, 1, nil, 8, (0, 0, 1241, 1)),
         ]
         let expected = shapes.reduce(0) { $0 + $1.5.2 * $1.5.3 * ($1.3 ?? 1) * $1.4 }

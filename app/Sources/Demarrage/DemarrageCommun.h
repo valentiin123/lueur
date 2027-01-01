@@ -56,6 +56,7 @@ inline DemarrageImage dm_preparer(DemarrageEntree e) {
     o.ob = bokeh * (1.0f - o.S);
     o.R = 19.0f * pow(max(1.0f - net, 0.0f), 1.2f) + 26.0f * o.S;
     o.z = 1.0f + .035f * (1.0f - net) - .012f * o.S;
+    if (abs(o.z - 1.0f) <= 1e-4f) o.z = 1.0f;   // la référence ne zoome pas en deçà
     float s = sin(3.14159265f * clamp((t - .62f) / 1.05f, 0.0f, 1.0f));
     o.eclat = s * s;
     o.temps = t; o.grain = e.grain;
@@ -90,23 +91,27 @@ inline float dm_bicubique(thread const Tex& tex, float2 p, uint couche) {
 // Mot flouté de rayon R, au point p de la boîte 1425 x 579 (pixels).
 template <typename Tex>
 inline float dm_mot(thread const Tex& tex, float2 p, float R) {
-    if (R < 3.0f) {
-        // Loin d'un bord (tout vide ou tout plein au rayon 3) : une seule lecture suffit.
-        float large = tex.flou(float2(p.x / 1426.0f, p.y / 580.0f), 0u);
-        if (large <= 0.0f || large >= 1.0f) return large;
-        const float rn[5] = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f};   // sous 0,5 le disque ne floute pas
-        uint n = 0u;
-        while (n < 3u && R > rn[n+1u]) n++;
-        float k = clamp((R - rn[n]) / (rn[n+1u] - rn[n]), 0.0f, 1.0f);
-        float a = dm_bicubique(tex, p, n);
-        return k > 0.0f ? mix(a, dm_bicubique(tex, p, n + 1u), k) : a;
-    }
     const float r[12] = {3.f, 4.f, 5.f, 6.5f, 8.f, 10.f, 12.f, 14.f, 16.5f, 19.f, 22.5f, 26.f};
+    float2 uv = float2(p.x / 1426.0f, p.y / 580.0f);   // 713 x 290 texels de 2 px
     uint i = 0u;
     while (i < 10u && R > r[i+1u]) i++;
     float k = clamp((R - r[i]) / (r[i+1u] - r[i]), 0.0f, 1.0f);
-    float2 uv = float2(p.x / 1426.0f, p.y / 580.0f);   // 713 x 290 texels de 2 px
-    return mix(tex.flou(uv, i), tex.flou(uv, i + 1u), k);
+    if (R > 12.0f) return mix(tex.flou(uv, i), tex.flou(uv, i + 1u), k);
+    // Jusqu'à 12, la demi-résolution s'écarte de la référence sur les bords (14 niveaux au rayon 3,4) :
+    // couches pleines. La demi ne sert qu'à écarter les pixels tout vides ou tout pleins.
+    float large = R < 3.0f ? tex.flou(uv, 0u) : mix(tex.flou(uv, i), tex.flou(uv, i + 1u), k);
+    if (large <= 0.0f || large >= 1.0f) return large;
+    // Rayons des couches pleines ; à 0,5 le disque ne floute pas encore.
+    const float rn[12] = {0.5f, 0.9142136f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.5f, 8.0f, 10.0f, 12.0f};
+    uint n = 0u;
+    while (n < 10u && R > rn[n+1u]) n++;
+    float m = clamp((R - rn[n]) / (rn[n+1u] - rn[n]), 0.0f, 1.0f);
+    if (n == 0u) {   // jusqu'à 0,914 le noyau est 1 + 4 voisins de poids R - 0,5 : le mélange n'est pas linéaire en R
+        float w = max(R - 0.5f, 0.0f);
+        m = min(6.4142136f * w / (1.0f + 4.0f * w), 1.0f);
+    }
+    float a = dm_bicubique(tex, p, n);
+    return m > 0.0f ? mix(a, dm_bicubique(tex, p, n + 1u), m) : a;
 }
 
 // pix : centre du pixel, origine en haut à gauche. Rend la couleur sRGB ; `couvert` reçoit la part
