@@ -39,6 +39,23 @@ const TIGHT_SWEEP: f32 = 0.17;
 const CEILING_MARGIN: f32 = 0.6;
 /// The view is cut open when something comes this close to the sight line.
 const SEEN_NEAR: f32 = 0.17;
+/// Outdoors the body is watched too: a second sight line from this far under
+/// the head (0.3 m above the feet), opened only when something really crosses
+/// it, since the ground runs close by.
+const LOW_DROP: f32 = 0.45;
+const LOW_NEAR: f32 = 0.05;
+/// Height of the chest above the feet: where the view is cut to.
+const CHEST: f32 = 0.6;
+/// Room about a trunk for its crown, and about a rock, within which a sight
+/// line opens the view. Opening over nothing changes no pixel.
+const CROWN: f32 = 1.6;
+const ROCK_ROOM: f32 = 0.45;
+/// Open country: shares of the arm, from the chest, where the land is tried
+/// against the sight line, and the room kept over it.
+const RIDGE: [f32; 3] = [0.25, 0.5, 0.75];
+const RIDGE_ROOM: f32 = 0.15;
+/// Steepest look down of a camera the ground has pushed up.
+const STEEPEST: f32 = 80.0 * RADIANS;
 /// Seconds to open the view, to hold it once clear, and to close it again.
 const CUT_IN: f32 = 0.15;
 const SEEN_WIDE: f32 = 0.25;
@@ -554,6 +571,27 @@ impl Player {
             }),
             _ => floor,
         };
+        // Open country, where the village knows no ground: look ahead in the
+        // same way, and stay above any crest between the chest and the eye.
+        // At most ten reads of the land's height.
+        let open_land = inside == 0.0 && site.and_then(|v| v.surface(c.eye[0], c.eye[2])).is_none();
+        let floor = if open_land {
+            let land = |x: f32, z: f32| world.height(x, z).max(0.0);
+            let mut floor = floor;
+            if let Some((speed, turn)) = moving {
+                for t in CLIMB_AHEAD {
+                    let (_, eye) = later(c.offset, speed, turn, t);
+                    floor = floor.max(land(eye[0], eye[2]) + 0.35 - CLIMB * t);
+                }
+            }
+            let chest = [self.x, self.height + CHEST, self.z];
+            RIDGE.iter().fold(floor, |floor, &s| {
+                let crest = land(lerp(chest[0], c.eye[0], s), lerp(chest[2], c.eye[2], s)) + RIDGE_ROOM;
+                floor.max((chest[1] + (crest - chest[1]) / s).min(chest[1] + c.arm))
+            })
+        } else {
+            floor
+        };
         // Up quickly but not in one go: a terrace edge is no jump.
         let raise = (floor - c.eye[1]).max(0.0);
         // Down no faster than it climbs: stopping short of an edge is no drop.
@@ -568,20 +606,36 @@ impl Player {
             c.eye = add(head, add(c.offset, scale(step, limit / long)));
         }
         // Never under the ground seen, even for the frame the step is held back.
-        if let Some(g) = site.and_then(|v| v.surface(c.eye[0], c.eye[2])) {
-            if inside == 0.0 {
-                c.eye[1] = c.eye[1].max(g + 0.11);
-            }
+        if inside == 0.0 {
+            let g = site.and_then(|v| v.surface(c.eye[0], c.eye[2])).unwrap_or_else(|| world.height(c.eye[0], c.eye[2]).max(0.0));
+            c.eye[1] = c.eye[1].max(g + 0.11);
+        }
+        // The ground pushed the eye up: look down by as much as the point looked
+        // at moved, so that the walker stays where it was in the picture.
+        let lifted = (c.eye[1] - (c.focus[1] - c.dir[1] * c.arm)).max(0.0) * (1.0 - c.inside);
+        if lifted > 1e-3 {
+            let to = [c.focus[0] - c.eye[0], c.focus[1] - c.eye[1], c.focus[2] - c.eye[2]];
+            let flat = to[0].hypot(to[2]).max(0.1);
+            let dip = to[1].atan2(flat) - (to[1] + lifted).atan2(flat);
+            c.dir = direction(self.yaw, (pitch + dip).max(-STEEPEST));
         }
         let offset = [c.eye[0] - head[0], c.eye[1] - head[1], c.eye[2] - head[2]];
         c.offset = offset;
         // The eye close to geometry, or the line to it meeting some.
+        let outdoors = c.inside == 0.0;
         let gets_in = |head: V3, eye: V3, room: f32, near: f32| {
-            site.is_some_and(|v| {
-                let to = [eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]];
-                let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
-                v.clearance(eye).is_some_and(|f| f < room) || crosses_near(v, head, scale(to, 1.0 / far), far, near)
-            })
+            let village = site.is_some_and(|v| {
+                let crossed = |from: V3, near: f32| {
+                    let to = [eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]];
+                    let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-4);
+                    crosses_near(v, from, scale(to, 1.0 / far), far, near)
+                };
+                v.clearance(eye).is_some_and(|f| f < room)
+                    || crossed(head, near)
+                    || (outdoors && crossed([head[0], head[1] - LOW_DROP, head[2]], LOW_NEAR))
+            });
+            // Trees and rocks are not in the village's field.
+            village || screened(world, head, eye)
         };
         let in_the_way = |room: f32, near: f32| free < c.arm - 0.02 || gets_in(head, c.eye, room, near);
         // In a room the view to the walker is always kept open: furniture and
@@ -621,10 +675,10 @@ impl Player {
     /// The point on the walker to clear the view to and how far it is open,
     /// while something is or was just in it.
     pub fn cut(&self) -> Option<(V3, f32)> {
-        // In a room the hole is aimed at the walker's chest, not above them.
+        // The hole is aimed at the chest: the focus, above the walker, would
+        // leave the legs behind whatever stands just in front of them.
         let c = &self.camera;
-        let chest = [self.x, self.height + 0.6, self.z];
-        (c.cut > 0.0).then(|| (std::array::from_fn(|k| lerp(c.focus[k], chest[k], c.open)), c.cut))
+        (c.cut > 0.0).then(|| ([self.x, self.height + CHEST, self.z], c.cut))
     }
 
     /// The walls and ceiling of the room to dissolve, as `Uniforms.room`:
@@ -705,6 +759,30 @@ fn crosses_near(v: &village::Site, from: V3, dir: V3, far: f32, near: f32) -> bo
         d += (room - near).max(0.1);
     }
     false
+}
+
+/// Whether a tree or a rock of the open country may stand between the walker
+/// and the eye (`world::solids`, the same shapes as the collisions).
+fn screened(world: &World, head: V3, eye: V3) -> bool {
+    let d = [eye[0] - head[0], eye[2] - head[2]];
+    let long = (d[0] * d[0] + d[1] * d[1]).max(1e-6);
+    let mut found = false;
+    solids::near(world, head[0] + d[0] * 0.5, head[2] + d[1] * 0.5, |s| {
+        if found {
+            return;
+        }
+        let [x, z] = s.centre();
+        let t = (((x - head[0]) * d[0] + (z - head[2]) * d[1]) / long).clamp(0.0, 1.0);
+        let off = (x - head[0] - d[0] * t).hypot(z - head[2] - d[1] * t);
+        found = match *s {
+            solids::Solid::Trunk { radius, .. } => off < radius + CROWN,
+            solids::Solid::Rock { radius, middle, rise, .. } => {
+                let top = middle + rise;
+                off < radius + ROCK_ROOM && top > head[1] - LOW_DROP && lerp(head[1], eye[1], t) - LOW_DROP < top
+            }
+        };
+    });
+    found
 }
 
 /// Height under the feet: what the village built, else the land and its rocks.
@@ -855,6 +933,91 @@ mod tests {
         let limbs: Vec<_> = great.limbs().collect();
         assert_eq!(limbs.len(), 17);
         assert!(limbs.iter().all(|&(a, b, r)| a[1] > great.base[1] + 8.0 && b[1] > a[1] - 3.0 && r > 0.2));
+    }
+
+    /// Where a point falls on the screen: up and right of the centre, as a
+    /// share of the half height of a 52 degree lens.
+    fn on_screen(v: View, at: V3) -> [f32; 2] {
+        let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let d = sub(v.target, v.eye);
+        let d = scale(d, 1.0 / dot(d, d).sqrt());
+        let flat = d[0].hypot(d[2]);
+        let right = [-d[2] / flat, 0.0, d[0] / flat];
+        let up = [right[1] * d[2] - right[2] * d[1], right[2] * d[0] - right[0] * d[2], right[0] * d[1] - right[1] * d[0]];
+        let p = sub(at, v.eye);
+        let z = dot(p, d);
+        assert!(z > 0.0, "behind the eye");
+        let t = (26.0 * RADIANS).tan() * z;
+        [dot(p, right) / t, dot(p, up) / t]
+    }
+
+    /// Back to every slope of the open country, the walker stays in the
+    /// picture, head and feet.
+    #[test]
+    fn the_walker_stays_in_the_picture_on_slopes() {
+        let w = World { seed: crate::game::SEED };
+        let (mut tried, mut out, mut worst, mut steep) = (0, 0, 0.0_f32, 0.0_f32);
+        let mut p = Player::new(&w);
+        for i in -60..60 {
+            for j in -60..60 {
+                let (x, z) = (i as f32 * 5.0, j as f32 * 5.0);
+                let h = w.height(x, z);
+                let g = [(w.height(x + 2.0, z) - w.height(x - 2.0, z)) / 4.0, (w.height(x, z + 2.0) - w.height(x, z - 2.0)) / 4.0];
+                let slope = g[0].hypot(g[1]).atan();
+                if !(1.0..100.0).contains(&h) || slope < 10.0 * RADIANS || slope > 45.0 * RADIANS {
+                    continue;
+                }
+                // Facing downhill: the eye is uphill, behind.
+                p.place(&w, x, z, (-g[0]).atan2(g[1]), -0.14);
+                if (p.x - x).hypot(p.z - z) > 0.1 {
+                    continue;
+                }
+                let v = p.view(&w);
+                let feet = p.feet();
+                let low = on_screen(v, feet)[1].abs().max(on_screen(v, [feet[0], feet[1] + 0.9, feet[2]])[1].abs());
+                tried += 1;
+                out += usize::from(low > 1.0);
+                worst = worst.max(low);
+                steep = steep.max(slope / RADIANS);
+            }
+        }
+        println!("SLOPES tried {tried} out of the picture {out} worst {worst:.2} steepest {steep:.0}");
+        assert!(tried > 200, "{tried}");
+        assert_eq!(out, 0, "worst {worst}");
+    }
+
+    /// Behind a tree or a rock, the view is cut open to the chest.
+    #[test]
+    fn the_view_opens_behind_trees_and_rocks() {
+        let w = World { seed: crate::game::SEED };
+        let mut shapes = Vec::new();
+        solids::near(&w, -96.0, 32.0, |s| shapes.push(*s));
+        let (mut tried, mut shut) = ([0, 0], 0);
+        let mut p = Player::new(&w);
+        for s in &shapes {
+            let [x, z] = s.centre();
+            let (kind, radius) = match *s {
+                solids::Solid::Trunk { radius, .. } => (0, radius),
+                solids::Solid::Rock { radius, middle, rise, .. } if middle + rise > w.height(x, z) + 1.0 => (1, radius),
+                _ => continue,
+            };
+            // South of it, looking south: the shape is behind, before the eye.
+            let stand = z + radius + 0.6;
+            if w.height(x, stand) < 1.0 {
+                continue;
+            }
+            p.place(&w, x, stand, std::f32::consts::PI, -0.14);
+            if (p.x - x).hypot(p.z - stand) > 0.1 {
+                continue;
+            }
+            tried[kind] += 1;
+            let chest = [p.x, p.foot_height() + CHEST, p.z];
+            shut += usize::from(p.cut().is_none_or(|(at, open)| open < 1.0 || at != chest));
+        }
+        println!("BEHIND trunks {} rocks {} not opened {shut}", tried[0], tried[1]);
+        assert!(tried[0] > 10, "{tried:?}");
+        assert_eq!(shut, 0);
     }
 
     #[test]

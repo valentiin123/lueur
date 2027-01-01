@@ -352,6 +352,15 @@ fn the_village_fragments_cut_what_the_robot_forgives() {
     }
     let renderer = include_str!("../../engine/Sources/NoolumeEngine/Renderer.swift");
     assert!(renderer.contains("f.uniforms.room.2.2 > 0 ? set.villageFade : set.village"), "an open room is drawn solid");
+    // The same for what the open country grows.
+    for name in ["nature_fade_fragment", "nature_leaf_fragment", "impostor_fragment"] {
+        let start = shader.find(&format!("fragment Surface {name}(")).unwrap_or_else(|| panic!("no {name}"));
+        let body = &shader[start..start + shader[start..].find("\n}").unwrap()];
+        assert!(body.contains("|| cut_away(in.world, u, in.position.xy)) { discard_fragment(); }"), "{name} hides the walker");
+    }
+    assert!(shader.contains("if (cut && (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away("), "plants hide the walker");
+    assert!(renderer.contains("cut.3 > 0 ? set.natureFade : set.natureSolid"), "rocks are drawn solid over the walker");
+    assert!(renderer.contains("!mesh.holes && f.uniforms.cut.3 <= 0"), "plants are drawn solid over the walker");
 }
 
 #[test]
@@ -657,8 +666,8 @@ fn robot_walks_the_cooked_village() {
                         look_around(site, w, oracle, spot, &mut here);
                         // `ROBOT_PLACES=1`: each faulty place, to compare two versions at the same ones.
                         for (zone, f) in here[1].iter().enumerate() {
-                            if f.views > 0 && std::env::var_os("ROBOT_PLACES").is_some() && (f.in_geometry + f.short + f.turn_jumps + f.blind) > 0 {
-                                println!("PLACE {zone} {} {} {} short {} geom {} jumps {} blind {}", spot.0, spot.1, spot.2, f.short, f.in_geometry, f.turn_jumps, f.blind);
+                            if f.views > 0 && std::env::var_os("ROBOT_PLACES").is_some() && (f.in_geometry + f.short + f.turn_jumps + f.blind + f.body_blind) > 0 {
+                                println!("PLACE {zone} {} {} {} short {} geom {} jumps {} blind {} body {}", spot.0, spot.1, spot.2, f.short, f.in_geometry, f.turn_jumps, f.blind, f.body_blind);
                             }
                         }
                         // `ROBOT_UPSTAIRS=1`: the upper places one by one, to group them by house.
@@ -781,31 +790,35 @@ struct Faults {
     leaps_out: usize,
     /// In geometry or hidden while the view is not cut open: what is seen.
     blind: usize,
+    /// The same two for the body, 0.3 m above the feet: what a low wall or a
+    /// fence hides while the head shows.
+    body_hidden: usize,
+    body_blind: usize,
 }
 
-const NAMES: [&str; 11] = ["views", "geom", "hidden", "under", "short", "turn", "turn jumps", "walk", "walk jumps", "leaps", "blind"];
+const NAMES: [&str; 13] = ["views", "geom", "hidden", "under", "short", "turn", "turn jumps", "walk", "walk jumps", "leaps", "blind", "body hidden", "body blind"];
 
 /// By camera (main, branch) and place (street, ground floor room, upper room).
 type Table = [[Faults; 3]; 2];
 
 impl Faults {
-    fn values(&self) -> [usize; 11] {
-        [self.views, self.in_geometry, self.hidden, self.under, self.short, self.turn_frames, self.turn_jumps, self.walk_frames, self.walk_jumps, self.leaps_out, self.blind]
+    fn values(&self) -> [usize; 13] {
+        [self.views, self.in_geometry, self.hidden, self.under, self.short, self.turn_frames, self.turn_jumps, self.walk_frames, self.walk_jumps, self.leaps_out, self.blind, self.body_hidden, self.body_blind]
     }
 
     fn add(&mut self, o: &Self) {
-        let v: [usize; 11] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
-        let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind] = v;
+        let v: [usize; 13] = std::array::from_fn(|i| self.values()[i] + o.values()[i]);
+        let [views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind, body_hidden, body_blind] = v;
         let frames = self.frames + o.frames;
         let shakes = std::array::from_fn(|i| self.shakes[i] + o.shakes[i]);
         let run = self.run.max(o.run);
         let paused = self.paused + o.paused;
-        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind, frames, shakes, run, paused };
+        *self = Self { views, in_geometry, hidden, under, short, turn_frames, turn_jumps, walk_frames, walk_jumps, leaps_out, blind, body_hidden, body_blind, frames, shakes, run, paused };
     }
 
     fn line(&self) -> String {
         let v = self.values();
-        format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {} blind {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10])
+        format!("views {} geom {} hidden {} under {} short {} | turn {} jumps {} | walk {} jumps {} leaps {} blind {} | body hidden {} blind {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12])
     }
 
     /// `room` is the walker whose opened room the shader draws (the camera of
@@ -818,6 +831,10 @@ impl Faults {
         self.in_geometry += usize::from(inside);
         self.hidden += usize::from(hidden);
         self.blind += usize::from((inside || hidden) && !cut);
+        let body = [head[0], head[1] - 0.45, head[2]];
+        let low = oracle.hides(body, eye, |at| room.is_some_and(|p| p.room_cover(at) >= 0.5));
+        self.body_hidden += usize::from(low);
+        self.body_blind += usize::from((inside || low) && !cut);
         self.short += usize::from(length(sub(eye, head)) < 0.8);
         self.under += usize::from(eye[1] < site.surface(eye[0], eye[2]).unwrap_or(0.0) + 0.1);
     }

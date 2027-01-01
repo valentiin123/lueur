@@ -61,6 +61,9 @@ struct Seen {
     /// Eye under 2.5 m from the walker's head.
     close: usize,
     walker_hidden: usize,
+    /// The head, and 0.3 m above the feet.
+    head_hidden: usize,
+    low_hidden: usize,
     floor: usize,
     floor_seen: usize,
     /// Largest step of the eye about the head in one frame, m.
@@ -121,6 +124,8 @@ fn the_camera_turns_all_around_indoors() {
                 seen.off_side += usize::from(flat < 0.3 || turn < 20f32.to_radians().cos());
                 seen.close += usize::from(len(offset) < 2.5);
                 seen.walker_hidden += usize::from(!sees(site, &p, view.eye, [feet[0], feet[1] + 0.6, feet[2]], 0.5));
+                seen.head_hidden += usize::from(!sees(site, &p, view.eye, [feet[0], feet[1] + 0.75, feet[2]], 0.5));
+                seen.low_hidden += usize::from(!sees(site, &p, view.eye, [feet[0], feet[1] + 0.3, feet[2]], 0.5));
                 // The floor of the room, on a screen of 844 by 390 points.
                 let dir = sub(view.target, view.eye);
                 let dir: V3 = std::array::from_fn(|k| dir[k] / len(dir));
@@ -169,6 +174,10 @@ fn the_camera_turns_all_around_indoors() {
     assert!(places >= 30);
     assert_eq!((seen.off_side, seen.close), (0, 0), "of {} views", seen.views);
     assert!(hidden < 0.02, "walker hidden in {:.1}% of views", hidden * 100.0);
+    assert!((seen.head_hidden as f32) < 0.02 * seen.views.max(1) as f32, "walker's head hidden in {} of {} views", seen.head_hidden, seen.views);
+    // The legs behind furniture just in front of them, which the cut keeps:
+    // reached on the cooked village of 01/01/2027, 133 views of 2470. No more.
+    assert!(seen.low_hidden <= 133, "walker's legs hidden in {} of {} views", seen.low_hidden, seen.views);
     // `main` sees 7 %: its eye stays 2 m away, inside the room.
     assert!(share > 0.7, "only {:.1}% of the floor seen", share * 100.0);
     assert!(seen.jump < 0.3 && seen.door_jump < 0.3, "eye jumps {} m, {} m at a door", seen.jump, seen.door_jump);

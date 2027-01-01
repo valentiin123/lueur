@@ -863,7 +863,7 @@ vertex PlantOut plant_vertex(uint id [[vertex_id]], uint instance [[instance_id]
 static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<float> near, depth2d<float> far,
                                     texture2d<float> noise, texture2d<float> sky, texture3d<float> volume,
                                     float4 area, bool cut) {
-    if (cut && faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    if (cut && (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy))) { discard_fragment(); }
     float3 n = normalize(float3(in.normal));
     float3 albedo = float3(in.color);
     float3 q = in.rest;
@@ -1653,7 +1653,7 @@ fragment Surface nature_fragment(NATURE_INPUTS) {
 }
 
 fragment Surface nature_fade_fragment(NATURE_INPUTS) {
-    if (faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    if (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     return nature_solid(NATURE_PASS);
 }
 
@@ -1661,7 +1661,7 @@ fragment Surface nature_fade_fragment(NATURE_INPUTS) {
 fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float4 tex = albedo.sample(tiled, in.uv, in.layer, bias(u.detail.x));
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
@@ -1780,7 +1780,7 @@ fragment Surface impostor_fragment(ImpostorOut in [[stage_in]], constant Uniform
     float covered = w.x + w.y + w.z;
     float4 tex = float4((a0.rgb * w.x + a1.rgb * w.y + a2.rgb * w.z) / max(covered, 1e-4), covered);
     float alpha = saturate((tex.a - 0.4) / max(fwidth(tex.a), 1e-4) + 0.5);
-    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x))) { discard_fragment(); }
+    if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     float3 m = (normals.sample(leaves, in.uv, in.layer, gradient2d(dx, dy)).xyz * w.x
                 + normals.sample(leaves, in.uv1, in.layer, gradient2d(dx, dy)).xyz * w.y
                 + normals.sample(leaves, in.uv2, in.layer, gradient2d(dx, dy)).xyz * w.z) / max(covered, 1e-4) * 2.0 - 1.0;

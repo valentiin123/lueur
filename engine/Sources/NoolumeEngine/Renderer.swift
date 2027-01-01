@@ -744,7 +744,8 @@ public final class Renderer {
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
-                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes
+                    // An open view discards in what stands before the walker.
+                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes && f.uniforms.cut.3 <= 0
                     if opaque && inScene { solidTriangles += mesh.count / 3 * Int(d.count) }
                     if opaque != solid {
                         solid = opaque
@@ -1025,7 +1026,7 @@ public final class Renderer {
         if scanned != nil {
             // Before everything it hides, and without any test per pixel.
             cull(e, true)
-            e.setRenderPipelineState(set.natureSolid)
+            e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.natureFade : set.natureSolid)
             drawScanned(e, props, foliage: false, faded: false, textured: true)
             cull(e, false)
         }
