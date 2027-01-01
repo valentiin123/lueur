@@ -2246,17 +2246,38 @@ struct PompliOut {
 
 // Walking posture (docs/tech/posture.md): the middle pulls forward, the top
 // trails. A horizontal shear in the rest height, nothing below h = 0.12 (feet).
-// BOW and TRAIL ride in the free `arms[1].w` and `arms[2].w`; -y is forward.
-static float pompli_bend(float z, constant PompliPose &p, constant PompliRig &g) {
-    float u = saturate((z / g.bulge.z - 0.12) / 0.88);
-    float a = u * (1.0 - u);
-    return -p.arms[1].w * 16.0 * a * a + p.arms[2].w * u * u * (3.0 - 2.0 * u);
+// BOW, TRAIL and PUSH ride in the free `arms[1..3].w`; -y is forward. PUSH
+// carries belly and face forward as one block (flat from h = 0.42 to 0.62, so
+// the face stays upright) and half of it fades out towards the crown.
+static float pompli_push(float z, constant PompliPose &p, constant PompliRig &g) {
+    float h = z / g.bulge.z;
+    float rise = saturate((h - 0.12) / 0.30), fall = saturate((h - 0.62) / 0.38);
+    return p.arms[3].w * rise * rise * (3.0 - 2.0 * rise) * (1.0 - 0.5 * fall * fall * (3.0 - 2.0 * fall));
 }
-// dy/dz of that shear on the squashed body, for normals and strand tangents.
-static float pompli_slope(float z, constant PompliPose &p, constant PompliRig &g) {
-    float u = saturate((z / g.bulge.z - 0.12) / 0.88);
-    return u * (1.0 - u) * (6.0 * p.arms[2].w - 32.0 * p.arms[1].w * (1.0 - 2.0 * u))
-        / (0.88 * g.bulge.z * p.shape.x);
+// The push is whole at the front and a quarter at the back: the belly fills out
+// instead of hollowing the back.
+static float pompli_front(float y) {
+    float b = saturate((y + 0.02) / 0.14);
+    return 1.0 - 0.75 * b * b * (3.0 - 2.0 * b);
+}
+static float pompli_bend(float3 x, constant PompliPose &p, constant PompliRig &g) {
+    float u = saturate((x.z / g.bulge.z - 0.12) / 0.88);
+    float a = u * (1.0 - u);
+    return -p.arms[1].w * 16.0 * a * a + p.arms[2].w * u * u * (3.0 - 2.0 * u)
+        - pompli_push(x.z, p, g) * pompli_front(x.y);
+}
+// For normals and strand tangents: x is dy/dz of the posture on the squashed
+// body, y how much the push stretches it front to back.
+static float2 pompli_slope(float3 x, constant PompliPose &p, constant PompliRig &g) {
+    float h = x.z / g.bulge.z;
+    float u = saturate((h - 0.12) / 0.88);
+    float rise = saturate((h - 0.12) / 0.30), fall = saturate((h - 0.62) / 0.38);
+    float push = rise * (1.0 - rise) * (6.0 / 0.30) * (1.0 - 0.5 * fall * fall * (3.0 - 2.0 * fall))
+        - rise * rise * (3.0 - 2.0 * rise) * fall * (1.0 - fall) * (3.0 / 0.38);
+    float dz = (u * (1.0 - u) * (6.0 * p.arms[2].w - 32.0 * p.arms[1].w * (1.0 - 2.0 * u)) / 0.88
+        - p.arms[3].w * push * pompli_front(x.y)) / (g.bulge.z * p.shape.x);
+    float b = saturate((x.y + 0.02) / 0.14);
+    return float2(dz, 1.0 + pompli_push(x.z, p, g) * 0.75 * 6.0 * b * (1.0 - b) / 0.14);
 }
 
 // Squash and stretch at constant volume, lean, posture, feet, roll, hop.
@@ -2272,7 +2293,7 @@ static float3 pompli_deform(float3 x, constant PompliPose &p, constant PompliRig
     float3 y = x * float3(wide, wide, sq);
     y.xy += p.shape.yz * top;
     y.z -= dot(p.shape.yz, p.shape.yz) * top / (2.0 * height);
-    y.y += pompli_bend(x.z, p, g);
+    y.y += pompli_bend(x, p, g);
     y += p.feet[0].xyz * left + p.feet[1].xyz * right;
     y.x += p.body.y * (right - left);
     float c = cos(p.shape.w), s = sin(p.shape.w);
@@ -2431,7 +2452,9 @@ vertex PompliOut pompli_skin_vertex(uint id [[vertex_id]], const device PompliSk
         float k = g.bulge.w * (1.0 - p[0].shape.x);
         float wide = (1.0 + k * (sin(M_PI_F * saturate(x.z / g.bulge.z)) - g.bulge.x));
         turned = n / float3(wide, wide, p[0].shape.x);
-        turned.z -= turned.y * pompli_slope(x.z, p[0], g);
+        float2 slope = pompli_slope(x, p[0], g);
+        turned.y /= slope.y;
+        turned.z -= turned.y * slope.x;
         turned = normalize(turned);
         float c = cos(p[0].shape.w), s = sin(p[0].shape.w);
         turned.xz = float2(c * turned.x + s * turned.z, -s * turned.x + c * turned.z);
@@ -2470,15 +2493,19 @@ static PompliCurve pompli_curve(float3 root, float3 mid, float3 tip, float3 n, i
         before = pompli_deform(root, was, g);
         float c = cos(p.shape.w), s = sin(p.shape.w);
         n.z /= p.shape.x;
-        float slope = pompli_slope(root.z, p, g);
-        n.z -= n.y * slope;
+        float2 slope = pompli_slope(root, p, g);
+        n.y /= slope.y;
+        n.z -= n.y * slope.x;
         n = normalize(float3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z));
         float3x3 roll = float3x3(float3(c, 0, -s), float3(0, 1, 0), float3(s, 0, c));
         float3 stretch = float3(1.0, 1.0, p.shape.x);
         mid *= stretch;
         tip *= stretch;
-        mid.y += slope * mid.z;   // the strand leans with the skin under it
-        tip.y += slope * tip.z;
+        // The strand leans with the skin under it, less as the push grows:
+        // the fur of the forehead keeps standing out at a run.
+        float lean = slope.x * (1.0 - saturate(p.arms[3].w / 0.07));
+        mid.y += lean * mid.z;
+        tip.y += lean * tip.z;
         mid = roll * mid;
         tip = roll * tip;
     } else {

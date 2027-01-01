@@ -67,7 +67,8 @@ const WIND: usize = 34;
 /// The walking arc of the hero (`pompli_bend` in Scene.metal), model metres.
 const BOW: usize = 35;
 const TRAIL: usize = 36;
-const MOUTH: usize = 37;
+const PUSH: usize = 37;
+const MOUTH: usize = 38;
 const MOUTHS: usize = 13;
 const POSE: usize = MOUTH + MOUTHS;
 
@@ -189,7 +190,7 @@ fn run(w: f32, t: f32) -> Pose {
     p[SQUASHED] = 0.96 + 0.065 * air;
     p[HOP] = 0.030 * air;
     p[LEAN_Y] = -0.090;
-    (p[BOW], p[TRAIL]) = (0.065, 0.040);
+    (p[BOW], p[TRAIL], p[PUSH]) = (0.0, 0.020, 0.085);
     arms(&mut p, [46.0, -18.0 - 62.0 * c, 0.0], [46.0, -18.0 + 62.0 * c, 0.0]);
     mouth(&mut p, LAUGHING, 1.0);
     (p[HAIR_BACK], p[WIND], p[BLINK], p[LID_CURVE]) = (-0.26, 0.10, 0.12, -0.3);
@@ -203,7 +204,7 @@ fn sprint(w: f32, t: f32) -> Pose {
     let (s, c) = w.sin_cos();
     let air = c.abs().powf(1.3);
     p[LEAN_Y] = -0.170;
-    (p[BOW], p[TRAIL]) = (0.080, 0.052);
+    (p[BOW], p[TRAIL], p[PUSH]) = (0.0, 0.026, 0.110);
     p[HOP] = 0.042 * air;
     p[ROLL] = 0.070 * s;
     arms(&mut p, [34.0, -72.0 - 26.0 * c, 0.0], [34.0, -72.0 + 26.0 * c, 0.0]);
@@ -517,8 +518,8 @@ const SPRINGS: [(f32, f32, f32); 10] = [
     (2.8, 0.55, 0.0),
 ];
 /// Trail per m/s² of forward acceleration, and the range of its target.
-const TRAIL_DRAG: f32 = 0.004;
-const TRAIL_RANGE: (f32, f32) = (0.0, 0.07);
+const TRAIL_DRAG: f32 = 0.002;
+const TRAIL_RANGE: (f32, f32) = (0.0, 0.04);
 const SWING: (f32, f32) = (-7.0, 16.0);
 
 // ---------------------------------------------------------------- uniforms
@@ -1008,7 +1009,7 @@ impl Pompli {
             if self.script.is_none() {
                 steps[LEAN_Y] = 0.0;
             } else {
-                (steps[BOW], steps[TRAIL]) = (0.0, 0.0);
+                (steps[BOW], steps[TRAIL], steps[PUSH]) = (0.0, 0.0, 0.0);
             }
             blend(&mut pose, &steps, walk_share);
         }
@@ -1109,6 +1110,7 @@ impl Pompli {
         // The next two: the walking arc.
         arms[0][1][3] = pose[BOW];
         arms[0][2][3] = self.pos[9];
+        arms[1][0][3] = pose[PUSH];
         // The two heaviest mouth shapes.
         let (mut a, mut b) = (0, 0);
         let weight = |i: usize| pose[MOUTH + i];
