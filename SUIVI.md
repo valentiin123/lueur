@@ -100,3 +100,6 @@
 | Grimpe codée (code/grimpe 4b9d2b5, posture et collisions 017ed1b incluses) : prise peu lisible, bras dans le poil | à montrer ; reprendre la posture adoucie, réunir avec code/camera, recuire le village, relecture avant intégration | intégrateur |
 | Posture adoucie (code/posture d6cfd5c), seuils de ses propres tests arc et traîne ajustés ; sprint encore en pointe au visage | présentée, attend l avis de Valentin ; code/grimpe contient l ancienne (bd82330) : fusionner d6cfd5c ; relecture à faire | Valentin |
 | Jour et nuit (code/jour-nuit 2f74592) : suite complète 1 échec (ombres redessinées seulement si quelque chose bouge) ; pas livrable en l état | cause : le soleil bouge (deleg_67beb5ae) ; attente (0,0) gardée à temps arrêté et test « soleil mobile » ajouté : deleg_ac3bcd1a | 1 agent |
+| Intérieurs (code/interieurs f098d17) : pas prêt (métier à tisser de h_long, 6 fautes, passages) | relancé : deleg_88646817 | 1 agent |
+| Caméra (code/camera 148dbac, contient collisions), CPU (code/cpu 8dad89a), herbe | relecture et réunion release/028-camera-cpu : deleg_48fe79d5 ; avec code/visibilite, ajouter Visible::cut et opened à la clé Rest (village.rs) | 1 agent |
+| README (docs/readme fbcb645) : prêt ; AGENTS.md parle encore d apprentissage | à fusionner avec ou après code/sans-objectifs | intégrateur |
