@@ -1020,9 +1020,10 @@ public final class Renderer {
         // Discarding only while the view is cut open: it costs the early depth test.
         // Non compilé (fusion fix/camera-3 + main).
         let cutOpen = f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0
+        let housePipeline = f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0 ? set.villageFade : set.village
         func drawHouses() {
             for d in villageDraws where d.flags & 3 == 0 && d.flags & 4 == 0 {
-                if !villageBound { e.setRenderPipelineState(cutOpen ? set.villageFade : set.village) }
+                if !villageBound { e.setRenderPipelineState(housePipeline) }
                 drawVillage(e, d, bound: &villageBound)
             }
         }

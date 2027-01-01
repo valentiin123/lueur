@@ -1423,7 +1423,8 @@ pub(crate) mod tests {
     #[test]
     fn a_dissolved_wall_hides_nothing() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let s = Site::parse(&std::fs::read(path).unwrap()).unwrap();
+        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
+        let s = Site::parse(&data).unwrap();
         let (mut all, mut kept) = (Vec::new(), Vec::new());
         let none = [[0.0; 4]; 4];
         for (n, b) in s.occluders.iter().enumerate() {
