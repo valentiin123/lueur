@@ -8,7 +8,7 @@ import UIKit
 final class GameViewController: UIViewController, MTKViewDelegate {
     private var renderer: Renderer?
     private let panel = Panel()
-    private let cover = UIImageView(image: UIImage(named: "LaunchImage"))
+    private var demarrage: DemarrageView?
     private var failure: String?
 
     private var firstDraw: CFTimeInterval = 0
@@ -28,7 +28,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private var logged = false
     private var thermal: ProcessInfo.ThermalState = .nominal
     private var info = FrameInfo()
-    /// The launch image is gone: slow frames are now visible to the player.
+    /// The launch animation is leaving: slow frames are now visible to the player.
     private var onScreen = false
     private var afterReset = false
     /// MetalFX temporal has never run on the CI GPU. A marker file survives a
@@ -55,14 +55,9 @@ final class GameViewController: UIViewController, MTKViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The launch image stays until the first 3D frame is on screen.
-        cover.contentMode = .scaleAspectFill
-        cover.clipsToBounds = true
-        for v in [cover, panel] as [UIView] {
-            v.frame = view.bounds
-            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.addSubview(v)
-        }
+        panel.frame = view.bounds
+        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(panel)
         panel.act = { [weak self] in self?.act($0) }
         Journal.shared.phase("vue")
 
@@ -73,6 +68,16 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         do {
             guard let device = metalView.device, let library = device.makeDefaultLibrary()
             else { throw EngineError("Metal indisponible") }
+            // Covers the game until its first 3D frame is on screen.
+            let intro = DemarrageView(frame: view.bounds, device: device, library: library)
+            intro.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            intro.onReveal = { [weak self] in self?.onScreen = true }
+            intro.onLeave = { [weak self] in
+                self?.demarrage = nil
+                self?.startAudio()
+            }
+            view.insertSubview(intro, belowSubview: panel)
+            demarrage = intro
             var settings = (try? String(contentsOf: settingsURL, encoding: .utf8)) ?? ""
             if FileManager.default.fileExists(atPath: marker.path) {
                 Journal.shared.write("Le dernier lancement s'est arrêté avant la première image. "
@@ -146,7 +151,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private func fail(_ error: Error) {
         failure = "\(error)"
         Journal.shared.log("erreur : \(error)")
-        cover.isHidden = true
+        demarrage?.cancel()
+        demarrage = nil
         panel.showReport("Noolum ne peut pas démarrer :\n\(error)")
     }
 
@@ -369,7 +375,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             let sample = NoolumeSample(frame_ms: ms, gpu_ms: gpuMs, cpu_ms: cpu,
                                        thermal: UInt32(state.rawValue), triangles: UInt32(info.triangles))
             // At a lowered rate (long pause) a long interval is not a hitch.
-            // Not hitches: frames hidden by the launch image, the one that
+            // Not hitches: frames hidden by the launch animation, the one that
             // rebuilds targets after a button, and the lowered idle rate.
             let hidden = !onScreen || afterReset || (info.fps < 60 && ms < 40)
             afterReset = info.reset
@@ -424,7 +430,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             + history.text
     }
 
-    /// The first 3D frame is done: drop the launch image.
+    /// The first 3D frame is done: the launch animation may leave.
     private func shown() {
         Journal.shared.phase("image")
         for (name, ms) in renderer?.setupPhases ?? [] {
@@ -433,10 +439,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             print(line)
         }
         fflush(stdout)
-        onScreen = true
-        cover.isHidden = true
-        cover.image = nil
-        startAudio()
+        demarrage?.ready()
     }
 
     /// After the first picture and off the main thread: the start is not held up.
@@ -485,7 +488,8 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     private static let unmeasured = """
         NON MESURÉ sur iPhone : « scène (pixels) » avec « Plantes pleines » oui puis non, même vue ; \
         lectures sautées du sol, de l'eau et du village (pas d'interrupteur : comparer à la 0.12.0) ; \
-        mémoire et pic au chargement, démarrage à froid (à comparer à la 0.12.0) ; couches orm partagées ; chauffe.
+        mémoire et pic au chargement, démarrage à froid (à comparer à la 0.12.0) ; couches orm partagées ; chauffe ; animation de démarrage (temps GPU, effet sur « monde », \
+        couleurs à l'écran, pendant la sortie en HDR).
         """
 
     private var version: String {
