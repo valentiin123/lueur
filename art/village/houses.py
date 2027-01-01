@@ -832,7 +832,7 @@ def specs():
 
 
 def mill_wheel(lod=0):
-    """Water wheel around its axle (+Z); the engine may turn it."""
+    """Water wheel around its axle (+Z), turned by the engine."""
     p = Piece()
     r, wood = 0.95, linear("#9c7456")
     n = 16 if lod == 0 else 8
@@ -847,4 +847,5 @@ def mill_wheel(lod=0):
         p.o.box((0.26, 0.035, 0.46), (math.cos(a) * r, math.sin(a) * r, 0), PLANK, wood * (0.85 + 0.2 * (k % 2)),
                 rot=rot_z(a))
     p.o.tube([(0, 0, -0.32), (0, 0, 0.75)], 0.08, PLANK, linear(kit.BEAM), 8)
+    p.o.spin(1)
     return p

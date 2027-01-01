@@ -1235,7 +1235,10 @@ def scatter():
             q = rot_y(yaw) @ [hx, 0, hz]
             put("door_" + name, x + q[0], z + q[2], yaw + face, 1.0, y)
             put("backs_" + name, x, z, yaw, 1.0, y)
-    put("mill_wheel", -13.1, float(stream_z(-13.1)) + 0.75, 0.0, 1.0, 0.62)
+    # on the axle of the gearing inside, so that the two shafts are one
+    _, mx, my, mz, myaw = next(p for p in PLACES if p[0] == "h_mill")
+    q = rot_y(myaw) @ [interiors.PIT[0], 0, interiors.WHEEL_Z]
+    put("mill_wheel", mx + q[0], mz + q[2], myaw, 1.0, my + interiors.PIT[1])
     put("stall_fruit", 5.7, -4.6, W, y=0)
     put("stall_veg", 6.1, -1.9, W + 0.15, y=0)
     put("stall_potion", 4.9, 1.7, W - 0.45, y=0)
@@ -1484,6 +1487,10 @@ def lighten(name, b):
         return coplanar.clip(b)
     far = "_lod1" in name
     module = name.rsplit("_", 2)[0]
+    turning = b[5][b[6][:, 0], 0] >= SPIN if name.endswith("_o") else np.zeros(len(b[6]), bool)
+    moving = b[6][turning]  # never stripped, and they hide nothing: they turn
+    if turning.any():
+        b = (*b[:6], b[6][~turning])
     if name.endswith("_o") and not name.startswith(("ground", "backs_", "door_", "mill_wheel")):
         if name.startswith("in_"):
             lo, hi = b[0].min(0), b[0].max(0)
@@ -1499,6 +1506,8 @@ def lighten(name, b):
                     [(x + i * (w / 2 - 0.35), y, z + j * (d / 2 - 0.35))
                      for i in (-1, 0, 1) for j in (-1, 0, 1) for y in (0.5, 1.3, g + 0.9)]))
             b = hidden.strip(b, views)
+    if len(moving):
+        b = (*b[:6], np.concatenate([b[6], moving]))
     error = 0.015 if far else 0.005 if name.startswith("ground") else 0.002
     # far ground is flat: only the colour keeps a shaded corner from spreading over metres
     colour = 0.09 if far else simplify.COLOUR
