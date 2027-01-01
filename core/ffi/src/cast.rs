@@ -83,10 +83,10 @@ pub unsafe extern "C" fn noolume_cast(h: *mut Handle, dt: f32, view_projection: 
         };
     };
     // Walking into an inhabitant moves the hero aside, never into a wall.
+    cast.light = h.game.light();
     let player = &mut h.game.player;
     let feet = player.foot_height();
     cast.hide_residents = h.crowd.is_some();
-    cast.light = h.game.light();
     let (mut x, mut z) = cast.push(player.x, feet, player.z);
     if let Some(crowd) = &h.crowd {
         (x, z) = crowd.push(x, feet, z);
