@@ -7,6 +7,8 @@ final class GrassCache {
     struct Key: Hashable { let cx, cz: Int32; let level: UInt32 }
     struct Cell { var buffer: MTLBuffer?; let count: Int; var used: Int }
 
+    private struct Start { let level: UInt32; let buffer: MTLBuffer; let count: Int }
+
     private let device: MTLDevice
     private var cells: [Key: Cell] = [:]
     private var pending: Set<Key> = []
@@ -20,13 +22,32 @@ final class GrassCache {
 
     init(device: MTLDevice) { self.device = device }
 
-    private static func make(_ key: Key, _ device: MTLDevice) -> (Key, MTLBuffer?, Int) {
+    /// `start`: a coarser sowing of this cell already held. It is the start of
+    /// this one, so it is copied and only the further blades are sown.
+    private static func make(_ key: Key, _ start: Start?, _ device: MTLDevice) -> (Key, MTLBuffer?, Int) {
         var blades = [NoolumeBlade](repeating: NoolumeBlade(), count: Int(noolume_blade_capacity(key.level)))
-        let count = blades.withUnsafeMutableBufferPointer {
-            Int(noolume_blades(UInt32(NOOLUME_SEED), key.cx, key.cz, key.level, $0.baseAddress))
+        let count = blades.withUnsafeMutableBufferPointer { out -> Int in
+            guard let start, let base = out.baseAddress else {
+                return Int(noolume_blades(UInt32(NOOLUME_SEED), key.cx, key.cz, key.level, out.baseAddress))
+            }
+            UnsafeMutableRawPointer(base).copyMemory(from: start.buffer.contents(),
+                                                     byteCount: start.count * MemoryLayout<NoolumeBlade>.stride)
+            return start.count + Int(noolume_blades_from(UInt32(NOOLUME_SEED), key.cx, key.cz, key.level,
+                                                         noolume_blade_capacity(start.level), base + start.count))
         }
         let buffer = count > 0 ? device.makeBuffer(bytes: blades, length: count * MemoryLayout<NoolumeBlade>.stride) : nil
         return (key, buffer, count)
+    }
+
+    /// The finest sowing held that is coarser than `key`. Buffers are never
+    /// written again once made, so it may be read from another thread.
+    private func start(_ key: Key) -> Start? {
+        for level in (key.level + 1)..<max(key.level + 1, 3) {
+            if let cell = cells[Key(cx: key.cx, cz: key.cz, level: level)], let buffer = cell.buffer {
+                return Start(level: level, buffer: buffer, count: cell.count)
+            }
+        }
+        return nil
     }
 
     /// `blocking` waits for every missing cell (first frame, teleport, tests).
@@ -40,9 +61,12 @@ final class GrassCache {
         }
         if blocking {
             var made = [(Key, MTLBuffer?, Int)?](repeating: nil, count: missing.count)
+            let starts = missing.map { start($0) }
             made.withUnsafeMutableBufferPointer { out in
                 let out = out
-                DispatchQueue.concurrentPerform(iterations: missing.count) { i in out[i] = Self.make(missing[i], device) }
+                DispatchQueue.concurrentPerform(iterations: missing.count) { i in
+                    out[i] = Self.make(missing[i], starts[i], device)
+                }
             }
             lock.lock()
             ready.append(contentsOf: made.compactMap { $0 })
@@ -50,8 +74,9 @@ final class GrassCache {
         } else {
             for key in missing.prefix(max(0, 8 - pending.count)) {
                 pending.insert(key)
+                let held = start(key)
                 queue.async { [weak self, device] in
-                    let made = Self.make(key, device)
+                    let made = Self.make(key, held, device)
                     guard let self else { return }
                     self.lock.lock()
                     self.ready.append(made)
