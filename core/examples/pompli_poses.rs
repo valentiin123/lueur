@@ -11,7 +11,7 @@ fn main() {
     let mut shot = |name: &str, speed: f32, react: Option<Reaction>, seconds: f32, jump: bool| {
         let mut p = Pompli::default();
         let (mut z, mut y, mut rise) = (0.0f32, 0.0f32, 0.0f32);
-        let mut input = Input { at: [0.0; 3], view_yaw: std::f32::consts::PI, airborne: false, ground: 0.0, pushing: false, indoor: 0.0, bump: false, resident: None, room: [0.0, 0.0, 1.0] };
+        let mut input = Input { at: [0.0; 3], view_yaw: std::f32::consts::PI, airborne: false, swim: 0.0, ground: 0.0, pushing: false, indoor: 0.0, bump: false, resident: None, room: [0.0, 0.0, 1.0] };
         for _ in 0..60 {
             z += speed * DT;
             input.at = [0.0, 0.0, z];

@@ -207,8 +207,8 @@ impl Sound {
 
 /// Weights of village, forest, water, night; they add up to 1. Water comes
 /// first (nearer, stronger), forest takes its share of what is left outside the
-/// village, and the rest is the village theme, turning into the night one as
-/// the lanterns get lit.
+/// village, and the rest is the village theme, turning into the night one at
+/// night (`Scene::night`).
 fn zones(s: &Scene, water: Option<V3>) -> [f32; 4] {
     let [x, _, z] = s.at;
     let village = 1.0 - smoothstep(0.0, VILLAGE_EDGE, s.outside);

@@ -4,7 +4,7 @@ use lueur_core::reactions::{Director, Situation};
 const DT: f32 = 1.0 / 60.0;
 
 fn input() -> Input {
-    Input { at: [0.0, 5.0, 0.0], view_yaw: 0.0, airborne: false, ground: 5.0, pushing: false, indoor: 0.0, bump: false, resident: None, room: [0.0, 0.0, 1.0] }
+    Input { at: [0.0, 5.0, 0.0], view_yaw: 0.0, airborne: false, swim: 0.0, ground: 5.0, pushing: false, indoor: 0.0, bump: false, resident: None, room: [0.0, 0.0, 1.0] }
 }
 
 fn run(p: &mut Pompli, i: Input, seconds: f32) {
