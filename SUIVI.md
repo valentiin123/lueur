@@ -93,7 +93,7 @@
 | Musiques v2 (05-son/v2/musique) : 6 thèmes, non écoutés | à écouter par Valentin ; intégration : musicFrames 6144000, thème soir à la place de mus_night, matin et nuit à brancher sur l heure (code/jour-nuit), mixage à concilier avec audio-01 (musique devant) | Valentin |
 | Musique muette : cause non prouvée, mode silencieux seul peu probable | patch 07-etudes/audio-01 ; essai sur 0.27 et choix « son en silencieux » attendus | Valentin |
 | Icône : 13 variantes (08-creations/icones-choix.png), conseillée la 5 (icone-2/a-tendre) | attend le choix de Valentin | Valentin |
-| Visibilité (code/visibilite 2a42933) : cuisson en échec (texture orm.png absente), tests non passés ; ne pas intégrer avant | relancé : deleg_3ffbd5c6 | 1 agent |
+| Visibilité (code/visibilite 62f0bf4) : tests sans village réussis (core 204, ffi 5) ; jamais testée avec le village, image identique non prouvée | à vérifier par 028-monde sur release/028-monde-vis ; hors 0.28 sinon | 1 agent |
 | Château terminé (08-creations/chateau), non intégré ; défauts : intérieurs sombres, escalier et objet de la chapelle à vérifier, décor proche 434765 triangles (cible 250000) | avis de Valentin attendu | Valentin |
 | Créations rendues (08-creations) : tank, destruction, mines, aéroport, petit avion, lac, île, arc-outils-lit, vie ; château en cours (deleg_49240d98) | aucune intégrée ; avis de Valentin attendu. Arc : bras étirés jusqu à 2,8, à ramener (accord limité à 1,7 en grimpe) | Valentin |
 | Vague de code rendue (10 branches code/*) ; posture trop arquée en course et sprint | posture : deleg_fb9ea7ef ; relecture et réunion release/028-jeu, 028-lumiere, 028-monde : deleg_a268228c ; 0.28 ensuite, avec un seul intégrateur | 4 agents |
