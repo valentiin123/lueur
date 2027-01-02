@@ -127,6 +127,9 @@ const char *noolume_text(NoolumeGame *game, uint32_t what);
 
 uint32_t noolume_blade_capacity(uint32_t level);
 uint32_t noolume_blades(uint32_t seed, int32_t cx, int32_t cz, uint32_t level, NoolumeBlade *out);
+// The same sowing from candidate `from` on, `from` being the capacity of a
+// coarser level: that level followed by this is the whole of this one.
+uint32_t noolume_blades_from(uint32_t seed, int32_t cx, int32_t cz, uint32_t level, uint32_t from, NoolumeBlade *out);
 void noolume_node(uint32_t seed, float x, float z, float size, NoolumeGround *out, float *low);
 uint32_t noolume_node_indices(uint16_t *out);
 // The quads of a node where water can show; UINT32_MAX when over `room`.

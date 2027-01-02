@@ -88,11 +88,15 @@
 | Houpin : foulard noué ou balai présentés (08-creations/accessoires/houpin-options.png) | attend le choix de Valentin | Valentin |
 | Mixage : musique devant, pas environ 20 dB dessous (07-etudes/audio-01-musique-muette.patch) | correctif prêt, non compilé ni écouté ; à intégrer | intégrateur |
 | Grimpe aux arbres, bras étirables (accord du 01/01) | lancée : deleg_0493a12c (code/grimpe) ; tables après code/interieurs | 1 agent |
-| Démarrage 07 intégré sur code/demarrage (f6774a8), non compilé ; jeu visible à 2,05 s, entier à 2,40 s | écart de l image 51 : deleg_242f736d ; raccourcir la pause : choix de Valentin | 1 agent |
+| Démarrage 07 intégré sur code/demarrage (400b9e6), non compilé ; image 51 corrigée (écart restant 4 niveaux au plus) | à réunir à la 0.28 par l intégrateur ; raccourcir la pause : choix de Valentin | intégrateur |
 | Maisons (code/maisons 96fed75) : construction complète en échec sur h_tower (2 triangles de façade partent avec les fausses pièces) | relancé : deleg_cc11991b ; ne pas intégrer avant | 1 agent |
 | Musiques v2 (05-son/v2/musique) : 6 thèmes, non écoutés | à écouter par Valentin ; intégration : musicFrames 6144000, thème soir à la place de mus_night, matin et nuit à brancher sur l heure (code/jour-nuit), mixage à concilier avec audio-01 (musique devant) | Valentin |
 | Musique muette : cause non prouvée, mode silencieux seul peu probable | patch 07-etudes/audio-01 ; essai sur 0.27 et choix « son en silencieux » attendus | Valentin |
 | Icône : 13 variantes (08-creations/icones-choix.png), conseillée la 5 (icone-2/a-tendre) | attend le choix de Valentin | Valentin |
-| Visibilité (code/visibilite 2a42933) : cuisson en échec (texture orm.png absente), tests non passés ; ne pas intégrer avant | relancé : deleg_3ffbd5c6 | 1 agent |
-| Château : agent tombé (erreur du serveur de modèle), 7 fichiers conservés | relancé pour finir : deleg_49240d98 | 1 agent |
+| Visibilité (code/visibilite 62f0bf4) : tests sans village réussis (core 204, ffi 5) ; jamais testée avec le village, image identique non prouvée | à vérifier par 028-monde sur release/028-monde-vis ; hors 0.28 sinon | 1 agent |
+| Château terminé (08-creations/chateau), non intégré ; défauts : intérieurs sombres, escalier et objet de la chapelle à vérifier, décor proche 434765 triangles (cible 250000) | avis de Valentin attendu | Valentin |
 | Créations rendues (08-creations) : tank, destruction, mines, aéroport, petit avion, lac, île, arc-outils-lit, vie ; château en cours (deleg_49240d98) | aucune intégrée ; avis de Valentin attendu. Arc : bras étirés jusqu à 2,8, à ramener (accord limité à 1,7 en grimpe) | Valentin |
+| Vague de code rendue (10 branches code/*) ; posture trop arquée en course et sprint | posture : deleg_fb9ea7ef ; relecture et réunion release/028-jeu, 028-lumiere, 028-monde : deleg_a268228c ; 0.28 ensuite, avec un seul intégrateur | 4 agents |
+| Grimpe codée (code/grimpe 4b9d2b5, posture et collisions 017ed1b incluses) : prise peu lisible, bras dans le poil | à montrer ; reprendre la posture adoucie, réunir avec code/camera, recuire le village, relecture avant intégration | intégrateur |
+| Posture adoucie (code/posture d6cfd5c), seuils de ses propres tests arc et traîne ajustés ; sprint encore en pointe au visage | présentée, attend l avis de Valentin ; code/grimpe contient l ancienne (bd82330) : fusionner d6cfd5c ; relecture à faire | Valentin |
+| Jour et nuit (code/jour-nuit 2f74592) : suite complète 1 échec (ombres redessinées seulement si quelque chose bouge) ; pas livrable en l état | cause : le soleil bouge (deleg_67beb5ae) ; attente (0,0) gardée à temps arrêté et test « soleil mobile » ajouté : deleg_ac3bcd1a | 1 agent |
