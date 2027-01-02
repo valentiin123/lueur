@@ -49,7 +49,10 @@ détail par détail (`Same`) : fenêtres et chats, jardinières, pots, cheminée
 Les gouttières suivent la nouvelle longueur (attaches comprises). `h_long` : la nouvelle volée libère la façade,
 qui a des fenêtres de plus au rez (13 → 15 ouvertures).
 `refreeze_planting.py --prove` échoue depuis la fusion de `code/maisons` sur les façades de `h_bakery`, `h_tea`,
-`h_inn`, `h_narrow` : leur `houses.build` est identique à 93275f6, l'écart vient a priori de `build.py` (non prouvé).
+`h_inn`, `h_narrow` : voulu (96fed75, la pièce meublée n'emporte plus le rez sous un encorbellement). Prouvé le
+02/01 : la preuve passe avant fusion (13f7255), et c329149 avec l'ancien `build.py` redonne les mêmes façades.
+Triangles rendus, tous présents dans `houses.build`, aucun retiré. La référence `BASE` n'a pas été changée.
+`h_mill` : `test_interiors.py h_mill` sans faute sur une fusion locale avec `release/028-monde` (fa6f97c).
 
 ## Reste
 - `h_mill` : des dents du rouet dépassent de quelques cm sur la volée (seule faute restante de `test_interiors.py`).
