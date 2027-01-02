@@ -64,7 +64,11 @@ const HAIR_LAG: usize = 31;
 const HAIR_SIDE: usize = 32;
 const HAIR_BACK: usize = 33;
 const WIND: usize = 34;
-const MOUTH: usize = 35;
+/// The walking arc of the hero (`pompli_bend` in Scene.metal), model metres.
+const BOW: usize = 35;
+const TRAIL: usize = 36;
+const PUSH: usize = 37;
+const MOUTH: usize = 38;
 const MOUTHS: usize = 13;
 const POSE: usize = MOUTH + MOUTHS;
 
@@ -170,6 +174,7 @@ fn walk(w: f32, t: f32) -> Pose {
     p[SQUASHED] = 1.0 + 0.022 * (2.0 * w).cos();
     p[HOP] = 0.015 * c.abs();
     p[LEAN_Y] = -0.010;
+    (p[BOW], p[TRAIL]) = (0.045, 0.028);
     arms(&mut p, [32.0, 6.0 - 34.0 * c, 0.0], [32.0, 6.0 + 34.0 * c, 0.0]);
     p[HAIR_SIDE] = 0.022 * (w - 0.5).sin();
     p
@@ -185,18 +190,21 @@ fn run(w: f32, t: f32) -> Pose {
     p[SQUASHED] = 0.96 + 0.065 * air;
     p[HOP] = 0.030 * air;
     p[LEAN_Y] = -0.090;
+    (p[BOW], p[TRAIL], p[PUSH]) = (0.0, 0.020, 0.085);
     arms(&mut p, [46.0, -18.0 - 62.0 * c, 0.0], [46.0, -18.0 + 62.0 * c, 0.0]);
     mouth(&mut p, LAUGHING, 1.0);
     (p[HAIR_BACK], p[WIND], p[BLINK], p[LID_CURVE]) = (-0.26, 0.10, 0.12, -0.3);
     p
 }
 
-/// What the sprint adds to `run`: head down, arms streaming back.
+/// What the sprint adds to `run`: a deeper arc (villagers: head down), arms
+/// streaming back.
 fn sprint(w: f32, t: f32) -> Pose {
     let mut p = run(w, t);
     let (s, c) = w.sin_cos();
     let air = c.abs().powf(1.3);
     p[LEAN_Y] = -0.170;
+    (p[BOW], p[TRAIL], p[PUSH]) = (0.0, 0.026, 0.110);
     p[HOP] = 0.042 * air;
     p[ROLL] = 0.070 * s;
     arms(&mut p, [34.0, -72.0 - 26.0 * c, 0.0], [34.0, -72.0 + 26.0 * c, 0.0]);
@@ -500,13 +508,18 @@ fn blend(into: &mut Pose, other: &Pose, w: f32) {
 }
 
 // ---------------------------------------------------------------- springs
-/// sq, arm_l xyz, arm_r xyz, arm swing, strand tips. (freq, zeta, gain)
-const SPRINGS: [(f32, f32, f32); 9] = [
+/// sq, arm_l xyz, arm_r xyz, arm swing, strand tips, trail of the top.
+/// (freq, zeta, gain)
+const SPRINGS: [(f32, f32, f32); 10] = [
     (4.3, 0.62, 0.80),
     (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0), (4.8, 0.82, 0.0),
     (3.7, 0.66, 130.0),
     (4.1, 0.62, 0.14),
+    (2.8, 0.55, 0.0),
 ];
+/// Trail per m/s² of forward acceleration, and the range of its target.
+const TRAIL_DRAG: f32 = 0.002;
+const TRAIL_RANGE: (f32, f32) = (0.0, 0.04);
 const SWING: (f32, f32) = (-7.0, 16.0);
 
 // ---------------------------------------------------------------- uniforms
@@ -601,8 +614,8 @@ struct Foot {
 }
 
 pub struct Pompli {
-    pos: [f32; 9],
-    vel: [f32; 9],
+    pos: [f32; 10],
+    vel: [f32; 10],
     carry: f32,
     last: Option<V3>,
     yaw: f32,
@@ -650,11 +663,11 @@ pub struct Pompli {
 
 impl Default for Pompli {
     fn default() -> Self {
-        let mut pos = [0.0; 9];
+        let mut pos = [0.0; 10];
         (pos[0], pos[1], pos[2], pos[4], pos[5]) = (1.0, REST, FWD, REST, FWD);
         Self {
             pos,
-            vel: [0.0; 9],
+            vel: [0.0; 10],
             carry: 0.0,
             last: None,
             yaw: 0.0,
@@ -931,9 +944,14 @@ impl Pompli {
         }
         let mut turned = 0.0;
         let mut vertical = 0.0;
+        let mut forward = 0.0;
         if dt > 0.0 {
             let now = moved[0].hypot(moved[1]) / dt;
+            let was = self.speed;
             self.speed += (now - self.speed) * (1.0 - (-dt * 12.0).exp());
+            if !teleport {
+                forward = (self.speed - was) / dt;
+            }
             if let Some(s) = self.script {
                 // The walker turns him, at its own rate.
                 turned = (s.heading - self.yaw + PI).rem_euclid(TAU) - PI;
@@ -987,6 +1005,12 @@ impl Pompli {
             if fast > 0.0 {
                 blend(&mut steps, &sprint(w, self.time), fast);
             }
+            // The hero arcs; the villagers keep their lean.
+            if self.script.is_none() {
+                steps[LEAN_Y] = 0.0;
+            } else {
+                (steps[BOW], steps[TRAIL], steps[PUSH]) = (0.0, 0.0, 0.0);
+            }
             blend(&mut pose, &steps, walk_share);
         }
         if let Some(s) = self.script {
@@ -1037,17 +1061,20 @@ impl Pompli {
         let rise = self.rise + (v - self.rise) * (1.0 - (-dt / 0.03).exp());
         let acc = if dt > 0.0 && !teleport { ((rise - self.rise) / dt).clamp(-40.0, 40.0) } else { 0.0 };
         self.rise = rise;
-        let mut goal = [0.0; 9];
+        let mut goal = [0.0; 10];
         goal[0] = pose[SQUASHED];
         goal[1..4].copy_from_slice(&pose[ARM_L..ARM_L + 3]);
         goal[4..7].copy_from_slice(&pose[ARM_R..ARM_R + 3]);
+        if self.script.is_none() {
+            goal[9] = (pose[TRAIL] + TRAIL_DRAG * forward).clamp(TRAIL_RANGE.0, TRAIL_RANGE.1);
+        }
         if teleport {
-            (self.pos, self.vel) = (goal, [0.0; 9]);
+            (self.pos, self.vel) = (goal, [0.0; 10]);
         }
         self.carry += dt;
         while self.carry >= DT {
             self.carry -= DT;
-            for i in 0..9 {
+            for i in 0..10 {
                 let (freq, zeta, gain) = SPRINGS[i];
                 let w = TAU * freq;
                 self.vel[i] += (w * w * (goal[i] - self.pos[i]) - 2.0 * zeta * w * self.vel[i] - gain * acc) * DT;
@@ -1080,6 +1107,10 @@ impl Pompli {
         }
         // Free column: how wide the whole of him is drawn.
         arms[0][0][3] = self.drawn_width();
+        // The next two: the walking arc.
+        arms[0][1][3] = pose[BOW];
+        arms[0][2][3] = self.pos[9];
+        arms[1][0][3] = pose[PUSH];
         // The two heaviest mouth shapes.
         let (mut a, mut b) = (0, 0);
         let weight = |i: usize| pose[MOUTH + i];
