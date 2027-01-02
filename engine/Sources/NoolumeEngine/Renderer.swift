@@ -940,6 +940,8 @@ public final class Renderer {
             c.setBytes(&u, length: MemoryLayout<NoolumeUniforms>.stride, index: 1)
             c.setBytes(&rect, length: 16, index: 3)
             c.setBytes(&area, length: 16, index: 5)
+            var ordered: UInt32 = getenv("DIAG_ORDERED") == nil ? 0 : 1
+            c.setBytes(&ordered, length: 4, index: 8)
             c.setTexture(noise, index: 2)
             c.setTexture(contact.texture, index: 3)
             c.setTexture(village?.light ?? noLight, index: 9)
