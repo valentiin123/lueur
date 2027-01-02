@@ -423,6 +423,7 @@ impl Game {
         self.plan.village.focus = Some(self.player.focus());
         self.plan.village.step = if reset { 1.0 } else { dt / 0.35 };
         self.planner.lean = self.settings.lean_village;
+        self.planner.wind = self.settings.wind;
         self.plan.village.cut = self.player.cut().map_or([0.0; 4], |(p, open)| [p[0], p[1], p[2], open]);
         self.plan.village.opened = self.player.room_cut();
         self.planner.plan(

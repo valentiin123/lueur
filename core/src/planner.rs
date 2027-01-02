@@ -341,7 +341,7 @@ const DETAIL_LAYER: u32 = 2;
 /// below which they grow back. The kit was budgeted for 450 000.
 const NATURE_HIGH: u32 = 420_000;
 const NATURE_LOW: u32 = 340_000;
-/// Metres the wind may carry a scanned leaf out of its box.
+/// Metres a wind of strength 1 may carry a scanned leaf out of its box.
 const SWAY: f32 = 0.2;
 
 fn cell_size(layer: u32) -> f32 {
@@ -515,6 +515,8 @@ struct SpeciesInfo {
 pub struct Planner {
     /// Tests: see `plan`.
     pub hold: bool,
+    /// Strength of the wind the shaders bend the leaves with (settings).
+    pub wind: f32,
     held: Option<V3>,
     /// What the view and the room cut this frame.
     cutting: Cut,
@@ -618,7 +620,7 @@ impl Planner {
             every_cell: false,
             #[cfg(test)]
             every_caster: false,
-            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false, ahead: Default::default(), late: 0 }
+            wind: 1.0, cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false, ahead: Default::default(), late: 0 }
     }
 
     /// Registers the scanned kits and draws them from the next plan on.
@@ -962,7 +964,7 @@ impl Planner {
                 // view only cuts its cell, its meshes are asked with their box.
                 let meshes = if kit && view != IN {
                     let ends = info.boxes[0];
-                    if frustum.oriented(&p.rows, ends[0], ends[1], SWAY) { 0 } else { self.kits[(s - SPECIES) as usize].meshes }
+                    if frustum.oriented(&p.rows, ends[0], ends[1], SWAY * self.wind.max(0.25)) { 0 } else { self.kits[(s - SPECIES) as usize].meshes }
                 } else {
                     0
                 };
@@ -1545,6 +1547,46 @@ pub(super) mod tests {
         let narrow = view(beside, [1.0, 0.0, 0.0]);
         assert!(narrow.sphere([7.0, 1.0 + 1.2 * centre[1], -3.0], 1.2 * radius));
         assert!(!narrow.oriented(&rows, trunk.low, trunk.high, SWAY));
+    }
+
+    #[test]
+    fn a_strong_wind_does_not_lose_a_leaf_at_the_edge() {
+        // The farthest `sway` in Scene.metal moves a leaf, per unit of wind.
+        const LEAF: f32 = 0.171;
+        let ground = W.height(0.0, 0.0);
+        let mut planner = Planner::new();
+        planner.set_kits(&kits());
+        planner.wind = 3.0;
+        // Boxes nothing leaves: what the spheres alone keep.
+        let mut spheres = Planner::new();
+        spheres.set_kits(&kits().iter().map(|k| Kit { low: [-1e6; 3], high: [1e6; 3], ..*k }).collect::<Vec<_>>());
+        let projection = perspective_reversed(0.9, 2.16, 0.2, 5000.0);
+        let light = |half| mul(&orthographic(half, 1.0, 900.0), &look_at([-300.0, 200.0, 40.0], [0.0; 3]));
+        for n in 0..48u32 {
+            let (s, c) = (n as f32 * 0.131).sin_cos();
+            let eye = [-s * 5.0, ground + 2.4, c * 5.0];
+            let vp = mul(&projection, &look_at(eye, [0.0, ground + 1.0, 0.0]));
+            let (mut out, mut all) = (Plan::default(), Plan::default());
+            for (planner, out) in [(&mut planner, &mut out), (&mut spheres, &mut all)] {
+                planner.nature_k = 1.0;
+                planner.plan(&W, out, 2, eye, &vp, &light(30.0), &light(180.0), &light(30.0), true);
+            }
+            let frustum = Frustum::new(&vp);
+            for d in all.props.iter().filter(|d| d.species >= SPECIES) {
+                let kit = planner.kits[(d.species - SPECIES) as usize];
+                if d.lod & 3 >= kit.meshes {
+                    continue;
+                }
+                for p in &all.instances[d.first as usize..(d.first + d.count) as usize] {
+                    if frustum.oriented(&p.rows, kit.low, kit.high, LEAF * 3.0) {
+                        let drawn = out.props.iter().filter(|o| o.species == d.species).any(|o| {
+                            out.instances[o.first as usize..(o.first + o.count) as usize].iter().any(|q| q.rows == p.rows)
+                        });
+                        assert!(drawn, "view {n}: species {} lost in the wind", d.species);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
