@@ -17,11 +17,15 @@ sys.exit("no simulator")' "$family")
   xcrun simctl boot "$udid"
   xcrun simctl bootstatus "$udid" -b > /dev/null
   xcrun simctl install "$udid" "$app"
-  # A plain start, shot as fast as the simulator allows: the launch animation.
-  (for i in $(seq 10 29); do xcrun simctl io "$udid" screenshot "$out/sim-$family-start$i.png" > /dev/null 2>&1; done) &
-  shots=$!
+  # A plain start, filmed: the launch animation. The journal says if it could not run.
+  xcrun simctl io "$udid" recordVideo --codec=h264 -f "$out/sim-$family-start.mp4" 2> /dev/null &
+  rec=$!
+  sleep 3
   xcrun simctl launch "$udid" com.valentiin.noolum
-  wait "$shots"
+  sleep 15
+  kill -INT "$rec"
+  wait "$rec" || true
+  cp "$(xcrun simctl get_app_container "$udid" com.valentiin.noolum data)/Documents/journal.txt" "$out/sim-$family-journal.txt"
   xcrun simctl terminate "$udid" com.valentiin.noolum
   xcrun simctl launch --stdout="$PWD/$out/sim-$family.log" --stderr="$PWD/$out/sim-$family.err" \
     "$udid" com.valentiin.noolum -stats -probe
