@@ -162,57 +162,30 @@ final class RenderTests: XCTestCase {
     }
 
     func testHDRDiagStable() throws {
-        func apart(_ a: [Float16], _ b: [Float16]) -> Int {
+        func apart(_ a: Image, _ b: Image) -> Int {
             var n: Int = 0
             var p: Int = 0
-            while p < a.count {
-                if a[p] != b[p] || a[p + 1] != b[p + 1] || a[p + 2] != b[p + 2] { n += 1 }
+            while p < a.bgra.count {
+                var far = false
+                for c in 0..<3 where abs(Int(a.bgra[p + c]) - Int(b.bgra[p + c])) > 2 { far = true }
+                if far { n += 1 }
                 p += 4
             }
             return n
         }
-        func run(_ label: String, _ settings: String, _ change: (Renderer) -> Void) throws {
-            let r = try makeRenderer(settings)
-            change(r)
-            for _ in 0..<3 { _ = try r.render(width: 844, height: 390) }
-            var scenes: [[Float16]] = [], uniforms: [[UInt8]] = []
-            for _ in 0..<7 {
-                _ = try r.render(width: 844, height: 390)
-                let t = try XCTUnwrap(r.diagScene)
-                let b = try XCTUnwrap(r.device.makeBuffer(length: t.width * t.height * 8, options: .storageModeShared))
-                let c = try XCTUnwrap(r.makeCommandBuffer())
-                let e = try XCTUnwrap(c.makeBlitCommandEncoder())
-                e.copy(from: t, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: t.width, height: t.height, depth: 1),
-                       to: b, destinationOffset: 0, destinationBytesPerRow: t.width * 8, destinationBytesPerImage: t.width * t.height * 8)
-                e.endEncoding()
-                c.commit()
-                c.waitUntilCompleted()
-                scenes.append(Array(UnsafeBufferPointer(start: b.contents().bindMemory(to: Float16.self, capacity: t.width * t.height * 4), count: t.width * t.height * 4)))
-                uniforms.append(r.diagUniforms)
-            }
-            var floats: [Int] = []
-            let first: [UInt8] = uniforms[0]
-            for k in 0..<first.count {
-                for u in uniforms where u[k] != first[k] {
-                    let f: Int = k / 4
-                    if !floats.contains(f) { floats.append(f) }
-                }
-            }
-            let l1: Int = apart(scenes[0], scenes[1])
-            let l2: Int = apart(scenes[0], scenes[2])
-            let l3: Int = apart(scenes[0], scenes[3])
-            let l6: Int = apart(scenes[0], scenes[6])
-            let head: String = "DIAG " + label + " lag1236 \(l1) \(l2) \(l3) \(l6)"
-            let tail: String = " uniformFloats \(Array(floats.prefix(12))) " + r.diagNote
-            print(head + tail)
+        for off: [String] in [[], ["DIAG_NOGRASS"], ["DIAG_NOPLANTS"], ["DIAG_NOGRASS", "DIAG_NOPLANTS"]] {
+            for name in off { setenv(name, "1", 1) }
+            let r = try makeRenderer()
+            for _ in 0..<2 { _ = try r.render(width: 844, height: 390) }
+            var all: [Image] = []
+            for _ in 0..<4 { all.append(try r.render(width: 844, height: 390).0) }
+            let l1: Int = apart(all[0], all[1])
+            let l2: Int = apart(all[1], all[2])
+            let l3: Int = apart(all[2], all[3])
+            let label: String = off.joined(separator: "+")
+            print("DIAG off[\(label)] \(l1) \(l2) \(l3)")
+            for name in off { unsetenv(name) }
         }
-        let base = "mode = msaa\nrender_scale = 1"
-        try run("base", base) { (_: Renderer) -> Void in }
-        try run("noLamps", base) { $0.lamps = false }
-        try run("noSolid", base) { $0.solidPlants = false }
-        try run("msaa2", base + "\nmsaa_samples = 2") { (_: Renderer) -> Void in }
-        try run("noVillage", base + "\nvillage = 0") { (_: Renderer) -> Void in }
-        try run("lean", base + "\nvillage = lean") { (_: Renderer) -> Void in }
     }
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

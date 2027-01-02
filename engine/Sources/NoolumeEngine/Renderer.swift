@@ -711,6 +711,7 @@ public final class Renderer {
             for d in draws where d.species < UInt32(Plants.species) {
                 // Bit 2 of the level: some instance needs the dither.
                 if faded.map({ $0 != (d.lod & 4 != 0) }) ?? false { continue }
+                if getenv("DIAG_NOPLANTS") != nil { continue }
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
@@ -1027,7 +1028,7 @@ public final class Renderer {
         }
 
         e.setRenderPipelineState(set.grass)
-        for (i, cell) in grassList.enumerated() {
+        for (i, cell) in grassList.enumerated() where getenv("DIAG_NOGRASS") == nil {
             var params = cell.params
             e.setVertexBuffer(cell.buffer, offset: 0, index: 0)
             e.setVertexBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
