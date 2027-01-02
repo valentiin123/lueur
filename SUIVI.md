@@ -105,3 +105,4 @@
 | README (docs/readme fbcb645) : prêt ; AGENTS.md parle encore d apprentissage | à fusionner avec ou après code/sans-objectifs | intégrateur |
 | Maisons (code/maisons 17cd399) : h_tower corrigée, construction et check.py réussis ; avant/après présenté | relecture et réunion ajoutées à release/028-monde (sa-2-fe4f6c04) ; arche de h_potion et plaque de briques à vérifier ; gouttière et supports décalés restent à examiner | 1 agent |
 | release/028-camera-cpu (a48eac9) : core hors robot et ffi réussis ; robot complet en échec (immobile, 30/33 pièces, saut caméra), comme le code de main sur ce village ; non livrable | cause et correction : deleg_a454c78a (fix/robot-028) | 1 agent |
+| Intérieurs (code/interieurs 7f841f6) : six maisons agrandies, test de plantation en échec (249 éléments figés) ; décision : le décor suit les murs, sans nouveau tirage | relancé : deleg_be8dbcd9 ; hors 0.28 tant que non livrable | 1 agent |
