@@ -1084,7 +1084,7 @@ public final class Renderer {
         e.setFragmentBytes(&water, length: MemoryLayout<NoolumeWaterFx>.stride, index: 6)
 
         e.setRenderPipelineState(set.water)
-        e.setCullMode(.none)   // seen from under too
+        // Seen from under too: culling is already off here (`cull(e, false)`).
         e.setDepthStencilState(waterDepth)
         // Only the quads that reach the water: elsewhere the ground hides it.
         for node in nodes where node.flags & 1 != 0 && node.low < 0.05 && node.water != 0 {

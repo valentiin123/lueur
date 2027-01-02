@@ -501,7 +501,7 @@ impl Game {
                 room: self.player.room_cut(),
                 sea: {
                     let sea = self.player.sea();
-                    [sea.unwrap_or(0.0), f32::from(u8::from(sea.is_some())), crate::swim::share(self.player.depth()), 0.0]
+                    [sea.unwrap_or(0.0), f32::from(u8::from(sea.is_some())), self.player.afloat(), 0.0]
                 },
             },
             mode,

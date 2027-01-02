@@ -216,6 +216,11 @@ impl Player {
         swim::level(self.x, self.z) - self.height
     }
 
+    /// How much he looks and moves like a swimmer, 0 to 1: nothing while wading.
+    pub fn afloat(&self) -> f32 {
+        if self.swimming { swim::share(self.depth()) } else { 0.0 }
+    }
+
     /// Well under the float line: the stick then follows the look.
     pub fn diving(&self) -> bool {
         self.swimming && self.depth() > DRAUGHT + 0.15
@@ -383,10 +388,11 @@ impl Player {
     fn swim(&mut self, world: &World, dt: f32, follow: f32) -> bool {
         let floor = support(world, self.x, self.z, self.height);
         let line = swim::level(self.x, self.z) - DRAUGHT;
+        let deep = swim::level(self.x, self.z) - swim::stand(self.x, self.z);
         if !self.swimming {
             // Walked or fallen in.
             let falling = !self.grounded;
-            if floor >= line || self.rise > 0.0 || self.height > line + if falling { 0.0 } else { 0.05 } {
+            if floor >= deep || self.rise > 0.0 || self.height > line + if falling { 0.0 } else { 0.05 } {
                 // Off a bank over deep water: a fall, not a step down.
                 self.grounded &= !(floor < line && self.height > line + 0.05);
                 return false;
@@ -464,8 +470,8 @@ impl Player {
         if self.rise > 0.0 && village::site().is_some_and(shut) {
             (height, self.rise) = (self.height, 0.0);
         }
-        let line = swim::level(self.x, self.z) - DRAUGHT;
-        if self.rise <= 0.0 && height <= support && support >= line {
+        let deep = swim::level(self.x, self.z) - swim::stand(self.x, self.z);
+        if self.rise <= 0.0 && height <= support && support >= deep {
             (height, self.rise, self.grounded) = (support, 0.0, true);
         }
         self.height = height;
@@ -524,7 +530,7 @@ impl Player {
         let settle = dt == 0.0;
         let most = ARM_SPEED * dt;
         c.inside = if settle { inside } else { c.inside + (inside - c.inside) * ease(dt, 0.25) };
-        let immersed = swim::share(self.depth());
+        let immersed = self.afloat();
         let lift = lerp(1.15, 0.35, immersed);
         // The same arm indoors as out: walls give way, not the camera.
         let longest = c.boom;
@@ -781,7 +787,7 @@ impl Player {
         self.way_out = None;
         let floor = support(world, self.x, self.z, y);
         let line = swim::level(self.x, self.z) - DRAUGHT;
-        self.swimming = floor < line;
+        self.swimming = floor < swim::level(self.x, self.z) - swim::stand(self.x, self.z);
         self.height = if self.swimming { line } else { floor };
         self.grounded = !self.swimming;
         (self.plunge, self.dive) = (false, 0.0);

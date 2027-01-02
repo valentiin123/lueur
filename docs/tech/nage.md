@@ -11,6 +11,9 @@
 - Mouillage : inchangé (hauteurs du corps au repos). Le corps reste droit en surface, donc la ligne suit l'eau ; complètement immergé, rien ne se passe en surface.
 - Eau vue d'en dessous : absorption par distance (1 `exp` par pixel, seulement œil sous l'eau), ciel et fenêtre de surface. Hors de l'eau : un test uniforme par pixel.
 
+## Ruisseau du village
+Environ 0,36 m de fond : on y marche (jusqu'à 0,40 m), on n'y nage pas. Y flotter à 3 cm du fond laissait le marcheur presque immobile au départ (robot : 82 positions coincées). La nage et sa pose commencent seulement quand il nage.
+
 ## Reste à faire
 
 - Swift et Metal non compilés ; aucune image, aucun essai sur iPhone ; coût GPU non mesuré.

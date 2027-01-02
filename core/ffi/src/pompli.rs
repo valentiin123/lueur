@@ -36,7 +36,7 @@ pub unsafe extern "C" fn noolume_pompli(h: *mut Handle, dt: f32, eye: *const f32
         at: [x, foot, z],
         view_yaw: player.yaw,
         airborne: player.airborne(),
-        swim: lueur_core::swim::share(player.depth()),
+        swim: player.afloat(),
         ground,
         pushing: h.push > 0.5,
         indoor: village::site().map_or(0.0, |v| v.indoors(x, z)),
