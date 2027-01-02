@@ -162,16 +162,6 @@ jobs:
           cargo +1.100.1 build --release --locked --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin
           swift build --package-path engine --product noolume-render
           python3 diag/run.py "$(swift build --package-path engine --show-bin-path)/noolume-render" branch | tee build/out/log.txt
-      - run: |
-          git worktree add main origin/main
-          python3 diag/main.py
-          mkdir -p main/app/Generated && cp app/Generated/*.n* main/app/Generated/
-          cd main
-          mkdir -p build/out
-          cargo +1.100.1 build --release --locked --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin
-          swift build --package-path engine --product noolume-render
-          python3 ../diag/run.py "$(swift build --package-path engine --show-bin-path)/noolume-render" main
-          cp -R build/out/maincore ../build/out/
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: diag, path: build/out, retention-days: 1}

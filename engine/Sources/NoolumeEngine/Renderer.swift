@@ -26,6 +26,7 @@ public struct FrameInfo {
     public var mode = DisplayMode.msaa
     public var tier: UInt32 = 0
     public var swim: Float = 0
+    public var debug = ""
     public var renderWidth = 0
     public var renderHeight = 0
     public var fps = 60
@@ -811,21 +812,22 @@ public final class Renderer {
             // The near cascade is drawn every frame: only its own ground.
             // Each cascade draws the ground that reaches its box (bit 2 or 4).
             let reaches: UInt32 = texture === shadowFar ? 4 : 2
-            for node in nodes where node.flags & reaches != 0 { drawNode(e, node) }
+            let off = ProcessInfo.processInfo.environment["NOSH"] ?? ""
+            for node in nodes where node.flags & reaches != 0 && off != "ground" { drawNode(e, node) }
             // Every draw that never discards comes first. Depth only with a
             // strict test: the map does not depend on the order.
             var villageBound = false
             if village != nil {
-                for d in built where d.flags & 3 == 0 {
+                for d in built where d.flags & 3 == 0 && off != "village" {
                     if !villageBound { e.setRenderPipelineState(villageShadow) }
                     drawVillage(e, d, bound: &villageBound)
                 }
             }
             e.setRenderPipelineState(plantShadow)
-            for list in casters { drawPlants(e, list, faded: false) }
+            for list in casters where off != "plants" { drawPlants(e, list, faded: false) }
             e.setRenderPipelineState(fadeShadows.0)
-            for list in casters { drawPlants(e, list, faded: true) }
-            if let scanned {
+            for list in casters where off != "plants" { drawPlants(e, list, faded: true) }
+            if let scanned, off != "scan" {
                 // Closed meshes only (cooked flag): their face towards the sun is
                 // always the nearest. An open scan would lose some of its shadow.
                 for (state, faded) in [(natureShadow, false), (fadeShadows.1, true)] {
@@ -845,7 +847,7 @@ public final class Renderer {
                 var leaves = false
                 // The plants and the scans rebound the vertex buffers.
                 var bound = false
-                for d in built where d.flags & 3 == 1 {
+                for d in built where d.flags & 3 == 1 && off != "village" {
                     if !leaves { e.setRenderPipelineState(villageLeafShadow) }
                     leaves = true
                     drawVillage(e, d, bound: &bound)
@@ -1175,6 +1177,7 @@ public final class Renderer {
         info.mode = mode
         info.tier = f.tier
         info.swim = f.uniforms.sea.2
+        info.debug = "eye \(f.uniforms.eye) sun \(f.uniforms.sun) player \(f.uniforms.player)"
         info.renderWidth = rw
         info.renderHeight = rh
         info.fps = Int(f.fps)

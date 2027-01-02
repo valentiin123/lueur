@@ -44,6 +44,7 @@ do {
                 if last {
                     try image.writePNG(to: folder.appendingPathComponent("\(name).png"))
                     print("nage \(name): swim \(info.swim)")
+                    print(info.debug)
                 }
             }
         }
@@ -202,6 +203,7 @@ do {
                 if last {
                     try image.writePNG(to: folder.appendingPathComponent("\(name).png"))
                     print("nage \(name): swim \(info.swim)")
+                    let u = r.lastUniforms; print("eye \(u.eye) sun \(u.sun) player \(u.player)")
                 }
             }
         }

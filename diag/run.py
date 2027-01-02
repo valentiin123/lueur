@@ -11,15 +11,13 @@ def watervis(s):
     i=s.index('fragment float4 water_fragment('); return s[:i]+s[i:].replace(L,L+RET,1)
 vis=watervis(src)
 main=subprocess.check_output(['git','show','origin/main:engine/Shaders/Scene.metal'],text=True)
-V={'lit':vis,'litnear':vis.replace(E,'float out = 0.0;'),'litfar':vis.replace(E,'float out = 1.0;'),
- 'litmain':watervis(main)}
-def render(exe,name,text,mode):
+V={'lit':vis}
+def render(exe,name,text,mode,extra={}):
     open('build/%s.metal'%name,'w').write(text)
     subprocess.check_call(['xcrun','-sdk','macosx','metal','-o','build/%s.metallib'%name,'build/%s.metal'%name])
     d='build/out/'+name; os.makedirs(d,exist_ok=True)
     g=os.getcwd()+'/app/Generated/'
-    subprocess.call([exe,'build/%s.metallib'%name,d,g+'village.nvil',g+'nature.nnat'],env=dict(os.environ,NAGE_DIAG=mode))
+    subprocess.call([exe,'build/%s.metallib'%name,d,g+'village.nvil',g+'nature.nnat'],env=dict(os.environ,NAGE_DIAG=mode,**extra))
 exe=sys.argv[1]
 if sys.argv[2]=='branch':
-    for n,t in V.items(): render(exe,n,t,'swim')
-else: render(exe,'maincore',main,'still')
+    for off in ['none','ground','village','plants','scan']: render(exe,off,V['lit'],'swim',{'NOSH':off})
