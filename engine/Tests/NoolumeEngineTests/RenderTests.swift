@@ -61,7 +61,8 @@ final class RenderTests: XCTestCase {
         let n = colours.count
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: n, height: 1, mipmapped: false)
         let source = try XCTUnwrap(device.makeTexture(descriptor: d))
-        let half = colours.flatMap { [Float16($0.x), Float16($0.y), Float16($0.z), 1] }
+        // Typed: left to itself this infers an array of arrays and uploads references.
+        let half: [Float16] = colours.flatMap { (c: SIMD3<Float>) -> [Float16] in [Float16(c.x), Float16(c.y), Float16(c.z), 1] }
         source.replace(region: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0, withBytes: half, bytesPerRow: n * 8)
 
         func pass(_ fragment: String, _ format: MTLPixelFormat, _ table: MTLTexture, headroom: Float) throws -> Image {
@@ -139,7 +140,15 @@ final class RenderTests: XCTestCase {
         }
         var mask = sdr.bgra
         for k in far { mask[k * 4] = 255; mask[k * 4 + 1] = 0; mask[k * 4 + 2] = 255 }
+        let s3 = try renderer.render(width: 844, height: 390).0
+        let s4 = try renderer.render(width: 844, height: 390).0
+        func apart(_ a: Image, _ b: Image) -> Int { (0..<(844 * 390)).filter { p in (0..<3).contains { abs(Int(a.bgra[p * 4 + $0]) - Int(b.bgra[p * 4 + $0])) > 2 } }.count }
+        print("DIAG sdr-sdr pixels", apart(sdr, again), apart(again, s3), apart(s3, s4))
+        var unstable = s4.bgra
+        for k in 0..<(844 * 390) where (0..<3).contains(where: { abs(Int(s3.bgra[k * 4 + $0]) - Int(s4.bgra[k * 4 + $0])) > 2 }) { unstable[k * 4] = 255; unstable[k * 4 + 1] = 0; unstable[k * 4 + 2] = 255 }
         if let out = environment["NOOLUME_OUT"] {
+            try FileManager.default.createDirectory(at: URL(fileURLWithPath: out), withIntermediateDirectories: true)
+            try Image(width: 844, height: 390, bgra: unstable).writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-unstable.png"))
             try Image(width: 844, height: 390, bgra: mask).writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-mask.png"))
             try sdr.writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-sdr.png"))
         }
