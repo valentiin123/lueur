@@ -338,3 +338,20 @@ fn the_villagers_keep_their_lean() {
     assert!(p.uniform.shape[2] < -0.005);
     assert_eq!((p.uniform.arms[0][1][3], p.uniform.arms[0][2][3], p.uniform.arms[1][0][3]), (0.0, 0.0, 0.0));
 }
+
+/// `coat.w` drives the villagers' final light in `Scene.metal`: 0 for the hero, 1 for every villager.
+#[test]
+fn coat_w_is_zero_for_the_hero_and_one_for_each_villager() {
+    let mut hero = Pompli::default();
+    hero.update(DT, &input([0.0; 3]), [0.0, 1.0, 3.0], 0);
+    assert_eq!(hero.uniform.coat[3], 0.0);
+    // Every villager of the crowd has a script (kept by each frame), which is what sets `coat.w`.
+    let crowd = lueur_core::villagers::Crowd::new([0.0, 0.0]);
+    for (villager, _, pompli) in crowd.positions() {
+        assert!(pompli.script.is_some(), "{}", villager.name);
+    }
+    let mut villager = Pompli::villager(1.0, [1.0; 3], 0);
+    villager.script = Some(Script { heading: 0.0, busy: None });
+    villager.update(DT, &input([0.0; 3]), [0.0, 1.0, 3.0], 0);
+    assert_eq!(villager.uniform.coat[3], 1.0);
+}

@@ -1,7 +1,12 @@
 # Couleurs P3 : lanternes et fleurs (validées le 02/01)
 
 Simulation et table : Drive `08-creations/couleurs-p3/`. Validés : lanternes et fleurs seulement.
-Non appliqués : lumière des habitants, feuillage, eau, ciel, Pompli. Pelages inchangés.
+Choisi ensuite (02/01) : habitants +30 % (`pompli_final`, après le grade existant, même facteur sur les trois canaux,
+`coat.w` 1 ; une multiplication par pixel d'habitant). Halo et flaque inchangés. Contrôles : `testVillagerGainKeepsHueAndHero`,
+`coat_w_is_zero_for_the_hero_and_one_for_each_villager`. Les canaux les plus clairs peuvent passer 0,95 et entrer dans
+l'épaule de la courbe de tons.
+
+Non appliqués : feuillage, eau, ciel, Pompli. Pelages inchangés.
 
 | Élément | Traitement (`Scene.metal`) | Coût |
 |---|---|---|

@@ -2876,12 +2876,25 @@ vertex PompliOut pompli_accessory_vertex(uint id [[vertex_id]], const device Pom
 }
 
 // Villagers only (`coat.w` 1): one gain on the three channels, so the hue
-// stays. It fades as the brightest channel nears `KNEE`: nothing crosses it,
-// so nothing is pushed into the tone curve's shoulder.
+// stays. It fades as the brightest channel nears `KNEE`: this grade alone
+// crosses nothing (`pompli_final` adds the chosen 30 % on top).
 static float3 pompli_brighter(float3 color) {
     const float GAIN = 0.40, KNEE = 0.95;
     float peak = max(max(color.r, color.g), color.b);
     return color * (1.0 + GAIN * max(0.0, 1.0 - peak / KNEE));
+}
+
+// Villagers' final light: the grade above, then +30 % (chosen on 02/01), one
+// factor on the three channels. `coat.w` is 0 for the hero, who keeps his own.
+// The light he casts (halo, pool) is drawn by another pass and does not change.
+static float3 pompli_final(float3 color, float villager) {
+    return villager > 0.5 ? pompli_brighter(color) * 1.30 : color;
+}
+
+// For RenderTests: rgb is a graded colour, w is `coat.w`.
+kernel void pompli_final_probe(const device float4 *in [[buffer(0)]], device float4 *out [[buffer(1)]],
+                               uint i [[thread_position_in_grid]]) {
+    out[i] = float4(pompli_final(in[i].rgb, in[i].w), 1);
 }
 
 static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant PompliPose *p,
@@ -2933,7 +2946,7 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
     // below. Held under 0.7 so that shade is not tinted further.
     float3 lit3 = finish(color, in.world, u, sky).rgb;
     s.color = float4(lit3 * float3(1.11, 1.33, 1.66) / (1.0 + 0.43 * max(lit3.r, 0.7)), 1);
-    if (p->coat.w > 0.5) { s.color.rgb = pompli_brighter(s.color.rgb); }
+    s.color.rgb = pompli_final(s.color.rgb, p->coat.w);
     s.motion = motion_of(in.current, in.previous);
     return s;
 }

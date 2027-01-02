@@ -343,6 +343,41 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// Villagers end 30 % brighter than their grade, same hue; the hero (`coat.w` 0) is untouched.
+    func testVillagerGainKeepsHueAndHero() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
+        let path = try XCTUnwrap(environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
+        let library = try device.makeLibrary(URL: URL(fileURLWithPath: path))
+        let probe = try XCTUnwrap(library.makeFunction(name: "pompli_final_probe"))
+        let state = try device.makeComputePipelineState(function: probe)
+        let colours: [SIMD3<Float>] = [SIMD3(0.96, 0.5, 0.2), SIMD3(0.4, 0.25, 0.1)]
+        let input: [SIMD4<Float>] = colours.flatMap { c in [SIMD4(c, 0), SIMD4(c, 1)] }
+        let size = input.count * MemoryLayout<SIMD4<Float>>.stride
+        let source = try XCTUnwrap(device.makeBuffer(bytes: input, length: size))
+        let result = try XCTUnwrap(device.makeBuffer(length: size))
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        let commands = try XCTUnwrap(queue.makeCommandBuffer())
+        let encoder = try XCTUnwrap(commands.makeComputeCommandEncoder())
+        encoder.setComputePipelineState(state)
+        encoder.setBuffer(source, offset: 0, index: 0)
+        encoder.setBuffer(result, offset: 0, index: 1)
+        encoder.dispatchThreads(MTLSize(width: input.count, height: 1, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+        encoder.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let shown = result.contents().bindMemory(to: SIMD4<Float>.self, capacity: input.count)
+        for (k, colour) in colours.enumerated() {
+            let hero = shown[2 * k], villager = shown[2 * k + 1]
+            // The older grade: 1 + 0.40 * (1 - peak / 0.95), never under 1.
+            let older: Float = 1 + 0.40 * max(0, 1 - colour.max() / 0.95)
+            for c in 0..<3 {
+                XCTAssertEqual(hero[c], colour[c], accuracy: 1e-5)
+                XCTAssertEqual(villager[c], colour[c] * older * 1.30, accuracy: 1e-4)
+            }
+        }
+    }
+
     /// The comparison must be able to fail: a camera turned a little is rejected.
     /// The camera walks forward 25 cm at a time. At each step the new place is
     /// drawn twice: with the levels of detail chosen at the last place, then with
