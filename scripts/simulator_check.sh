@@ -17,14 +17,15 @@ sys.exit("no simulator")' "$family")
   xcrun simctl boot "$udid"
   xcrun simctl bootstatus "$udid" -b > /dev/null
   xcrun simctl install "$udid" "$app"
+  # A plain start, shot as fast as the simulator allows: the launch animation.
+  (for i in $(seq 10 29); do xcrun simctl io "$udid" screenshot "$out/sim-$family-start$i.png" > /dev/null 2>&1; done) &
+  shots=$!
+  xcrun simctl launch "$udid" com.valentiin.noolum
+  wait "$shots"
+  xcrun simctl terminate "$udid" com.valentiin.noolum
   xcrun simctl launch --stdout="$PWD/$out/sim-$family.log" --stderr="$PWD/$out/sim-$family.err" \
     "$udid" com.valentiin.noolum -stats -probe
-  # The launch animation, caught early; the game is shot 40 s after launch.
-  sleep 2
-  xcrun simctl io "$udid" screenshot "$out/sim-$family-start1.png"
-  sleep 2
-  xcrun simctl io "$udid" screenshot "$out/sim-$family-start2.png"
-  sleep 36
+  sleep 40
   xcrun simctl io "$udid" screenshot "$out/sim-$family.png"
   # Layout of the report, with made-up figures.
   xcrun simctl terminate "$udid" com.valentiin.noolum
