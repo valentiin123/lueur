@@ -44,8 +44,12 @@ contre un mur agrandi disparaissent, aucun n'est ajouté (`build.py` pose le sol
 serré entre deux maisons agrandies, gardé mais écarté de 0,75 m : (4,49 ; -14,44) -> (4,79 ; -15,53).
 
 ## Façades des maisons agrandies
-Hors `planting.json`, les détails tirés par `houses.build` (contenu des fenêtres, dont des chats, jardinières, volets,
-descentes, cheminée) dépendent de la taille de la maison et ont changé sur les six maisons. À valider sur l'aperçu.
+`houses.build` monte d'abord la maison à son ancienne emprise (`grown`), puis reprend les mêmes états du tirage
+détail par détail (`Same`) : fenêtres et chats, jardinières, pots, cheminée suivent leur mur. Coût : à la génération.
+Les gouttières suivent la nouvelle longueur (attaches comprises). `h_long` : la nouvelle volée libère la façade,
+qui a des fenêtres de plus au rez (13 → 15 ouvertures).
+`refreeze_planting.py --prove` échoue depuis la fusion de `code/maisons` sur les façades de `h_bakery`, `h_tea`,
+`h_inn`, `h_narrow` : leur `houses.build` est identique à 93275f6, l'écart vient a priori de `build.py` (non prouvé).
 
 ## Reste
 - `h_mill` : des dents du rouet dépassent de quelques cm sur la volée (seule faute restante de `test_interiors.py`).
