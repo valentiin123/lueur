@@ -640,4 +640,5 @@ def build(name, spec, house, k=0):
     gone = support.drop_unsupported(room.p.o, FLOOR)
     if gone:
         print("interior %s %d: %d unsupported triangles left out" % (name, k, gone))
+    room.overflow = []    # builder closures: a room goes back from its worker pickled
     return room

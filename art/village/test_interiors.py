@@ -6,6 +6,7 @@ Each room takes the first stair that fits (build.py walks them all and keeps the
 best): what is checked here holds for any stair, what finds no place may differ."""
 import contextlib
 import io
+import pickle
 import sys
 
 import numpy as np
@@ -37,6 +38,7 @@ def furnish(name, k):
     with contextlib.redirect_stdout(io.StringIO()) as said:
         room = interiors.build(name, spec, houses.build(spec, 0), k)
     room.flight = spec.get("flight")
+    pickle.dumps(room)      # build.py furnishes in worker processes
     return room, [line for line in said.getvalue().splitlines() if "no room" in line]
 
 

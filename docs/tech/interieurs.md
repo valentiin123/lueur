@@ -36,6 +36,12 @@ instances dans `main`, `"tool_"` exclu du nettoyage des faces, `anchors` et `too
 - Tables rondes : plateau de 0,60 m, ancre. Les lampes sortent du volume des volées.
 
 ## Reste
-- `h_mill` : des dents du rouet dépassent de quelques cm sur la volée. `code/eau-roue` réécrit tout le mécanisme.
+- `h_mill` : des dents du rouet dépassent de quelques cm sur la volée (seule faute restante de `test_interiors.py`).
+  Avec `code/eau-roue` fusionnée, qui réécrit le mécanisme, le test du moulin passe (essai sur une copie).
 - Couette non séparée ; râteliers de `joinery`, pelle et balai fixes ; outils sans l'éclairage cuit de la pièce.
 - `core` ne lit pas encore `anchors` ni `tools`. Tests Rust et rendu du jeu non lancés.
+
+## Recouvrements de `build.py`
+- `code/maisons` et `code/collisions` : fusion d'essai sans conflit.
+- `code/eau-roue` : deux conflits. Garder les deux côtés : la boucle des outils puis le nouveau `put("mill_wheel", …)` ;
+  le bloc `turning` et `"tool_"` dans la liste des noms exclus du nettoyage des faces.
