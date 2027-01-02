@@ -939,6 +939,33 @@ mod tests {
     }
 
     #[test]
+    fn every_swimming_place_of_the_wild_has_a_way_out() {
+        let (mut wet, mut held) = (0, Vec::new());
+        for i in -60..=60 {
+            for j in -60..=60 {
+                let (x, z) = (LAKE.0 + i as f32 * 2.5, LAKE.1 + j as f32 * 2.5);
+                let mut q = Player::new(&W);
+                q.place(&W, x, z, 0.0, 0.0);
+                if !q.swimming() { continue; }
+                wet += 1;
+                let out = (0..8).any(|k| {
+                    let mut p = q;
+                    p.place(&W, x, z, k as f32 * std::f32::consts::FRAC_PI_4, 0.0);
+                    for f in 0..60 * 120 {
+                        p.jump(f % 40 < 10);
+                        p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0; 2], 4.2);
+                        if !p.swimming() && !p.airborne() && p.feet()[1] > -0.34 { return true; }
+                    }
+                    false
+                });
+                if !out { held.push((x, z)); }
+            }
+        }
+
+        assert!(wet > 500 && held.is_empty(), "{wet} {held:?}");
+    }
+
+    #[test]
     fn he_floats_dives_to_the_bed_and_comes_back_up() {
         let mut p = towards_the_lake(0.0);
         let level = swim::level(p.x, p.z);
