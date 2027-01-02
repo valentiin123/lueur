@@ -162,8 +162,16 @@ final class RenderTests: XCTestCase {
     }
 
     func testHDRDiagStable() throws {
-        func apart(_ a: [Float16], _ b: [Float16]) -> Int { (0..<a.count / 4).filter { p in (0..<3).contains { a[p * 4 + $0] != b[p * 4 + $0] } }.count }
-        func run(_ label: String, _ settings: String, _ change: (Renderer) -> Void = { _ in }) throws {
+        func apart(_ a: [Float16], _ b: [Float16]) -> Int {
+            var n: Int = 0
+            var p: Int = 0
+            while p < a.count {
+                if a[p] != b[p] || a[p + 1] != b[p + 1] || a[p + 2] != b[p + 2] { n += 1 }
+                p += 4
+            }
+            return n
+        }
+        func run(_ label: String, _ settings: String, _ change: (Renderer) -> Void) throws {
             let r = try makeRenderer(settings)
             change(r)
             for _ in 0..<3 { _ = try r.render(width: 844, height: 390) }
@@ -190,15 +198,21 @@ final class RenderTests: XCTestCase {
                     if !floats.contains(f) { floats.append(f) }
                 }
             }
-            print("DIAG \(label) lag1236", [1, 2, 3, 6].map { apart(scenes[0], scenes[$0]) }, "uniformFloats", floats.prefix(12), r.diagNote)
+            let l1: Int = apart(scenes[0], scenes[1])
+            let l2: Int = apart(scenes[0], scenes[2])
+            let l3: Int = apart(scenes[0], scenes[3])
+            let l6: Int = apart(scenes[0], scenes[6])
+            let head: String = "DIAG " + label + " lag1236 \(l1) \(l2) \(l3) \(l6)"
+            let tail: String = " uniformFloats \(Array(floats.prefix(12))) " + r.diagNote
+            print(head + tail)
         }
         let base = "mode = msaa\nrender_scale = 1"
-        try run("base", base)
+        try run("base", base) { (_: Renderer) -> Void in }
         try run("noLamps", base) { $0.lamps = false }
         try run("noSolid", base) { $0.solidPlants = false }
-        try run("msaa2", base + "\nmsaa_samples = 2")
-        try run("noVillage", base + "\nvillage = 0")
-        try run("lean", base + "\nvillage = lean")
+        try run("msaa2", base + "\nmsaa_samples = 2") { (_: Renderer) -> Void in }
+        try run("noVillage", base + "\nvillage = 0") { (_: Renderer) -> Void in }
+        try run("lean", base + "\nvillage = lean") { (_: Renderer) -> Void in }
     }
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
