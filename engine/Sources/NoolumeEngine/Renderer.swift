@@ -748,8 +748,8 @@ public final class Renderer {
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
-                    // An open view discards in what stands before the walker.
-                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes && f.uniforms.cut.3 <= 0
+                    // An open view or room discards in what stands before the walker.
+                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes && f.uniforms.cut.3 <= 0 && f.uniforms.room.2.2 <= 0
                     if let opaqueOnly, opaqueOnly != opaque { continue }
                     if opaque && inScene { solidTriangles += mesh.count / 3 * Int(d.count) }
                     if opaque != solid {
