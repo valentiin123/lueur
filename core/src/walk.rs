@@ -421,9 +421,31 @@ impl Site {
         rings().find(|p| open(p) && self.clear((x, z), *p, feet)).unwrap_or((x, z))
     }
 
+    /// Whether the centre of a walker would be inside something, not only closer
+    /// to it than its radius.
+    fn walled(&self, x: f32, z: f32, feet: f32) -> bool {
+        self.in_solid(x, feet, z)
+            || self.circles.iter().any(|&[cx, cz, r]| feet < self.surface(cx, cz).unwrap_or(feet) + 1.5 && (x - cx).hypot(z - cz) < r)
+            || self.solids(x, z, feet).any(|(b, _)| touches(b, x, z, 0.005))
+    }
+
+    /// Whether the straight way there, every 2 cm, keeps the centre out of
+    /// shapes and water, over nothing more than a step down. `clear` lets a way
+    /// start through what is not `free`, a thin fence included.
+    fn level_and_unwalled(&self, from: (f32, f32), to: (f32, f32), feet: f32) -> bool {
+        let steps = ((to.0 - from.0).hypot(to.1 - from.1) / 0.02).ceil().max(1.0) as u32;
+        (1..=steps).all(|i| {
+            let t = i as f32 / steps as f32;
+            let (x, z) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            !self.walled(x, z, feet)
+                && (self.flag(x, z) & 2 == 0 || self.on_bridge(x, z))
+                && self.support(x, z, feet, feet) >= feet - DROP
+        })
+    }
+
     /// `(x, z)`, or, from a wedge (fewer than 3 of the 8 places 6 cm around it
-    /// are free), the nearest open place within 0.9 m that can be walked to
-    /// without entering anything. Asked only of a walker that did not move at all:
+    /// are free), the nearest open place within 0.9 m reached in a straight line
+    /// that never takes the centre into a shape, into water or over a drop. Asked only of a walker that did not move at all:
     /// against a wall or in a room corner it ends after a few `free`.
     pub fn out_of_wedge(&self, x: f32, z: f32, feet: f32) -> (f32, f32) {
         let open = |p: (f32, f32)| {
@@ -443,7 +465,7 @@ impl Site {
                 let (r, (s, c)) = (ring as f32 * 0.1, (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos());
                 (x + r * c, z + r * s)
             }))
-            .find(|&p| self.free(p.0, p.1, feet) && open(p) && self.clear((x, z), p, feet))
+            .find(|&p| self.free(p.0, p.1, feet) && open(p) && self.clear((x, z), p, feet) && self.level_and_unwalled((x, z), p, feet))
             .unwrap_or((x, z))
     }
 
@@ -551,6 +573,18 @@ mod tests {
         // Out there, nothing more is asked; nor against a single flat side.
         assert_eq!(s.out_of_wedge(to.0, to.1, p.2), to);
         s.circles.truncate(s.circles.len() - 2);
+        assert_eq!(s.out_of_wedge(p.0, p.1, p.2), (p.0, p.1));
+    }
+
+    #[test]
+    fn a_wedged_walker_is_not_slid_through_a_fence() {
+        let mut s = two_levels();
+        let p = at(0.0, 6.0, 0.0);
+        // Shut: three round shapes, and a thin fence across the open side.
+        let d = 0.3 + PLAYER_RADIUS - 0.003;
+        s.circles.extend([[p.0 + d, p.1, 0.3], [p.0 - d, p.1, 0.3], [p.0, p.1 - d, 0.3]]);
+        s.circles.extend((-7..=7).map(|i| [p.0 + i as f32 * 0.08, p.1 + PLAYER_RADIUS + 0.047, 0.05]));
+        assert!(s.free(p.0, p.1, p.2));
         assert_eq!(s.out_of_wedge(p.0, p.1, p.2), (p.0, p.1));
     }
 
