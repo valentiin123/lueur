@@ -108,3 +108,4 @@
 | Intérieurs (code/interieurs 7f841f6) : six maisons agrandies, test de plantation en échec (249 éléments figés) ; décision : le décor suit les murs, sans nouveau tirage | relancé : deleg_be8dbcd9 ; hors 0.28 tant que non livrable | 1 agent |
 | 0.28.0 avec les lots qui passent (sans-objectifs sans la nage, 028-lumiere, démarrage, posture, maisons, README, son en .ambient) | intégrateur unique : deleg_30a20591 | 1 agent |
 | Lots bloqués, hors 0.28 : moulin inaccessible (028-monde), nage coincée (028-jeu), masquage sans effet (028-monde-vis), robot 028 | moulin deleg_aaad3fda, nage deleg_59733110, masquage deleg_2367292f, robot deleg_8c4e07a0 | 4 agents |
+| Robot 028 : héros coincé dans une encoche de la géométrie (voxels) ; correctif 42f1bab (fix/robot-028) non prouvé ; pièces 3, 10 et 24 non atteintes, cause inconnue | robot avec correctif et accès à pied en cours (proc_4e199edbe7ad, proc_dfbd369e8771) ; hors 0.28 | parent |
