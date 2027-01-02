@@ -40,5 +40,7 @@ sys.exit("no simulator")' "$family")
   xcrun simctl terminate "$udid" com.valentiin.noolum
   cat "$out/sim-$family.log"
   grep -q "^NOOLUME " "$out/sim-$family.log"
+  # Every launch of this device: the start-up steps and what the sound did.
+  cp "$(xcrun simctl get_app_container "$udid" com.valentiin.noolum data)/Documents/journal.txt" "$out/sim-$family-journal.txt"
   xcrun simctl shutdown "$udid"
 done

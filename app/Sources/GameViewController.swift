@@ -435,6 +435,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     /// After the first picture and off the main thread: the start is not held up.
     private func startAudio() {
         let began = CACurrentMediaTime()
+        Journal.shared.log("son : chargement")
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let made = Audio(files: .main)
             let ms = (CACurrentMediaTime() - began) * 1000
