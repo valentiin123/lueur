@@ -110,3 +110,4 @@
 | Lots bloqués, hors 0.28 : moulin inaccessible (028-monde), nage coincée (028-jeu), masquage sans effet (028-monde-vis), robot 028 | moulin deleg_aaad3fda, nage deleg_59733110, masquage deleg_2367292f, robot deleg_8c4e07a0 | 4 agents |
 | Robot 028 : correctif 42f1bab (fix/robot-028) passe en mode déplacements (33/33 pièces, 0 coincé) ; caméra à vérifier | relecture, robot complet et réunion dans release/028-camera-cpu : deleg_dccfc738 ; hors 0.28 | 1 agent |
 | Moulin (release/028-monde fa6f97c) : mécanisme décalé de 36 cm, tests du moulin 5/5 ; check.py et robot pas encore passés ; pièces non atteintes avant déplacement : h_potion, h_flower, h_stone | en cours (proc_0bd2a7d2175d, proc_2c8f2487f793) ; hors 0.28 | parent |
+| Nage (release/028-jeu 226f2a8) : 82 coincés ramenés à 0 ; reste pièce 26, 1 traversée en sautant, 4 en marchant ; boutons plonger/monter absents au repos (à confirmer) | relancé : deleg_020d559e ; hors 0.28 | 1 agent |
