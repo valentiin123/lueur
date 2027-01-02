@@ -55,7 +55,7 @@ do {
 do {
     let r = try renderer("mode = msaa\nrender_scale = 1")
     for (i, pose) in [(Float(0), Float(-48), Float.pi / 2, Float(-0.2)), (6, -48, Float.pi / 2, -0.35)].enumerated() {
-        let (image, _) = try r.still(width: 1688, height: 780, at: pose)
+        let (image, _, _) = try r.still(width: 1688, height: 780, at: pose)
         try image.writePNG(to: out.appendingPathComponent("still-\(i).png"))
     }
 }
