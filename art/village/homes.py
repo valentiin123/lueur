@@ -484,9 +484,7 @@ def drying(room, kinds, z=None):
     z = -room.hz + 0.45 if z is None else z
     x0, x1, z = room.rail(-room.hx, room.hx, z)
     n = int(1.3 * room.hx / 0.17)
-    step = min(0.17, (x1 - x0 - 0.1) / max(1, n - 1))  # as many bunches on a shorter pole
-    for k in range(n):
-        x = (x0 + x1) / 2 + (k - (n - 1) / 2) * step
+    for k, x in enumerate(room.along(x0, x1, n, 0.17, (x0 + x1) / 2)):  # as many on a shorter pole
         kit.bunch(room.p, room.rng, (x, room.height - 0.14, z), kinds[k % len(kinds)])
 
 
