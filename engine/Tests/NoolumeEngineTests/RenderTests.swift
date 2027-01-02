@@ -32,13 +32,13 @@ final class RenderTests: XCTestCase {
     /// Largest difference with an SDR pixel, in 8-bit sRGB-encoded steps of
     /// the BT.2020 channels (back in sRGB primaries, a 10-bit step on a bright
     /// channel would count as many on a dark one).
-    private func steps(_ hdr: Image, _ sdr: Image, _ i: Int) -> Float {
+    private func steps(_ hdr: Image, _ sdr: Image, _ i: Int, toSRGB: Bool = false) -> Float {
         func encoded(_ c: Float) -> Float { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         func decoded(_ b: UInt8) -> Float {
             let e = Float(b) / 255
             return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4)
         }
-        let a = light(hdr, i)
+        let a = toSRGB ? RenderTests.to2020 * simd_max(shown(hdr, i), .zero) : light(hdr, i)
         let b = RenderTests.to2020 * SIMD3(decoded(sdr.bgra[i * 4 + 2]), decoded(sdr.bgra[i * 4 + 1]), decoded(sdr.bgra[i * 4]))
         return (0..<3).map { abs(encoded(a[$0]) - encoded(b[$0])) * 255 }.max()!
     }
@@ -122,7 +122,21 @@ final class RenderTests: XCTestCase {
         }
         let pixels = 844 * 390
         let still = try picture(FrameInput())
-        XCTAssertLessThan((0..<pixels).filter { steps(still, sdr, $0) > 2.5 }.count, pixels / 1000)
+        // P3 colours stay outside sRGB here and are clipped in SDR: brought back
+        // to sRGB, the HDR picture is the SDR one.
+        XCTAssertLessThan((0..<pixels).filter { steps(still, sdr, $0, toSRGB: true) > 2.5 }.count, pixels / 1000)
+        // And P3 is really kept: some pixels, a small part of the picture, and
+        // nothing else differs from SDR.
+        var outside = 0, unexplained = 0
+        for i in 0..<pixels {
+            let low = shown(still, i).min()
+            if low < -0.005 { outside += 1 }
+            if low > -0.001 && steps(still, sdr, i) > 2.5 { unexplained += 1 }
+        }
+        print("HDR P3 outside=\(outside) unexplained=\(unexplained) raw=\((0..<pixels).filter { steps(still, sdr, $0) > 2.5 }.count)")
+        XCTAssertGreaterThan(outside, pixels / 1000, "P3 colours clipped to sRGB")
+        XCTAssertLessThan(outside, pixels / 50)
+        XCTAssertLessThan(unexplained, pixels / 1000)
         renderer.headroom = 3
         var hot = FrameInput()
         hot.thermal = 2
@@ -350,7 +364,8 @@ final class RenderTests: XCTestCase {
         let library = try device.makeLibrary(URL: URL(fileURLWithPath: path))
         let probe = try XCTUnwrap(library.makeFunction(name: "pompli_final_probe"))
         let state = try device.makeComputePipelineState(function: probe)
-        let colours: [SIMD3<Float>] = [SIMD3(0.96, 0.5, 0.2), SIMD3(0.4, 0.25, 0.1)]
+        let colours: [SIMD3<Float>] = [SIMD3(0.96, 0.5, 0.2), SIMD3(0.4, 0.25, 0.1),
+                                       SIMD3(0.7, 0.45, 0.3)]
         let input: [SIMD4<Float>] = colours.flatMap { c in [SIMD4(c, 0), SIMD4(c, 1)] }
         let size = input.count * MemoryLayout<SIMD4<Float>>.stride
         let source = try XCTUnwrap(device.makeBuffer(bytes: input, length: size))
@@ -371,10 +386,15 @@ final class RenderTests: XCTestCase {
             let hero = shown[2 * k], villager = shown[2 * k + 1]
             // The older grade: 1 + 0.40 * (1 - peak / 0.95), never under 1.
             let older: Float = 1 + 0.40 * max(0, 1 - colour.max() / 0.95)
+            // On screen: +30 %, the same on the three channels, up to 0.94.
+            let before = ToneCurve.neutral.map(colour * older)
+            let after = ToneCurve.neutral.map(SIMD3(villager.x, villager.y, villager.z))
+            let gain = max(1, min(1.30, 0.94 / before.max()))
             for c in 0..<3 {
                 XCTAssertEqual(hero[c], colour[c], accuracy: 1e-5)
-                XCTAssertEqual(villager[c], colour[c] * older * 1.30, accuracy: 1e-4)
+                XCTAssertEqual(after[c], before[c] * gain, accuracy: 2e-3, "\(colour) \(c)")
             }
+            XCTAssertLessThan(max(villager.x, villager.y, villager.z), 1.5, "a villager must not become an HDR light")
         }
     }
 
