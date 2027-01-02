@@ -421,6 +421,32 @@ impl Site {
         rings().find(|p| open(p) && self.clear((x, z), *p, feet)).unwrap_or((x, z))
     }
 
+    /// `(x, z)`, or, from a wedge (fewer than 3 of the 8 places 6 cm around it
+    /// are free), the nearest open place within 0.9 m that can be walked to
+    /// without entering anything. Asked only of a walker that did not move at all:
+    /// against a wall or in a room corner it ends after a few `free`.
+    pub fn out_of_wedge(&self, x: f32, z: f32, feet: f32) -> (f32, f32) {
+        let open = |p: (f32, f32)| {
+            (0..8)
+                .filter(|&k| {
+                    let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    self.free(p.0 + 0.06 * c, p.1 + 0.06 * s, feet)
+                })
+                .nth(2)
+                .is_some()
+        };
+        if open((x, z)) {
+            return (x, z);
+        }
+        (2..10)
+            .flat_map(|ring| (0..16).map(move |k| {
+                let (r, (s, c)) = (ring as f32 * 0.1, (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos());
+                (x + r * c, z + r * s)
+            }))
+            .find(|&p| self.free(p.0, p.1, feet) && open(p) && self.clear((x, z), p, feet))
+            .unwrap_or((x, z))
+    }
+
     /// The closest free place, searched on growing rings: one reached without
     /// going through anything if there is one.
     pub fn nearest_free(&self, x: f32, z: f32, feet: f32) -> (f32, f32) {
@@ -508,6 +534,24 @@ mod tests {
         p = top;
         go(&s, &mut p, 0.0, 0.05, 90);
         assert!(p.2 < LEVEL + 0.1, "{p:?}");
+    }
+
+    #[test]
+    fn a_walker_wedged_between_shapes_is_let_out() {
+        let mut s = two_levels();
+        let p = at(0.0, 6.0, 0.0);
+        // Three round shapes just touching: only +z stays open, by millimetres.
+        let d = 0.3 + PLAYER_RADIUS - 0.003;
+        s.circles.extend([[p.0 + d, p.1, 0.3], [p.0 - d, p.1, 0.3], [p.0, p.1 - d, 0.3]]);
+        assert!(s.free(p.0, p.1, p.2));
+        // Pushing into the back of the wedge goes nowhere.
+        assert_eq!(s.walk(p.0, p.1, p.2, 0.0, -0.06), (p.0, p.1));
+        let to = s.out_of_wedge(p.0, p.1, p.2);
+        assert!(s.free(to.0, to.1, p.2) && (to.0 - p.0).hypot(to.1 - p.1) >= 0.12, "{to:?}");
+        // Out there, nothing more is asked; nor against a single flat side.
+        assert_eq!(s.out_of_wedge(to.0, to.1, p.2), to);
+        s.circles.truncate(s.circles.len() - 2);
+        assert_eq!(s.out_of_wedge(p.0, p.1, p.2), (p.0, p.1));
     }
 
     #[test]

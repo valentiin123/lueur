@@ -329,6 +329,11 @@ impl Player {
             let to = v.out_of_slot(self.x, self.z, self.height);
             self.way_out = (to != (self.x, self.z)).then_some(to);
         }
+        // Shut in a notch between shapes, where no turn gets a step: slid out.
+        if self.grounded && before.0 == self.x && before.2 == self.z && stick != [0.0; 2] && let Some(v) = village::site() {
+            let to = v.out_of_wedge(self.x, self.z, self.height);
+            self.way_out = (to != (self.x, self.z)).then_some(to);
+        }
         self.follow(world, dt, stick, speed);
     }
 
