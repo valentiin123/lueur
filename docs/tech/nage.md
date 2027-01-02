@@ -16,7 +16,7 @@ Environ 0,36 m de fond : on y marche (jusqu'à 0,40 m), on n'y nage pas. Y flott
 
 ## Reste à faire
 
-- Swift et Metal non compilés ; aucune image, aucun essai sur iPhone ; coût GPU non mesuré.
+- Swift et Metal compilés, 14 tests Metal réussis (run 53331987568) ; aperçu dans `07-etudes/nage/`. Aucun essai sur iPhone ; coût GPU non mesuré.
 - Passage sous le pont (le tablier bloque encore près de l'eau) ; ruisseau trop peu profond pour y nager (N6).
 - Tangage complet du corps, bulles, caustiques ; le niveau d'eau change d'un coup au bord du carré du village si de l'eau le traverse.
 - Relecture par un autre agent (règle 4).
