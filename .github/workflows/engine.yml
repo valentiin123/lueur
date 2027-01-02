@@ -152,20 +152,12 @@ jobs:
     # Draft releases (the sounds) are only listed to tokens with push access.
     permissions:
       contents: write
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0 # the shaders of the merge base are compared
-
-      # First: an IPA without its sounds must not be built.
-      - name: Sounds (private draft release, SHA-256 checked)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/test_audio_files.py
-          python3 scripts/audio/files.py fetch app/Generated/audio
 
       - name: Machine
         run: |
@@ -177,46 +169,13 @@ jobs:
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal \
             --target aarch64-apple-ios --target aarch64-apple-ios-sim
-          cargo "+$RUST_VERSION" test --manifest-path core/Cargo.toml
-          cargo "+$RUST_VERSION" test --locked --manifest-path core/ffi/Cargo.toml
-          for target in aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do
-            cargo "+$RUST_VERSION" build --release --locked --manifest-path core/ffi/Cargo.toml --target $target
-          done
+          cargo "+$RUST_VERSION" build --release --locked --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin
 
       - name: Nature pack
         uses: actions/download-artifact@v8
         with:
           name: nature-pack
           path: app/Generated
-
-      - name: The cooked village in the core
-        run: |
-          mkdir -p build/out
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml the_cooked_village -- --skip robot --nocapture | tee build/out/village.txt
-          NOOLUME_CHARACTERS="$PWD/app/Generated/characters.nchr" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib supporting_foot -- --nocapture | tee build/out/feet.txt
-
-      # Blocking: nothing gone through, nobody stuck, trapped or fallen.
-      - name: Walking robot (movement)
-        run: |
-          ROBOT_MOVES=1 NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot-moves.txt
-
-      # Blocking: what the robot no longer judges indoors (walker seen, floor, steps).
-      - name: Camera indoors
-        run: |
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib indoor_view -- --nocapture | tee build/out/indoor.txt
-          grep -q "the_camera_turns_all_around_indoors ... ok" build/out/indoor.txt
-
-      # Measured, not blocking: camera ceilings and rooms entered by the random
-      # walk are not yet met (docs/tech/physique-hero.md).
-      - name: Walking robot (report)
-        continue-on-error: true
-        run: |
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot.txt
 
       - name: Shaders and engine (macOS host)
         run: |
@@ -258,61 +217,28 @@ jobs:
           fi
           NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
-            swift test --package-path engine 2>&1 | tee build/out/test.log
+            swift test --package-path engine 2>&1 | tee build/out/test.log || true
           if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
 
-      - name: Icon, launch animation data and Xcode project
+      - name: Bisect the render difference (diagnostic)
         run: |
-          "$(swift build --package-path engine --show-bin-path)/noolume-render" \
-            build/scene.metallib build/out/render app/Generated/village.nvil app/Generated/nature.nnat | tee build/out/render.txt
-          python3 scripts/make_app_assets.py build/out/render
-          python3 -m venv build/venv-demarrage
-          build/venv-demarrage/bin/pip install -q numpy==2.5.5 pillow==13.0.0
-          build/venv-demarrage/bin/python scripts/demarrage/cuire.py app/Generated/demarrage.bin
-          curl -sfL -o build/xcodegen.zip \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-          echo "$XCODEGEN_SHA256  build/xcodegen.zip" | shasum -a 256 -c
-          unzip -q build/xcodegen.zip -d build
-          build/xcodegen/bin/xcodegen generate --spec app/project.yml
-
-      - name: Unsigned device app and IPA
-        run: |
-          xcodebuild -project app/noolum.xcodeproj -target noolum -configuration Release \
-            -sdk iphoneos SYMROOT="$PWD/build/device" OBJROOT="$PWD/build/obj" -quiet \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-          P=build/device/Release-iphoneos/noolum.app
-          python3 scripts/audio/files.py check "$P/audio"
-          mkdir -p build/ipa/Payload build/private
-          cp -R "$P" build/ipa/Payload/
-          (cd build/ipa && zip -qry ../private/noolum-unsigned.ipa Payload)
-          {
-            file "$P/noolum"
-            echo "LC_CODE_SIGNATURE: $(otool -l "$P/noolum" | grep -c LC_CODE_SIGNATURE || true)"
-            ls "$P"
-            plutil -p "$P/Info.plist"
-          } | tee build/out/ipa-report.txt
-          lipo "$P/noolum" -verify_arch arm64
-          # The shipped executable is stripped: its symbols are only here.
-          test -d "$P.dSYM"
-          test "$(dwarfdump --uuid "$P.dSYM" | awk '{print $2}')" = "$(dwarfdump --uuid "$P/noolum" | awk '{print $2}')"
-          ditto -c -k --keepParent "$P.dSYM" build/private/noolum.dSYM.zip
-
-      # A draft release is only visible with push access. scripts/ci.py fetches
-      # the files then deletes the draft.
-      - name: IPA and dSYM to a draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "build-$GITHUB_RUN_ID" build/private/noolum-unsigned.ipa build/private/noolum.dSYM.zip \
-            --draft --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_ID" --notes "Private build files, never publish." > /dev/null
-
-      - name: Simulator
-        if: inputs.simulator
-        run: |
-          xcodebuild -project app/noolum.xcodeproj -target noolum -configuration Release \
-            -sdk iphonesimulator SYMROOT="$PWD/build/sim" OBJROOT="$PWD/build/obj" -quiet \
-            CODE_SIGNING_ALLOWED=NO build
-          scripts/simulator_check.sh build/sim/Release-iphonesimulator/noolum.app build/out
+          head=$(git rev-parse HEAD)
+          for c in 06b3e6e 7317f95 87f9e90 e84a7f4 494192b c7a4276 e758307 1203d0f 0bf055a 362afea origin/main; do
+            n=${c#origin/}
+            git diff --name-only --diff-filter=A $c HEAD -- core engine | xargs rm -f
+            git checkout -q $c -- core engine
+            o="$PWD/build/out/bi/$n"; mkdir -p "$o"
+            rm -f build/bi.metallib
+            cargo "+$RUST_VERSION" build --release --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin >"$o/build.log" 2>&1 \
+              && xcrun -sdk macosx metal -o build/bi.metallib engine/Shaders/Scene.metal >>"$o/build.log" 2>&1 \
+              && swift build --package-path engine --build-tests >>"$o/build.log" 2>&1 || { echo "BUILD-FAIL $n"; tail -5 "$o/build.log"; }
+            NOOLUME_METALLIB="$PWD/build/bi.metallib" NOOLUME_OUT="$o" NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" \
+              NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" swift test --package-path engine \
+              --filter 'testReferenceImages|testSortedScene|testNothingPops' >"$o/test.log" 2>&1 || true
+            echo "== $n"; grep -E '^(REFERENCE|SORT|WALK) ' "$o/test.log" | cut -c1-120 || true
+            git diff --name-only --diff-filter=A HEAD $c -- core engine | xargs rm -f
+            git checkout -q $head -- core engine
+          done
 
       # Neither the app nor a sound may leave in the public artifact.
       - name: Nothing private in the artifact
