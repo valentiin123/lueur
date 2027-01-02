@@ -7,10 +7,12 @@ L='float lit = sun_on(in.world, n, u, near, far, moving, noise);'
 E='float out = p.z < 1.0 ? smoothstep(0.72, 0.96, edge) : 1.0;'
 assert L in src and E in src
 RET=' return float4(lit, lit, lit, 1.0);'
-vis=src.replace(L,L+RET)
+def watervis(s):
+    i=s.index('fragment float4 water_fragment('); return s[:i]+s[i:].replace(L,L+RET,1)
+vis=watervis(src)
 main=subprocess.check_output(['git','show','origin/main:engine/Shaders/Scene.metal'],text=True)
 V={'lit':vis,'litnear':vis.replace(E,'float out = 0.0;'),'litfar':vis.replace(E,'float out = 1.0;'),
- 'litmain':main.replace(L,L+RET)}
+ 'litmain':watervis(main)}
 def render(exe,name,text,mode):
     open('build/%s.metal'%name,'w').write(text)
     subprocess.check_call(['xcrun','-sdk','macosx','metal','-o','build/%s.metallib'%name,'build/%s.metal'%name])
