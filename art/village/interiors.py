@@ -365,9 +365,10 @@ def bakery(room, rng):
         x = -0.35 + k * 0.19
         kit.bunch(p, rng, (x, room.height - 0.14, -0.1), "herbs" if k % 2 else "garlic")
     room.pegs_and_tools(rng, -hx + 0.02, 0.98, -0.1, math.pi / 2)
-    room.shelf(hx - 0.09, 0.95, 0.45, 0.6, -math.pi / 2)
+    sx, sy, turn = (-hx + 0.09, 1.22, math.pi / 2) if room.stair["wall"] == "right" else (hx - 0.09, 0.95, -math.pi / 2)
+    room.shelf(sx, sy, 0.45, 0.6, turn)
     for k in range(3):
-        room.loaf(rng, (hx - 0.09, 0.965, 0.27 + k * 0.18), k)
+        room.loaf(rng, (sx, sy + 0.015, 0.27 + k * 0.18), k)
     room.rug(rng, 0.15, 0.25, 0.42, 0.3, ["#b9654f", "#e8cfa0", "#6f8f86", "#e8cfa0"])
     room.lamp(0.7, 0.32, 0.14)
     kit.cat(p, rng, (ox + 0.66, FLOOR, back + 0.78), 0.9, "#e89a52")

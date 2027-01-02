@@ -460,6 +460,14 @@ class Fitter:
                 out.append((float(local[0]) - h[3] / 2 - 0.03, float(local[0]) + h[3] / 2 + 0.03, h[2], h[2] + h[4]))
         return out
 
+    def doorway(self, wall):
+        """The door as a span along its wall, like `windows`."""
+        dx, dz, w, h, face = self.room.door
+        if abs(math.remainder(face - WALLS[wall] - math.pi, math.tau)) >= 0.1:
+            return []
+        u = float((rot_y(-WALLS[wall]) @ [dx, 0, dz])[0])
+        return [(u - w / 2 - 0.03, u + w / 2 + 0.03, 0.0, h)]
+
     def rect(self, wall, u, width, depth):
         r, half = rot_y(WALLS[wall]), self.hz if wall in ("back", "front") else self.hx
         base = r @ [0, 0, -half]
@@ -674,7 +682,7 @@ class Fitter:
         for wall in walls:
             half = self.hx if wall in ("back", "front") else self.hz
             for u in sorted(np.arange(-half + width / 2 + 0.05, half - width / 2 - 0.04, 0.05), key=abs):
-                if any(u - width / 2 < b and u + width / 2 > a for a, b, _, _ in self.windows(wall)):
+                if any(u - width / 2 < b and u + width / 2 > a for a, b, _, _ in self.windows(wall) + self.doorway(wall)):
                     continue
                 key = (wall, u - width / 2, u + width / 2)
                 if any(k[0] == wall and key[1] < k[2] and key[2] > k[1] for k in self.room.hung):
