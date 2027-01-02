@@ -1120,8 +1120,9 @@ impl Site {
             let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).map_or(0.0, |s| (s - 1.0).clamp(0.0, 1.0));
             let backs = &self.instances[room.backs];
             if t < 1.0 && group(backs) < 1.0 && seen(backs) {
+                // Backs and leaf give way to the merged mesh with the rest of the house.
                 if boxed(backs) {
-                    push(main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
+                    push(main, backs, 0, if t <= 0.0 { (1.0 - group(backs)).max(0.02) } else { -t });
                 } else {
                     culled += weight(backs, 0);
                 }
@@ -1136,7 +1137,7 @@ impl Site {
                     (rows[0][0], rows[0][2], rows[2][0], rows[2][2]) = (c, s, -s, c);
                 }
                 let turned = Instance { model: leaf.model, rows, cluster: -1, ..*leaf };
-                push(main, &turned, 0, 1.0);
+                push(main, &turned, 0, (1.0 - group(&self.instances[room.door])).max(0.02));
             }
             let eased = state.open * state.open * (3.0 - 2.0 * state.open);
             if eased > 0.0 {
