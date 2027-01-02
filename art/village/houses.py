@@ -370,7 +370,66 @@ def buried(boxes, turn, at, yaw, cx, out, y, hw):
     return False
 
 
-def volume(p, rng, spec, lod=0, inside=None, others=()):
+class Same:
+    """The details of a house that has grown: window rooms and their cats, boxes,
+    pots, gutters and chimney are drawn from the states of the house at its old
+    sizes (`store`), then follow the walls they are laid on."""
+
+    def __init__(self, rng=None, store=None, replay=False, volume=0):
+        self.rng, self.store, self.replay, self.volume = rng, store, replay, volume
+
+    at = None
+
+    def __call__(self, *key):
+        if self.store is None:
+            return
+        key = self.at = (self.volume, *key)
+        if not self.replay:
+            self.store[key] = self.rng.getstate()
+        elif key in self.store:
+            self.rng.setstate(self.store[key])
+
+    @contextlib.contextmanager
+    def plants(self):
+        """Plants inside a detail start where they started before the house grew:
+        the states are kept per detail, so a window more or less shifts nothing."""
+        real, depth, seen = {n: getattr(flora, n) for n in PLANTS}, [0], collections.Counter()
+
+        def wrap(name):
+            def call(piece, r, *a, **kw):
+                if r is self.rng and not depth[0]:
+                    key = ("plant", self.at, name)
+                    n, seen[key] = seen[key], seen[key] + 1
+                    if not self.replay:
+                        self.store.setdefault(key, []).append(r.getstate())
+                    elif n < len(self.store.get(key, ())):
+                        r.setstate(self.store[key][n])
+                depth[0] += 1
+                try:
+                    return real[name](piece, r, *a, **kw)
+                finally:
+                    depth[0] -= 1
+            return call
+
+        for n in PLANTS:
+            setattr(flora, n, wrap(n))
+        try:
+            yield
+        finally:
+            for n, f in real.items():
+                setattr(flora, n, f)
+
+    def keep(self, key, value):
+        """`value` as decided at the old sizes."""
+        if self.store is None:
+            return value
+        key = (self.volume, *key)
+        if not self.replay:
+            self.store[key] = value
+        return self.store.get(key, value)
+
+
+def volume(p, rng, spec, lod=0, inside=None, others=(), same=Same()):
     """One gabled body: walls with openings, timbering, roof. With `inside`
     (a dict), the door leaf goes apart and the ground floor openings are listed."""
     w, d, floors = spec["w"], spec["d"], spec.get("floors", 2)
@@ -394,6 +453,7 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
         q = Piece()
         holes, extra = [], []
         dx = None
+        same("face", yaw)
         if is_front and spec.get("door", True):
             dw, dh = spec.get("door_size", (kit.DOOR_W, 1.18))
             dx = spec.get("door_x", rng.choice([-1, 1]) * max(0.0, width / 2 - 0.68))
@@ -443,13 +503,16 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
             if is_front and dx is not None:
                 cut = holes + [(dx, 0.0, dw, dh)]
         wall(q.o, -width / 2, width / 2, 0, g, cut if lod == 0 else [], material, wc * 0.93, lod)
-        for hole, kw, gone in drawn_at:
+        for i, (hole, kw, gone) in zip(keep, drawn_at):
+            same("window", yaw, i)
             opening(Piece() if gone else q, rng, *hole, wc * 0.93, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
+        same("below", yaw)
         # what the face has cut out of it, for the reliefs laid on it
         openings = [(cx, y, w + (w if kw.get("shutters") else 0.0), h) for (cx, y, w, h), kw in zip(holes, extra)]
         if dx is not None:
             openings.append((dx, 0.0, dw, dh))
         if material == BRICK and lod == 0:
+            same("brick life", yaw)
             brick_wall_life(q, rng, width, g, openings)
         # stone plinth
         spans = [(-width / 2 - 0.05, width / 2 + 0.05)]
@@ -459,6 +522,7 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
             if b - a > 0.1:
                 kit.stone_course(q, rng, (a, 0, 0.02), (b, 0, 0.02), spec.get("plinth", 0.45), 3, 0.11, lod)
         if lod == 0 and material == PLASTER and width > 1.8:
+            same("bare bricks", yaw)
             bx = rng.choice([-1, 1]) * (width / 2 - 0.3)
             if dx is None or abs(bx - dx) > 0.7:
                 by = rng.uniform(0.52, 0.6)
@@ -486,9 +550,10 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
             if lod == 0:
                 q.o.tube([(lx, 1.22, 0), (lx, 1.34, 0.14), (lx, 1.27, 0.21)], 0.012, kit.METAL, linear(kit.IRON), 4)
             kit.lantern(q, (lx, 1.28, 0.2), lod)
-            for _ in range(rng.randrange(3, 6)):
+            same("pots", yaw)
+            for i in range(rng.randrange(3, 6)):
                 x = rng.choice([-1, 1]) * rng.uniform(width / 2 - 0.4, width / 2 + 0.05)
-                if abs(x - dx) > 0.75:
+                if same.keep(("pot", yaw, i), abs(x - dx) > 0.75):
                     kit.pot(q, rng, (x, 0, rng.uniform(0.22, 0.36)), rng.uniform(0.7, 1.25), lod)
         p.stamp(q, rot_y(yaw) @ [0, 0, out], yaw)
 
@@ -499,6 +564,7 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
             if width > 4.6:
                 n = 3
             holes, extra = [], []
+            same("storey", yaw)
             for i in range(n):
                 cx = (i - (n - 1) / 2) * (width / n) * 0.92
                 big = is_front
@@ -510,8 +576,10 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
                 inside["upper"] += [(cx, out, y, w, h, yaw) for (cx, y, w, h), gone in zip(holes, lost) if not gone]
             wall(q.o, -width / 2, width / 2, g, eave, [h for h, gone in zip(holes, lost) if not gone] if lod == 0 else [],
                  PLASTER, wc, lod, damp=False)
-            for hole, kw, gone in zip(holes, extra, lost):
+            for i, (hole, kw, gone) in enumerate(zip(holes, extra, lost)):
+                same("upper window", yaw, i)
                 opening(Piece() if gone else q, rng, *hole, wc, lod=lod, deep=0.24 if inside is None else 0.205, **kw)
+            same("above", yaw)
             # a moulded stone string course where the upper storey starts
             q.o.box((width + 0.06, 0.09, 0.1), (0, g + 0.015, 0), kit.STONE, linear("#d6cab4"), 0.022 if lod == 0 else 0)
             if lod == 0:
@@ -546,21 +614,26 @@ def volume(p, rng, spec, lod=0, inside=None, others=()):
                 p.o.box((uw * 0.42, 0.08, 0.045), (0, eave + rise * 0.6, z + s * 0.01), PLANK, linear(kit.BEAM), 0.012)
     for yaw in spec.get("rounds", (0.0,)):
         q = Piece()
+        same("round", yaw)
         kit.round_window(q, rng, (0, eave + rise * 0.34, 0), 0.21, lod)
         p.stamp(q, rot_y(yaw) @ [0, 0, ud / 2], yaw)
     if lod == 0:
         if material == PLASTER:
             quoins(p, rng, w, d, g - 0.12 if floors > 1 else eave - 0.1)
         if not spec.get("thatch"):
+            same("gutters")
             gutters(p, rng, uw, ud, eave, rise, w / 2, jetty, g)
     if spec.get("thatch"):
         thatch_roof(p, rng, uw, ud, eave, rise, lod)
     else:
+        same("roof")
         kit.gable_roof(p, rng, uw, ud, eave, rise, spec["roof"], lod, moss=rng.uniform(0.05, 0.3))
     if spec.get("chimney", True):
+        same("chimney")
         kit.chimney(p, rng, (rng.choice([-1, 1]) * uw * 0.27, eave + rise * 0.3, -ud * 0.22), rise * 0.75, lod)
     for side in spec.get("dormers", ()):
         q = Piece()
+        same("dormer", side)
         q.o.box((0.7, 0.6, 0.6), (0, 0.3, -0.1), PLASTER, wc, 0.01)
         kit.window(q, rng, (0, 0.1, 0.21), 0.34, 0.4, box=lod == 0, lit=True, lod=lod)
         q.o.tri((-0.35, 0.6, 0.2), (0.35, 0.6, 0.2), (0, 0.98, 0.2), PLASTER, wc)
@@ -602,14 +675,21 @@ def planting(rng, states, replay):
             setattr(flora, n, f)
 
 
-def build(spec, lod=0):
+def build(spec, lod=0, details=None):
+    replay = details is None and any("grown" in v for v in spec["volumes"])
+    if replay:  # first the house as it stood before it grew, for its details
+        details = {}
+        # the stair of that time, if any: it decides which windows were pierced
+        stair = spec.get("grown_stair", spec.get("stair")) if spec.get("stair") else ()
+        build(dict(spec, stair=stair, volumes=[dict({a: b for a, b in v.items() if a != "grown"}, **v.get("grown", {}))
+                                  for v in spec["volumes"]]), lod, details)
     rng = random.Random(spec["seed"])
     p = Piece()
     states, drawn = [], None
     if any("was" in v for v in spec["volumes"]):  # first the house at its old sizes, for its plants
         drawn = random.Random(spec["seed"])
         for k, v in enumerate(spec["volumes"]):
-            old = dict(v, **v.get("was", {}))
+            old = dict(v, **v.get("grown", {}), **v.get("was", {}))
             if k == 0:
                 old.update(stair=spec.get("stair", ()), turn=v.get("yaw", 0.0))
             states.append(collections.defaultdict(list))
@@ -618,10 +698,13 @@ def build(spec, lod=0):
     for k, v in enumerate(spec["volumes"]):
         q = Piece()
         inside = {"holes": [], "upper": []} if spec.get("interior") and k == 0 else None
-        with planting(rng, states[k], True) if states else contextlib.nullcontext():
+        same = Same(rng, details, replay, k)
+        # before it grew: record on top of the plants of the old storeys; grown: replay
+        tap = same.plants() if details is not None else contextlib.nullcontext()
+        with tap, planting(rng, states[k], True) if states and not replay else contextlib.nullcontext():
             volume(q, rng, dict(v, stair=spec.get("stair", ()), turn=v.get("yaw", 0.0)) if k == 0 else
                    dict(v, turn=v.get("yaw", 0.0)), lod, inside,
-                   [b for j, b in enumerate(footprints(spec)) if j != k])
+                   [b for j, b in enumerate(footprints(spec)) if j != k], same)
         x, z = v.get("at", (0, 0))
         turn = v.get("yaw", 0.0)
         p.stamp(q, (x, 0, z), turn)
@@ -642,6 +725,10 @@ def build(spec, lod=0):
             p.hinge = (float(hinge[0]), float(hinge[2]), turn + yaw)
     if drawn is not None:
         rng = drawn  # ivy and extras draw what they drew before the storeys grew
+    if replay:
+        rng.setstate(details["ivy"])
+    elif details is not None:
+        details["ivy"] = rng.getstate()
     for foot, yaw, width, height in spec.get("ivy", ()):
         flora.ivy(p, rng, (foot[0], 0.02, foot[1]), yaw, width, height, lod, spec.get("bloom"))
     for extra in spec.get("extras", ()):
@@ -717,12 +804,12 @@ def inn_sign(x, z):
     return f
 
 
-def belfry(eave):
+def belfry(eave, side=3.4):
     """The village landmark on its square tower: clock drum, open bells, tall roof."""
     def add(p, rng, lod):
         stone, beam = linear("#d6cab4"), linear(kit.BEAM)
         fine = lod == 0
-        p.o.box((3.2, 0.12, 3.2), (0, eave + 0.04, 0), kit.STONE, stone, 0.03 if fine else 0)
+        p.o.box((side + 0.2, 0.12, side + 0.2), (0, eave + 0.04, 0), kit.STONE, stone, 0.03 if fine else 0)
         p.o.box((2.5, 0.9, 2.5), (0, eave + 0.55, 0), PLASTER, linear("#efe4cc"), 0.03 if fine else 0, skip=("-y",))
         p.o.box((2.75, 0.1, 2.75), (0, eave + 1.05, 0), kit.STONE, stone, 0.025 if fine else 0)
         q = Piece()
@@ -826,6 +913,13 @@ def specs():
     for name, rises in before.items():
         for v, rise in zip(out[name]["volumes"], rises):
             v["was"] = dict(rise=rise, upper=UPPER)
+    # the footprint before the rooms grew (`scripts/refreeze_planting.py`)
+    grown = {"h_potion": [dict(w=2.9, d=3.0)], "h_flower": [dict(w=3.0, d=2.7)], "h_long": [dict(w=2.9)],
+             "h_stone": [dict(w=2.9, d=2.9), dict(at=(2.2, -0.2))], "h_tower": [dict(w=3.0, d=3.0)]}
+    for name, sizes in grown.items():
+        for v, size in zip(out[name]["volumes"], sizes):
+            v["grown"] = size
+    out["h_long"]["grown_stair"] = ((-2.0, -1.07, -0.8778, 1.25), (-2.0, 0.3278, 0.32, 1.25))
     for name, spec in out.items():
         spec["interior"] = True
     return out
