@@ -37,5 +37,3 @@ Blanc SDR identique avant/après (100 nits PQ = EDR 1.0 est dit par WWDC21, pas 
 
 ## Fusion
 `Scene.metal` : un seul bloc ajouté après `screen_fragment` (plus `sharpened()` sorti de celle-ci). Aucun ciel, matériau ni couleur touché. `Renderer.swift` : passe finale et deux propriétés. `GameViewController.swift` : couche, marge et sa ligne dans le panneau. `RenderTests.swift` : deux tests de la passe HDR.
-
-**Retiré de la 0.28** : HDR10 (`testHDRPassShowsTheSDRColours`, `testHDRTargetKeepsThePicture` en échec, run 53244840085) ; cause non établie.

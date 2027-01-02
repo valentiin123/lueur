@@ -71,4 +71,3 @@ Une seule prise par thème et par ambiance ; les thèmes n'ont pas été écrits
 - Niveaux calculés (ebur128, caméra à 4,5 m, limiteur non simulé) : village -17,4 LUFS ; pas -39 à -40 (22 dB dessous) ; réception -37, porte -37, voix -36, saut et oiseau -42 ; ruisseau -32, vent -41, feuilles -40, grillons -43.
 - Nouveaux : saut, réception, voix liées aux réactions, cinquième ambiance (feuilles), chouette et grillons la nuit, portes à moins de 15 m, éclaboussure au plus toutes les 3 s. Plus de son automatique à l'arrêt.
 - Crédits : `app/LICENCES-SONS.txt` (MIT, banque MuseScore_General).
-- HDR10 retiré de la 0.28 : ses deux tests Metal échouent en CI (passe HDR à marge 3 différente du SDR, rendu HDR hors borne).
