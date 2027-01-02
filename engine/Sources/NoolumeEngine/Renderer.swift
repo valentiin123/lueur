@@ -1017,7 +1017,7 @@ public final class Renderer {
             }
         }
         // Cut open, the houses discard: they wait for the opaque surfaces.
-        let lateHouses = sortedByVisibility && cutOpen
+        let lateHouses = sortedByVisibility && cutOpen && ProcessInfo.processInfo.environment["NOOLUME_SORT"] != "nolate"
         if !lateHouses { drawHouses() }
         // Counted with the village in the triangle report.
         load[2] += characters?.draw(e, samples: samples, slot: slot) ?? 0
@@ -1061,9 +1061,16 @@ public final class Renderer {
             drawNode(e, node)
         }
 
-        if sortedByVisibility {
-            drawPlants(e, props, scene: set, opaqueOnly: true)
+        if sortedByVisibility && ProcessInfo.processInfo.environment["NOOLUME_SORT"] == "nosplit" {
+            drawPlants(e, props, scene: set)
             if lateHouses { drawHouses() }
+        } else if sortedByVisibility {
+            drawPlants(e, props, scene: set, opaqueOnly: true)
+            if lateHouses && ProcessInfo.processInfo.environment["NOOLUME_SORT"] == "bias" {
+                e.setDepthBias(1, slopeScale: 0, clamp: 0)
+                drawHouses()
+                e.setDepthBias(0, slopeScale: 0, clamp: 0)
+            } else if lateHouses { drawHouses() }
             drawPlants(e, props, scene: set, opaqueOnly: false)
         } else {
             drawPlants(e, props, scene: set)

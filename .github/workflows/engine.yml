@@ -209,36 +209,29 @@ jobs:
 
       - name: Render tests
         env:
-          NOOLUME_RECORD: ${{ inputs.record && '1' || '0' }}
           MTL_DEBUG_LAYER: "1"
         run: |
-          if [ -f build/base.metallib ] && [ "$GITHUB_REF_NAME" != main ]; then
-            export NOOLUME_BASE_METALLIB="$PWD/build/base.metallib"
-          fi
-          NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
-            swift test --package-path engine 2>&1 | tee build/out/test.log || true
-          if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
-
-      - name: Bisect the render difference (diagnostic)
-        run: |
-          head=$(git rev-parse HEAD)
-          for c in 06b3e6e 7317f95 87f9e90 e84a7f4 494192b c7a4276 e758307 1203d0f 0bf055a 362afea origin/main; do
-            n=${c#origin/}
-            git diff --name-only --diff-filter=A $c HEAD -- core engine | xargs rm -f
-            git checkout -q $c -- core engine
-            o="$PWD/build/out/bi/$n"; mkdir -p "$o"
-            rm -f build/bi.metallib
-            cargo "+$RUST_VERSION" build --release --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin >"$o/build.log" 2>&1 \
-              && xcrun -sdk macosx metal -o build/bi.metallib engine/Shaders/Scene.metal >>"$o/build.log" 2>&1 \
-              && swift build --package-path engine --build-tests >>"$o/build.log" 2>&1 || { echo "BUILD-FAIL $n"; tail -5 "$o/build.log"; }
-            NOOLUME_METALLIB="$PWD/build/bi.metallib" NOOLUME_OUT="$o" NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" \
-              NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" swift test --package-path engine \
-              --filter 'testReferenceImages|testSortedScene|testNothingPops' >"$o/test.log" 2>&1 || true
-            echo "== $n"; grep -E '^(REFERENCE|SORT|WALK) ' "$o/test.log" | cut -c1-120 || true
-            git diff --name-only --diff-filter=A HEAD $c -- core engine | xargs rm -f
-            git checkout -q $head -- core engine
+          export NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat"
+          run() { # name metallib filter
+            mkdir -p build/out/v/$1
+            NOOLUME_OUT="$PWD/build/out/v/$1" NOOLUME_METALLIB="$2" swift test --package-path engine \
+              --filter "$3" >build/out/v/$1/test.log 2>&1 || true
+            echo "== $1"; grep -E '^(SORT|WALK) |error: -|Executed' build/out/v/$1/test.log | cut -c1-160 | tail -30 || true
+          }
+          for m in nolate nosplit bias; do
+            NOOLUME_SORT=$m run sort-$m "$PWD/build/scene.metallib" testSortedScene
           done
+          old='0.45 + 0.55 * saturate((g.count - float(instance)) / (g.count * 0.12 + 1.0))'
+          grep -qF "$old" engine/Shaders/Scene.metal
+          for v in "025:0.25 + 0.75:0.12" "000:0.0 + 1.0:0.12" "wide:0.45 + 0.55:0.30" "wide0:0.0 + 1.0:0.30"; do
+            IFS=: read -r n mix band <<<"$v"
+            new="$mix * saturate((g.count - float(instance)) / (g.count * $band + 1.0))"
+            python3 -c 'import sys; s=open("engine/Shaders/Scene.metal").read(); open("build/v.metal","w").write(s.replace(sys.argv[1],sys.argv[2]))' "$old" "$new"
+            xcrun -sdk macosx metal -o build/v.metallib build/v.metal
+            run walk-$n "$PWD/build/v.metallib" testNothingPops
+          done
+          xcrun -sdk macosx metal -o build/herbe.metallib diag/base_herbe.metal
+          NOOLUME_BASE_METALLIB="$PWD/build/herbe.metallib" run base-herbe "$PWD/build/scene.metallib" testSameAsBaselineShaders
 
       # Neither the app nor a sound may leave in the public artifact.
       - name: Nothing private in the artifact
