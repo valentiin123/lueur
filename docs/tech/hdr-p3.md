@@ -37,3 +37,7 @@ Blanc SDR identique avant/après (100 nits PQ = EDR 1.0 est dit par WWDC21, pas 
 
 ## Fusion
 `Scene.metal` : un seul bloc ajouté après `screen_fragment` (plus `sharpened()` sorti de celle-ci). Aucun ciel, matériau ni couleur touché. `Renderer.swift` : passe finale et deux propriétés. `GameViewController.swift` : couche, marge et sa ligne dans le panneau. `RenderTests.swift` : deux tests de la passe HDR.
+
+## État sur `code/hdr-029` (02/01/2027)
+- `testHDRPassShowsTheSDRColours` : le test envoyait des références de tableaux à la place des couleurs (`flatMap` inféré en `[[Float16]]`). Envoi corrigé, assertions inchangées.
+- `testHDRTargetKeepsThePicture` : encore en échec (369 pixels, limite 329). Caméra immobile, deux images SDR successives diffèrent de 300 à 600 pixels ; 0 sans l'herbe (GPU virtuel de CI). Mécanisme dans la passe d'herbe non établi. Non vérifié sur `main` seul ni sur iPhone.

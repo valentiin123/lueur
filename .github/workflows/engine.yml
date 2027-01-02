@@ -199,14 +199,12 @@ jobs:
 
       # Blocking: nothing gone through, nobody stuck, trapped or fallen.
       - name: Walking robot (movement)
-        if: false
         run: |
           ROBOT_MOVES=1 NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
             --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot-moves.txt
 
       # Blocking: what the robot no longer judges indoors (walker seen, floor, steps).
       - name: Camera indoors
-        if: false
         run: |
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
             --manifest-path core/Cargo.toml --lib indoor_view -- --nocapture | tee build/out/indoor.txt
@@ -215,7 +213,6 @@ jobs:
       # Measured, not blocking: camera ceilings and rooms entered by the random
       # walk are not yet met (docs/tech/physique-hero.md).
       - name: Walking robot (report)
-        if: false
         continue-on-error: true
         run: |
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
@@ -238,7 +235,6 @@ jobs:
           swift build --package-path engine --build-tests
 
       - name: GPU capabilities
-        if: false
         run: |
           probe="$(swift build --package-path engine --show-bin-path)/noolume-probe"
           for name in $("$probe"); do
@@ -262,11 +258,10 @@ jobs:
           fi
           NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
-            swift test --package-path engine --filter HDRDiag 2>&1 | tee build/out/test.log
+            swift test --package-path engine 2>&1 | tee build/out/test.log
           if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
 
       - name: Icon, launch animation data and Xcode project
-        if: false
         run: |
           "$(swift build --package-path engine --show-bin-path)/noolume-render" \
             build/scene.metallib build/out/render app/Generated/village.nvil app/Generated/nature.nnat | tee build/out/render.txt
@@ -281,7 +276,6 @@ jobs:
           build/xcodegen/bin/xcodegen generate --spec app/project.yml
 
       - name: Unsigned device app and IPA
-        if: false
         run: |
           xcodebuild -project app/Noolume.xcodeproj -target Noolume -configuration Release \
             -sdk iphoneos SYMROOT="$PWD/build/device" OBJROOT="$PWD/build/obj" -quiet \
@@ -306,7 +300,6 @@ jobs:
       # A draft release is only visible with push access. scripts/ci.py fetches
       # the files then deletes the draft.
       - name: IPA and dSYM to a draft release
-        if: false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

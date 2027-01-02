@@ -595,8 +595,6 @@ public final class Renderer {
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
-        diagUniforms = withUnsafeBytes(of: f.uniforms) { Array($0) }
-        diagNote = "sky \(f.sky_slot) \(f.sky_phase) tier \(f.tier) nodes \(f.node_count)"
         var samples = Renderer.samples(mode, asked: Int(f.msaa), device)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
         var remade = false
@@ -711,7 +709,6 @@ public final class Renderer {
             for d in draws where d.species < UInt32(Plants.species) {
                 // Bit 2 of the level: some instance needs the dither.
                 if faded.map({ $0 != (d.lod & 4 != 0) }) ?? false { continue }
-                if getenv("DIAG_NOPLANTS") != nil { continue }
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
@@ -1028,7 +1025,7 @@ public final class Renderer {
         }
 
         e.setRenderPipelineState(set.grass)
-        for (i, cell) in grassList.enumerated() where getenv("DIAG_NOGRASS") == nil {
+        for (i, cell) in grassList.enumerated() {
             var params = cell.params
             e.setVertexBuffer(cell.buffer, offset: 0, index: 0)
             e.setVertexBytes(&params, length: MemoryLayout<GrassParams>.stride, index: 2)
@@ -1210,9 +1207,6 @@ public final class Renderer {
 
     /// Motion target of the last frame (tests of the temporal path).
     var motionTexture: MTLTexture? { targets?.motion }
-    var diagUniforms: [UInt8] = []
-    var diagNote = ""
-    var diagScene: MTLTexture? { targets?.image }
 
     /// Made on the first HDR10 frame: an SDR screen never pays for it.
     private func hdrPipeline() throws -> MTLRenderPipelineState {

@@ -61,7 +61,7 @@ final class RenderTests: XCTestCase {
         let n = colours.count
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: n, height: 1, mipmapped: false)
         let source = try XCTUnwrap(device.makeTexture(descriptor: d))
-        // Typed: left to itself this infers an array of arrays and uploads references.
+        // Typed: left to itself this infers [[Float16]] and uploads array references.
         let half: [Float16] = colours.flatMap { (c: SIMD3<Float>) -> [Float16] in [Float16(c.x), Float16(c.y), Float16(c.z), 1] }
         source.replace(region: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0, withBytes: half, bytesPerRow: n * 8)
 
@@ -96,12 +96,6 @@ final class RenderTests: XCTestCase {
             let sdr = try pass("screen_fragment", Renderer.targetFormat, table, headroom: 1)
             let flat = try pass("screen_hdr_fragment", Renderer.hdrFormat, table, headroom: 1)
             let lit = try pass("screen_hdr_fragment", Renderer.hdrFormat, table, headroom: 3)
-            var back = [Float16](repeating: 0, count: n * 4)
-            source.getBytes(&back, bytesPerRow: n * 8, from: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0)
-            print("DIAG src", back.prefix(16).map { Float($0) })
-            for (name, im) in [("sdr", sdr), ("flat", flat), ("lit", lit)] {
-                print("DIAG", curve.name, name, "nonzero", (0..<n).filter { i in (0..<3).contains { im.bgra[i * 4 + $0] != 0 } }.count, Array(im.bgra.prefix(24)), Array(im.bgra[400..<412]))
-            }
             for i in 2..<n {
                 XCTAssertLessThan(steps(flat, sdr, i), 2.5, "\(curve.name) \(colours[i])")
                 XCTAssertLessThan(steps(lit, sdr, i), 2.5, "\(curve.name) \(colours[i])")
@@ -128,30 +122,6 @@ final class RenderTests: XCTestCase {
         }
         let pixels = 844 * 390
         let still = try picture(FrameInput())
-        let again = try renderer.render(width: 844, height: 390).0
-        let third = try picture(FrameInput())
-        func count(_ a: Image, _ b: Image) -> Int { (0..<(844 * 390 * 4)).filter { abs(Int(a.bgra[$0]) - Int(b.bgra[$0])) > 2 }.count }
-        let far = (0..<(844 * 390)).filter { steps(still, sdr, $0) > 2.5 }
-        print("DIAG still", far.count, "vsAgain", (0..<(844 * 390)).filter { steps(still, again, $0) > 2.5 }.count,
-              "third", (0..<(844 * 390)).filter { steps(third, again, $0) > 2.5 }.count, "sdrNoise", count(sdr, again))
-        for i in stride(from: 0, to: far.count, by: max(far.count / 12, 1)) {
-            let k = far[i]
-            print("DIAG px", k % 844, k / 844, Array(sdr.bgra[k * 4..<k * 4 + 3]), shown(still, k), steps(still, sdr, k))
-        }
-        var mask = sdr.bgra
-        for k in far { mask[k * 4] = 255; mask[k * 4 + 1] = 0; mask[k * 4 + 2] = 255 }
-        let s3 = try renderer.render(width: 844, height: 390).0
-        let s4 = try renderer.render(width: 844, height: 390).0
-        func apart(_ a: Image, _ b: Image) -> Int { (0..<(844 * 390)).filter { p in (0..<3).contains { abs(Int(a.bgra[p * 4 + $0]) - Int(b.bgra[p * 4 + $0])) > 2 } }.count }
-        print("DIAG sdr-sdr pixels", apart(sdr, again), apart(again, s3), apart(s3, s4))
-        var unstable = s4.bgra
-        for k in 0..<(844 * 390) where (0..<3).contains(where: { abs(Int(s3.bgra[k * 4 + $0]) - Int(s4.bgra[k * 4 + $0])) > 2 }) { unstable[k * 4] = 255; unstable[k * 4 + 1] = 0; unstable[k * 4 + 2] = 255 }
-        if let out = environment["NOOLUME_OUT"] {
-            try FileManager.default.createDirectory(at: URL(fileURLWithPath: out), withIntermediateDirectories: true)
-            try Image(width: 844, height: 390, bgra: unstable).writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-unstable.png"))
-            try Image(width: 844, height: 390, bgra: mask).writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-mask.png"))
-            try sdr.writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-sdr.png"))
-        }
         XCTAssertLessThan((0..<pixels).filter { steps(still, sdr, $0) > 2.5 }.count, pixels / 1000)
         renderer.headroom = 3
         var hot = FrameInput()
@@ -159,33 +129,6 @@ final class RenderTests: XCTestCase {
         hot.dt = 0.5
         let cooled = try picture(hot)
         XCTAssertLessThan((0..<pixels).map { shown(cooled, $0).max() }.max()!, 1.03)
-    }
-
-    func testHDRDiagStable() throws {
-        func apart(_ a: Image, _ b: Image) -> Int {
-            var n: Int = 0
-            var p: Int = 0
-            while p < a.bgra.count {
-                var far = false
-                for c in 0..<3 where abs(Int(a.bgra[p + c]) - Int(b.bgra[p + c])) > 2 { far = true }
-                if far { n += 1 }
-                p += 4
-            }
-            return n
-        }
-        for off: [String] in [[], ["DIAG_NOGRASS"], ["DIAG_NOPLANTS"], ["DIAG_NOGRASS", "DIAG_NOPLANTS"]] {
-            for name in off { setenv(name, "1", 1) }
-            let r = try makeRenderer()
-            for _ in 0..<2 { _ = try r.render(width: 844, height: 390) }
-            var all: [Image] = []
-            for _ in 0..<4 { all.append(try r.render(width: 844, height: 390).0) }
-            let l1: Int = apart(all[0], all[1])
-            let l2: Int = apart(all[1], all[2])
-            let l3: Int = apart(all[2], all[3])
-            let label: String = off.joined(separator: "+")
-            print("DIAG off[\(label)] \(l1) \(l2) \(l3)")
-            for name in off { unsetenv(name) }
-        }
     }
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
