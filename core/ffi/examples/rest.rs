@@ -1,5 +1,5 @@
 //! CPU of one whole game frame as the engine calls it: `noolume_frame`, then
-//! pompli, villagers, cast, sound and glow. Thread CPU time, and a fingerprint
+//! pompli, villagers, cast and sound. Thread CPU time, and a fingerprint
 //! of what they hand back.
 //!
 //! `cargo run --release --example rest -- <dir> [reps]`, `<dir>` holding
@@ -10,7 +10,7 @@ use std::hint::black_box;
 use lueur_core::game::Input;
 use lueur_core::pompli::Uniform;
 use lueur_core::world::nature::Kit;
-use noolume_core_ffi::{cast::*, glow::*, pompli::*, sound::*, *};
+use noolume_core_ffi::{cast::*, pompli::*, sound::*, *};
 
 #[repr(C)]
 struct Timespec {
