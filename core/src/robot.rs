@@ -191,8 +191,12 @@ struct Tried {
 /// Most places the finer search tries for one room.
 const SEARCH: usize = 20_000;
 
+/// Every place the finer search tried, with what its moves did: counted like
+/// the places of the grid.
+type Searched = Vec<((f32, f32, f32), Tried)>;
+
 /// Best first towards room `room` from `from`, a place per `fine` cell.
-/// Whether a move ends in the room, and how many places were tried.
+/// Whether a move ends in the room (and where), and all that was tried.
 #[allow(clippy::too_many_arguments)]
 fn search(
     site: &village::Site,
@@ -204,34 +208,38 @@ fn search(
     from: &[(f32, f32, f32)],
     mut seen: std::collections::HashSet<(i32, i32, i32)>,
     fine: impl Fn(&Player) -> (i32, i32, i32),
-) -> (bool, usize) {
+) -> (Option<(f32, f32, f32)>, Searched) {
     let [rx, rz, floor] = site.volume_floor(room);
     let far = |p: (f32, f32, f32)| (((p.0 - rx).hypot(p.1 - rz) + 2.0 * (p.2 - floor).abs()) * 1000.0) as u32;
     let mut places = from.to_vec();
     let mut queue: std::collections::BinaryHeap<_> = places.iter().enumerate().map(|(n, &p)| std::cmp::Reverse((far(p), n))).collect();
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut tried = 0;
-    while !queue.is_empty() && tried < SEARCH {
+    let mut tried = Searched::new();
+    while !queue.is_empty() && tried.len() < SEARCH {
         let wave: Vec<usize> = std::iter::from_fn(|| queue.pop().map(|q| q.0.1)).take(cores).collect();
-        tried += wave.len();
         let found: Vec<Tried> = std::thread::scope(|s| {
             let jobs: Vec<_> = wave.iter().map(|&n| (n, places[n])).map(|(n, p)| s.spawn(move || try_moves(site, w, oracle, start, speed, n, p))).collect();
             jobs.into_iter().map(|j| j.join().unwrap()).collect()
         });
+        let mut entry = None;
         for p in found.iter().flat_map(|f| &f.ends) {
             if site.outside(p.x, p.z) > 0.0 {
                 continue;
             }
-            if site.in_volume(room, p.x, p.height, p.z) {
-                return (true, tried);
+            if entry.is_none() && site.in_volume(room, p.x, p.height, p.z) {
+                entry = Some((p.x, p.z, p.height));
             }
             if seen.insert(fine(p)) {
                 queue.push(std::cmp::Reverse((far((p.x, p.z, p.height)), places.len())));
                 places.push((p.x, p.z, p.height));
             }
         }
+        tried.extend(wave.iter().map(|&n| places[n]).zip(found));
+        if entry.is_some() {
+            return (entry, tried);
+        }
     }
-    (false, tried)
+    (None, tried)
 }
 
 /// The eight moves tried from place `n`.
@@ -679,11 +687,55 @@ fn robot_walks_the_cooked_village() {
     body_in_walls(site, &oracle, &at);
     // One place per cell depends on the order of the walk: a room it missed is
     // searched again, nearest first, from the dropped ends. Same moves, same
-    // test of being in the room; the faults counted above are left as they are.
+    // test of being in the room, and the same faults: its places join the
+    // graph (trapped) and the camera's places.
+    let mut extra: HashMap<_, usize> = HashMap::new();
+    let mut entries = Vec::new();
     for (i, e) in entered.iter_mut().enumerate().filter(|e| !*e.1) {
-        let (found, tried) = search(site, &w, &oracle, start, speed, i, &spare, seen_fine.clone(), fine);
-        *e = found;
-        println!("ROBOT finer search of room {}: {} after {tried} places", site.volume_name(i), if found { "entered" } else { "NOT entered" });
+        let (entry, tried) = search(site, &w, &oracle, start, speed, i, &spare, seen_fine.clone(), fine);
+        *e = entry.is_some();
+        entries.extend(entry);
+        println!("ROBOT finer search of room {}: {} after {} places", site.volume_name(i), if *e { "entered" } else { "NOT entered" }, tried.len());
+        let faults = |t: &Tally| [t.stuck, t.fell, t.through_wall, t.through_wall_jumping];
+        let before = faults(&t);
+        for ((x, z, y), found) in tried {
+            let mut node = |p: (f32, f32, f32), key: (i32, i32, i32), fine: (i32, i32, i32)| {
+                // A coarse cell stands for its own place only.
+                if ids.get(&key).is_some_and(|&m| at[m] == p) {
+                    return ids[&key];
+                }
+                *extra.entry(fine).or_insert_with(|| {
+                    at.push(p);
+                    back.push(Vec::new());
+                    ids.entry(key).or_insert(at.len() - 1);
+                    at.len() - 1
+                })
+            };
+            let mut here = start;
+            (here.x, here.z, here.height) = (x, z, y);
+            let n = node((x, z, y), key(&here), fine(&here));
+            t.through_wall += found.through_wall;
+            t.through_wall_jumping += found.jumping;
+            t.fell += found.fell;
+            for i in found.crossed {
+                *crossed.entry(i).or_insert(0u32) += 1;
+            }
+            if found.moved < 0.12 {
+                println!("ROBOT stuck at {:.2} {:.2} y {:.2} moved {:.3} free {}", x - village::ORIGIN.0, z - village::ORIGIN.1, y - village::LEVEL, found.moved, site.free(x, z, y));
+                t.stuck += 1;
+            }
+            let next: Vec<usize> = found.ends.iter().filter(|p| site.outside(p.x, p.z) == 0.0).map(|p| node((p.x, p.z, p.height), key(p), fine(p))).collect();
+            // A move out of the village is a way back, as below.
+            if next.len() < found.ends.len() {
+                back[0].push(n);
+            }
+            for m in next {
+                back[m].push(n);
+            }
+            assert!(at.len() < 200_000);
+        }
+        let after = faults(&t);
+        println!("ROBOT finer search faults (stuck, fell, through wall, jumping): {:?}", std::array::from_fn::<usize, 4, _>(|k| after[k] - before[k]));
     }
     t.cells = at.len();
     t.rooms = rooms;
@@ -756,7 +808,9 @@ fn robot_walks_the_cooked_village() {
     }
     let mut found: Vec<_> = lattice.into_iter().collect();
     found.sort_by_key(|s| s.0);
-    let found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
+    let mut found: Vec<(f32, f32, f32)> = found.into_iter().map(|s| s.1).collect();
+    // The camera is also measured where the finer search got in.
+    found.extend(entries.into_iter().filter(|e| !found.contains(e)).collect::<Vec<_>>());
     println!("ROBOT moves {t:?}");
     // Movement alone, blocking in CI: nothing gone through, nobody held.
     if std::env::var("ROBOT_MOVES").is_ok() {
