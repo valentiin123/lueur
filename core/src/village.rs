@@ -352,6 +352,16 @@ pub fn install(data: &[u8]) -> bool {
     }
 }
 
+/// `install`, with room `n` filled solid: the robot's control that a shut room
+/// is still reported.
+#[cfg(test)]
+pub(crate) fn install_sealed(data: &[u8], n: usize) -> bool {
+    let Some(mut s) = crate::pack::load(data).and_then(|d| Site::parse(&d)) else { return false };
+    let room = s.volumes[n];
+    s.storeys.push(room);
+    SITE.set(s).is_ok()
+}
+
 #[path = "sight.rs"]
 pub mod sight;
 #[path = "walk.rs"]
