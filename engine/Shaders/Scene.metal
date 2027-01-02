@@ -77,6 +77,22 @@ static float3 apply_fog(float3 color, float3 world, constant Uniforms &u, textur
 // The five noise reads are the caller's: implicit ones with `meadow_here`, or
 // with explicit derivatives (`meadow_at`) inside a branch. Colours are computed
 // in 16 bits, positions stay in 32.
+// Colours validated on 02/01 (lanterns and flowers only), docs/tech/couleurs-p3.md.
+// Same luminance and (nearly) hue, purer: at least `k`, just past the sRGB edge
+// when 1.7 allows it. The negative components are Display P3 in extended sRGB.
+static inline float3 purer(float3 c, float k) {
+    float y = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float past = 1.08 * y / max(y - min(c.r, min(c.g, c.b)), 1.0e-4);
+    return y + (c - y) * clamp(max(k, past), 1.0, 1.7);
+}
+// Vivid petals only: white, cream, green and yellow-green come out unchanged.
+static inline float3 vivid(float3 c) {
+    float hi = max(c.r, max(c.g, c.b));
+    float s = (hi - min(c.r, min(c.g, c.b))) / max(hi, 1.0e-4);
+    float w = smoothstep(0.5, 0.75, s) * step(c.g, max(c.r, c.b));
+    return w > 0.0 ? mix(c, purer(c, 1.3), w) : c;
+}
+
 static float3 meadow_mix(float4 mid, float4 patch, float4 grain, float4 drifts, float4 dots, float dry) {
     half3 c = mix(half3(0.115, 0.230, 0.045), half3(0.285, 0.250, 0.098), half(dry));
     c *= 0.68h + half(mid.r) * 0.50h + (half(grain.g) - 0.5h) * 0.45h;
@@ -85,7 +101,7 @@ static float3 meadow_mix(float4 mid, float4 patch, float4 grain, float4 drifts, 
     // Drifts of small flowers, too far to be modelled.
     half drift = half(smoothstep(0.62, 0.74, drifts.g));
     half dot_ = half(smoothstep(0.70, 0.80, dots.b)) * drift * 0.6h;
-    half3 petal = patch.b > 0.5 ? half3(0.80, 0.78, 0.66) : half3(0.85, 0.60, 0.05);
+    half3 petal = patch.b > 0.5 ? half3(0.80, 0.78, 0.66) : half3(0.921, 0.596, -0.119);
     half3 grown = mix(c, petal, dot_ * 0.6h);
     return float3(mix(half3(dot(grown, half3(0.2126, 0.7152, 0.0722))), grown, 0.78h));
 }
@@ -502,7 +518,7 @@ fragment Surface ground_fragment(GroundOut in [[stage_in]], constant Uniforms &u
             float earth = smoothstep(0.60, 0.74, noise.sample(tiled, p / 4.1 + 0.27).g);
             albedo = mix(albedo, float3(0.165, 0.100, 0.050) * (0.6 + grain.a * 0.8), earth * close * 0.75);
             float petal = step(0.993, fract(r * 5.3)) * leaf * close;
-            albedo = mix(albedo, fract(r * 31.0) > 0.5 ? float3(0.90, 0.62, 0.66) : float3(0.92, 0.88, 0.70), petal);
+            albedo = mix(albedo, fract(r * 31.0) > 0.5 ? float3(1.025, 0.575, 0.640) : float3(0.92, 0.88, 0.70), petal);
         }
         float3 forest = mix(float3(0.060, 0.050, 0.022), float3(0.075, 0.125, 0.030), smoothstep(0.4, 0.65, mid.g));
         forest = mix(forest, float3(0.170, 0.085, 0.030), smoothstep(0.66, 0.80, fine.r));
@@ -1006,6 +1022,7 @@ static inline Surface plant_surface(PlantOut in, constant Uniforms &u, depth2d<f
         albedo = mix(albedo, float3(0.070, 0.135, 0.022), moss * 0.6);
         ao *= 0.40 + 0.60 * foot;
     }
+    if (in.species > 4.5 && in.species < 8.5) { albedo = vivid(albedo); }   // flowers (meadow.rs 5-8)
     float3 color = light(albedo, n, lit * (0.35 + 0.65 * ao), ao, u);
     float3 view = normalize(u.eye.xyz - in.world);
     float back = pow(saturate(dot(-view, u.sun.xyz) * 0.5 + 0.5), 3.0);
@@ -1100,7 +1117,7 @@ static float3 lamp_streaks(float3 world, float3 r, constant WaterFx &fx) {
         float3 d = r - normalize(lamp.xyz - world);
         glow += exp(-(dot(d.xz, d.xz) * 900.0 + d.y * d.y * 60.0));
     }
-    return float3(6.0, 3.1, 1.1) * glow;
+    return float3(7.839, 2.578, -0.149) * glow;
 }
 
 fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
@@ -1169,7 +1186,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant Uniforms &u [[
         if (inside > 0.0) {
             float3 pad = mix(float3(0.085, 0.230, 0.045), float3(0.210, 0.400, 0.070), length(q) / radius) * (0.8 + 1.1 * lit);
             if (fract(pick * 17.0) > 0.66 && length(q) < 0.09 * (0.75 + 0.25 * cos(angle * 7.0))) {
-                pad = mix(float3(1.0, 0.75, 0.15), float3(0.95, 0.55, 0.68), smoothstep(0.015, 0.04, length(q))) * (0.7 + 0.6 * lit);
+                pad = mix(float3(1.043, 0.744, 0.078), float3(1.053, 0.509, 0.686), smoothstep(0.015, 0.04, length(q))) * (0.7 + 0.6 * lit);
             }
             color = mix(color, pad * u.tintSky.rgb * 0.45, inside);
             alpha = mix(alpha, 1.0, inside);
@@ -1398,7 +1415,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
                            saturate(0.10 + 0.9 * fresnel + max(r.y, 0.0) * 0.25));
         // Dusk: every window is lit, some rooms brighter than others.
         float glow = noise.sample(tiled, (in.world.xz + in.world.y) / 11.0, level(0)).r;
-        color = mix(glass, float3(2.4, 1.30, 0.48) * (0.35 + glow * 1.1) + tint * warm * 0.3, 0.86);
+        color = mix(glass, float3(3.099, 1.106, -0.028) * (0.35 + glow * 1.1) + tint * warm * 0.3, 0.86);
         // The sun only glints where it reaches; looked up for glinting pixels only.
         float glint = pow(saturate(dot(r, sun)), 60.0);
         if (glint > 0.004 && in.indoor < 0.5) { color += float3(2.6, 1.6, 0.9) * u.tintSun.rgb * glint * shadow_at(in.world, n, u, near, far); }
@@ -1408,7 +1425,7 @@ static Surface village_surface(VillageOut in, constant Uniforms &u, depth2d<floa
         color *= clamp(1.0 + (g / 0.49 - 1.0) * 1.3, 0.75, 1.25);
     } else if (layer > 50.0) {       // lanterns, jars
         bool flame = tint.r > 0.2 && tint.r > tint.b * 1.2;
-        color = flame ? tint * 3.4 + float3(0.55, 0.26, 0.06) : tint * 0.3;
+        color = flame ? purer(tint * 3.4 + float3(0.55, 0.26, 0.06), 1.4) : tint * 0.3;
     } else {
         uint slice = uint(layer);
         // Bare soil (8) and lawn (13). The layer is flat, so this branch is the
@@ -1583,6 +1600,9 @@ fragment Surface village_leaf_fragment(VillageOut in [[stage_in]], constant Unif
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
     if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
+    // Atlas of 4x4 (art/village/kit.py, `cell`): row 1 holds the flower cards,
+    // cells 8 and 9 the modelled petals and hearts. Cloth lies elsewhere.
+    if ((in.uv.y > 0.25 && in.uv.y < 0.5) || (in.uv.x < 0.5 && in.uv.y > 0.5 && in.uv.y < 0.75)) { base = vivid(base); }
     float3 n = normalize(float3(in.normal));
     float3 view = normalize(u.eye.xyz - in.world);
     float lit = in.indoor > 0.5 ? 0.0 : sun_on(in.world, u.sun.xyz, u, near, far, moving, noise);
@@ -1685,6 +1705,7 @@ struct NatureOut {
     float4 color;    // linear tint, occlusion
     uint layer [[flat]];
     float fade [[flat]];
+    float flowers [[flat]];   // 1: a kit in bloom (Nature.swift)
     float3 current;
     float3 previous;
 };
@@ -1713,6 +1734,7 @@ vertex NatureOut nature_vertex(uint id [[vertex_id]], uint instance [[instance_i
     o.color = float4(c.rgb * c.rgb * shade, c.a);
     o.layer = in.extra[0];
     o.fade = p.info.z;
+    o.flowers = box.low.w;
     o.position = u.viewProjection * float4(world, 1);
     o.current = (u.current * float4(world, 1)).xyw;
     o.previous = (u.previous * float4(before, 1)).xyw;
@@ -1769,6 +1791,7 @@ fragment Surface nature_leaf_fragment(NATURE_INPUTS) {
     float alpha = saturate((tex.a - 0.45) / max(fwidth(tex.a), 1e-4) + 0.5);
     if (alpha < (coverage ? 0.05 : 0.5) || faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away(in.world, u, in.position.xy)) { discard_fragment(); }
     float3 base = tex.rgb * float3(in.color.rgb);
+    if (in.flowers > 0.5) { base = vivid(base); }
     float3 n = normalize(float3(in.normal));
     float3 facing = normalize(n + float3(0, 0.6, 0));
     float3 view = normalize(u.eye.xyz - in.world);
