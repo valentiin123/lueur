@@ -1038,7 +1038,7 @@ public final class Renderer {
         if scanned != nil {
             // Before everything it hides, and without any test per pixel.
             cull(e, true)
-            e.setRenderPipelineState(f.uniforms.cut.3 > 0 ? set.natureFade : set.natureSolid)
+            e.setRenderPipelineState(cutOpen ? set.natureFade : set.natureSolid)
             drawScanned(e, props, foliage: false, faded: false, textured: true)
             cull(e, false)
         }

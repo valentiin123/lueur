@@ -359,7 +359,8 @@ fn the_village_fragments_cut_what_the_robot_forgives() {
         assert!(body.contains("|| cut_away(in.world, u, in.position.xy)) { discard_fragment(); }"), "{name} hides the walker");
     }
     assert!(shader.contains("if (cut && (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away("), "plants hide the walker");
-    assert!(renderer.contains("cut.3 > 0 ? set.natureFade : set.natureSolid"), "rocks are drawn solid over the walker");
+    assert!(renderer.contains("let cutOpen = f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0\n"), "an open room is not an open view");
+    assert!(renderer.contains("cutOpen ? set.natureFade : set.natureSolid"), "rocks are drawn solid over the walker or an open room");
     assert!(renderer.contains("!mesh.holes && f.uniforms.cut.3 <= 0"), "plants are drawn solid over the walker");
     // A room opens without the sight line being cut (`cut.3` stays at zero).
     assert!(renderer.contains("!mesh.holes && f.uniforms.cut.3 <= 0 && f.uniforms.room.2.2 <= 0"), "plants are drawn solid over an open room");
