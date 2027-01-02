@@ -341,6 +341,8 @@ const DETAIL_LAYER: u32 = 2;
 /// below which they grow back. The kit was budgeted for 450 000.
 const NATURE_HIGH: u32 = 420_000;
 const NATURE_LOW: u32 = 340_000;
+/// Metres the wind may carry a scanned leaf out of its box.
+const SWAY: f32 = 0.2;
 
 fn cell_size(layer: u32) -> f32 {
     if layer == DETAIL_LAYER { nature::DETAIL_CELL } else { PROP_CELL[layer as usize] }
@@ -506,7 +508,7 @@ struct SpeciesInfo {
     /// Horizontal reach of the geometry from its origin, which the sphere
     /// holds. Scanned kits declare a `radius` that is only half their width.
     reach: f32,
-    /// Box of the mesh of each level, procedural species only.
+    /// Box of the mesh of each level; of all its mesh levels for a scanned kit.
     boxes: [[V3; 2]; 4],
 }
 
@@ -632,7 +634,7 @@ impl Planner {
             for (lod, v) in k.vertices.iter().enumerate().take(k.meshes as usize) {
                 vertices[lod] = *v;
             }
-            self.species.push(SpeciesInfo { triangles, vertices, height: k.height, radius: k.radius, reach: k.reach, boxes: [[[0.0; 3]; 2]; 4] });
+            self.species.push(SpeciesInfo { triangles, vertices, height: k.height, radius: k.radius, reach: k.reach, boxes: [[k.low, k.high]; 4] });
         }
         self.kits = kits.to_vec();
         self.pools = nature::pools(kits);
@@ -956,6 +958,14 @@ impl Planner {
             if meets(view, frustum, plant) {
                 // The second half of `main`: drawn with discard.
                 let side = if cuttable && self.cutting.reaches(plant.centre, radius) { main.len() / 2 } else { 0 };
+                // The sphere of a long or flat model is mostly empty: where the
+                // view only cuts its cell, its meshes are asked with their box.
+                let meshes = if kit && view != IN {
+                    let ends = info.boxes[0];
+                    if frustum.oriented(&p.rows, ends[0], ends[1], SWAY) { 0 } else { self.kits[(s - SPECIES) as usize].meshes }
+                } else {
+                    0
+                };
                 if kit {
                     // The plant that stood there, at the same distance.
                     if let Some(old) = old {
@@ -973,6 +983,11 @@ impl Planner {
                         };
                         sums.added_vertices += self.species[drawn_as as usize].vertices[level as usize] as f32;
                         sums.added_triangles += self.species[drawn_as as usize].triangles[level as usize] as f32;
+                    }
+                    // Outside its box: not a mesh. Impostors and the old rock
+                    // stand-in reach further and keep the sphere.
+                    if lod < meshes {
+                        continue;
                     }
                     let mut drawn = leaving(*p, share, rule.soft < 0.8 && lod as usize + 1 == rule.limits.1);
                     match old.filter(|_| rock && kit && lod == 3) {
@@ -1455,7 +1470,11 @@ pub(super) mod tests {
                 let mut v = p.split(',').map(|x| x.parse().unwrap());
                 std::array::from_fn(|_| v.next().unwrap())
             }).collect();
-            (name, Kit { height, radius, reach, ..kits()[0] }, points)
+            let points: Vec<V3> = points;
+            // The extremes along both axes and up and down are among the points.
+            let low = std::array::from_fn(|k| points.iter().fold(f32::MAX, |m, p| m.min(p[k])));
+            let high = std::array::from_fn(|k| points.iter().fold(f32::MIN, |m, p| m.max(p[k])));
+            (name, Kit { height, radius, reach, low, high, ..kits()[0] }, points)
         }).collect()
     }
 
@@ -1492,6 +1511,69 @@ pub(super) mod tests {
         let from = [tip[0] - 5.0 * tip[2] / flat, tip[1], tip[2] + 5.0 * tip[0] / flat];
         let view = Frustum::new(&mul(&orthographic(0.5, 0.1, 20.0), &look_at(from, tip)));
         assert!(view.sphere(centre, radius), "the end of the trunk is culled on screen");
+    }
+
+    /// A scanned vertex in view is never dropped by the box, whatever the turn
+    /// of the model; beside a long trunk, the box drops what its sphere keeps.
+    #[test]
+    fn the_box_of_a_kit_holds_what_it_draws() {
+        let placed = |yaw: f32| {
+            let (s, c) = yaw.sin_cos();
+            [[1.2 * c, 0.0, 1.2 * s, 7.0], [0.0, 1.2, 0.0, 1.0], [-1.2 * s, 0.0, 1.2 * c, -3.0]]
+        };
+        // A view 2 cm wide looking down `axis` at `at`.
+        let view = |at: V3, axis: V3| {
+            let from = std::array::from_fn(|k| at[k] - 5.0 * axis[k]);
+            Frustum::new(&mul(&orthographic(0.01, 0.1, 20.0), &look_at(from, at)))
+        };
+        let all = extremes();
+        for (name, kit, points) in &all {
+            for n in 0..8 {
+                let rows = placed(n as f32 * 0.8);
+                for v in points {
+                    let at: V3 = std::array::from_fn(|k| (0..3).map(|j| rows[k][j] * v[j]).sum::<f32>() + rows[k][3]);
+                    for axis in [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.6, -0.8, 0.0]] {
+                        assert!(view(at, axis).oriented(&rows, kit.low, kit.high, SWAY), "{name}: {v:?} in view, dropped");
+                    }
+                }
+            }
+        }
+        let (_, trunk, _) = all.into_iter().find(|k| k.0 == "dead_tree_trunk_02_0").unwrap();
+        let rows = placed(0.0);
+        let (centre, radius) = sphere_of(trunk);
+        let beside = [7.0 + centre[0], 1.0 + 1.2 * trunk.high[1] + SWAY + 0.3, -3.0];
+        let narrow = view(beside, [1.0, 0.0, 0.0]);
+        assert!(narrow.sphere([7.0, 1.0 + 1.2 * centre[1], -3.0], 1.2 * radius));
+        assert!(!narrow.oriented(&rows, trunk.low, trunk.high, SWAY));
+    }
+
+    #[test]
+    fn no_scanned_mesh_is_drawn_with_its_box_out_of_view() {
+        let ground = W.height(0.0, 0.0);
+        let mut planner = Planner::new();
+        planner.set_kits(&kits());
+        let projection = perspective_reversed(0.9, 2.16, 0.2, 5000.0);
+        let light = |half| mul(&orthographic(half, 1.0, 900.0), &look_at([-300.0, 200.0, 40.0], [0.0; 3]));
+        let mut seen = 0;
+        for n in 0..12u32 {
+            let (s, c) = (n as f32 * 0.52).sin_cos();
+            let eye = [-s * 5.0, ground + 2.4, c * 5.0];
+            let vp = mul(&projection, &look_at(eye, [0.0, ground + 1.0, 0.0]));
+            let mut out = Plan::default();
+            planner.plan(&W, &mut out, 2, eye, &vp, &light(30.0), &light(180.0), &light(30.0), true);
+            let frustum = Frustum::new(&vp);
+            for d in out.props.iter().filter(|d| d.species >= SPECIES) {
+                let kit = planner.kits[(d.species - SPECIES) as usize];
+                if d.lod & 3 >= kit.meshes {
+                    continue;
+                }
+                for p in &out.instances[d.first as usize..(d.first + d.count) as usize] {
+                    assert!(frustum.oriented(&p.rows, kit.low, kit.high, SWAY), "view {n}: species {}", d.species);
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
     }
 
     #[test]
@@ -1932,6 +2014,8 @@ pub(super) mod tests {
     pub(super) fn kits() -> Vec<Kit> {
         let row = |class, meshes, impostor, triangles: [u32; 3], distances: [f32; 2], far, height, radius| Kit {
             reach: radius,
+            low: [-radius, 0.0, -radius],
+            high: [radius, height, radius],
             class, meshes, impostor, triangles, vertices: triangles.map(|t| t * 17 / 10), distances, far, height, radius };
         use crate::world::nature::*;
         vec![

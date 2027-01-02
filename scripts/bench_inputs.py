@@ -25,4 +25,7 @@ with open(Path(sys.argv[2]) / "kits.txt", "w") as out:
                near[0], near[min(1, len(near) - 1)], k["far"], k["height"], k["radius"], *vertices,
                # Packs cooked before `reach`: a bound on it.
                k.get("reach", 2 * 2 ** 0.5 * k["radius"])]
+        parts = [header["meshes"][level[p]] for level in k["lods"] for p in ("opaque", "foliage") if level[p] >= 0]
+        row += [min(m["low"][a] for m in parts) for a in range(3)]
+        row += [max(m["low"][a] + m["size"][a] for m in parts) for a in range(3)]
         out.write(" ".join(map(str, row)) + "\n")

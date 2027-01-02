@@ -125,6 +125,20 @@ impl Frustum {
         self.distances(c).iter().fold(true, |all, &d| all & (d > -r))
     }
 
+    /// Whether the box `low`..`high` of a model placed by `rows`, widened by
+    /// `pad` metres, is on the inner side of every plane: never false for a box
+    /// that meets the frustum.
+    pub fn oriented(&self, rows: &[[f32; 4]; 3], low: V3, high: V3, pad: f32) -> bool {
+        let mid: V3 = std::array::from_fn(|k| (low[k] + high[k]) * 0.5);
+        let half: V3 = std::array::from_fn(|k| (high[k] - low[k]) * 0.5);
+        let centre = std::array::from_fn(|k| rows[k][0] * mid[0] + rows[k][1] * mid[1] + rows[k][2] * mid[2] + rows[k][3]);
+        let distances = self.distances(centre);
+        (0..8).fold(true, |all, p| {
+            let across: f32 = (0..3).map(|i| half[i] * (self.x[p] * rows[0][i] + self.y[p] * rows[1][i] + self.z[p] * rows[2][i]).abs()).sum();
+            all & (distances[p] + across > -pad)
+        })
+    }
+
     /// 0 when the sphere is outside, 1 once its centre is inside, continuous
     /// in between: for what is counted, not for what is drawn.
     #[inline]

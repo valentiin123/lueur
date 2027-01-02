@@ -44,6 +44,9 @@ pub struct Kit {
     pub radius: f32,
     /// Farthest the geometry goes from its origin, horizontally (cook).
     pub reach: f32,
+    /// Box of the geometry of its mesh levels, from its origin (cook).
+    pub low: [f32; 3],
+    pub high: [f32; 3],
 }
 
 /// Side of a detail cell and how far they are loaded.
@@ -150,7 +153,7 @@ mod tests {
     use super::*;
 
     pub fn kit(class: u32) -> Kit {
-        Kit { class, meshes: 2, impostor: 0, triangles: [600, 200, 0], vertices: [1000, 340, 0], distances: [9.0, 20.0], far: 40.0, height: 0.2, radius: 0.15, reach: 0.15 }
+        Kit { class, meshes: 2, impostor: 0, triangles: [600, 200, 0], vertices: [1000, 340, 0], distances: [9.0, 20.0], far: 40.0, height: 0.2, radius: 0.15, reach: 0.15, low: [-0.15, 0.0, -0.15], high: [0.15, 0.2, 0.15] }
     }
 
     #[test]

@@ -327,3 +327,9 @@ Mesuré (12 vues, pièce seule, ligne seule, les deux ; somme des instances visi
 ### Relecture (relecture/decoupe-029)
 
 Cuisson réelle (84 kits, `reach` présent, extrêmes identiques au fichier de test). Triangles scannés après 900 images, 8 vues, kits réels, avant (ec83a76) → après : de +0,05 à +2,7 % sauf `loin`, 422 288 → 462 599 avec `nature_k` déjà au plancher 0,6 (+9,6 %, au-dessus des 450 000 prévus pour le kit). Swift non compilé, image non comparée.
+
+### Boîte des kits hors champ (relecture/decoupe-029)
+
+Algorithme : dans une cellule que la vue coupe, un maillage scanné qui passe le test de sphère est aussi testé avec sa boîte orientée (union des boîtes de ses niveaux, lue dans le pack, élargie de 0,2 m pour le vent). Coût : une fois par instance concernée, 5 plans distincts × 3 axes, sans allocation. Les imposteurs et l'ancien rocher de remplacement gardent la sphère, les ombres et la découpe aussi. Écarté : sphère recentrée (toujours vide autour d'un modèle long ou plat).
+
+Vue `loin`, kits réels, 900 images : 422 288 (ec83a76) → 462 599 (sphère agrandie) → **419 326** (boîte), sous les 450 000. Sur les 40 311 triangles de surplus, 40 287 n'avaient aucun triangle dans le champ et 24 étaient à dessiner. Village de mesure : `village-029.nvil` d'un autre agent. Swift non compilé, image non comparée, gain GPU non mesuré.

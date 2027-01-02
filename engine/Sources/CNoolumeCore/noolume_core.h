@@ -107,7 +107,7 @@ uint32_t noolume_sample(NoolumeGame *game, NoolumeSample sample, NoolumeHitch hi
 void noolume_run(NoolumeGame *game, uint32_t kind);
 typedef struct {
     uint32_t cls, meshes, impostor, triangles[3], vertices[3];
-    float distances[2], far_end, height, radius, reach;
+    float distances[2], far_end, height, radius, reach, low[3], high[3];
 } NoolumeKit;
 void noolume_set_kits(NoolumeGame *game, const NoolumeKit *kits, uint32_t count);
 void noolume_set_nature(NoolumeGame *game, uint32_t on);

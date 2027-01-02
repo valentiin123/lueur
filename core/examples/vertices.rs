@@ -46,6 +46,8 @@ fn read_kits(dir: &str) -> Vec<Kit> {
                 height: v[9],
                 radius: v[10],
                 reach: v.get(14).copied().unwrap_or(v[10] * 2.0 * std::f32::consts::SQRT_2),
+                low: [v[15], v[16], v[17]],
+                high: [v[18], v[19], v[20]],
                 vertices: [v[11] as u32, v[12] as u32, v[13] as u32],
             }
         })
