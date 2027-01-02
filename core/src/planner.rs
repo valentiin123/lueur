@@ -114,6 +114,9 @@ pub const SMALL_END: f32 = 92.0;
 /// because trees and houses are no longer cut by distance.
 const GRASS_FLOOR: [u32; 3] = [60_000, 230_000, 340_000];
 
+/// Most that `Planner::scenery` moves in a frame: about two seconds from one
+/// end to the other at 60 frames a second.
+const SCENERY_STEP: [f32; 3] = [0.004, 0.002, 1.0 / 64.0];
 /// Metres a frame the reach of the grass moves after a change of tier.
 const REACH_STEP: f32 = 0.2;
 
@@ -208,7 +211,8 @@ struct Cull<'a> {
     volumes: [&'a Frustum; 4],
     eye: V3,
     k: f32,
-    tier: usize,
+    /// Share of pixels of a plant by the lowest tier that keeps it.
+    bloom: [f32; 4],
     update_far: bool,
 }
 
@@ -226,7 +230,7 @@ struct Sums {
 /// Everything the plant lists depend on. Same key, same lists.
 #[derive(Clone, Copy, PartialEq)]
 struct ViewKey {
-    bits: [u32; 53],
+    bits: [u32; 54],
     epoch: u64,
 }
 
@@ -434,6 +438,11 @@ struct SpeciesInfo {
 }
 
 pub struct Planner {
+    /// Distance factors of the plants and of the village, and the tier the
+    /// flowers stand at: each moving towards the chosen tier.
+    scenery: [f32; 3],
+    /// Cells were left for a later frame.
+    short: bool,
     /// Tests: see `plan`.
     pub hold: bool,
     held: Option<V3>,
@@ -540,7 +549,7 @@ impl Planner {
             every_cell: false,
             #[cfg(test)]
             every_caster: false,
-            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, grass_reach: 0.0, fresh_share: true, provisional_share: false, built: 0, lean: false, ahead: Default::default(), late: 0 }
+            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, grass_reach: 0.0, fresh_share: true, provisional_share: false, built: 0, lean: false, ahead: Default::default(), late: 0, scenery: [0.0; 3], short: false }
     }
 
     /// Registers the scanned kits and draws them from the next plan on.
@@ -697,6 +706,7 @@ impl Planner {
         // threads; while walking only a few cells are built per frame.
         missing.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !self.complete {
+            self.short |= missing.len() > CELLS_PER_FRAME;
             missing.truncate(CELLS_PER_FRAME);
         }
         let (species, kits, pools, scanned) = (&self.species[..], &self.kits[..], &self.pools, self.nature);
@@ -737,7 +747,7 @@ impl Planner {
     /// cascades. O(cells) to sort them into outside, inside and cut, then one
     /// sphere test per plant and per volume that cuts its cell; per-species
     /// distances are computed once per frame. No allocation once warm.
-    fn plants(&mut self, plan: &mut Plan, tier: usize, k: f32, eye: V3, volumes: [&Frustum; 4], update_far: bool) {
+    fn plants(&mut self, plan: &mut Plan, bloom: f32, k: f32, eye: V3, volumes: [&Frustum; 4], update_far: bool) {
         let [frustum, near_box, far_box, inner_box] = volumes;
         plan.instances.clear();
         plan.props.clear();
@@ -775,7 +785,8 @@ impl Planner {
         }
         far.resize_with(buckets, Vec::new);
         let mut sums = Sums::default();
-        let frame = Cull { rules: &rules, volumes, eye, k, tier, update_far };
+        let bloom = [1.0, bloom, bloom - 1.0, bloom - 2.0].map(|b| b.clamp(0.0, 1.0));
+        let frame = Cull { rules: &rules, volumes, eye, k, bloom, update_far };
         let mut green = 0;
         for (layer, around) in self.around.iter().enumerate() {
             for &(i, j) in &around.keys {
@@ -826,7 +837,7 @@ impl Planner {
     /// into it, the loop per plant runs short of registers.
     #[inline(never)]
     fn cull_cell(&self, cell: &Cell, frame: &Cull, main: &mut [Vec<Prop>], near: &mut [Vec<Prop>], far: &mut [Vec<Prop>], sums: &mut Sums) {
-        let &Cull { rules, volumes, eye, k, tier, update_far } = frame;
+        let &Cull { rules, volumes, eye, k, bloom, update_far } = frame;
         let [frustum, near_box, far_box, inner_box] = volumes;
         let class = |v: &Frustum| v.classify(cell.centre, cell.radius);
         let view = class(frustum);
@@ -847,7 +858,8 @@ impl Planner {
         let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
         let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
         for (index, plant) in cell.plants.iter().enumerate() {
-            if (plant.flags & TIER) as usize > tier {
+            let presence = bloom[(plant.flags & TIER) as usize];
+            if presence == 0.0 {
                 continue;
             }
             let s = u32::from(plant.species);
@@ -898,6 +910,7 @@ impl Planner {
                         sums.added_vertices += self.species[drawn_as as usize].vertices[level as usize] as f32;
                         sums.added_triangles += self.species[drawn_as as usize].triangles[level as usize] as f32;
                     }
+                    let share = share * presence;
                     let mut drawn = leaving(*p, share, rule.soft < 0.8 && lod as usize + 1 == rule.limits.1);
                     match old.filter(|_| rock && kit && lod == 3) {
                         Some(old) => {
@@ -993,7 +1006,16 @@ impl Planner {
         };
         self.held = Some(eye);
         let tier = tier.min(2) as usize;
-        let k = [0.54, 0.85, 1.0][tier];
+        // Plants and village glide to the tier, so that nothing steps.
+        let target = [[0.54, 0.85, 1.0][tier], [0.75, 0.9, 1.0][tier], tier as f32];
+        // The plant reach waits while more cells are due than a frame builds:
+        // a cell that came late would show its plants already in place.
+        let hold = std::mem::take(&mut self.short);
+        for (n, ((now, to), step)) in self.scenery.iter_mut().zip(target).zip(SCENERY_STEP).enumerate() {
+            let step = if self.fresh_share { f32::MAX } else if n == 0 && hold && to > *now { 0.0 } else { step };
+            *now += (to - *now).clamp(-step, step);
+        }
+        let [k, town, bloom] = self.scenery;
         let frustum = Frustum::new(view_projection);
         let (near_box, far_box) = (Frustum::new(near_light), Frustum::new(far_light));
         // `near_light` is the kept map, wider than what shows. `inner` is what
@@ -1068,11 +1090,11 @@ impl Planner {
         // Every frame, the loading one too: what the engine has is noted.
         self.prefetch_ground(world, eye, &plan.nodes);
 
-        let mut bits = [0; 53];
+        let mut bits = [0; 54];
         for (to, from) in bits.iter_mut().zip(eye.iter().chain(view_projection).chain(near_light).chain(inner)) {
             *to = from.to_bits();
         }
-        (bits[51], bits[52]) = (tier as u32, self.nature_k.to_bits());
+        (bits[51], bits[52], bits[53]) = (k.to_bits(), self.nature_k.to_bits(), bloom.to_bits());
         let key = ViewKey { bits, epoch: self.epoch };
         let far_key = far_light.map(f32::to_bits);
         let same = self.memo.view == Some(key) && plan.stamp == self.memo.stamp;
@@ -1087,7 +1109,7 @@ impl Planner {
                 plan.instances.extend_from_slice(&self.memo.far_instances);
             }
         } else {
-            self.plants(plan, tier, k, eye, [&frustum, &near_box, &far_box, &inner_box], update_far);
+            self.plants(plan, bloom, k, eye, [&frustum, &near_box, &far_box, &inner_box], update_far);
             // The far casters stay good while the view does not move.
             if !same {
                 self.memo.far = None;
@@ -1129,7 +1151,7 @@ impl Planner {
         plan.shadow_triangles += near_triangles + self.far_triangles;
 
         if let Some(site) = village::site() {
-            site.visible(eye, view_projection, [near_light, far_light], inner, plan.hero, [0.75, 0.9, 1.0][tier], self.lean, &mut plan.village);
+            site.visible(eye, view_projection, [near_light, far_light], inner, plan.hero, town, self.lean, &mut plan.village);
             plan.triangles += plan.village.triangles + plan.village.culled;
             culled += plan.village.culled;
             plan.shadow_triangles += plan.village.shadow_triangles;
