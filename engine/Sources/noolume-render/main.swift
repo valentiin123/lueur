@@ -25,6 +25,42 @@ func shot(_ r: Renderer, _ name: String, _ width: Int, _ height: Int, _ view: St
                  info.renderWidth, info.renderHeight, info.triangles, -start.timeIntervalSinceNow * 1000, gpu))
     try image.writePNG(to: out.appendingPathComponent("\(name).png"))
 }
+if ProcessInfo.processInfo.environment["NAGE_DIAG"] != nil {
+if ProcessInfo.processInfo.environment["NAGE_DIAG"] == "swim" {
+do {
+    let r = try renderer("mode = msaa\nrender_scale = 1")
+    let folder = out.appendingPathComponent("nage")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    _ = try r.still(width: 422, height: 196, at: (0, -48, Float.pi / 2, -0.2))
+    func play(_ frames: Int, forward: Float, dive: Float = 0, name: String) throws {
+        for i in 1...frames {
+            try autoreleasepool {
+                var input = FrameInput()
+                input.dt = 1.0 / 60
+                input.stick = SIMD2(0, forward)
+                input.dive = dive
+                let last = i == frames
+                let (image, info, _) = try r.render(width: last ? 1688 : 422, height: last ? 780 : 196, input: input)
+                if last {
+                    try image.writePNG(to: folder.appendingPathComponent("\(name).png"))
+                    print("nage \(name): swim \(info.swim)")
+                }
+            }
+        }
+    }
+    try play(360, forward: 1, name: "1-bord")
+    try play(420, forward: 1, name: "2-surface")
+}
+}
+do {
+    let r = try renderer("mode = msaa\nrender_scale = 1")
+    for (i, pose) in [(Float(0), Float(-48), Float.pi / 2, Float(-0.2)), (6, -48, Float.pi / 2, -0.35)].enumerated() {
+        let (image, _) = try r.still(width: 1688, height: 780, at: pose)
+        try image.writePNG(to: out.appendingPathComponent("still-\(i).png"))
+    }
+}
+exit(0)
+}
 
 // The launch image is wider than any screen: aspect fill then crops the sides,
 // exactly as the camera (fixed vertical field of view) does. Full resolution.

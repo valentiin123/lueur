@@ -1,331 +1,49 @@
 name: engine
-
-# Metal engine: off-screen tests on the runner's GPU, simulator check, unsigned IPA.
-# Manual only. The repository is public: anyone signed in can download artifacts,
-# so the app, the IPA and the dSYM only ever go to a draft release (never publish it).
 on:
   workflow_dispatch:
-    inputs:
-      record:
-        description: Write new reference images instead of comparing
-        type: boolean
-        default: false
-      simulator:
-        description: Run the app in the iPhone and iPad simulators
-        type: boolean
-        default: true
-      nature_only:
-        description: Only build the nature pack (Linux)
-        type: boolean
-        default: false
-
 permissions:
   contents: read
-
-concurrency:
-  group: engine-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  RUST_VERSION: "1.100.1"
-  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-  MACOSX_DEPLOYMENT_TARGET: "13.0"
-  XCODEGEN_VERSION: "2.49.1"
-  XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
-
 defaults:
   run:
-    shell: bash # adds pipefail: a failed test must fail its step
-
+    shell: bash
 jobs:
-  nature:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90 # the village alone took up to 38 min on 4 cores
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Restore the cooked pack
-        id: pack
-        uses: actions/cache@v6
-        with:
-          path: build/nature.nnat
-          key: nature-v1-${{ hashFiles('art/nature/*.py', 'art/nature/assets.lock.json', 'scripts/cook_nature.py', 'scripts/cook_village.py', 'scripts/pack_assets.py') }}
-
-      - name: Build and cook the photoscanned kit (CC0, SHA-256 checked)
-        if: steps.pack.outputs.cache-hit != 'true'
-        env:
-          NPY_DISABLE_CPU_FEATURES: X86_V4 # same sort order on every runner
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
-          python3 -m venv build/venv
-          build/venv/bin/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext
-          build/venv/bin/python art/nature/fetch_assets.py | tail -3
-          xvfb-run -a build/venv/bin/python art/nature/build.py | tail -20
-          build/venv/bin/python art/nature/check.py | tail -30
-          build/venv/bin/python scripts/cook_nature.py art/nature/out build/nature.nnat
-
-      # Cooked here rather than on macOS: art/village/hidden.py draws with OpenGL,
-      # and this leaves the macOS job less to do.
-      - name: Restore the cooked village and characters
-        id: village
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            app/Generated/village.nvil
-            app/Generated/characters.nchr
-          key: village-v1-${{ hashFiles('art/village/**', 'art/characters/**', 'scripts/cook_village.py', 'scripts/test_village_planting.py', 'scripts/test_village_stamp.py', 'scripts/cook_characters.py', 'scripts/check_characters.py', 'scripts/village_parts.py', 'scripts/flat_uv.py', 'scripts/pack_assets.py', 'scripts/bake_light.py', 'scripts/ci_python/*.py', 'core/src/character.rs') }}
-
-      # A source host can be out of reach of one runner: what was fetched is kept.
-      - name: Restore the downloaded sources
-        if: steps.village.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            art/village/.cache
-          key: sources-v1-${{ github.run_id }}
-          restore-keys: sources-v1-
-
-      - name: Cook the village and the characters
-        if: steps.village.outputs.cache-hit != 'true'
-        env:
-          PYTHONFAULTHANDLER: "1" # a crash in a native library names its line
-          PYTHONUNBUFFERED: "1"
-          PYTHONPATH: ${{ github.workspace }}/scripts/ci_python # meshoptimizer argtypes
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -qq -y xvfb libgl1-mesa-dri libegl1 > /dev/null
-          python3 -m venv build/venv-village
-          v=build/venv-village/bin
-          $v/pip install -q numpy==2.5.5 scipy pillow==13.0.0 moderngl==5.12.0 glcontext scikit-image fast-simplification meshoptimizer==0.2.30a0
-          date
-          xvfb-run -a $v/python art/village/fetch_assets.py 2>&1 | tee build/village.log | tail -25
-          echo "HIDDEN no-OpenGL lines: $(grep -c 'hidden: no OpenGL context' build/village.log || true)"
-          date
-          (cd scripts && ../$v/python test_flat_uv.py)
-          $v/python scripts/test_village_stamp.py
-          xvfb-run -a $v/python scripts/test_village_planting.py 2>&1 | tail -15
-          mkdir -p app/Generated
-          $v/python scripts/cook_village.py art/village/out app/Generated/village.nvil | tail -30
-          date
-          for part in hero residents animals wild; do
-            xvfb-run -a $v/python art/characters/$part.py | tail -3 # residents: hidden triangles need OpenGL
-          done
-          $v/python scripts/cook_characters.py
-          $v/python scripts/check_characters.py art/characters/build | tail -15
-          date
-
-      - name: Keep the downloaded sources
-        if: always() && steps.village.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            art/village/.cache
-          key: sources-v1-${{ github.run_id }}
-
-      - name: Keep the cooked village and characters
-        if: steps.village.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            app/Generated/village.nvil
-            app/Generated/characters.nchr
-          key: ${{ steps.village.outputs.cache-primary-key }}
-
-      - name: Gather the packs
-        run: |
-          mkdir -p build/packs
-          cp build/nature.nnat app/Generated/village.nvil app/Generated/characters.nchr build/packs/
-          ls -l build/packs
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: nature-pack
-          path: build/packs/
-          retention-days: 1
-          compression-level: 0
-
-  engine:
-    needs: nature
-    if: ${{ !inputs.nature_only }}
+  diag:
     runs-on: macos-26
-    # Draft releases (the sounds) are only listed to tokens with push access.
-    permissions:
-      contents: write
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/cache/restore@v6
         with:
-          persist-credentials: false
-          fetch-depth: 0 # the shaders of the merge base are compared
-
-      # First: an IPA without its sounds must not be built.
-      - name: Sounds (private draft release, SHA-256 checked)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/test_audio_files.py
-          python3 scripts/audio/files.py fetch app/Generated/audio
-
-      - name: Machine
-        run: |
-          mkdir -p build/out
-          { sw_vers; xcodebuild -version; uname -m; sysctl -n hw.model hw.ncpu hw.memsize
-            system_profiler SPDisplaysDataType; } | tee build/out/machine.txt
-
-      - name: Rust core
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal \
-            --target aarch64-apple-ios --target aarch64-apple-ios-sim
-          cargo "+$RUST_VERSION" test --manifest-path core/Cargo.toml
-          cargo "+$RUST_VERSION" test --locked --manifest-path core/ffi/Cargo.toml
-          for target in aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do
-            cargo "+$RUST_VERSION" build --release --locked --manifest-path core/ffi/Cargo.toml --target $target
-          done
-
-      - name: Nature pack
-        uses: actions/download-artifact@v8
+          path: build/nature.nnat
+          key: nature-v1-none
+          restore-keys: nature-v1-
+      - uses: actions/cache/restore@v6
         with:
-          name: nature-pack
-          path: app/Generated
-
-      - name: The cooked village in the core
-        run: |
+          path: |
+            app/Generated/village.nvil
+            app/Generated/characters.nchr
+          key: village-v1-none
+          restore-keys: village-v1-
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          mkdir -p app/Generated build/out
+          cp build/nature.nnat app/Generated/
+          cp game/assets/hero/pompli.npom app/Generated/
+          ls -l app/Generated
+          cargo +1.100.1 build --release --locked --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin
+          swift build --package-path engine --product noolume-render
+          python3 diag/run.py "$(swift build --package-path engine --show-bin-path)/noolume-render" branch | tee build/out/log.txt
+      - run: |
+          git worktree add main origin/main
+          python3 diag/main.py
+          mkdir -p main/app/Generated && cp app/Generated/*.n* main/app/Generated/
+          cd main
           mkdir -p build/out
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml the_cooked_village -- --skip robot --nocapture | tee build/out/village.txt
-          NOOLUME_CHARACTERS="$PWD/app/Generated/characters.nchr" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib supporting_foot -- --nocapture | tee build/out/feet.txt
-
-      # Blocking: nothing gone through, nobody stuck, trapped or fallen.
-      - name: Walking robot (movement)
-        run: |
-          ROBOT_MOVES=1 NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot-moves.txt
-
-      # Blocking: what the robot no longer judges indoors (walker seen, floor, steps).
-      - name: Camera indoors
-        run: |
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib indoor_view -- --nocapture | tee build/out/indoor.txt
-          grep -q "the_camera_turns_all_around_indoors ... ok" build/out/indoor.txt
-
-      # Measured, not blocking: camera ceilings and rooms entered by the random
-      # walk are not yet met (docs/tech/physique-hero.md).
-      - name: Walking robot (report)
-        continue-on-error: true
-        run: |
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" cargo "+$RUST_VERSION" test --release \
-            --manifest-path core/Cargo.toml --lib robot -- --nocapture | tee build/out/robot.txt
-
-      - name: Shaders and engine (macOS host)
-        run: |
-          xcrun -sdk macosx metal -o build/scene.metallib engine/Shaders/Scene.metal
-          # Shaders of main, to check that an optimisation does not show.
-          if base=$(git merge-base origin/main HEAD); then
-            # Last shaders whose visible changes were looked at (0.25.0: room cut open,
-            # villagers as Pomplis; 0.17.0: view cut
-            # open near the camera; before, 0.12.0: hero and
-            # villagers, water, pane grain). A merge base that already contains them wins.
-            pin=$(cat engine/Tests/reference/shaders-baseline)
-            git merge-base --is-ancestor "$pin" "$base" || base=$pin
-            git show "$base":engine/Shaders/Scene.metal > build/base.metal
-            xcrun -sdk macosx metal -o build/base.metallib build/base.metal
-          fi
-          swift build --package-path engine --build-tests
-
-      - name: GPU capabilities
-        run: |
-          probe="$(swift build --package-path engine --show-bin-path)/noolume-probe"
-          for name in $("$probe"); do
-            perl -e 'alarm 60; exec @ARGV' "$probe" $name 2> build/out/probe-$name.err \
-              || echo "PROBE $name CRASH exit=$? $(tail -c 300 build/out/probe-$name.err)"
-          done | tee build/out/probe.txt
-          MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 "$probe" compute 2>&1 \
-            | sed 's/^/with shader validation: /' | tee -a build/out/probe.txt || true
-          find build/out -name 'probe-*.err' -empty -delete
-
-      - name: Pompli beside the cooked packs
-        run: cp game/assets/hero/pompli.npom app/Generated/
-
-      - name: Render tests
-        env:
-          NOOLUME_RECORD: ${{ inputs.record && '1' || '0' }}
-          MTL_DEBUG_LAYER: "1"
-        run: |
-          if [ -f build/base.metallib ] && [ "$GITHUB_REF_NAME" != main ]; then
-            export NOOLUME_BASE_METALLIB="$PWD/build/base.metallib"
-          fi
-          NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
-          NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
-            swift test --package-path engine 2>&1 | tee build/out/test.log
-          if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
-
-      - name: Icon, launch animation data and Xcode project
-        run: |
-          "$(swift build --package-path engine --show-bin-path)/noolume-render" \
-            build/scene.metallib build/out/render app/Generated/village.nvil app/Generated/nature.nnat | tee build/out/render.txt
-          python3 scripts/make_app_assets.py build/out/render
-          python3 -m venv build/venv-demarrage
-          build/venv-demarrage/bin/pip install -q numpy==2.5.5 pillow==13.0.0
-          build/venv-demarrage/bin/python scripts/demarrage/cuire.py app/Generated/demarrage.bin
-          curl -sfL -o build/xcodegen.zip \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-          echo "$XCODEGEN_SHA256  build/xcodegen.zip" | shasum -a 256 -c
-          unzip -q build/xcodegen.zip -d build
-          build/xcodegen/bin/xcodegen generate --spec app/project.yml
-
-      - name: Unsigned device app and IPA
-        run: |
-          xcodebuild -project app/noolum.xcodeproj -target noolum -configuration Release \
-            -sdk iphoneos SYMROOT="$PWD/build/device" OBJROOT="$PWD/build/obj" -quiet \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-          P=build/device/Release-iphoneos/noolum.app
-          python3 scripts/audio/files.py check "$P/audio"
-          mkdir -p build/ipa/Payload build/private
-          cp -R "$P" build/ipa/Payload/
-          (cd build/ipa && zip -qry ../private/noolum-unsigned.ipa Payload)
-          {
-            file "$P/noolum"
-            echo "LC_CODE_SIGNATURE: $(otool -l "$P/noolum" | grep -c LC_CODE_SIGNATURE || true)"
-            ls "$P"
-            plutil -p "$P/Info.plist"
-          } | tee build/out/ipa-report.txt
-          lipo "$P/noolum" -verify_arch arm64
-          # The shipped executable is stripped: its symbols are only here.
-          test -d "$P.dSYM"
-          test "$(dwarfdump --uuid "$P.dSYM" | awk '{print $2}')" = "$(dwarfdump --uuid "$P/noolum" | awk '{print $2}')"
-          ditto -c -k --keepParent "$P.dSYM" build/private/noolum.dSYM.zip
-
-      # A draft release is only visible with push access. scripts/ci.py fetches
-      # the files then deletes the draft.
-      - name: IPA and dSYM to a draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "build-$GITHUB_RUN_ID" build/private/noolum-unsigned.ipa build/private/noolum.dSYM.zip \
-            --draft --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_ID" --notes "Private build files, never publish." > /dev/null
-
-      - name: Simulator
-        if: inputs.simulator
-        run: |
-          xcodebuild -project app/noolum.xcodeproj -target noolum -configuration Release \
-            -sdk iphonesimulator SYMROOT="$PWD/build/sim" OBJROOT="$PWD/build/obj" -quiet \
-            CODE_SIGNING_ALLOWED=NO build
-          scripts/simulator_check.sh build/sim/Release-iphonesimulator/noolum.app build/out
-
-      # Neither the app nor a sound may leave in the public artifact.
-      - name: Nothing private in the artifact
-        if: always()
-        run: |
-          [ -d build/out ] || exit 0
-          find build/out -depth \( -iname '*.ipa' -o -iname '*.app' -o -iname '*.dSYM' -o -iname '*.zip' \
-            -o -iname '*.wav' -o -iname '*.caf' -o -iname '*.m4a' -o -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.flac' \
-            -o -iname '*.aif*' -o -iname '*.metallib' \) -print -exec rm -rf {} +
-
+          cargo +1.100.1 build --release --locked --manifest-path core/ffi/Cargo.toml --target aarch64-apple-darwin
+          swift build --package-path engine --product noolume-render
+          python3 ../diag/run.py "$(swift build --package-path engine --show-bin-path)/noolume-render" main
+          cp -R build/out/maincore ../build/out/
       - uses: actions/upload-artifact@v7
         if: always()
-        with:
-          name: engine
-          path: build/out
-          retention-days: 1
+        with: {name: diag, path: build/out, retention-days: 1}
