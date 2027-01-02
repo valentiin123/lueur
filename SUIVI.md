@@ -82,7 +82,7 @@
 | Code de la feuille de route : objectifs retirés, posture, maisons, collisions, eau et roue, herbe, jour et nuit, ombres, nage, visibilité | lancé : deleg_34094318 (branches code/*), un seul intégrateur ensuite | 10 agents |
 | Bruitages refaits (05-son/v2/bruitages, 147 fichiers) | vérifiés par mesures, non écoutés ; à écouter par Valentin, puis intégration | Valentin |
 | Accessoires retravaillés (08-creations/accessoires) : présentés ; foulard de Houpin raté, deux options (balai ou foulard) | deleg_ee3c28c8 ; intégration après son choix | 1 agent |
-| Couleurs P3 sur toute la gamme et HDR10 | réparés sur code/hdr-029 (7984ff8), 16 tests Metal réussis en CI, non fusionnés ; densité d herbe modifiée : relecture deleg_ad2d293a ; couleurs P3 proposées, accord de Valentin attendu ; pour la 0.29 | 1 agent |
+| Couleurs P3 sur toute la gamme et HDR10 | code/hdr-029 (7984ff8) relu, livrable ; 5 fichiers en conflit avec release/029-moteur ; 8 commits diag à regrouper ; couleurs P3 proposées, accord de Valentin attendu ; pour la 0.29 | intégrateur |
 | Bruitages bien trop forts par rapport à la musique | mixage : deleg_0082a003 ; transmis à la musique | 2 agents |
 | Audits du 01/01 rendus (07-etudes) ; suite : intérieurs, caméra, CPU, README ; moulin à vent ajouté à l agent de l eau ; musique du soir à brancher sur l heure | lancé : deleg_42976c1f ; grimpe et tables après posture et collisions | 4 agents |
 | Houpin : foulard noué ou balai présentés (08-creations/accessoires/houpin-options.png) | attend le choix de Valentin | Valentin |
@@ -115,3 +115,4 @@
 | Intérieurs (code/interieurs 45410dd) : causes établies ; refreeze --prove échoue à cause du changement voulu de code/maisons (référence à changer par l intégrateur) ; le rouet de h_mill disparaît avec release/028-monde | à réunir après ou avec 028-monde, puis construction complète et robot | intégrateur |
 | Nage (release/028-jeu 626777f) : pièce 26 confirmée accessible ; pièces 25 et 32 à prouver par rejeu | rejeu et robot : deleg_27269f71 ; hors 0.28 | 1 agent |
 | Nom en minuscules partout : noolum (demande du 02/01) | fait dans main (6b5028b), Swift non compilé ; à vérifier à la prochaine compilation (noolum.app) | intégrateur |
+| Herbe : saut de densité au changement de niveau de qualité (jusqu à 0,268), à rendre progressif | lancé : deleg_b09ba042 (fix/herbe-palier) ; pour la 0.29 | 1 agent |
