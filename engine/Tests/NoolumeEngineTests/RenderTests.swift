@@ -63,8 +63,8 @@ final class RenderTests: XCTestCase {
             throw XCTSkip("baseline library without a new shader: \(error)")
         }
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        for (label, settings, temporal) in [("msaa", "mode = msaa\nrender_scale = 1", false),
-                                            ("temporal", "mode = temporal\nrender_scale = 1", true)] {
+        for (label, settings, temporal) in [("msaa", "mode = msaa\nrender_scale = 1\nday_minutes = 0", false),
+                                            ("temporal", "mode = temporal\nrender_scale = 1\nday_minutes = 0", true)] {
             for (view, at) in Renderer.views.sorted(by: { $0.key < $1.key }) {
                 func picture(_ library: String?) throws -> Image {
                     let renderer = try makeRenderer(settings, library: library)

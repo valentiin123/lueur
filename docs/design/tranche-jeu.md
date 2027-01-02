@@ -2,6 +2,8 @@
 
 # Première tranche de jeu : les lueurs du soir
 
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné : les passages qui s'y rapportent ne s'appliquent plus. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
+
 Écrit avant le code. Proposition, jamais essayée sur iPhone. Revue après le retour du 27/12 : `jeu-v2.md` prime (récompense, première minute, dessin).
 
 ## But et boucle

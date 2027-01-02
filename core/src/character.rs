@@ -45,6 +45,10 @@ const FUR_FULL: f32 = 3.0;
 const STRAND: u32 = 9;
 /// Flag of a fur part, as cooked by `scripts/cook_characters.py`.
 const FUR: u32 = 4;
+/// Out of view, its shadow not: drawn into the shadow map alone.
+const SHADOW_ONLY: u32 = 8;
+/// Longest shadow that keeps an unseen caster posed, metres.
+pub(crate) const SHADOW_REACH: f32 = 6.0;
 
 /// Indices to draw of an inhabitant's coat, `distance` from the eye.
 fn fur_indices(count: u32, distance: f32) -> u32 {
@@ -622,6 +626,8 @@ pub struct Cast {
     /// Set when the villagers are Pomplis (`villagers.rs`): the creatures cooked
     /// in an older file are neither drawn nor in the way.
     pub hide_residents: bool,
+    /// Direction of the light that casts the shadows (`Game::light`).
+    pub light: V3,
     last: Option<V3>,
     speed: f32,
     /// Village origin, where the routines' coordinates start.
@@ -634,6 +640,12 @@ pub struct Cast {
 
 /// Side planes of the frustum of a column-major view-projection: enough to
 /// leave out what is beside or behind the eye.
+/// Whether the shadow of a body that is out of view reaches into it.
+pub(crate) fn shadow_seen(m: &[f32; 16], light: V3, centre: V3, radius: f32) -> bool {
+    let middle: V3 = std::array::from_fn(|k| centre[k] - light[k] * 0.5 * SHADOW_REACH);
+    seen(m, middle, radius + 0.5 * SHADOW_REACH)
+}
+
 pub(crate) fn seen(m: &[f32; 16], centre: V3, radius: f32) -> bool {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
     let w = row(3);
@@ -689,6 +701,7 @@ impl Cast {
             blobs: Vec::with_capacity(blobs),
             hide_hero: false,
             hide_residents: false,
+            light: crate::game::sun(),
             last: None,
             speed: 0.0,
             origin: origin.unwrap_or_default(),
@@ -861,7 +874,8 @@ impl Cast {
             let centre = [actor.at[0], actor.at[1] + height * 0.5, actor.at[2]];
             // Wild animals dissolve with distance, never at once.
             let far = actor.beast.map_or(1.0, |b| b.visibility((0..3).map(|k| (centre[k] - eye[k]).powi(2)).sum::<f32>().sqrt()));
-            if far == 0.0 || !seen(view_projection, centre, height * 0.75 + 0.3) {
+            let shadow_only = !seen(view_projection, centre, height * 0.75 + 0.3);
+            if far == 0.0 || shadow_only && !shadow_seen(view_projection, self.light, centre, height * 0.75 + 0.3) {
                 actor.posed = false;
                 continue;
             }
@@ -903,7 +917,7 @@ impl Cast {
                 index_offset: p.index_offset,
                 index_count,
                 texture: p.texture,
-                flags: p.flags,
+                flags: p.flags | if shadow_only { SHADOW_ONLY } else { 0 },
                 palette,
                 previous,
                 roughness: p.roughness,
@@ -944,6 +958,8 @@ impl Cast {
                     (actor.at[1], radius)
                 }
             };
+            // A negative radius: indoors, no sun, the blob stays as dark as before.
+            let radius = if indoor > 0.5 { -radius } else { radius };
             self.blobs.push([actor.at[0], ground, actor.at[2], radius]);
         }
     }

@@ -25,6 +25,9 @@ use lueur_core::world::{flora, noise, terrain::World};
 #[repr(C)]
 pub struct Frame {
     pub uniforms: Uniforms,
+    pub sky_slot: u32,
+    pub sky_phase: f32,
+    pub sky: [lueur_core::daytime::SkyParams; 3],
     pub mode: u32,
     pub tier: u32,
     pub render_width: u32,
@@ -300,6 +303,9 @@ pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> F
     let p = &h.game.plan;
     Frame {
         uniforms: s.uniforms,
+        sky_slot: s.sky_slot,
+        sky_phase: s.sky_phase,
+        sky: s.sky,
         mode: s.mode as u32,
         tier: s.tier,
         render_width: s.render_width,
@@ -581,7 +587,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_header() {
-        assert_eq!(size_of::<Uniforms>(), 6 * 64 + 7 * 16 + 4 * 16 + 16);
+        assert_eq!(size_of::<Uniforms>(), 8 * 64 + 7 * 16 + 4 * 16 + 4 * 16);
+        assert_eq!(size_of::<lueur_core::daytime::SkyParams>(), 10 * 16);
         assert_eq!(size_of::<Input>(), 52);
         assert_eq!(size_of::<GrassDraw>(), 24);
         assert_eq!(size_of::<PropDraw>(), 16);

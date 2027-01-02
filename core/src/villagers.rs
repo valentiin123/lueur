@@ -3,7 +3,7 @@
 //! only a `PompliPose` with its own colour, size and level of detail. No
 //! allocation per frame. Algorithm and cost: `docs/tech/village-pomplis-moteur.md`.
 
-use crate::character::{Anim, HERO_RADIUS, seen};
+use crate::character::{Anim, HERO_RADIUS, seen, shadow_seen};
 use crate::pompli::{self, Gesture, HALF, Input, Pompli, SCALE, Script, Uniform};
 use crate::residents::Walker;
 use crate::routines::ROUTINES;
@@ -103,6 +103,8 @@ pub struct Crowd {
     folk: [Folk; COUNT],
     /// Village origin, where the routines' coordinates start.
     origin: [f32; 2],
+    /// Direction of the light that casts the shadows (`Game::light`).
+    pub light: [f32; 3],
 }
 
 /// What the village answers: ground height, share of indoors, and `Site::fit`
@@ -123,7 +125,7 @@ impl Crowd {
             pompli.script = Some(Script { heading: walker.yaw, busy: None });
             Folk { villager, walker, pompli, at: [0.0; 3] }
         });
-        Self { folk, origin }
+        Self { folk, origin, light: crate::game::sun() }
     }
 
     /// Where the hero at `(x, z)`, feet at `y`, ends up once it no longer
@@ -172,7 +174,8 @@ impl Crowd {
         for (i, f) in self.folk.iter_mut().enumerate() {
             let scale = f.villager.scale;
             let centre = [f.at[0], f.at[1] + MIDDLE, f.at[2]];
-            if !seen(view_projection, centre, REACH) {
+            let shadow_only = !seen(view_projection, centre, REACH);
+            if shadow_only && !shadow_seen(view_projection, self.light, centre, REACH) {
                 f.pompli.forget();
                 continue;
             }
@@ -200,6 +203,10 @@ impl Crowd {
                 (u.turn[3], u.halo[3], u.lod[0], u.lod[2]) = (count, widen, fold, flat);
                 // Who he is, from 1 (the hero: 0): picks his accessory.
                 u.lod[3] = (i + 1) as f32;
+                // Seen by its shadow alone: nothing of it in the scene.
+                if shadow_only {
+                    u.extra[0] = 0.0;
+                }
             }
             // Nearest first: the depth test then spares the pixels behind.
             let mut k = n;
