@@ -72,7 +72,8 @@ impl Deck {
         if p[0].abs() > self.block.half[0] || p[1].abs() > self.block.half[1] {
             return None;
         }
-        let holed = self.rise == 0.0 && holes.iter().any(|h| (h.height[1] - self.block.height[1]).abs() < 0.01 && overlaps(h, x, z, 0.0));
+        // Edges included, and a hair over: holes side by side leave no floor between them.
+        let holed = self.rise == 0.0 && holes.iter().any(|h| (h.height[1] - self.block.height[1]).abs() < 0.01 && overlaps(h, x, z, 0.005));
         let along = (p[1] / self.block.half[1].max(1e-3) + 1.0) * 0.5;
         (!holed).then(|| self.block.height[1] - self.rise * (1.0 - along))
     }
@@ -612,5 +613,33 @@ mod tests {
         let p = at(0.1, 2.1, 0.0);
         let ([dx, _], wide) = s.fit(p.0, p.1, p.2, 0.0, half);
         assert!((dx + 0.1).abs() < 0.02 && (wide - 0.4 / 0.41).abs() < 0.02, "{dx} {wide}");
+    }
+}
+
+#[cfg(test)]
+mod seam_tests {
+    use super::*;
+
+    /// The stairwell of the house at -12.9 2.9: two holes side by side. A thread
+    /// of floor between them held a walker who could then hardly move.
+    #[test]
+    fn holes_side_by_side_leave_no_floor_between_them() {
+        let (sin, cos) = (-175.4_f32).to_radians().sin_cos();
+        let block = |x, z, half| Block { x, z, half, sin, cos, height: [1.5, 1.58] };
+        let floor = Deck { block: block(0.0, 0.0, [2.0, 2.0]), rise: 0.0 };
+        let wide = block(0.0, 0.0, [0.465, 0.939]);
+        // The world direction of a hole's local x.
+        let o = wide.local(0.0, 0.0);
+        let axis = [wide.local(1.0, 0.0)[0] - o[0], wide.local(0.0, 1.0)[0] - o[0]];
+        let at = |d: f32| (axis[0] * d, axis[1] * d);
+        let (x, z) = at(0.465 + 0.137);
+        let holes = [wide, block(x, z, [0.137, 0.465])];
+        for i in -20..=20 {
+            let (x, z) = at(0.465 + i as f32 * 0.001);
+            assert_eq!(floor.top(&holes, x, z), None, "floor {i} mm from the seam");
+        }
+        // The floor is still there beside the holes.
+        let (x, z) = at(-0.6);
+        assert_eq!(floor.top(&holes, x, z), Some(1.58));
     }
 }
