@@ -1834,39 +1834,6 @@ fragment float4 halo_fragment(HaloOut in [[stage_in]]) {
     return float4(float3(0.85, 0.42, 0.13) * (r * r * r) * in.strength, 0);
 }
 
-// The evening's glows and lanterns (core/src/glow.rs): additive cards.
-struct Glow { float4 at, colour; };
-struct GlowOut {
-    float4 position [[position]];
-    float2 corner;
-    float3 colour [[flat]];
-};
-
-vertex GlowOut glow_vertex(uint id [[vertex_id]], uint instance [[instance_id]],
-                           const device Glow *glows [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
-    Glow glow = glows[instance];
-    float3 away = u.eye.xyz - glow.at.xyz;
-    float distance = max(length(away), 1e-3);
-    float3 view = away / distance;
-    float3 right = normalize(cross(float3(0, 1, 0), view) + float3(1e-4, 0, 0));
-    float3 up = cross(view, right);
-    float2 corner = float2(float(id & 1), float(id >> 1)) * 2.0 - 1.0;
-    // Never more than a share of the screen, which bounds the overdraw.
-    float size = min(glow.at.w, distance * 0.08);
-    GlowOut o;
-    o.position = u.viewProjection * float4(glow.at.xyz + (right * corner.x + up * corner.y) * size, 1);
-    o.corner = corner;
-    o.colour = glow.colour.rgb * glow.colour.a * smoothstep(0.3, 1.2, distance) * u.sun.w;
-    return o;
-}
-
-// A small bright heart in a soft ring.
-fragment float4 glow_fragment(GlowOut in [[stage_in]]) {
-    float r = saturate(1.0 - length(in.corner));
-    float r2 = r * r;
-    return float4(in.colour * (0.35 * r2 + r2 * r2 * r2 * 2.0), 0);
-}
-
 // ---------------------------------------------------------------- sky
 
 struct ScreenOut {
@@ -2672,6 +2639,15 @@ vertex PompliOut pompli_accessory_vertex(uint id [[vertex_id]], const device Pom
     return o;
 }
 
+// Villagers only (`coat.w` 1): one gain on the three channels, so the hue
+// stays. It fades as the brightest channel nears `KNEE`: nothing crosses it,
+// so nothing is pushed into the tone curve's shoulder.
+static float3 pompli_brighter(float3 color) {
+    const float GAIN = 0.40, KNEE = 0.95;
+    float peak = max(max(color.r, color.g), color.b);
+    return color * (1.0 + GAIN * max(0.0, 1.0 - peak / KNEE));
+}
+
 static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant PompliPose *p,
                               depth2d<float> near, depth2d<float> far, texture2d<float> noise, float4 area,
                               texture2d<float> sky, texture3d<float> volume) {
@@ -2721,6 +2697,7 @@ static Surface pompli_surface(PompliOut in, constant Uniforms &u, constant Pompl
     // below. Held under 0.7 so that shade is not tinted further.
     float3 lit3 = finish(color, in.world, u, sky).rgb;
     s.color = float4(lit3 * float3(1.11, 1.33, 1.66) / (1.0 + 0.43 * max(lit3.r, 0.7)), 1);
+    if (p->coat.w > 0.5) { s.color.rgb = pompli_brighter(s.color.rgb); }
     s.motion = motion_of(in.current, in.previous);
     return s;
 }

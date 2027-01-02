@@ -33,7 +33,7 @@ Invites Music (120 s, instrumental, toutes en ré majeur à 80 BPM, sans intro, 
 
 ## Musique par zone : algorithme et coût
 - Quatre boucles de même longueur partent ensemble ; seul leur volume change.
-- Deux fois par seconde, un poids par zone (somme 1) : eau selon la distance (pleine à 2 m, nulle à 20 m, moitié au village) ; forêt selon la densité d'arbres moyennée sur 7 points, hors village (le village lâche sur 20 m) ; le reste au village, qui devient « soir » à mesure que les lanternes reçoivent leurs lueurs (le jeu n'a pas d'heure).
+- Deux fois par seconde, un poids par zone (somme 1) : eau selon la distance (pleine à 2 m, nulle à 20 m, moitié au village) ; forêt selon la densité d'arbres moyennée sur 7 points, hors village (le village lâche sur 20 m) ; le reste au village, dont le thème de nuit attend l'heure du jour (`night` vaut 0 pour l'instant).
 - Les poids glissent (constante 2,5 s), volume = racine du poids (puissance constante) ; l'app limite en plus la montée (3 s).
 - Plus de silences de 60 à 120 s : la musique joue en continu, sinon un changement de zone pouvait passer inaperçu.
 - Coût : au plus 7 couvertures de terrain à 2 Hz hors village, aucune allocation ; 4 flux AAC lus en continu.
