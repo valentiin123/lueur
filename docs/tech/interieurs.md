@@ -35,6 +35,12 @@ instances dans `main`, `"tool_"` exclu du nettoyage des faces, `anchors` et `too
 - Auberge : 0,86 m derrière le comptoir ; lune peinte sur le mur gauche ; ancres aux deux grandes tables.
 - Tables rondes : plateau de 0,60 m, ancre. Les lampes sortent du volume des volées.
 
+## Bloquant : plantation figée (02/01)
+`scripts/test_village_planting.py` (étape de la CI) échoue : `test_every_frozen_spot_is_planted`. Les 6 maisons
+agrandies ont reculé dans `PLACES` ; leur position est la clé de leur décor mural dans `planting.json`, qui est
+donc retiré (remplacé par un tirage neuf). Ni le test ni `planting.json` n'ont été touchés. À décider : refiger
+`planting.json` pour ces 6 maisons, ou ne pas les agrandir (et revenir aux volées de 0,66 m et aux meubles absents).
+
 ## Reste
 - `h_mill` : des dents du rouet dépassent de quelques cm sur la volée (seule faute restante de `test_interiors.py`).
   Avec `code/eau-roue` fusionnée, qui réécrit le mécanisme, le test du moulin passe (essai sur une copie).

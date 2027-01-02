@@ -1240,7 +1240,8 @@ def scatter():
             put("backs_" + name, x, z, yaw, 1.0, y)
             # in the order of rooms(), which names each instance
             k = len(out["door_" + name]) - 1
-            for tool, at, turn in furnished(name)["rooms"][k].tools:
+            rooms_here = furnished(name)["rooms"]     # PLACES may hold one house more (planting test)
+            for tool, at, turn in rooms_here[k].tools if k < len(rooms_here) else ():
                 wx, wy, wz = rot_y(yaw) @ at + [x, y, z]
                 put(tool, float(wx), float(wz), yaw + turn, 1.0, float(wy))
     put("mill_wheel", -13.1, float(stream_z(-13.1)) + 0.75, 0.0, 1.0, 0.62)
