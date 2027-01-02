@@ -153,9 +153,32 @@ class Room:
         self.p.lamps.append((np.array([x, top - drop - 0.16, z]), 3.0, power * 1.25))
 
     def rail(self, x0, x1, z):
-        """A pole under the joists for what dries there."""
+        """A pole under the joists for what dries there, out of the stairwell:
+        nothing there stops whoever climbs. Returns where it hangs."""
+        x0, x1, z = self.clear_of_stair(x0, x1, z)
         y = self.height - 0.11
         self.p.o.tube([(x0, y, z), (x1, y, z)], 0.016, PLANK, linear(kit.BEAM), 7)
+        return x0, x1, z
+
+    def clear_of_stair(self, x0, x1, z, margin=0.08):
+        """The longest stretch of the line [x0, x1] that misses the hole over
+        the stair, at `z` or, if a longer one is elsewhere, at the nearest z
+        beside the hole."""
+        stair = self.stair
+        holes = (stair["holes"] or stair["taken"]) if stair else []
+        grown = [(a - margin, b + margin, c - margin, d + margin) for a, b, c, d in holes]
+        sides = [v for h in grown for v in h[2:] if abs(v) <= self.hz - 0.12]
+        best = None
+        for at in [z, *sides]:
+            start, free = x0, []
+            for a, b in sorted(h[:2] for h in grown if h[2] < at < h[3]):
+                free.append((start, min(a, x1)))
+                start = max(start, b)
+            a, b = max(free + [(start, x1)], key=lambda f: f[1] - f[0])
+            score = (round(b - a, 3), -abs(at - z))
+            if best is None or score > best[0]:
+                best = (score, (a, b, at))
+        return best[1]
 
     def table(self, rng, x, z, w, d, h=0.42, colour="#b98a62"):
         p, col = self.p, linear(colour)

@@ -482,10 +482,12 @@ def clocks(n):
 
 def drying(room, kinds, z=None):
     z = -room.hz + 0.45 if z is None else z
-    room.rail(-room.hx, room.hx, z)
+    x0, x1, z = room.rail(-room.hx, room.hx, z)
     n = int(1.3 * room.hx / 0.17)
+    step = min(0.17, (x1 - x0 - 0.1) / max(1, n - 1))  # as many bunches on a shorter pole
     for k in range(n):
-        kit.bunch(room.p, room.rng, (-(n - 1) * 0.085 + k * 0.17, room.height - 0.14, z), kinds[k % len(kinds)])
+        x = (x0 + x1) / 2 + (k - (n - 1) / 2) * step
+        kit.bunch(room.p, room.rng, (x, room.height - 0.14, z), kinds[k % len(kinds)])
 
 
 # (floor, household (its walls: joinery.STYLES), [(piece, width, depth, walls, tall)], [wall decorations], drying, rug colours)

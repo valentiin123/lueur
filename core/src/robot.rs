@@ -354,6 +354,54 @@ fn the_village_fragments_cut_what_the_robot_forgives() {
     assert!(renderer.contains("f.uniforms.room.2.2 > 0 ? set.villageFade : set.village"), "an open room is drawn solid");
 }
 
+/// The stairs of two houses, walked finely: every move from every place
+/// reached from their ground floor, and nothing drawn gone through.
+#[test]
+fn nothing_is_crossed_on_the_stairs_indoors() {
+    let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+    if std::env::var_os("ROBOT_ALONE").is_none() {
+        let name = "player::robot::nothing_is_crossed_on_the_stairs_indoors";
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"]).env("ROBOT_ALONE", "1").status().unwrap();
+        assert!(status.success(), "ROBOT failed in its own process");
+        return;
+    }
+    let file = std::fs::read(path).unwrap();
+    let data = crate::pack::load(&file).unwrap();
+    assert!(village::install(&data));
+    let site = village::site().unwrap();
+    let w = World { seed: 7 };
+    let oracle = Oracle::new(site.solid_triangles(&data));
+    let start = Player::new(&w);
+    let key = |p: &Player| ((p.x / 0.1).round() as i32, (p.z / 0.1).round() as i32, (p.height / 0.2).round() as i32);
+    let mut wrong = Vec::new();
+    for (px, pz) in [(4.1, 4.7), (4.2, 14.6)] {
+        let (cx, cz) = (px + village::ORIGIN.0, pz + village::ORIGIN.1);
+        let (sx, sz) = site.nearest_free(cx, cz, village::LEVEL);
+        let mut queue = VecDeque::from([(sx, sz, village::LEVEL)]);
+        let mut seen = std::collections::HashSet::new();
+        let (mut n, mut walking, mut jumping, mut high) = (0, 0, 0, 0.0_f32);
+        while let Some(from) = queue.pop_front() {
+            // Running, slow, and with jumps: the robot's three gaits.
+            let tried = [1, 5, 0].map(|gait| try_moves(site, &w, &oracle, start, 4.2, gait, from));
+            n += 1;
+            walking += tried.iter().map(|f| f.through_wall).sum::<usize>();
+            jumping += tried.iter().map(|f| f.jumping).sum::<usize>();
+            for p in tried.into_iter().flat_map(|f| f.ends) {
+                if (p.x - cx).hypot(p.z - cz) < 1.6 && seen.insert(key(&p)) {
+                    high = high.max(p.height - village::LEVEL);
+                    queue.push_back((p.x, p.z, p.height));
+                }
+            }
+        }
+        println!("STAIRS {px} {pz}: {n} places up to {high:.2} m, {walking} crossings walking, {jumping} jumping");
+        // The stairs were climbed: a run that stays on the floor proves nothing.
+        assert!(n > 100 && high > 0.9, "ROBOT the stairs were not walked");
+        wrong.push((walking, jumping));
+    }
+    assert_eq!(wrong, [(0, 0), (0, 0)], "ROBOT crossings on the stairs");
+}
+
 #[test]
 fn robot_walks_the_cooked_village() {
     let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
