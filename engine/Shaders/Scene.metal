@@ -1037,7 +1037,7 @@ static float2 ripple_slope(float2 p, constant WaterFx &fx) {
 // The mill wheel stands in the village stream here (art/village/build.py,
 // scripts/test_mill.py): foam where the paddles enter and leave, then a wake
 // opening downstream, beating with the 16 paddles (1.4 a second).
-constant float2 WHEEL_AT = float2(-24.77, 38.31);   // world: the village stands at village::ORIGIN
+constant float2 WHEEL_AT = float2(-25.13, 38.32);   // world: the village stands at village::ORIGIN
 
 static float wheel_foam(float2 p, float t, float lace) {
     float2 d = p - WHEEL_AT;
@@ -1315,7 +1315,7 @@ static float3 unpack(VillageVertex v, constant MeshBox &box) {
 // 0.55, then x 22/12, then x 28/12. Pivots in the frame of the mesh
 // (art/village/interiors.py, scripts/test_mill.py).
 constant float SPIN_RATE[6] = { 0.0, 0.55, 0.55, 1.008333, -2.352778, 0.35 };
-constant float2 SPIN_PIVOT[6] = { float2(0.0), float2(0.0, 0.0), float2(0.55, 0.7), float2(0.55, -0.299091), float2(0.04, -0.05), float2(0.0, 0.0) };
+constant float2 SPIN_PIVOT[6] = { float2(0.0), float2(0.0, 0.0), float2(0.19, 0.7), float2(0.19, -0.299091), float2(-0.32, -0.05), float2(0.0, 0.0) };
 
 // Turns a position (`pivot` true) or a direction of the mesh at `time`.
 static float3 spin_part(float3 v, uint part, float time, bool pivot) {

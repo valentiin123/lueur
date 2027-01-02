@@ -32,11 +32,11 @@ NAMES = ("h_bakery", "h_inn", "h_mill") + tuple(homes.HOMES)
 # The builder works beside the stair, then the room is moved SHIFT_Z along +Z
 # (`build`): z here is before that move. build.py checks the value.
 SHIFT_Z = 0.37
-PIT = (0.55, 0.7, -0.92)          # water wheel axle and pit wheel, along +Z
+PIT = (0.19, 0.7, -0.92)          # water wheel axle and pit wheel, along +Z
 WHEEL_Z = -2.37                   # the water wheel on that axle, over the stream
 PIT_PITCH, PIT_TEETH, LANTERN_TEETH = 0.46, 22, 12
 UPRIGHT = (PIT[0], PIT[2] + PIT_PITCH * LANTERN_TEETH / PIT_TEETH)   # x, z
-STONES = (0.04, -0.42)            # x, z of the spindle; the stage stays clear of the pit wheel
+STONES = (-0.32, -0.42)           # x, z of the spindle: the floor in the middle of the room stays free
 SPUR_TEETH, NUT_TEETH = 28, 12
 
 
