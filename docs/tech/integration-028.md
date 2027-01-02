@@ -7,3 +7,8 @@ Réunis : `code/sans-objectifs` (sans `code/nage`), `release/028-lumiere` (`nigh
 - `shaders-baseline` avancé à la 0.28 après examen des images avant/après.
 - Son : niveaux dans `son.md`, rien d'écouté.
 - Limites : rien essayé sur iPhone (son, ombres, chauffe, cadence) ; nuit peu marquée sur le village (sol et façades restent chauds) ; le code du son ajouté à l'intégration n'a pas eu de relecture indépendante.
+
+## Livraison
+
+- `lueur:04-builds/noolum-0.28.0-52230e3-unsigned.ipa`, dSYM dans `lueur:06-sauvegardes/dsym/`. Run CI 53264158594 : vert (14 tests Metal, core, ffi, robot).
+- Simulateur : musique en lecture (journal, 4 pistes) ; démarrage : mot « noolum » et sortie en fondu vus sur iPhone, mouvement de l'animation non observé.
