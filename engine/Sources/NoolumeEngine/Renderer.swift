@@ -905,10 +905,10 @@ public final class Renderer {
                 e.endEncoding()
             }
         }
-        if f.update_near_shadow != 0 {
+        if f.update_near_shadow != 0 || casterKeep != nil {
             shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
         }
-        if f.update_far_shadow != 0 {
+        if f.update_far_shadow != 0 || (casterKeep != nil && f.far_shadow_count > 0) {
             shadowPass(shadowFar, { $0.view_projection = $0.shadow_far }, [farCasters], villageFar)
         }
 
