@@ -72,8 +72,12 @@ impl Deck {
         if p[0].abs() > self.block.half[0] || p[1].abs() > self.block.half[1] {
             return None;
         }
-        // Edges included, and a hair over: holes side by side leave no floor between them.
-        let holed = self.rise == 0.0 && holes.iter().any(|h| (h.height[1] - self.block.height[1]).abs() < 0.01 && overlaps(h, x, z, 0.005));
+        // Inside a hole, or on the joint of two side by side: a hole stops 4 mm
+        // short of its edges, and no thread of floor is left between the two.
+        let level = |h: &&Block| (h.height[1] - self.block.height[1]).abs() < 0.01;
+        let holed = self.rise == 0.0
+            && (holes.iter().filter(level).any(|h| overlaps(h, x, z, 0.0))
+                || holes.iter().filter(level).filter(|h| overlaps(h, x, z, 0.009)).nth(1).is_some());
         let along = (p[1] / self.block.half[1].max(1e-3) + 1.0) * 0.5;
         (!holed).then(|| self.block.height[1] - self.rise * (1.0 - along))
     }
