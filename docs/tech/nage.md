@@ -20,3 +20,6 @@ Environ 0,36 m de fond : on y marche (jusqu'à 0,40 m), on n'y nage pas. Y flott
 - Passage sous le pont (le tablier bloque encore près de l'eau) ; ruisseau trop peu profond pour y nager (N6).
 - Tangage complet du corps, bulles, caustiques ; le niveau d'eau change d'un coup au bord du carré du village si de l'eau le traverse.
 - Relecture par un autre agent (règle 4).
+
+## Robot complet : traversées restantes
+Vers (4,1 ; 4,7) et (4,2 ; 14,6), instances 2737 et 2733 : la sonde exhaustive (mêmes positions, même village) donne des comptes identiques sur cette branche et sur `origin/main`. Le défaut de collision précède la nage ; le robot de `main` ne tombe pas sur ces positions. Non corrigé.
