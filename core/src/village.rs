@@ -110,6 +110,9 @@ pub struct Visible {
     /// Tests only: draw what the box test would drop, to have a reference.
     #[cfg(test)]
     unboxed: bool,
+    /// Tests only: no occluder, to measure what the buildings hide.
+    #[cfg(test)]
+    unhidden: bool,
     /// Tests only: draw every mesh whole.
     #[cfg(test)]
     unparted: bool,
@@ -843,17 +846,37 @@ impl Site {
         self.hidden(&shades, eye, low, high)
     }
 
-    /// The buildings that can hide something from this eye. A house one can
-    /// enter is seen through: it hides nothing.
+    /// Every building, as this eye sees it.
     fn shades(&self, eye: V3, out: &mut Vec<Shade>) {
         out.clear();
-        out.extend(self.occluders.iter().enumerate().filter_map(|(n, b)| {
-            if self.rooms.iter().any(|r| (r.replaces[0]..r.replaces[0] + r.replaces[1]).contains(&n)) {
-                return None;
-            }
+        out.extend(self.occluders.iter().enumerate().map(|(n, b)| {
             let e = b.local(eye[0], eye[2]);
-            Some(Shade { block: n, away: (b.x - eye[0]).hypot(b.z - eye[2]), reach: b.half[0].hypot(b.half[1]), from: [e[0], eye[1], e[1]] })
+            Shade { block: n, away: (b.x - eye[0]).hypot(b.z - eye[2]), reach: b.half[0].hypot(b.half[1]), from: [e[0], eye[1], e[1]] }
         }));
+    }
+
+    /// A house one can enter is solid only while it is shut and shows the fake
+    /// rooms behind its windows: door closed, furnished room neither asked for
+    /// (eye within 7.5 m, walker near the door) nor still fading. Judged on the
+    /// state of the last frame with the limits of this one, erring towards
+    /// "seen through". O(rooms x occluders), no allocation.
+    fn keep_shut(&self, eye: V3, hero: [f32; 2], doors: &[RoomState], shades: &mut Vec<Shade>) {
+        // Only blocks standing on the ground: a raised one (floor at 4.4 m) let
+        // sight lines through at a distance (the ray test found them).
+        shades.retain(|s| self.occluders[s.block].height[0] <= LEVEL + 0.1);
+        for (n, room) in self.rooms.iter().enumerate() {
+            let state = doors.get(n).copied().unwrap_or_default();
+            let b = &self.instances[room.room];
+            let shut = state.open <= 0.0
+                && state.held <= 0.0
+                && room.depth_in(hero[0], hero[1]) <= 0.0
+                && (hero[0] - room.door_at[0]).hypot(hero[1] - room.door_at[1]) >= 3.8
+                && distance_to(eye, b.low, b.high) >= 7.5;
+            if !shut {
+                let own = room.replaces[0]..room.replaces[0] + room.replaces[1];
+                shades.retain(|s| !own.contains(&s.block));
+            }
+        }
     }
 
     /// Drops the occluders the shader may dissolve this frame (`cut_line`,
@@ -953,6 +976,11 @@ impl Site {
             shades.clear();
         }
         self.keep_solid(eye, out.cut, &out.opened, shades);
+        self.keep_shut(eye, hero, &out.doors, shades);
+        #[cfg(test)]
+        if out.unhidden {
+            shades.clear();
+        }
         let prop = |i: &Instance, fade: f32| Prop { rows: i.rows, info: [0.0, fade, 0.0, 0.0] };
         let push = |list: &mut Vec<Vec<Prop>>, i: &Instance, lod: usize, fade: f32| {
             let model = &self.models[i.model];
@@ -991,9 +1019,9 @@ impl Site {
         }));
         for (c, &stage) in self.clusters.iter().zip(merged.iter()) {
             let (i, m) = (&c.instance, (stage - 1.0).clamp(0.0, 1.0));
-            if m > 0.0 && seen(i) && !self.hidden(shades, eye, i.low, i.high) {
+            if m > 0.0 && seen(i) {
                 // The complement of what the members keep.
-                if boxed(i) {
+                if boxed(i) && !self.hidden(shades, eye, i.low, i.high) {
                     push(main, i, 0, if m >= 1.0 { 1.0 } else { -(1.0 - m).max(0.02) });
                 } else {
                     culled += weight(i, 0);
@@ -1028,11 +1056,10 @@ impl Site {
             [room.room, room.door, room.backs].iter().for_each(|&i| special[i] = true);
             let t = state.shown;
             let room_box = &self.instances[room.room];
-            // Out of the picture (box out of view, or behind a building): not
-            // drawn, still counted so that the grass share does not move.
-            let shows = |i: &Instance| boxed(i) && !self.hidden(shades, eye, i.low, i.high);
+            // Boxes out of the frustum: not drawn, still counted. Kept while the
+            // fake room is in view, which dithers against this one.
             let mut drawn = t > 0.0 && (seen(room_box) || seen(&self.instances[room.backs]));
-            if drawn && !shows(room_box) {
+            if drawn && !boxed(room_box) && !boxed(&self.instances[room.backs]) {
                 culled += weight(room_box, 0);
                 drawn = false;
             }
@@ -1049,7 +1076,7 @@ impl Site {
             let group = |i: &Instance| usize::try_from(i.cluster).ok().and_then(|c| merged.get(c)).map_or(0.0, |s| (s - 1.0).clamp(0.0, 1.0));
             let backs = &self.instances[room.backs];
             if t < 1.0 && group(backs) < 1.0 && seen(backs) {
-                if shows(backs) {
+                if boxed(backs) {
                     push(main, backs, 0, if t <= 0.0 { 1.0 } else { -t });
                 } else {
                     culled += weight(backs, 0);
@@ -1128,16 +1155,16 @@ impl Site {
             // merged mesh of its cluster.
             if group >= 1.0 {
             } else if group > 0.0 {
-                if seen(i) && !self.hidden(shades, eye, i.low, i.high) {
-                    if boxed(i) {
+                if seen(i) {
+                    if boxed(i) && !self.hidden(shades, eye, i.low, i.high) {
                         push(main, i, usize::from(has_far), (1.0 - group).max(0.02));
                     } else {
                         culled += weight(i, usize::from(has_far));
                     }
                 }
-            } else if seen(i) && !self.hidden(shades, eye, i.low, i.high) {
+            } else if seen(i) {
                 // 0 near level only, 1 far level only.
-                if !boxed(i) {
+                if !boxed(i) || self.hidden(shades, eye, i.low, i.high) {
                     culled += if t < 1.0 { weight(i, 0) } else { 0 } + if t > 0.0 { weight(i, 1) } else { 0 };
                 } else if t <= 0.0 {
                     push(main, i, 0, keep);
@@ -1393,47 +1420,19 @@ pub(crate) mod tests {
     }
 
     /// A cluster box grows after it is made: its sphere must follow.
-    /// Measure, not a check: of the places a person in view could stand along
-    /// the walk, how many the buildings hide.
-    #[test]
-    fn count_hidden_standing_places() {
-        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
-        let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
-        let s = Site::parse(&data).unwrap();
-        let mut out = Visible { step: 1.0, ..Default::default() };
-        let (mut seen, mut hidden) = (0u32, 0u32);
-        for n in 0..300 {
-            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.3);
-            let f = crate::player::forward(yaw);
-            let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
-            let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]));
-            s.visible(eye, &m, [&m, &m], &m, p, 0.9, false, &mut out);
-            let frustum = Frustum::new(&m);
-            for k in 0..60 {
-                let (q, ..) = crate::player::village_path(k as f32 * 1.5);
-                if frustum.sphere([q[0], LEVEL + 0.5, q[1]], 1.2) {
-                    seen += 1;
-                    hidden += u32::from(s.hidden(&out.cover.shades, eye, [q[0] - 1.5, LEVEL - 0.5, q[1] - 1.5], [q[0] + 1.5, LEVEL + 2.0, q[1] + 1.5]));
-                }
-            }
-        }
-        println!("HIDDEN standing places {hidden}/{seen}");
-    }
-
-    /// What is left out for standing behind a building (people, rooms, fake
-    /// rooms): every sight line to it inside the view meets real triangles
-    /// first, so no pixel of it could have passed the depth test.
+    /// Everything left out for standing behind a building (village, people) is
+    /// behind triangles drawn in that same frame, whole and opaque: every sight
+    /// line to it inside the view meets one. Also measures the gain, and that
+    /// the budget total does not move. Fails if it checked nothing.
     #[test]
     fn what_the_buildings_hide_is_behind_real_walls() {
         let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
         let data = crate::pack::load(&std::fs::read(path).unwrap()).unwrap().into_owned();
         let s = Site::parse(&data).unwrap();
-        let mut walls: Vec<Vec<[V3; 3]>> = vec![Vec::new(); s.instances.len()];
-        s.solid_triangles(&data).into_iter().for_each(|(t, n)| walls[n as usize].push(t));
+        let meshes = super::triangles_of(&data);
         let sub = |a: V3, b: V3| -> V3 { std::array::from_fn(|k| a[k] - b[k]) };
         let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
         let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        // Whether the segment meets the triangle, either face.
         let meets = |from: V3, to: V3, t: &[V3; 3]| {
             let (d, e1, e2) = (sub(to, from), sub(t[1], t[0]), sub(t[2], t[0]));
             let p = cross(d, e2);
@@ -1447,52 +1446,107 @@ pub(crate) mod tests {
             let v = dot(d, q) / det;
             u >= -1e-5 && v >= -1e-5 && u + v <= 1.0 + 2e-5 && (0.0..1.0).contains(&(dot(e2, q) / det))
         };
-        let mut out = Visible { step: 1.0, ..Default::default() };
-        let (mut people, mut rooms, mut rays) = (0u32, 0u32, 0u64);
-        let mut last = (0, 0);
-        for n in 0..150 {
-            let (p, yaw, _) = crate::player::village_path(n as f32 * 0.6);
+        let (mut items, mut people, mut rays) = (0u64, 0u64, 0u64);
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for n in 0..60 {
+            let (p, yaw, _) = crate::player::village_path(n as f32 * 1.5);
             let f = crate::player::forward(yaw);
             let eye = [p[0] - f[0] * 5.0, LEVEL + 2.0, p[1] - f[1] * 5.0];
             let m = crate::math::mul(&crate::math::perspective_reversed(1.0, 2.16, 0.15, 6000.0), &crate::math::look_at(eye, [p[0], LEVEL + 1.25, p[1]]));
-            s.visible(eye, &m, [&m, &m], &m, p, 0.9, false, &mut out);
+            let mut out = Visible { step: 1.0, unparted: true, ..Default::default() };
+            let mut all = Visible { step: 1.0, unparted: true, unhidden: true, ..Default::default() };
+            for o in [&mut out, &mut all] {
+                s.visible(eye, &m, [&m, &m], &m, p, 0.9, false, o);
+            }
+            assert_eq!(out.triangles + out.culled, all.triangles + all.culled, "view {n}: budget moved");
+            before.push(all.triangles);
+            after.push(out.triangles);
+            // What may block a ray, cut-out leaves apart: (box, triangles, fade).
+            type Tris = Vec<[V3; 3]>;
+            let mut walls: Vec<(V3, V3, Tris, f32)> = Vec::new();
+            let mut drawn = std::collections::HashSet::new();
+            for d in &out.draws {
+                for q in &out.instances[d.first as usize..(d.first + d.count) as usize] {
+                    drawn.insert((d.mesh, q.rows.map(|r| r.map(f32::to_bits))));
+                    if d.flags & 3 != 0 {
+                        continue;
+                    }
+                    let tris: Tris = meshes[d.mesh as usize]
+                        .iter()
+                        .map(|t| t.map(|v| std::array::from_fn(|k| dot([q.rows[k][0], q.rows[k][1], q.rows[k][2]], v) + q.rows[k][3])))
+                        .collect();
+                    let low = std::array::from_fn(|k| tris.iter().flatten().fold(f32::MAX, |a, v| a.min(v[k])) - 0.001);
+                    let high = std::array::from_fn(|k| tris.iter().flatten().fold(f32::MIN, |a, v| a.max(v[k])) + 0.001);
+                    walls.push((low, high, tris, q.info[1]));
+                }
+            }
+            // Whole meshes first: one of them alone settles a ray.
+            walls.sort_by(|a, b| (b.3 >= 1.0).cmp(&(a.3 >= 1.0)));
+            let hit = |w: &(V3, V3, Tris, f32), at: V3| crosses(eye, at, w.0, w.1) && w.2.iter().any(|t| meets(eye, at, t));
+            // The dither of `faded`: a pixel keeps a fade `f > 0` where d < f and
+            // a fade `-g` where d >= g, the same d for all. A ray is blocked by
+            // one whole surface, or by f and -g with f >= g.
+            let blocked = |at: V3| {
+                let (mut kept, mut rest) = (0.0_f32, 2.0_f32);
+                walls.iter().any(|w| {
+                    let useful = if w.3 >= 0.0 { w.3 > kept } else { -w.3 < rest };
+                    if useful && hit(w, at) {
+                        if w.3 >= 0.0 { kept = w.3 } else { rest = -w.3 }
+                    }
+                    kept >= 1.0 || kept >= rest
+                })
+            };
+            // Left out by the buildings: drawn without them, not drawn with them.
+            let mut gone: Vec<(V3, V3)> = Vec::new();
+            for d in &all.draws {
+                for q in &all.instances[d.first as usize..(d.first + d.count) as usize] {
+                    if !drawn.contains(&(d.mesh, q.rows.map(|r| r.map(f32::to_bits)))) {
+                        let tris = &meshes[d.mesh as usize];
+                        let world = |v: V3| -> V3 { std::array::from_fn(|k| dot([q.rows[k][0], q.rows[k][1], q.rows[k][2]], v) + q.rows[k][3]) };
+                        let low = std::array::from_fn(|k| tris.iter().flatten().fold(f32::MAX, |a, &v| a.min(world(v)[k])));
+                        let high = std::array::from_fn(|k| tris.iter().flatten().fold(f32::MIN, |a, &v| a.max(world(v)[k])));
+                        gone.push((low, high));
+                        items += 1;
+                    }
+                }
+            }
             let frustum = Frustum::new(&m);
-            // The box left out, and the instance it is (its own triangles do not count).
-            let mut gone: Vec<(V3, V3, usize)> = Vec::new();
             for k in 0..60 {
                 let (q, ..) = crate::player::village_path(k as f32 * 1.5);
-                if frustum.sphere([q[0], LEVEL + 0.9, q[1]], 1.2) && s.hidden(&out.cover.shades, eye, [q[0] - 1.5, LEVEL - 0.5, q[1] - 1.5], [q[0] + 1.5, LEVEL + 2.0, q[1] + 1.5]) {
+                if frustum.sphere([q[0], LEVEL + 0.9, q[1]], 1.2)
+                    && s.hidden(&out.cover.shades, eye, [q[0] - 1.5, LEVEL - 0.5, q[1] - 1.5], [q[0] + 1.5, LEVEL + 2.0, q[1] + 1.5])
+                {
                     people += 1;
-                    gone.push(([q[0] - 0.8, LEVEL + 0.03, q[1] - 0.8], [q[0] + 0.8, LEVEL + 1.9, q[1] + 0.8], usize::MAX));
+                    gone.push(([q[0] - 0.8, LEVEL + 0.03, q[1] - 0.8], [q[0] + 0.8, LEVEL + 1.9, q[1] + 0.8]));
                 }
             }
-            for i in s.rooms.iter().flat_map(|r| [r.room, r.backs]) {
-                let b = &s.instances[i];
-                if frustum.boxed(b.low, b.high) && s.hidden(&out.cover.shades, eye, b.low, b.high) {
-                    rooms += 1;
-                    gone.push((b.low, b.high, i));
-                }
-            }
-            for (low, high, own) in gone {
-                for c in 0..125usize {
-                    let w: V3 = [c % 5, c / 5 % 5, c / 25].map(|v| v as f32 / 4.0);
+            let mut last = 0;
+            for (low, high) in gone {
+                for c in 0..27usize {
+                    let w: V3 = [c % 3, c / 3 % 3, c / 9].map(|v| v as f32 / 2.0);
                     let at: V3 = std::array::from_fn(|k| low[k] + (high[k] - low[k]) * w[k]);
-                    // Only what would be on screen.
-                    let clip: [f32; 4] = std::array::from_fn(|r| m[r] * at[0] + m[4 + r] * at[1] + m[8 + r] * at[2] + m[12 + r]);
+                    let clip = crate::math::apply(&m, at);
                     if clip[3] <= 0.15 || clip[0].abs() > clip[3] || clip[1].abs() > clip[3] {
                         continue;
                     }
                     rays += 1;
-                    if last.0 != own && walls[last.0].get(last.1).is_some_and(|t| meets(eye, at, t)) {
+                    if walls.get(last).is_some_and(|w| w.3 >= 1.0 && hit(w, at)) {
                         continue;
                     }
-                    let found = s.instances.iter().enumerate().filter(|&(n, i)| n != own && crosses(eye, at, i.low, i.high)).find_map(|(n, _)| walls[n].iter().position(|t| meets(eye, at, t)).map(|t| (n, t)));
-                    assert!(found.is_some(), "view {n}: {at:?} left out but seen from {eye:?}");
-                    last = found.unwrap();
+                    if let Some(found) = walls.iter().position(|w| w.3 >= 1.0 && hit(w, at)) {
+                        last = found;
+                        continue;
+                    }
+                    assert!(blocked(at), "view {n}: {at:?} left out but seen from {eye:?}");
                 }
             }
         }
-        println!("HIDDEN proof: {people} people, {rooms} rooms left out, {rays} sight lines all blocked");
+        before.sort();
+        after.sort();
+        let sum = |v: &[u32]| v.iter().map(|&x| u64::from(x)).sum::<u64>();
+        println!("HIDDEN proof: {items} village instances and {people} standing places left out, {rays} sight lines blocked");
+        println!("HIDDEN gain: village triangles median {} -> {}, mean {} -> {}", before[30], after[30], sum(&before) / 60, sum(&after) / 60);
+        assert!(rays > 0, "nothing was checked");
     }
 
     #[test]
@@ -1655,7 +1709,7 @@ pub(crate) mod tests {
                 let c = crate::math::apply(m, p);
                 c[3] > 0.0 && c[0].abs() <= c[3] && c[1].abs() <= c[3] && c[2] >= 0.0 && c[2] <= c[3]
             });
-            if !on_screen || s.hides(eye, i.low, i.high) || s.models[i.model].flags & 8 != 0 {
+            if !on_screen || s.hidden(&out.cover.shades, eye, i.low, i.high) || s.models[i.model].flags & 8 != 0 {
                 continue;
             }
             // The fake rooms give way to the furnished one, never to nothing.
