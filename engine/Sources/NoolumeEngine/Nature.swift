@@ -23,7 +23,7 @@ final class Nature {
             let `class`: Int
             let lods: [Lod]
             let distances: [Float]
-            let far, height, radius: Float
+            let far, height, radius, reach: Float
             let impostor: Impostor?
         }
         let textures: [String: Span]
@@ -100,6 +100,12 @@ final class Nature {
             k.far_end = kit.far
             k.height = kit.height
             k.radius = kit.radius
+            k.reach = kit.reach
+            let parts = kit.lods.flatMap { [$0.opaque, $0.foliage] }.filter { $0 >= 0 }.map { header.meshes[$0] }
+            let low = (0..<3).map { a in parts.map { $0.low[a] }.min() ?? 0 }
+            let high = (0..<3).map { a in parts.map { $0.low[a] + $0.size[a] }.max() ?? 0 }
+            k.low = (low[0], low[1], low[2])
+            k.high = (high[0], high[1], high[2])
             return k
         }
 

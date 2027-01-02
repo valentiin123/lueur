@@ -310,3 +310,28 @@ Remplace le retrait des deux plafonds décrit ci-dessus. Le robot compte de nouv
 | Découpe retirée (`room_cut` nul) | 11 652 : échec | 12 204 : échec |
 
 Caméra inchangée. Exploration complète : seul échec, la pièce non atteinte au hasard (32 sur 33). La trame du shader et le Metal ne sont pas vérifiés (non compilé).
+
+## Découpe limitée aux instances qui peuvent gêner (perf/decoupe-029)
+
+Algorithme (écrit avant le code) : découpe active (`cut.w > 0` ou `room[2].z > 0`), chaque instance visible non tramée reçoit un test de sa sphère (rayon de l'élimination hors champ, élargi de 10 % + 0,4 m : vent, pieds enfoncés) contre les deux volumes du shader, majorés : capsule œil → marcheur de rayon 0,75 m ; côtés et plafond ouverts de la pièce. Le bit 8 du niveau marque le lot à découper ; les autres gardent le pipeline plein. Coût : O(instances visibles), quelques dizaines d'opérations chacune, sans allocation après la première image, au plus un dessin de plus par lot ; découpe inactive : un test par lot. GPU : rien de plus par fragment. Écartés : test par fragment ou par sommet (c'est ce que l'on évite) ; test par cellule (trop large) ; test côté Swift (non testable ici). Gain GPU non mesuré (pas d'iPhone).
+
+Mesuré (12 vues, pièce seule, ligne seule, les deux ; somme des instances visibles non tramées, [plein, découpe] ; avant : tout en découpe) : plantes procédurales [5759, 158], niveaux « scannés » [57065, 406] (kits de test synthétiques), triangles [3 411 173, 245 942], dont plantes sans trous [1 208 208, 26 022]. Les totaux scannés comptent aussi feuillages et imposteurs, qui gardent leur discard : borne haute. CPU : environ 23 ns par instance sur le serveur ARM, soit 0,12 ms pour 5 300 instances, découpe active seulement. `nothing_the_cut_reaches_is_drawn_solid` échoue si une instance atteinte est classée pleine (vérifié en forçant `may_cut` à faux). Volumes scannés : fiés au rayon et à la hauteur du kit. Swift non compilé.
+
+### Correctif après relecture (perf/decoupe-029)
+
+- **Portée des kits.** `radius` n'est que la demi-largeur de la boîte : `dead_tree_trunk_02_0` va à 3,64 m pour 2,03 déclaré, et 32 des 87 modèles sortaient de leur sphère. La cuisson calcule `reach` (portée horizontale réelle depuis le pied) ; la sphère de l'élimination hors champ et de la découpe l'utilise. `radius` reste pour le reste (échelle des rochers, cailloux trop petits).
+- **Listes gardées à l'arrêt.** La clé ignorait la découpe : une pièce qui s'ouvrait sans mouvement laissait des objets en pipeline plein. La géométrie de la découpe est dans la clé.
+- **Coût.** Le tri se fait au rangement, cellule d'abord : plus de sphère recalculée ni de seconde copie. `plan` complet, 12 vues, environ 8 000 instances, serveur ARM : surcoût de 0,09 à 0,14 ms avant, -0,01 à 0,02 ms après (dans le bruit). Ouvrir ou fermer la découpe refait les listes une fois.
+- Extrêmes réels : `python3 scripts/nature_extremes.py art/nature/out core/tests/data/nature_extremes.txt`, à relancer si l'art change.
+
+### Relecture (relecture/decoupe-029)
+
+Cuisson réelle (84 kits, `reach` présent, extrêmes identiques au fichier de test). Triangles scannés après 900 images, 8 vues, kits réels, avant (ec83a76) → après : de +0,05 à +2,7 % sauf `loin`, 422 288 → 462 599 avec `nature_k` déjà au plancher 0,6 (+9,6 %, au-dessus des 450 000 prévus pour le kit). Swift non compilé, image non comparée.
+
+### Boîte des kits hors champ (relecture/decoupe-029)
+
+Algorithme : dans une cellule que la vue coupe, un maillage scanné qui passe le test de sphère est aussi testé avec sa boîte orientée (union des boîtes de ses niveaux, lue dans le pack, élargie de 0,2 m pour le vent). Coût : une fois par instance concernée, 5 plans distincts × 3 axes, sans allocation. Les imposteurs et l'ancien rocher de remplacement gardent la sphère, les ombres et la découpe aussi. Écarté : sphère recentrée (toujours vide autour d'un modèle long ou plat).
+
+Vue `loin`, kits réels, 900 images : 422 288 (ec83a76) → 462 599 (sphère agrandie) → **419 326** (boîte), sous les 450 000. Sur les 40 311 triangles de surplus, 40 287 n'avaient aucun triangle dans le champ et 24 étaient à dessiner. Village de mesure : `village-029.nvil` d'un autre agent. Swift non compilé, image non comparée, gain GPU non mesuré.
+
+Relecture : la marge de 0,2 m ne valait que pour `wind = 1` (réglable de 0 à 3, feuilles déplacées jusqu'à 0,51 m) ; elle suit maintenant le réglage (test `a_strong_wind_does_not_lose_a_leaf_at_the_edge`). L'instance « visible » de 2 triangles était un imposteur compté visible sans test : ses quatre coins sont hors du champ, et le code gardait de toute façon les imposteurs à la sphère. Coût CPU, plan complet sur la machine ARM partagée, 8 vues : +0,05 à +0,18 ms sur 1,5 à 1,8 ms (rien quand les listes sont reprises telles quelles).

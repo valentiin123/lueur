@@ -709,8 +709,8 @@ public final class Renderer {
                 guard let mesh = plants.mesh(d.species, d.lod & 3) else { continue }
                 if let scene {
                     // No pixel of this draw can be discarded: hidden surfaces go unshaded.
-                    // An open view or room discards in what stands before the walker.
-                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes && f.uniforms.cut.3 <= 0 && f.uniforms.room.2.2 <= 0
+                    // Bit 3: an open view or room may discard in these instances.
+                    let opaque = solidPlants && d.lod & 4 == 0 && !mesh.holes && d.lod & 8 == 0
                     if let opaqueOnly, opaqueOnly != opaque { continue }
                     if opaque && inScene { solidTriangles += mesh.count / 3 * Int(d.count) }
                     if opaque != solid {
@@ -739,13 +739,14 @@ public final class Renderer {
         /// Scanned meshes of `draws`: the opaque or the cut-out part, whole or
         /// dithered ones (`faded` nil: both).
         func drawScanned(_ e: MTLRenderCommandEncoder, _ draws: UnsafeBufferPointer<NoolumeDraw>,
-                         foliage: Bool, faded: Bool?, textured: Bool, cullClosed: Bool = false) {
+                         foliage: Bool, faded: Bool?, textured: Bool, cullClosed: Bool = false, cuts: Bool? = nil) {
             guard let scanned else { return }
             var bound = -1
             var buffersBound = false
             for d in draws where d.species >= UInt32(Plants.species) {
                 let kit = scanned.kits[Int(d.species) - Plants.species]
                 let level = Int(d.lod & 3)
+                if cuts.map({ $0 != (d.lod & 8 != 0) }) ?? false { continue }
                 if level >= kit.lods.count || faded.map({ $0 != (d.lod & 4 != 0) }) ?? false { continue }
                 let index = foliage ? kit.lods[level].1 : kit.lods[level].0
                 if index < 0 { continue }
@@ -1025,8 +1026,11 @@ public final class Renderer {
         if scanned != nil {
             // Before everything it hides, and without any test per pixel.
             cull(e, true)
+            // Only what the cut may reach pays for its discard.
+            e.setRenderPipelineState(set.natureSolid)
+            drawScanned(e, props, foliage: false, faded: false, textured: true, cuts: false)
             e.setRenderPipelineState(cutOpen ? set.natureFade : set.natureSolid)
-            drawScanned(e, props, foliage: false, faded: false, textured: true)
+            drawScanned(e, props, foliage: false, faded: false, textured: true, cuts: true)
             cull(e, false)
         }
 
