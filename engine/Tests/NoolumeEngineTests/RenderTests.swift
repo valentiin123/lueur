@@ -95,6 +95,12 @@ final class RenderTests: XCTestCase {
             let sdr = try pass("screen_fragment", Renderer.targetFormat, table, headroom: 1)
             let flat = try pass("screen_hdr_fragment", Renderer.hdrFormat, table, headroom: 1)
             let lit = try pass("screen_hdr_fragment", Renderer.hdrFormat, table, headroom: 3)
+            var back = [Float16](repeating: 0, count: n * 4)
+            source.getBytes(&back, bytesPerRow: n * 8, from: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0)
+            print("DIAG src", back.prefix(16).map { Float($0) })
+            for (name, im) in [("sdr", sdr), ("flat", flat), ("lit", lit)] {
+                print("DIAG", curve.name, name, "nonzero", (0..<n).filter { i in (0..<3).contains { im.bgra[i * 4 + $0] != 0 } }.count, Array(im.bgra.prefix(24)), Array(im.bgra[400..<412]))
+            }
             for i in 2..<n {
                 XCTAssertLessThan(steps(flat, sdr, i), 2.5, "\(curve.name) \(colours[i])")
                 XCTAssertLessThan(steps(lit, sdr, i), 2.5, "\(curve.name) \(colours[i])")
@@ -121,6 +127,22 @@ final class RenderTests: XCTestCase {
         }
         let pixels = 844 * 390
         let still = try picture(FrameInput())
+        let again = try renderer.render(width: 844, height: 390).0
+        let third = try picture(FrameInput())
+        func count(_ a: Image, _ b: Image) -> Int { (0..<(844 * 390 * 4)).filter { abs(Int(a.bgra[$0]) - Int(b.bgra[$0])) > 2 }.count }
+        let far = (0..<(844 * 390)).filter { steps(still, sdr, $0) > 2.5 }
+        print("DIAG still", far.count, "vsAgain", (0..<(844 * 390)).filter { steps(still, again, $0) > 2.5 }.count,
+              "third", (0..<(844 * 390)).filter { steps(third, again, $0) > 2.5 }.count, "sdrNoise", count(sdr, again))
+        for i in stride(from: 0, to: far.count, by: max(far.count / 12, 1)) {
+            let k = far[i]
+            print("DIAG px", k % 844, k / 844, Array(sdr.bgra[k * 4..<k * 4 + 3]), shown(still, k), steps(still, sdr, k))
+        }
+        var mask = sdr.bgra
+        for k in far { mask[k * 4] = 255; mask[k * 4 + 1] = 0; mask[k * 4 + 2] = 255 }
+        if let out = environment["NOOLUME_OUT"] {
+            try Image(width: 844, height: 390, bgra: mask).writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-mask.png"))
+            try sdr.writePNG(to: URL(fileURLWithPath: out).appendingPathComponent("diag-sdr.png"))
+        }
         XCTAssertLessThan((0..<pixels).filter { steps(still, sdr, $0) > 2.5 }.count, pixels / 1000)
         renderer.headroom = 3
         var hot = FrameInput()
