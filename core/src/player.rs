@@ -965,6 +965,57 @@ mod tests {
         assert!(wet > 500 && held.is_empty(), "{wet} {held:?}");
     }
 
+    /// In the village and 12 m round it: every place with water over the feet,
+    /// swum or waded, leads back to dry ground. Alone: the village is global.
+    #[test]
+    fn village_water_and_its_rim_have_a_way_out() {
+        let Ok(path) = std::env::var("NOOLUME_VILLAGE") else { return };
+        if std::env::var_os("WATER_ALONE").is_none() {
+            let name = "player::tests::village_water_and_its_rim_have_a_way_out";
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([name, "--exact", "--nocapture"]).env("WATER_ALONE", "1").status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let file = std::fs::read(path).unwrap();
+        assert!(crate::village::install(&crate::pack::load(&file).unwrap()));
+        let site = crate::village::site().unwrap();
+        let (ox, oz) = crate::village::ORIGIN;
+        let mut half = 0.0;
+        while site.outside(ox + half + 0.5, oz) == 0.0 {
+            half += 0.5;
+        }
+        let n = ((half + 12.0) / 0.5) as i32;
+        let (mut swum, mut waded, mut held) = ([0; 2], [0; 2], Vec::new());
+        let mut q = Player::new(&W);
+        for i in -n..=n {
+            for j in -n..=n {
+                q.place(&W, ox + i as f32 * 0.5, oz + j as f32 * 0.5, 0.0, 0.0);
+                let [x, y, z] = q.feet();
+                if !q.swimming() && y > swim::level(x, z) - 0.05 {
+                    continue;
+                }
+                let rim = usize::from(site.outside(x, z) > 0.0);
+                if q.swimming() { swum[rim] += 1 } else { waded[rim] += 1 }
+                let out = (0..16).any(|k| {
+                    let mut p = q;
+                    p.restore(&W, x, y, z, k as f32 * std::f32::consts::FRAC_PI_8);
+                    (0..60 * 40).any(|f| {
+                        p.jump(f % 40 < 10);
+                        p.step(&W, 1.0 / 60.0, [0.0, 1.0], [0.0; 2], 4.2);
+                        let [x, y, z] = p.feet();
+                        !p.swimming() && !p.airborne() && y > swim::level(x, z)
+                    })
+                });
+                if !out {
+                    held.push((x, y, z));
+                }
+            }
+        }
+        println!("WATER half {half} swum [in, rim] {swum:?} waded {waded:?} held {} {:?}", held.len(), &held[..held.len().min(8)]);
+        assert!(swum[0] + swum[1] + waded[0] + waded[1] > 0 && held.is_empty());
+    }
+
     #[test]
     fn he_floats_dives_to_the_bed_and_comes_back_up() {
         let mut p = towards_the_lake(0.0);
