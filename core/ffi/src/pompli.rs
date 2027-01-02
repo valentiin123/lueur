@@ -90,6 +90,7 @@ pub unsafe extern "C" fn noolume_villagers(
     let Some(site) = village::site() else { return 0 };
     let crowd = h.crowd.get_or_insert_with(|| Box::new(Crowd::new([village::ORIGIN.0, village::ORIGIN.1])));
     let mut poses = [[Uniform::default(); 2]; COUNT];
+    crowd.light = h.game.light();
     let n = crowd.update(dt, eye, &matrix, strands, &OnSite(site), &mut poses).min(capacity as usize);
     for (i, [now, before]) in poses.iter().take(n).enumerate() {
         unsafe {

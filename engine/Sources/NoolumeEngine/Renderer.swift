@@ -63,6 +63,8 @@ private let bladeStateStride = 56
 /// an off-screen texture in tests. Not thread safe: one thread drives it.
 public final class Renderer {
     public static let targetFormat = MTLPixelFormat.bgra8Unorm_srgb
+    /// The HDR10 layer: same 4 bytes a pixel.
+    public static let hdrFormat = MTLPixelFormat.bgr10a2Unorm
     static let sceneFormat = MTLPixelFormat.rgba16Float
     static let shadowSize = 2048
     /// Wider than it shows, at the texel size of `shadowSize`.
@@ -92,6 +94,9 @@ public final class Renderer {
     private let groundShadow, plantShadow, screen: MTLRenderPipelineState
     private let writeDepth, skyDepth, waterDepth, shadowDepth: MTLDepthStencilState
     private let shadowNear, shadowFar, noise, sky: MTLTexture
+    private let skyCycle: SkyCycle
+    /// Moving casters, redrawn every frame (docs/tech/ombres-mobiles.md).
+    private let shadowMoving: MTLTexture
     private let nodeIndices: MTLBuffer
     private let nodeIndexCount: Int
     private let plants: Plants
@@ -168,6 +173,11 @@ public final class Renderer {
     private var tables: [ToneCurve: MTLTexture] = [:]
     /// Curve of the final pass; its table is made the first time it is asked.
     public var tone = ToneCurve.neutral
+    /// The brightest the screen can show now, SDR white being 1; read by the
+    /// app every frame. Only used when the target is `hdrFormat`.
+    public var headroom: Float = 1
+    private var shownHeadroom: Float = 1
+    private var hdrScreen: MTLRenderPipelineState?
 
     /// Mean GPU time of each pass since the last reset.
     public var passReport: String {
@@ -191,8 +201,8 @@ public final class Renderer {
         }
         tally.add("personnages", (characters?.resources ?? []) + (pompli?.resources ?? []))
         tally.add("plantes et indices du sol", plants.resources + [nodeIndices])
-        tally.add("ombres", [shadowNear, shadowFar])
-        tally.add("ciel, bruit, tons, contact", [sky, noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
+        tally.add("ombres", [shadowNear, shadowFar, shadowMoving])
+        tally.add("ciel, bruit, tons, contact", skyCycle.textures + [noise] + tables.values.map { $0 as MTLResource? } + contact.resources)
         tally.add("nœuds de sol", nodeCache.resources)
         tally.add("cache d'herbe", grassCache.resources)
         tally.add("herbe par image", (bladeStates + bladeLists + grassArgs).map { $0 as MTLResource? })
@@ -349,6 +359,12 @@ public final class Renderer {
         guard let near = device.makeTexture(descriptor: s), let far
         else { throw EngineError("no shadow map") }
         (shadowNear, shadowFar) = (near, far)
+        let m = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth16Unorm, width: 1536, height: 1024,
+                                                          mipmapped: false)
+        m.usage = [.renderTarget, .shaderRead]
+        m.storageMode = .private
+        guard let moving = device.makeTexture(descriptor: m) else { throw EngineError("no moving shadow map") }
+        shadowMoving = moving
 
         let size = 256
         let n = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: size, height: size, mipmapped: true)
@@ -364,7 +380,8 @@ public final class Renderer {
         mips.endEncoding()
         commands.commit()
         self.noise = noise
-        sky = try Renderer.bakeSky(device, queue, library, noise: noise)
+        skyCycle = try SkyCycle(device, library, noise: noise)
+        sky = skyCycle.shown   // baked by the first frame
 
         nodeIndexCount = Int(noolume_node_indices(nil))
         var indices = [UInt16](repeating: 0, count: nodeIndexCount)
@@ -470,38 +487,6 @@ public final class Renderer {
         let scene: Pipelines
     }
 
-    /// Air and clouds, computed once: the sun of the game does not move.
-    private static func bakeSky(_ device: MTLDevice, _ queue: MTLCommandQueue, _ library: MTLLibrary,
-                                noise: MTLTexture) throws -> MTLTexture {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 2048, height: 512, mipmapped: true)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .private
-        let p = MTLRenderPipelineDescriptor()
-        p.vertexFunction = library.makeFunction(name: "screen_vertex")
-        p.fragmentFunction = library.makeFunction(name: "sky_bake_fragment")
-        p.colorAttachments[0].pixelFormat = .rgba16Float
-        let pipeline = try device.makeRenderPipelineState(descriptor: p)
-        let pass = MTLRenderPassDescriptor()
-        guard let sky = device.makeTexture(descriptor: d), let commands = queue.makeCommandBuffer() else {
-            throw EngineError("no sky")
-        }
-        pass.colorAttachments[0].texture = sky
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        guard let e = commands.makeRenderCommandEncoder(descriptor: pass) else { throw EngineError("no sky pass") }
-        var sun = SIMD4<Float>(-0.74, 0.15, 0.40, 0)   // core/src/game.rs
-        e.setRenderPipelineState(pipeline)
-        e.setFragmentBytes(&sun, length: 16, index: 0)
-        e.setFragmentTexture(noise, index: 2)
-        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        e.endEncoding()
-        guard let mips = commands.makeBlitCommandEncoder() else { throw EngineError("no blit") }
-        mips.generateMipmaps(for: sky)
-        mips.endEncoding()
-        commands.commit()
-        return sky
-    }
-
     private static func compile(_ device: MTLDevice, _ library: MTLLibrary, samples: Int) throws -> Compiled {
         func function(_ name: String) throws -> MTLFunction {
             guard let f = library.makeFunction(name: name) else { throw EngineError("missing shader \(name)") }
@@ -576,10 +561,14 @@ public final class Renderer {
         defer {
             if !submitted {
                 noolume_forget_shadows(game)
+                skyCycle.forget()
                 semaphore.signal()
             }
         }
-        if lost.take() { noolume_forget_shadows(game) }
+        if lost.take() {
+            noolume_forget_shadows(game)
+            skyCycle.forget()
+        }
         frameNumber += 1
 
         var i = NoolumeInput()
@@ -602,6 +591,7 @@ public final class Renderer {
         var f = noolume_frame(game, &i)
         let planMs = lap()
         step("image 1 : plan du monde")
+        try skyCycle.encode(into: commands, f)
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
@@ -868,6 +858,31 @@ public final class Renderer {
         }
 
         timer?.begin(slot: slot)
+        do {
+            let pass = MTLRenderPassDescriptor()
+            timer?.attach(pass, .shadowMoving, slot: slot)
+            pass.depthAttachment.texture = shadowMoving
+            pass.depthAttachment.loadAction = .clear
+            pass.depthAttachment.clearDepth = 1
+            pass.depthAttachment.storeAction = .store
+            if let e = commands.makeRenderCommandEncoder(descriptor: pass) {
+                e.setDepthStencilState(shadowDepth)
+                e.setDepthBias(1, slopeScale: 1.6, clamp: 0.002)
+                // `view_projection` holds the light matrix of the box; no allocation.
+                func box(_ x: Double, _ side: Double, _ u: inout NoolumeUniforms, crowd: Bool) {
+                    e.setViewport(MTLViewport(originX: x, originY: 0, width: side, height: side, znear: 0, zfar: 1))
+                    e.setScissorRect(MTLScissorRect(x: Int(x), y: 0, width: Int(side), height: Int(side)))
+                    pompli?.drawCasters(e, uniforms: u, crowdToo: crowd)
+                    if crowd { characters?.drawCasters(e, slot: slot, uniforms: &u) }
+                }
+                var u = f.uniforms
+                u.view_projection = u.shadow_crowd
+                box(0, 1024, &u, crowd: true)
+                u.view_projection = u.shadow_hero
+                box(1024, 512, &u, crowd: false)
+                e.endEncoding()
+            }
+        }
         if f.update_near_shadow != 0 {
             shadowPass(shadowNear, { $0.view_projection = $0.shadow_near }, [nearCasters], villageCasters)
         }
@@ -960,6 +975,7 @@ public final class Renderer {
         e.setVertexTexture(noise, index: 2)
         e.setFragmentTexture(shadowNear, index: 0)
         e.setFragmentTexture(shadowFar, index: 1)
+        e.setFragmentTexture(shadowMoving, index: 16)
         e.setFragmentTexture(noise, index: 2)
         e.setDepthStencilState(writeDepth)
         inScene = true
@@ -1133,12 +1149,21 @@ public final class Renderer {
         last.colorAttachments[0].loadAction = .dontCare
         last.colorAttachments[0].storeAction = .store
         timer?.attach(last, .final, slot: slot)
+        let hdr = destination.pixelFormat == Renderer.hdrFormat
         if tables[tone] == nil { tables[tone] = tone.table(device) }
+        if hdr {
+            if hdrScreen == nil { hdrScreen = try hdrPipeline() }
+            // Three times SDR white at most, none when the phone is hot. The
+            // floor is clipped by the system if it grants nothing. Nothing jumps.
+            let wanted: Float = input.thermal >= 2 ? 1 : min(max(headroom, 1.2), 3)
+            shownHeadroom += (wanted - shownHeadroom) * min(input.dt * 2, 1)
+        }
         if let e = commands.makeRenderCommandEncoder(descriptor: last) {
-            e.setRenderPipelineState(screen)
+            e.setRenderPipelineState(hdr ? hdrScreen! : screen)
             var sharpen: Float = targets.upscales ? 0.12 : (rw < width ? 0.18 : 0)
             e.setFragmentBytes(&sharpen, length: 4, index: 0)
             e.setFragmentTexture(targets.image, index: 0)
+            if hdr { e.setFragmentBytes(&shownHeadroom, length: 4, index: 1) }
             e.setFragmentTexture(tables[tone], index: 1)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             e.endEncoding()
@@ -1182,6 +1207,15 @@ public final class Renderer {
 
     /// Motion target of the last frame (tests of the temporal path).
     var motionTexture: MTLTexture? { targets?.motion }
+
+    /// Made on the first HDR10 frame: an SDR screen never pays for it.
+    private func hdrPipeline() throws -> MTLRenderPipelineState {
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = library.makeFunction(name: "screen_vertex")
+        d.fragmentFunction = library.makeFunction(name: "screen_hdr_fragment")
+        d.colorAttachments[0].pixelFormat = Renderer.hdrFormat
+        return try device.makeRenderPipelineState(descriptor: d)
+    }
 
     /// Renders one frame off screen and reads it back.
     public func render(width: Int, height: Int, input: FrameInput = FrameInput()) throws -> (Image, FrameInfo, gpuMs: Double) {

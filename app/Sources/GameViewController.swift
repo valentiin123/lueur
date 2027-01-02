@@ -47,6 +47,16 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     override func loadView() {
         let view = MTKView(frame: UIScreen.main.bounds, device: MTLCreateSystemDefaultDevice())
         view.colorPixelFormat = Renderer.targetFormat
+        // HDR10 where the screen can go above SDR white (docs/tech/hdr-p3.md);
+        // any other screen keeps the sRGB layer.
+        #if !targetEnvironment(simulator)
+        if UIScreen.main.potentialEDRHeadroom > 1, let layer = view.layer as? CAMetalLayer,
+           let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ) {
+            view.colorPixelFormat = Renderer.hdrFormat
+            layer.wantsExtendedDynamicRangeContent = true
+            layer.colorspace = pq
+        }
+        #endif
         view.preferredFramesPerSecond = 60
         view.isMultipleTouchEnabled = true
         view.delegate = self
@@ -283,6 +293,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         input.touched = fingers.touched != 0
         // The very first frame waits for the whole world around the player.
         renderer.blocking = first
+        renderer.headroom = Float(view.window?.screen.currentEDRHeadroom ?? 1)
 
         var drawable: CAMetalDrawable?
         var waited: CFTimeInterval = 0
@@ -495,7 +506,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             \(renderer.text(4))
             \(probe.live)
             \(probe.report)
-            courbe des couleurs : \(renderer.tone.name)
+            courbe des couleurs : \(renderer.tone.name) · \(screenName)
             \(renderer.natureSummary) · lampes \(renderer.lamps ? "oui" : "non") · plantes pleines \(renderer.solidPlants ? "oui" : "non") · expo MetalFX \(renderer.fixedExposure ? "fixe" : "auto")
             GPU par passe : \(renderer.passReport)
             démarrage (ms) : \(Journal.shared.startupText)
@@ -509,6 +520,12 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             print("NOOLUME \(renderer.text(0)) | \(Journal.shared.startupText)")
             fflush(stdout)
         }
+    }
+
+    /// What the iPhone grants, to be read on a capture of the panel.
+    private var screenName: String {
+        guard metalView.colorPixelFormat == Renderer.hdrFormat else { return "écran SDR" }
+        return String(format: "écran HDR10, marge %.2f", Double(view.window?.screen.currentEDRHeadroom ?? 1))
     }
 
     private var thermalName: String {
