@@ -104,3 +104,4 @@
 | Caméra (code/camera 148dbac, contient collisions), CPU (code/cpu 8dad89a), herbe | relecture et réunion release/028-camera-cpu : deleg_48fe79d5 ; avec code/visibilite, ajouter Visible::cut et opened à la clé Rest (village.rs) | 1 agent |
 | README (docs/readme fbcb645) : prêt ; AGENTS.md parle encore d apprentissage | à fusionner avec ou après code/sans-objectifs | intégrateur |
 | Maisons (code/maisons 17cd399) : h_tower corrigée, construction et check.py réussis ; avant/après présenté | relecture et réunion ajoutées à release/028-monde (sa-2-fe4f6c04) ; arche de h_potion et plaque de briques à vérifier ; gouttière et supports décalés restent à examiner | 1 agent |
+| release/028-camera-cpu (a48eac9) : core hors robot et ffi réussis ; robot complet en échec (immobile, 30/33 pièces, saut caméra), comme le code de main sur ce village ; non livrable | cause et correction : deleg_a454c78a (fix/robot-028) | 1 agent |
