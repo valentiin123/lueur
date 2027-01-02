@@ -182,7 +182,14 @@ final class RenderTests: XCTestCase {
                 scenes.append(Array(UnsafeBufferPointer(start: b.contents().bindMemory(to: Float16.self, capacity: t.width * t.height * 4), count: t.width * t.height * 4)))
                 uniforms.append(r.diagUniforms)
             }
-            let floats = (0..<uniforms[0].count / 4).filter { k in uniforms.contains { Array($0[k * 4..<k * 4 + 4]) != Array(uniforms[0][k * 4..<k * 4 + 4]) } }
+            var floats: [Int] = []
+            let first: [UInt8] = uniforms[0]
+            for k in 0..<first.count {
+                for u in uniforms where u[k] != first[k] {
+                    let f: Int = k / 4
+                    if !floats.contains(f) { floats.append(f) }
+                }
+            }
             print("DIAG \(label) lag1236", [1, 2, 3, 6].map { apart(scenes[0], scenes[$0]) }, "uniformFloats", floats.prefix(12), r.diagNote)
         }
         let base = "mode = msaa\nrender_scale = 1"
