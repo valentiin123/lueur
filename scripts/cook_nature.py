@@ -9,6 +9,7 @@ by `cook_village.texture` (6 u32, then every mip of every layer), vertices in
 the 28-byte village layout. Readers: `engine/.../Nature.swift`.
 """
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -55,6 +56,16 @@ def closed(position, tris):
     return bool(np.array_equal(there, back) and np.array_equal(count, again) and outward)
 
 
+def reach(name, points, height):
+    """Farthest the geometry goes from its origin, horizontally. `radius` is half
+    the width of the box, short for a model centred on its foot."""
+    out = math.ceil(float(np.hypot(points[:, 0], points[:, 2]).max()) * 1000) / 1000
+    # The sphere the core culls and cuts with (`sphere`, core/src/planner.rs).
+    far = float(np.linalg.norm(points - [0, height / 2, 0], axis=1).max())
+    assert far <= math.hypot(height / 2, out) * 1.1, f"{name}: a vertex outside its sphere"
+    return out
+
+
 def main():
     source, result = Path(sys.argv[1]), Path(sys.argv[2])
     catalog = json.loads((source / "catalog.json").read_text())
@@ -81,7 +92,7 @@ def main():
             images = [Image.open(source / x[kind]).convert("RGBA").resize((side, side)) for x in layers]
             cook(f"{array}_{kind}", images, kind, kind == "albedo" and array.startswith("cutout"))
 
-    vertices, indices, meshes = [], bytearray(), []
+    vertices, indices, meshes, reaches = [], bytearray(), [], []
     total = 0
 
     def mesh(info, foliage):
@@ -91,6 +102,7 @@ def main():
         n = len(position)
         v = np.zeros(n, VERTEX)
         low, high = position.min(0), position.max(0)
+        reaches.append(position)
         v["position"][:, :3] = np.round((position - low) / np.maximum(high - low, 1e-6) * 65535)
         v["uv"] = uv - np.floor(uv.min(0))
         v["normal"], v["tangent"] = unit_bytes(g["NORMAL"], 3), unit_bytes(g["TANGENT"], 4)
@@ -126,7 +138,8 @@ def main():
             parts["triangles"] = sum(level[k]["triangles"] for k in ("opaque", "foliage") if k in level)
             parts["vertices"] = sum(level[k]["vertices"] for k in ("opaque", "foliage") if k in level)
             lods.append(parts)
-        kit = {"name": name, "class": role, "lods": lods,
+        points = np.concatenate([reaches[p[k]] for p in lods for k in ("opaque", "foliage") if p[k] >= 0])
+        kit = {"name": name, "class": role, "lods": lods, "reach": reach(name, points, entry["height"]),
                "distances": entry["lod_distances"], "far": entry["max_distance"] or 0,
                "height": entry["height"], "radius": entry["radius"], "shadow": entry["cast_shadow"]}
         if "impostor" in entry:

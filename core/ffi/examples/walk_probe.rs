@@ -74,7 +74,7 @@ fn main() {
     let kits: Vec<Kit> = std::fs::read_to_string(&a[2]).expect("kits").lines().map(|l| {
         let v: Vec<f32> = l.split_whitespace().map(|s| s.parse().unwrap()).collect();
         let u = |i: usize| v[i] as u32;
-        Kit { class: u(0), meshes: u(1), impostor: u(2), triangles: [u(3), u(4), u(5)], vertices: [u(6), u(7), u(8)], distances: [v[9], v[10]], far: v[11], height: v[12], radius: v[13] }
+        Kit { class: u(0), meshes: u(1), impostor: u(2), triangles: [u(3), u(4), u(5)], vertices: [u(6), u(7), u(8)], distances: [v[9], v[10]], far: v[11], height: v[12], radius: v[13], reach: v.get(14).copied().unwrap_or(v[13] * 2.0 * std::f32::consts::SQRT_2) }
     }).collect();
     let num = |i: usize, d: f32| a.get(i).map_or(d, |s| s.parse().unwrap());
     let (x, z, steps) = (num(3, -11.8), num(4, 66.0), num(5, 48.0) as u32);

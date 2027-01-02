@@ -23,7 +23,7 @@ final class Nature {
             let `class`: Int
             let lods: [Lod]
             let distances: [Float]
-            let far, height, radius: Float
+            let far, height, radius, reach: Float
             let impostor: Impostor?
         }
         let textures: [String: Span]
@@ -100,6 +100,7 @@ final class Nature {
             k.far_end = kit.far
             k.height = kit.height
             k.radius = kit.radius
+            k.reach = kit.reach
             return k
         }
 

@@ -185,31 +185,82 @@ fn plant(species: &[SpeciesInfo], p: &Prop) -> Plant {
     Plant { centre, radius, size, species: s as u16, old: old.map_or(NONE, |o| o as u8), flags }
 }
 
-/// Whether the sight line cut or the opened room (`cut_line` and `cut_room`
-/// of `Scene.metal`, rounded outwards) can discard a pixel of this sphere.
-fn may_cut(c: V3, r: f32, eye: V3, cut: [f32; 4], room: &[[f32; 4]; 4]) -> bool {
-    if cut[3] > 0.0 {
-        let axis: V3 = std::array::from_fn(|k| cut[k] - eye[k]);
-        let from: V3 = std::array::from_fn(|k| c[k] - eye[k]);
-        let far = axis.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-4);
-        let along = (0..3).map(|k| from[k] * axis[k] / far).sum::<f32>().clamp(0.0, (far - 0.35).max(0.0));
-        let off: f32 = (0..3).map(|k| (from[k] - axis[k] / far * along).powi(2)).sum();
-        if off < (0.75 + r) * (0.75 + r) {
-            return true;
+/// The sight line cut and the opened room, prepared once per frame: `cut_line`
+/// and `cut_room` of `Scene.metal`, rounded outwards. All zero: nothing cut.
+#[derive(Clone, Copy, Default)]
+struct Cut {
+    line: bool,
+    eye: V3,
+    axis: V3,
+    stop: f32,
+    room: bool,
+    at: [f32; 4],
+    half: [f32; 2],
+    low: f32,
+    ceiling: f32,
+    around: f32,
+    open: [bool; 4],
+    lid: bool,
+}
+
+impl Cut {
+    fn new(eye: V3, cut: [f32; 4], room: &[[f32; 4]; 4]) -> Self {
+        let mut out = Self::default();
+        if cut[3] > 0.0 {
+            let to: V3 = std::array::from_fn(|k| cut[k] - eye[k]);
+            let far = to.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-4);
+            (out.line, out.eye, out.axis, out.stop) = (true, eye, to.map(|v| v / far), (far - 0.35).max(0.0));
         }
+        let [at, strength, half, limits] = *room;
+        if half[2] > 0.0 {
+            (out.room, out.at, out.half) = (true, at, [half[0], half[1]]);
+            (out.low, out.ceiling, out.around) = (limits[0], limits[1], limits[3]);
+            (out.open, out.lid) = (strength.map(|v| v > 0.0), limits[2] > 0.0);
+        }
+        out
     }
-    let [at, strength, half, limits] = *room;
-    if half[2] <= 0.0 || c[1] + r < limits[0] {
-        return false;
+
+    /// What the plant lists depend on: where is cut, not how strongly.
+    fn key(&self) -> [u32; 14] {
+        let flags = self.open.iter().chain([&self.lid, &self.line, &self.room]).fold(0, |a, &b| a << 1 | u32::from(b));
+        let mut out = [flags; 14];
+        let values = self.axis.iter().chain([&self.stop]).chain(&self.at).chain(&self.half).chain([&self.low, &self.ceiling, &self.around]);
+        for (to, from) in out.iter_mut().zip(values) {
+            *to = from.to_bits();
+        }
+        out
     }
-    let d = [c[0] - at[0], c[2] - at[1]];
-    // Squared: `hypot` would be most of the cost.
-    if d[0] * d[0] + d[1] * d[1] >= (limits[3] + r) * (limits[3] + r) {
-        return false;
+
+    /// Whether the shader can discard a pixel of this sphere, widened for the
+    /// wind. A sphere that holds others says true whenever one of them does.
+    #[inline]
+    fn reaches(&self, c: V3, r: f32) -> bool {
+        if !(self.line || self.room) {
+            return false;
+        }
+        let r = r * 1.1 + 0.4;
+        if self.line {
+            let from: V3 = std::array::from_fn(|k| c[k] - self.eye[k]);
+            let along = (from[0] * self.axis[0] + from[1] * self.axis[1] + from[2] * self.axis[2]).clamp(0.0, self.stop);
+            let off: V3 = std::array::from_fn(|k| from[k] - self.axis[k] * along);
+            if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < (0.75 + r) * (0.75 + r) {
+                return true;
+            }
+        }
+        if !self.room || c[1] + r < self.low {
+            return false;
+        }
+        let d = [c[0] - self.at[0], c[2] - self.at[1]];
+        if d[0] * d[0] + d[1] * d[1] >= (self.around + r) * (self.around + r) {
+            return false;
+        }
+        let q = [self.at[2] * d[0] - self.at[3] * d[1], self.at[3] * d[0] + self.at[2] * d[1]];
+        (self.lid && c[1] + r > self.ceiling - 0.3)
+            || (self.open[0] && q[0] + r > self.half[0] - 0.3)
+            || (self.open[1] && r - q[0] > self.half[0] - 0.3)
+            || (self.open[2] && q[1] + r > self.half[1] - 0.3)
+            || (self.open[3] && r - q[1] > self.half[1] - 0.3)
     }
-    let q = [at[2] * d[0] - at[3] * d[1], at[3] * d[0] + at[2] * d[1]];
-    let sides = [(q[0], half[0]), (-q[0], half[0]), (q[1], half[1]), (-q[1], half[1])];
-    (limits[2] > 0.0 && c[1] + r > limits[1] - 0.3) || (0..4).any(|i| strength[i] > 0.0 && sides[i].0 + r > sides[i].1 - 0.3)
 }
 
 /// What a species asks of this frame, computed once instead of per plant.
@@ -249,6 +300,7 @@ struct Sums {
 #[derive(Clone, Copy, PartialEq)]
 struct ViewKey {
     bits: [u32; 53],
+    cut: [u32; 14],
     epoch: u64,
 }
 
@@ -332,7 +384,7 @@ fn sphere(species: &[SpeciesInfo], p: &Prop) -> (V3, f32, f32) {
     let info = &species[p.info[0] as usize];
     let size = (p.rows[0][0].powi(2) + p.rows[1][0].powi(2) + p.rows[2][0].powi(2)).sqrt();
     let centre = [p.rows[0][3], p.rows[1][3] + info.height * size * 0.5, p.rows[2][3]];
-    (centre, (info.height * 0.5).hypot(info.radius) * size * 1.1, size)
+    (centre, (info.height * 0.5).hypot(info.reach) * size * 1.1, size)
 }
 
 fn bounded(species: &[SpeciesInfo], props: Vec<Prop>, used: u64) -> Cell {
@@ -451,6 +503,9 @@ struct SpeciesInfo {
     vertices: [u32; 4],
     height: f32,
     radius: f32,
+    /// Horizontal reach of the geometry from its origin, which the sphere
+    /// holds. Scanned kits declare a `radius` that is only half their width.
+    reach: f32,
     /// Box of the mesh of each level, procedural species only.
     boxes: [[V3; 2]; 4],
 }
@@ -459,9 +514,8 @@ pub struct Planner {
     /// Tests: see `plan`.
     pub hold: bool,
     held: Option<V3>,
-    /// The eye of this frame, and the instances of one list that may be cut.
-    seen: V3,
-    cut_items: Vec<Prop>,
+    /// What the view and the room cut this frame.
+    cutting: Cut,
     /// The procedural species first, then one entry per scanned kit.
     species: Vec<SpeciesInfo>,
     kits: Vec<Kit>,
@@ -536,7 +590,7 @@ impl Planner {
     pub fn new() -> Self {
         let species = (0..SPECIES)
             .map(|s| {
-                let mut info = SpeciesInfo { triangles: [0; 4], vertices: [0; 4], height: 0.0, radius: 0.0, boxes: [[[0.0; 3]; 2]; 4] };
+                let mut info = SpeciesInfo { triangles: [0; 4], vertices: [0; 4], height: 0.0, radius: 0.0, reach: 0.0, boxes: [[[0.0; 3]; 2]; 4] };
                 for lod in 0..flora::LODS {
                     let m = flora::mesh(s, lod);
                     info.triangles[lod as usize] = m.modelled;
@@ -550,12 +604,13 @@ impl Planner {
                         }
                         info.height = info.height.max(v.position[1]);
                         info.radius = info.radius.max(v.position[0].hypot(v.position[2]));
+                        info.reach = info.radius;
                     }
                 }
                 info
             })
             .collect();
-        Self { hold: false, held: None, seen: [0.0; 3], cut_items: Vec::new(), species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
+        Self { hold: false, held: None, cutting: Cut::default(), species, kits: Vec::new(), pools: Default::default(), nature: false, nature_k: 1.0, nature_triangles: 0,
             lists: Default::default(), far_triangles: 0,
             #[cfg(test)]
             every_cell: false,
@@ -577,7 +632,7 @@ impl Planner {
             for (lod, v) in k.vertices.iter().enumerate().take(k.meshes as usize) {
                 vertices[lod] = *v;
             }
-            self.species.push(SpeciesInfo { triangles, vertices, height: k.height, radius: k.radius, boxes: [[[0.0; 3]; 2]; 4] });
+            self.species.push(SpeciesInfo { triangles, vertices, height: k.height, radius: k.radius, reach: k.reach, boxes: [[[0.0; 3]; 2]; 4] });
         }
         self.kits = kits.to_vec();
         self.pools = nature::pools(kits);
@@ -782,12 +837,11 @@ impl Planner {
         let [mut main, mut near, mut far] = std::mem::take(&mut self.lists);
         // In view, scanned meshes mid hand-over are kept apart from the whole
         // ones, which are then drawn without any test per pixel: two lists a
-        // bucket. Each list is resized once to its own length, so that it keeps
+        // bucket, and in view two more for what the cut may reach. Each list is resized once to its own length, so that it keeps
         // its memory from one frame to the next.
         // The near shadow too: its hand-overs are dithered.
-        for list in [&mut main, &mut near] {
-            list.resize_with(buckets * 2, Vec::new);
-        }
+        main.resize_with(buckets * 4, Vec::new);
+        near.resize_with(buckets * 2, Vec::new);
         far.resize_with(buckets, Vec::new);
         let mut sums = Sums::default();
         let frame = Cull { rules: &rules, volumes, eye, k, tier, update_far };
@@ -810,6 +864,8 @@ impl Planner {
                 if items.is_empty() {
                     continue;
                 }
+                let cut = pass == 0 && slot >= buckets * 2;
+                let slot = if cut { slot - buckets * 2 } else { slot };
                 let (bucket, faded) = if pass < 2 { (slot / 2, slot & 1) } else { (slot, 0) };
                 let (species, lod) = (bucket as u32 / flora::LODS, bucket as u32 % flora::LODS);
                 if pass == 0 {
@@ -822,33 +878,10 @@ impl Planner {
                 // procedural plants are asked one by one: a far rock can land in
                 // the whole list while fading. The far shadow never carries it.
                 let faded = if species >= SPECIES || pass != 0 { faded != 0 } else { items.iter().any(|p| p.info[2] < 1.0) };
-                let lod = lod | u32::from(faded) << 2;
-                // Bit 3: the cut of the view or of the room may reach these
-                // instances; the others keep the pipeline without discard.
-                let (cut, room) = (plan.village.cut, plan.village.opened);
-                let first = plan.instances.len();
-                if pass == 0 && !faded && (cut[3] > 0.0 || room[2][2] > 0.0) {
-                    let (info, seen) = (&self.species, self.seen);
-                    for p in items.drain(..) {
-                        let (centre, radius, _) = sphere(info, &p);
-                        if may_cut(centre, radius * 1.1 + 0.4, seen, cut, &room) {
-                            self.cut_items.push(p);
-                        } else {
-                            plan.instances.push(p);
-                        }
-                    }
-                    let solid = plan.instances.len() - first;
-                    if solid > 0 {
-                        out.push(PropDraw { species, lod, first: first as u32, count: solid as u32 });
-                    }
-                    if !self.cut_items.is_empty() {
-                        out.push(PropDraw { species, lod: lod | 8, first: plan.instances.len() as u32, count: self.cut_items.len() as u32 });
-                        plan.instances.append(&mut self.cut_items);
-                    }
-                } else {
-                    out.push(PropDraw { species, lod, first: first as u32, count: items.len() as u32 });
-                    plan.instances.append(items);
-                }
+                // Bit 3: the cut may reach these instances.
+                let lod = lod | u32::from(faded) << 2 | u32::from(cut) << 3;
+                out.push(PropDraw { species, lod, first: plan.instances.len() as u32, count: items.len() as u32 });
+                plan.instances.append(items);
             }
         }
         // The far cascade is redrawn one frame in six.
@@ -885,6 +918,8 @@ impl Planner {
         // No shadow box reaches this cell: nothing in it casts, this frame.
         let shadowless = near_class == OUT && inner_class == OUT && far_class == OUT;
         let meets = |class: u8, v: &Frustum, p: &Plant| class == IN || (class == CUT && v.sphere(p.centre, p.radius));
+        // Most cells are far from what is cut: none of their plants is asked.
+        let cuttable = self.cutting.reaches(cell.centre, cell.radius);
         for (index, plant) in cell.plants.iter().enumerate() {
             if (plant.flags & TIER) as usize > tier {
                 continue;
@@ -919,6 +954,8 @@ impl Planner {
             let seen_at = if speck { d.max(TREE_END * k * (0.85 + (d - tiny) / tiny * 0.75)) } else { d };
             debug_assert!(radius >= 0.0);
             if meets(view, frustum, plant) {
+                // The second half of `main`: drawn with discard.
+                let side = if cuttable && self.cutting.reaches(plant.centre, radius) { main.len() / 2 } else { 0 };
                 if kit {
                     // The plant that stood there, at the same distance.
                     if let Some(old) = old {
@@ -942,9 +979,9 @@ impl Planner {
                         Some(old) => {
                             let mut far = scaled(drawn, 1.0 / fit(&self.species, old, s));
                             far.info[0] = old as f32;
-                            main[slot(old, 2) * 2].push(far);
+                            main[side + slot(old, 2) * 2].push(far);
                         }
-                        None => main[slot(s, lod) * 2 + usize::from(share != 1.0)].push(drawn),
+                        None => main[side + slot(s, lod) * 2 + usize::from(share != 1.0)].push(drawn),
                     }
                 }
             }
@@ -1025,7 +1062,7 @@ impl Planner {
     pub fn plan(&mut self, world: &World, plan: &mut Plan, tier: u32, eye: V3, view_projection: &[f32; 16], near_light: &[f32; 16], far_light: &[f32; 16], inner: &[f32; 16], update_far: bool) {
         self.frame += 1;
         // The shader cuts from the eye of the picture, held levels or not.
-        self.seen = eye;
+        self.cutting = Cut::new(eye, plan.village.cut, &plan.village.opened);
         // Tests only: levels chosen from a held eye while the camera moves on,
         // so that two pictures differ by the levels alone.
         let eye = match self.held {
@@ -1114,7 +1151,7 @@ impl Planner {
             *to = from.to_bits();
         }
         (bits[51], bits[52]) = (tier as u32, self.nature_k.to_bits());
-        let key = ViewKey { bits, epoch: self.epoch };
+        let key = ViewKey { bits, cut: self.cutting.key(), epoch: self.epoch };
         let far_key = far_light.map(f32::to_bits);
         let same = self.memo.view == Some(key) && plan.stamp == self.memo.stamp;
         #[cfg(test)]
@@ -1365,6 +1402,10 @@ pub(super) mod tests {
                 out.village.cut = [walker[0], walker[1], walker[2], 1.0];
             }
             let (cut, room) = (out.village.cut, out.village.opened);
+            // Standing still, before it opens: the lists held must not survive.
+            let mut closed = Plan::default();
+            planner.plan(&W, &mut closed, 2, eye, &mul(&projection, &look_at(eye, walker)), &light(30.0), &light(180.0), &light(30.0), true);
+            (out.stamp, out.instances, out.props) = (closed.stamp, closed.instances, closed.props);
             planner.plan(&W, &mut out, 2, eye, &mul(&projection, &look_at(eye, walker)), &light(30.0), &light(180.0), &light(30.0), true);
             for d in &out.props {
                 if d.lod & 4 != 0 {
@@ -1384,7 +1425,7 @@ pub(super) mod tests {
                     // The corners of the mesh box: stronger than its vertices.
                     let mut ends = info.boxes[level];
                     if d.species >= SPECIES {
-                        ends = [[-info.radius, -0.2, -info.radius], [info.radius, info.height, info.radius]];
+                        ends = [[-info.reach, -0.2, -info.reach], [info.reach, info.height, info.reach]];
                     }
                     let hit = (0..125).any(|i| {
                         let at: V3 = std::array::from_fn(|k| {
@@ -1401,6 +1442,82 @@ pub(super) mod tests {
         }
         assert!(reached > 0, "no instance was ever in the way");
         println!("[solid, cut] plants {:?} scanned {:?} triangles {:?}, plants without holes {:?}", total[0], total[1], total[2], total[3]);
+    }
+
+    /// Real farthest points of every scanned kit (`scripts/nature_extremes.py`):
+    /// name, height, radius, reach, points.
+    fn extremes() -> Vec<(&'static str, Kit, Vec<V3>)> {
+        include_str!("../tests/data/nature_extremes.txt").lines().map(|line| {
+            let mut words = line.split(' ');
+            let name = words.next().unwrap();
+            let [height, radius, reach]: [f32; 3] = std::array::from_fn(|_| words.next().unwrap().parse().unwrap());
+            let points = words.map(|p| {
+                let mut v = p.split(',').map(|x| x.parse().unwrap());
+                std::array::from_fn(|_| v.next().unwrap())
+            }).collect();
+            (name, Kit { height, radius, reach, ..kits()[0] }, points)
+        }).collect()
+    }
+
+    /// The sphere of a kit placed at the origin, at scale 1.
+    fn sphere_of(kit: Kit) -> (V3, f32) {
+        let mut planner = Planner::new();
+        planner.set_kits(&[kit]);
+        let mut rows = [[0.0; 4]; 3];
+        (rows[0][0], rows[1][1], rows[2][2]) = (1.0, 1.0, 1.0);
+        let (centre, radius, _) = sphere(&planner.species, &Prop { rows, info: [SPECIES as f32, 0.0, 0.0, 0.0] });
+        (centre, radius)
+    }
+
+    /// A sight line passing 0.4 m beyond `tip`, seen from the origin.
+    fn cut_by(tip: V3) -> (V3, [f32; 4]) {
+        let flat = tip[0].hypot(tip[2]).max(1e-4);
+        let (x, z) = if flat > 1e-3 { (tip[0] / flat, tip[2] / flat) } else { (1.0, 0.0) };
+        let at = [tip[0] + 0.4 * x, tip[1], tip[2] + 0.4 * z];
+        ([at[0] - 3.0 * z, at[1], at[2] + 3.0 * x], [at[0] + 3.0 * z, at[1], at[2] - 3.0 * x, 1.0])
+    }
+
+    /// `dead_tree_trunk_02_0` goes 3.63 m from its foot, not its radius of 2.03:
+    /// its end was drawn solid over the walker and culled while on screen.
+    #[test]
+    fn a_long_trunk_is_cut_and_stays_on_screen() {
+        let (_, kit, points) = extremes().into_iter().find(|k| k.0 == "dead_tree_trunk_02_0").unwrap();
+        let tip = points[0];
+        let (centre, radius) = sphere_of(kit);
+        let (eye, cut) = cut_by(tip);
+        assert!(cover(tip, eye, cut, &[[0.0; 4]; 4]) > 0.0, "the line does not reach the end");
+        assert!(Cut::new(eye, cut, &[[0.0; 4]; 4]).reaches(centre, radius), "the end of the trunk is drawn solid");
+        // A narrow view of the end alone, along the ground, across the trunk.
+        let flat = tip[0].hypot(tip[2]);
+        let from = [tip[0] - 5.0 * tip[2] / flat, tip[1], tip[2] + 5.0 * tip[0] / flat];
+        let view = Frustum::new(&mul(&orthographic(0.5, 0.1, 20.0), &look_at(from, tip)));
+        assert!(view.sphere(centre, radius), "the end of the trunk is culled on screen");
+    }
+
+    #[test]
+    fn every_kit_and_plant_fits_the_sphere_it_is_tested_with() {
+        let inside = |v: V3, c: V3, r: f32| (0..3).map(|k| (v[k] - c[k]).powi(2)).sum::<f32>() <= r * r;
+        let all = extremes();
+        assert!(all.len() >= 80, "{} kits", all.len());
+        for (name, kit, points) in all {
+            let (centre, radius) = sphere_of(kit);
+            for v in points {
+                assert!(inside(v, centre, radius), "{name}: {v:?} outside {radius}");
+                let (eye, cut) = cut_by(v);
+                assert!(Cut::new(eye, cut, &[[0.0; 4]; 4]).reaches(centre, radius), "{name}: {v:?} drawn solid");
+            }
+        }
+        let planner = Planner::new();
+        for s in 0..SPECIES {
+            let info = &planner.species[s as usize];
+            let centre = [0.0, info.height * 0.5, 0.0];
+            let radius = (info.height * 0.5).hypot(info.reach) * 1.1;
+            for lod in 0..crate::world::flora::LODS {
+                for v in &crate::world::flora::mesh(s, lod).vertices {
+                    assert!(inside(v.position, centre, radius), "species {s} level {lod}: {:?}", v.position);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1814,6 +1931,7 @@ pub(super) mod tests {
     /// One kit per class with the triangle counts of the real ones.
     pub(super) fn kits() -> Vec<Kit> {
         let row = |class, meshes, impostor, triangles: [u32; 3], distances: [f32; 2], far, height, radius| Kit {
+            reach: radius,
             class, meshes, impostor, triangles, vertices: triangles.map(|t| t * 17 / 10), distances, far, height, radius };
         use crate::world::nature::*;
         vec![

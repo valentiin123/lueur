@@ -69,6 +69,7 @@ fn main() {
                 far: v[8],
                 height: v[9],
                 radius: v[10],
+                reach: v.get(14).copied().unwrap_or(v[10] * 2.0 * std::f32::consts::SQRT_2),
                 vertices: [v[11] as u32, v[12] as u32, v[13] as u32],
             }
         })

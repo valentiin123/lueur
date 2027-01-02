@@ -364,7 +364,10 @@ fn the_village_fragments_cut_what_the_robot_forgives() {
     // Only the instances the planner marks (bit 3) discard; that none it
     // leaves solid is reached: `nothing_the_cut_reaches_is_drawn_solid`.
     assert!(renderer.contains("!mesh.holes && d.lod & 8 == 0\n"), "plants are drawn solid over the walker or an open room");
-    // The volumes `may_cut` rounds outwards: change both together.
+    // Rocks and trunks: the unmarked ones solid, then the marked ones.
+    assert!(renderer.contains("if cuts.map({ $0 != (d.lod & 8 != 0) }) ?? false { continue }\n"), "the marked rocks are not told apart");
+    assert!(renderer.contains("e.setRenderPipelineState(set.natureSolid)\n            drawScanned(e, props, foliage: false, faded: false, textured: true, cuts: false)\n            e.setRenderPipelineState(cutOpen ? set.natureFade : set.natureSolid)\n            drawScanned(e, props, foliage: false, faded: false, textured: true, cuts: true)\n"), "rocks are drawn solid over the walker or an open room");
+    // The volumes `Cut` rounds outwards: change both together.
     for limit in ["smoothstep(0.4, 0.6, length(from))", "smoothstep(0.45, 0.75,", "far - 0.6, far - 0.35", "room[2].xxyy - 0.3", "room[3].y - 0.3", "room[3].w - 1.0, room[3].w"] {
         assert!(shader.contains(limit), "the cut moved: {limit}");
     }
