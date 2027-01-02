@@ -64,7 +64,13 @@ do {
                     input.dt = 0
                     let (image, _, _) = try r.render(width: 844, height: 390, input: input)
                     if k == 7 {
-                        luma = (0..<844 * 390).map { (Int(image.bgra[$0 * 4]) + Int(image.bgra[$0 * 4 + 1]) + Int(image.bgra[$0 * 4 + 2])) / 3 }
+                        luma = [Int](repeating: 0, count: 329160)
+                        for j in 0..<329160 {
+                            let b: Int = Int(image.bgra[j * 4])
+                            let g: Int = Int(image.bgra[j * 4 + 1])
+                            let q: Int = Int(image.bgra[j * 4 + 2])
+                            luma[j] = (b + g + q) / 3
+                        }
                         if let save { try image.writePNG(to: folder.appendingPathComponent("\(save).png")) }
                     }
                 }
@@ -73,14 +79,16 @@ do {
         }
         let all = try probe({ _, _ in true }, save: "tout")
         let none = try probe({ _, _ in false }, save: "aucune")
-        var mask = (0..<844 * 390).map { none[$0] - all[$0] > 60 }
+        var mask = [Bool](repeating: false, count: 329160)
+        for j in 0..<329160 { let delta: Int = none[j] - all[j]; mask[j] = delta > 60 }
         var parts: [[Int]] = []
         for start in 0..<844 * 390 where mask[start] {
             var stack: [Int] = [start], part: [Int] = []
             mask[start] = false
             while let p = stack.popLast() {
                 part.append(p)
-                for q in [p - 1, p + 1, p - 844, p + 844] where q >= 0 && q < 844 * 390 && mask[q] { mask[q] = false; stack.append(q) }
+                let near: [Int] = [p - 1, p + 1, p - 844, p + 844]
+                for q in near where q >= 0 && q < 329160 && mask[q] { mask[q] = false; stack.append(q) }
             }
             parts.append(part)
         }
@@ -91,7 +99,11 @@ do {
         for (n, part) in parts.prefix(3).enumerated() where part.count > 500 {
             let xs = part.map { $0 % 844 }, ys = part.map { $0 / 844 }
             print("BIS part \(n) x \(xs.min()!)-\(xs.max()!) y \(ys.min()!)-\(ys.max()!)")
-            func score(_ l: [Int]) -> Double { Double(part.filter { l[$0] < (all[$0] + none[$0]) / 2 }.count) / Double(part.count) }
+            func score(_ l: [Int]) -> Double {
+                var dark: Int = 0
+                for j in part { let middle: Int = (all[j] + none[j]) / 2; if l[j] < middle { dark += 1 } }
+                return Double(dark) / Double(part.count)
+            }
             func search(_ items: [Int]) throws {
                 if items.count == 1 { carriers.insert(items[0]); let (s, l, v) = seen[items[0]]!; print("BIS carrier part \(n) instance \(items[0]) species \(s) lod \(l) alone \(score(try probe({ _, i in i == items[0] }))) rows \(v)"); return }
                 for half in [Array(items[..<(items.count / 2)]), Array(items[(items.count / 2)...])] {
