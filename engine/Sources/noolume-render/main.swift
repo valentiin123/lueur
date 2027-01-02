@@ -34,6 +34,11 @@ try shot(best, "launch", 2532, 1170, "village")
 try shot(best, "icon", 1024, 1024, "tree")
 for view in Renderer.views.keys.sorted() { try shot(best, "view-\(view)", 1688, 780, view) }
 try shot(best, "view-ipad", 1180, 820, "village")
+// The same two views at noon, at the dusk the game opens on, and at midnight.
+for (name, hour) in [("jour", 12), ("crepuscule", -1), ("nuit", 0)] {
+    let r = try renderer("mode = msaa\nrender_scale = 1\nstart_hour = \(hour)\nday_minutes = 0")
+    for view in ["village", "square"] { try shot(r, "heure-\(name)-\(view)", 1688, 780, view) }
+}
 // Close looks for review: the villagers from both sides, each room, the west wood.
 let looks: [(String, Float, Float, Float, Float)] = [
     ("habitant-facteur-a", -9.55, 35.05, 0.0, -0.2),

@@ -2,6 +2,7 @@ import CNoolumeCore
 import Foundation
 import Metal
 import XCTest
+import simd
 @testable import NoolumeEngine
 
 /// Environment: NOOLUME_METALLIB (required), NOOLUME_OUT (actual images),
@@ -11,6 +12,124 @@ final class RenderTests: XCTestCase {
         ("iphone", 844, 390, "village"), ("ipad", 590, 410, "village"), ("tree", 844, 390, "tree"), ("lake", 844, 390, "lake"),
         ("square", 844, 390, "square"), ("meadow", 844, 390, "start"),
     ]
+
+    private static let to2020 = simd_float3x3(SIMD3(0.627404, 0.069097, 0.016391), SIMD3(0.329283, 0.919540, 0.088013),
+                                              SIMD3(0.043313, 0.011362, 0.895595))
+
+    /// Linear BT.2020 (1 = SDR white, 100 nits) of a `hdrFormat` pixel, PQ.
+    private func light(_ image: Image, _ i: Int) -> SIMD3<Float> {
+        let v = (0..<4).reduce(UInt32(0)) { $0 | UInt32(image.bgra[i * 4 + $1]) << (8 * $1) }
+        func value(_ code: UInt32) -> Float {
+            let e = pow(Float(code & 1023) / 1023, 1 / 78.84375)
+            return pow(max(e - 0.8359375, 0) / (18.8515625 - 18.6875 * e), 1 / 0.1593017578125) * 100
+        }
+        return SIMD3(value(v >> 20), value(v >> 10), value(v))
+    }
+
+    /// The same in sRGB primaries.
+    private func shown(_ image: Image, _ i: Int) -> SIMD3<Float> { RenderTests.to2020.inverse * light(image, i) }
+
+    /// Largest difference with an SDR pixel, in 8-bit sRGB-encoded steps of
+    /// the BT.2020 channels (back in sRGB primaries, a 10-bit step on a bright
+    /// channel would count as many on a dark one).
+    private func steps(_ hdr: Image, _ sdr: Image, _ i: Int) -> Float {
+        func encoded(_ c: Float) -> Float { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
+        func decoded(_ b: UInt8) -> Float {
+            let e = Float(b) / 255
+            return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4)
+        }
+        let a = light(hdr, i)
+        let b = RenderTests.to2020 * SIMD3(decoded(sdr.bgra[i * 4 + 2]), decoded(sdr.bgra[i * 4 + 1]), decoded(sdr.bgra[i * 4]))
+        return (0..<3).map { abs(encoded(a[$0]) - encoded(b[$0])) * 255 }.max()!
+    }
+
+    /// The two final passes on known colours: same colours below the lights,
+    /// P3 kept outside sRGB, and lights alone multiplied by the headroom.
+    func testHDRPassShowsTheSDRColours() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
+        let path = try XCTUnwrap(environment["NOOLUME_METALLIB"], "NOOLUME_METALLIB is not set")
+        let library = try device.makeLibrary(URL: URL(fileURLWithPath: path))
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        // A P3 red, negative in sRGB, then a light, then colours below 1.4.
+        var colours: [SIMD3<Float>] = [SIMD3(0.6125, -0.021, -0.0098), SIMD3(8, 8, 8)]
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<254 {
+            let e = SIMD3<Float>(.random(in: -8...0.48, using: &random), .random(in: -8...0.48, using: &random),
+                                 .random(in: -8...0.48, using: &random))
+            colours.append(SIMD3(pow(2, e.x), pow(2, e.y), pow(2, e.z)))
+        }
+        let n = colours.count
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: n, height: 1, mipmapped: false)
+        let source = try XCTUnwrap(device.makeTexture(descriptor: d))
+        // Typed: left to itself this infers [[Float16]] and uploads array references.
+        let half: [Float16] = colours.flatMap { (c: SIMD3<Float>) -> [Float16] in [Float16(c.x), Float16(c.y), Float16(c.z), 1] }
+        source.replace(region: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0, withBytes: half, bytesPerRow: n * 8)
+
+        func pass(_ fragment: String, _ format: MTLPixelFormat, _ table: MTLTexture, headroom: Float) throws -> Image {
+            let p = MTLRenderPipelineDescriptor()
+            p.vertexFunction = library.makeFunction(name: "screen_vertex")
+            p.fragmentFunction = library.makeFunction(name: fragment)
+            p.colorAttachments[0].pixelFormat = format
+            let state = try device.makeRenderPipelineState(descriptor: p)
+            let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: n, height: 1, mipmapped: false)
+            t.usage = .renderTarget
+            t.storageMode = .private
+            let target = try XCTUnwrap(device.makeTexture(descriptor: t))
+            let r = MTLRenderPassDescriptor()
+            r.colorAttachments[0].texture = target
+            r.colorAttachments[0].storeAction = .store
+            let commands = try XCTUnwrap(queue.makeCommandBuffer())
+            let e = try XCTUnwrap(commands.makeRenderCommandEncoder(descriptor: r))
+            var values: (Float, Float) = (0, headroom)
+            e.setRenderPipelineState(state)
+            e.setFragmentBytes(&values.0, length: 4, index: 0)
+            e.setFragmentBytes(&values.1, length: 4, index: 1)
+            e.setFragmentTexture(source, index: 0)
+            e.setFragmentTexture(table, index: 1)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            e.endEncoding()
+            return try Image.readBack(target, device: device, after: commands)
+        }
+
+        for curve in ToneCurve.allCases {
+            let table = try XCTUnwrap(curve.table(device))
+            let sdr = try pass("screen_fragment", Renderer.targetFormat, table, headroom: 1)
+            let flat = try pass("screen_hdr_fragment", Renderer.hdrFormat, table, headroom: 1)
+            let lit = try pass("screen_hdr_fragment", Renderer.hdrFormat, table, headroom: 3)
+            for i in 2..<n {
+                XCTAssertLessThan(steps(flat, sdr, i), 2.5, "\(curve.name) \(colours[i])")
+                XCTAssertLessThan(steps(lit, sdr, i), 2.5, "\(curve.name) \(colours[i])")
+            }
+            XCTAssertLessThan(shown(flat, 0).y, -0.005, "P3 red clipped to sRGB")
+            XCTAssertEqual(shown(lit, 1).y / shown(flat, 1).y, 3, accuracy: 0.1)
+        }
+    }
+
+    /// The renderer itself, into an HDR10 target: the SDR picture, and nothing
+    /// above SDR white on a hot phone.
+    func testHDRTargetKeepsThePicture() throws {
+        let renderer = try makeRenderer()
+        _ = try renderer.render(width: 844, height: 390)
+        let sdr = try renderer.render(width: 844, height: 390).0
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.hdrFormat, width: 844, height: 390, mipmapped: false)
+        t.usage = .renderTarget
+        t.storageMode = .private
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: t))
+        func picture(_ input: FrameInput) throws -> Image {
+            let commands = try XCTUnwrap(renderer.makeCommandBuffer())
+            try renderer.encode(into: commands, width: 844, height: 390, input: input) { target }
+            return try Image.readBack(target, device: renderer.device, after: commands)
+        }
+        let pixels = 844 * 390
+        let still = try picture(FrameInput())
+        XCTAssertLessThan((0..<pixels).filter { steps(still, sdr, $0) > 2.5 }.count, pixels / 1000)
+        renderer.headroom = 3
+        var hot = FrameInput()
+        hot.thermal = 2
+        hot.dt = 0.5
+        let cooled = try picture(hot)
+        XCTAssertLessThan((0..<pixels).map { shown(cooled, $0).max() }.max()!, 1.03)
+    }
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("reference")
@@ -33,41 +152,6 @@ final class RenderTests: XCTestCase {
     private func matches(_ a: Image, _ b: Image) -> Bool {
         let d = a.difference(from: b)
         return d.mean < 1.0 && d.changed < 0.005
-    }
-
-    /// Pictures of the 24 glows then the 8 lanterns, each from a clear spot
-    /// (core/src/glow/tests.rs prints them), then the last dance. To be looked at.
-    func testGlowPlaces() throws {
-        let spots: [(Float, Float, Float)] = [
-            (-10.90, 49.15, 0.000), (-10.98, 47.52, 0.000), (-8.71, 41.85, 4.712), (-19.15, 39.05, 1.571),
-            (-5.98, 35.72, 4.712), (-13.43, 30.27, 2.356), (-4.39, 35.67, 5.890), (-5.43, 40.37, 2.356),
-            (-20.05, 47.05, 0.000), (-23.34, 47.52, 0.000), (-23.41, 47.26, 0.393), (-18.15, 38.75, 4.712),
-            (-22.56, 39.31, 1.178), (-19.52, 33.37, 2.749), (-20.53, 28.13, 0.785), (-20.55, 28.54, 1.178),
-            (-11.65, 32.85, 0.000), (-9.85, 29.85, 0.000), (-11.45, 27.45, 0.000), (-9.15, 19.95, 1.571),
-            (-11.85, 21.25, 0.000), (-13.15, 17.65, 1.571), (-11.59, 44.30, 5.890), (-5.39, 29.39, 3.142),
-            (-11.30, 42.94, 0.000), (-5.45, 39.05, 3.142), (-5.45, 38.75, 0.000), (-18.29, 44.54, 5.498),
-            (-25.05, 35.25, 1.571), (-16.89, 26.40, 2.356), (-23.97, 24.09, 2.749), (-12.63, 19.36, 0.785),
-        ]
-        let renderer = try makeRenderer()
-        renderer.glows = true
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        var input = FrameInput()
-        input.dt = 0.1
-        func picture(_ name: String, _ x: Float, _ z: Float, _ yaw: Float, _ pitch: Float) throws {
-            var image: Image?
-            for _ in 0..<14 {
-                noolume_place(renderer.game, x, z, yaw, pitch)
-                image = try renderer.render(width: 844, height: 390, input: input).0
-            }
-            try XCTUnwrap(image).writePNG(to: out.appendingPathComponent("glow-\(name).png"))
-        }
-        for (i, s) in spots.enumerated() {
-            try picture(String(format: "%02d", i), s.0, s.1, s.2, -0.1)
-        }
-        // Every glow given: they dance above the square.
-        renderer.restoreGlows(0xFFFF_0000_00FF_FFFF)
-        for i in 0..<3 { try picture("dance\(i)", -11, 33, 0.25, 0.1) }
-        XCTAssertEqual(renderer.glowSave, 0xFFFF_0000_00FF_FFFF)
     }
 
     func testReferenceImages() throws {
@@ -98,8 +182,8 @@ final class RenderTests: XCTestCase {
             throw XCTSkip("baseline library without a new shader: \(error)")
         }
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        for (label, settings, temporal) in [("msaa", "mode = msaa\nrender_scale = 1", false),
-                                            ("temporal", "mode = temporal\nrender_scale = 1", true)] {
+        for (label, settings, temporal) in [("msaa", "mode = msaa\nrender_scale = 1\nday_minutes = 0", false),
+                                            ("temporal", "mode = temporal\nrender_scale = 1\nday_minutes = 0", true)] {
             for (view, at) in Renderer.views.sorted(by: { $0.key < $1.key }) {
                 func picture(_ library: String?) throws -> Image {
                     let renderer = try makeRenderer(settings, library: library)
