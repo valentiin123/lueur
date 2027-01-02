@@ -4,6 +4,7 @@
 //! allocation per frame. Algorithm and cost: `docs/tech/village-pomplis-moteur.md`.
 
 use crate::character::{Anim, HERO_RADIUS, seen};
+use crate::village::Cover;
 use crate::pompli::{self, Gesture, HALF, Input, Pompli, SCALE, Script, Uniform};
 use crate::residents::Walker;
 use crate::routines::ROUTINES;
@@ -100,6 +101,8 @@ struct Folk {
 }
 
 pub struct Crowd {
+    /// What the buildings hide, copied from the plan of the frame.
+    pub cover: Cover,
     folk: [Folk; COUNT],
     /// Village origin, where the routines' coordinates start.
     origin: [f32; 2],
@@ -123,7 +126,7 @@ impl Crowd {
             pompli.script = Some(Script { heading: walker.yaw, busy: None });
             Folk { villager, walker, pompli, at: [0.0; 3] }
         });
-        Self { folk, origin }
+        Self { folk, origin, cover: Cover::default() }
     }
 
     /// Where the hero at `(x, z)`, feet at `y`, ends up once it no longer
@@ -199,6 +202,11 @@ impl Crowd {
                 (u.turn[3], u.halo[3], u.lod[0], u.lod[2]) = (count, widen, fold, flat);
                 // Who he is, from 1 (the hero: 0): picks his accessory.
                 u.lod[3] = (i + 1) as f32;
+            }
+            // Behind a building: moved and simulated as ever, not drawn.
+            // 1.5 m holds the halo and the ground pool (0.8 m x scale).
+            if self.cover.hides_standing(f.at, 1.5, 2.0) {
+                continue;
             }
             // Nearest first: the depth test then spares the pixels behind.
             let mut k = n;

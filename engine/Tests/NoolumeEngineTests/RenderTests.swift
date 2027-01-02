@@ -209,6 +209,21 @@ final class RenderTests: XCTestCase {
 
     /// The scanned nature is drawn, can be switched off, and culling its back
     /// faces removes nothing that shows.
+    /// The order of the scene pass changes the work, never a pixel.
+    func testSortedSceneIsTheSamePicture() throws {
+        for view in Renderer.views.keys.sorted() {
+            let at = Renderer.views[view]!
+            // Two new renderers: equal history.
+            let before = try makeRenderer()
+            before.sortedByVisibility = false
+            let a = try before.still(width: 844, height: 390, at: at).0
+            let b = try makeRenderer().still(width: 844, height: 390, at: at).0
+            let d = a.difference(from: b)
+            print("SORT \(view) mean=\(d.mean) changed=\(d.changed)")
+            XCTAssertEqual(d.changed, 0, view)
+        }
+    }
+
     func testScannedNature() throws {
         let renderer = try makeRenderer()
         XCTAssertTrue(renderer.hasNature)
