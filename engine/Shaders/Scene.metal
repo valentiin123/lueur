@@ -6,11 +6,11 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail, cut;
     float4 room[4];
-    float4 sea;   // water level, 1 when the eye is under, 1 while swimming
     // The moment of the day (core/src/daytime.rs), ratios to the dusk: direct
     // light, ambient light; colour of the disc.
     float4 tintSun, tintSky, disc;
     float4x4 shadowHero, shadowCrowd;
+    float4 sea;   // water level, 1 when the eye is under, 1 while swimming
 };
 // What the sky is baked from.
 struct SkyParams {

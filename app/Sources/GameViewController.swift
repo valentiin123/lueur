@@ -72,7 +72,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             button.accessibilityLabel = name
             button.alpha = 0
             button.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(button)
+            view.insertSubview(button, belowSubview: panel) // the report covers them
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 56), button.heightAnchor.constraint(equalToConstant: 56),
                 button.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),

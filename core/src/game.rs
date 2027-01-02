@@ -47,9 +47,6 @@ pub struct Uniforms {
     pub cut: [f32; 4],
     /// The room opened around the walker (`Player::room_cut`).
     pub room: [[f32; 4]; 4],
-    /// Level of the water over the eye, 1 when it is under, 1 while the walker
-    /// swims (shows the dive buttons).
-    pub sea: [f32; 4],
     /// The moment of the day (`daytime`): direct light as a ratio to the dusk;
     /// ambient ratio; colour of the disc.
     pub tint_sun: [f32; 4],
@@ -59,6 +56,9 @@ pub struct Uniforms {
     /// wider one for inhabitants and animals.
     pub shadow_hero: M4,
     pub shadow_crowd: M4,
+    /// Level of the water over the eye, 1 when it is under, 1 while the walker
+    /// swims (shows the dive buttons).
+    pub sea: [f32; 4],
 }
 
 #[repr(C)]

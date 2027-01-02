@@ -14,9 +14,9 @@ typedef struct NoolumePlant NoolumePlant;
 typedef struct {
     float view_projection[16], current[16], previous[16], inverse[16], shadow_near[16], shadow_far[16];
     float eye[4], previous_eye[4], sun[4], screen[4], player[4], detail[4], cut[4], room[4][4];
-    float sea[4];  // water level over the eye, 1 when under, 1 while swimming
     float tint_sun[4], tint_sky[4], disc[4];
     float shadow_hero[16], shadow_crowd[16];
+    float sea[4];  // water level over the eye, 1 when under, 1 while swimming
 } NoolumeUniforms;
 
 typedef struct {

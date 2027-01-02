@@ -148,4 +148,32 @@ for (tier, name) in [("0.5", "05"), ("1.5", "15")] {
     try shot(try renderer("triangles = \(tier)"), "tier-\(name)", 1688, 780, "village")
 }
 
+// Swimming: from the west shore into the lake, then under and back up.
+do {
+    let r = try renderer("mode = msaa\nrender_scale = 1")
+    let folder = out.appendingPathComponent("nage")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    _ = try r.still(width: 422, height: 196, at: (0, -48, Float.pi / 2, -0.2))
+    func play(_ frames: Int, forward: Float, dive: Float = 0, name: String) throws {
+        for i in 1...frames {
+            try autoreleasepool {
+                var input = FrameInput()
+                input.dt = 1.0 / 60
+                input.stick = SIMD2(0, forward)
+                input.dive = dive
+                let last = i == frames
+                let (image, info, _) = try r.render(width: last ? 1688 : 422, height: last ? 780 : 196, input: input)
+                if last {
+                    try image.writePNG(to: folder.appendingPathComponent("\(name).png"))
+                    print("nage \(name): swim \(info.swim)")
+                }
+            }
+        }
+    }
+    try play(360, forward: 1, name: "1-bord")
+    try play(420, forward: 1, name: "2-surface")
+    try play(100, forward: 0.4, dive: -1, name: "3-plongee")
+    try play(140, forward: 0, dive: 1, name: "4-remontee")
+}
+
 print(try renderer("mode = msaa\nrender_scale = 0.7").walk(frames: 900, width: 844, height: 390))
