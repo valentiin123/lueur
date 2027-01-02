@@ -35,11 +35,17 @@ instances dans `main`, `"tool_"` exclu du nettoyage des faces, `anchors` et `too
 - Auberge : 0,86 m derrière le comptoir ; lune peinte sur le mur gauche ; ancres aux deux grandes tables.
 - Tables rondes : plateau de 0,60 m, ancre. Les lampes sortent du volume des volées.
 
-## Bloquant : plantation figée (02/01)
-`scripts/test_village_planting.py` (étape de la CI) échoue : `test_every_frozen_spot_is_planted`. Les 6 maisons
-agrandies ont reculé dans `PLACES` ; leur position est la clé de leur décor mural dans `planting.json`, qui est
-donc retiré (remplacé par un tirage neuf). Ni le test ni `planting.json` n'ont été touchés. À décider : refiger
-`planting.json` pour ces 6 maisons, ou ne pas les agrandir (et revenir aux volées de 0,66 m et aux meubles absents).
+## Plantation figée (02/01, décidé : les nouvelles tailles restent)
+`scripts/refreeze_planting.py` refige `planting.json` par une règle, sans tirage : hors d'un mur, un élément garde sa
+distance à ce mur ; le long du mur, sa place en proportion. Objet, variante, angle et taille inchangés.
+`--prove` compare à 93275f6 : les autres maisons (façades et décor) identiques ; au sol, seuls des triangles sous ou
+contre un mur agrandi disparaissent, aucun n'est ajouté (`build.py` pose le sol avec les anciennes emprises, `UNGROWN`).
+249 éléments suivent leur mur. Un seul ne peut pas garder sa place relative : un buisson (`bush_b`) près de la tour,
+serré entre deux maisons agrandies, gardé mais écarté de 0,75 m : (4,49 ; -14,44) -> (4,79 ; -15,53).
+
+## Façades des maisons agrandies
+Hors `planting.json`, les détails tirés par `houses.build` (contenu des fenêtres, dont des chats, jardinières, volets,
+descentes, cheminée) dépendent de la taille de la maison et ont changé sur les six maisons. À valider sur l'aperçu.
 
 ## Reste
 - `h_mill` : des dents du rouet dépassent de quelques cm sur la volée (seule faute restante de `test_interiors.py`).

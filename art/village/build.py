@@ -284,11 +284,28 @@ def cobble(m, x, y, z, rx, rz, turn, colour, h=0.032, sides=6, layer=STONE, rng=
     m.add(pts, nrm, (1, 0, 0), uv, shade, layer, idx)
 
 
-DOORS = []
+# The six houses that grew for their interiors, as they stood before: (name, place
+# now) -> (place then, [(x, z, width, depth)] of their volumes). The ground is
+# still laid from these, so that no stone elsewhere moves; only what a grown
+# wall covers is left out.
+UNGROWN = {
+    ("h_potion", 3.75, 14.41): ((3.6, 14.4), [(0, 0, 2.9, 3.0)]),
+    ("h_flower", 3.7, 5.2): ((3.5, 5.2), [(0, 0, 3.0, 2.7)]),
+    ("h_stone", 9.79, 3.66): ((9.6, 3.6), [(0, 0, 2.9, 2.9), (2.2, -0.2, 1.6, 2.0)]),
+    ("h_long", -12.88, 3.1): ((-12.9, 2.9), [(0, 0, 4.4, 2.9)]),
+    ("h_flower", 6.63, -13.2): ((6.6, -13.0), [(0, 0, 3.0, 2.7)]),
+    ("h_tower", 2.42, -13.6): ((2.4, -13.4), [(0, 0, 3.0, 3.0)]),
+}
+
+DOORS, GROUND_BOXES = [], []
 for _name, _x, _y, _z, _yaw in PLACES:
+    (_x, _z), _feet = UNGROWN.get((_name, _x, _z), ((_x, _z), [f[:4] for f in houses.footprints(SPECS[_name])]))
     _v = SPECS[_name]["volumes"][0]
-    _q = rot_y(_yaw) @ [_v.get("door_x", 0.4), 0, (_v["w"] if _v.get("yaw") else _v["d"]) / 2 + 0.5]
+    _q = rot_y(_yaw) @ [_v.get("door_x", 0.4), 0, _feet[0][3] / 2 + 0.5]
     DOORS.append((_x + _q[0], _z + _q[2]))
+    for _cx, _cz, _w, _d in _feet:
+        _q = rot_y(_yaw) @ [_cx, 0, _cz]
+        GROUND_BOXES.append((_x + _q[0], _z + _q[2], _w / 2, _d / 2, _yaw))
 
 
 def wear(x, z):
@@ -299,6 +316,11 @@ def wear(x, z):
     for dx, dz in DOORS:
         d = min(d, math.hypot(x - dx, z - dz) * 0.85)
     return max(0.0, 1.0 - d / 0.85)
+
+
+def laid(p, x, z, margin):
+    """Where a stone goes: nowhere once a grown wall covers it (it is still drawn)."""
+    return Piece() if inside_house(x, z, margin) else p
 
 
 def paving(p, rng, lod):
@@ -315,28 +337,29 @@ def paving(p, rng, lod):
             jz = z + rng.uniform(-0.03, 0.03) + (0 if lod else 0.07 * math.sin(x * 1.1 + z * 2.3) + 0.04 * math.sin(x * 2.9 - z))
             x += step_x * stretch
             sd = float(paved_distance(jx, jz))
-            if sd > 0.35 or on_terrace(jx, jz) or inside_house(jx, jz, -0.05) or stream_distance(jx, jz) < 0.25:
+            if sd > 0.35 or on_terrace(jx, jz) or inside_house(jx, jz, -0.05, GROUND_BOXES) or stream_distance(jx, jz) < 0.25:
                 continue
             if math.dist((jx, jz), TREE) < ROSE + 0.1 or (STAIRS[0] < jx < STAIRS[1] and jz < -7.2):
                 continue
+            q = laid(p, jx, jz, -0.05)
             col = linear(rng.choice(PAVERS))
             col = col * 0.45 + np.mean([linear(c) for c in PAVERS], axis=0) * 0.55  # one quarry
             col = col * (1.0 + 0.13 * float(noise(jx * 0.45, jz * 0.45)))
             if lod:
                 if sd < 0.0:
-                    p.o.quad((jx - 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz - 0.51),
+                    q.o.quad((jx - 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz + 0.51), (jx + 0.51, 0.014, jz - 0.51),
                              (jx - 0.51, 0.014, jz - 0.51), COBBLE, col * 0.92, normal=(0, 1, 0))
                 continue
             edge = float(smooth(sd, -0.75, 0.35))
             if rng.random() < edge ** 2 * 0.85:
                 # a stone is missing: grass, moss or a daisy takes the joint
                 if rng.random() < 0.75:
-                    flora.blades(p.f, rng, (jx, 0.005, jz), rng.randrange(4, 10), rng.uniform(0.05, 0.12), 0.09,
+                    flora.blades(q.f, rng, (jx, 0.005, jz), rng.randrange(4, 10), rng.uniform(0.05, 0.12), 0.09,
                                  width=0.016, sway=0.2)
                 if rng.random() < 0.45:
-                    flora.moss_cushion(p.o, rng, (jx, 0.004, jz), 0.13, 0.12, 0.022, 7)
+                    flora.moss_cushion(q.o, rng, (jx, 0.004, jz), 0.13, 0.12, 0.022, 7)
                 if rng.random() < 0.09:
-                    flora.flower(p.f, rng, (jx + 0.04, 0.07, jz), 0.028, rng.choice(["#fff4e0", "#ffd45e", "#f6b6cc"]),
+                    flora.flower(q.f, rng, (jx + 0.04, 0.07, jz), 0.028, rng.choice(["#fff4e0", "#ffd45e", "#f6b6cc"]),
                                  stem=False, sway=0.15)
                 continue
             w = wear(jx, jz)
@@ -344,11 +367,11 @@ def paving(p, rng, lod):
             col = col * (1 - green) + linear("#8ca356") * green
             col = col * (1.0 + 0.14 * w) * rng.uniform(0.9, 1.08)
             big = (1.0 + 0.16 * float(noise(jx * 1.9, jz * 1.3)) + 0.1 * w - 0.22 * edge) * rng.choice([0.82, 0.95, 1.0, 1.0, 1.12])
-            cobble(p.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big * stretch, rng.uniform(0.126, 0.148) * big,
+            cobble(q.o, jx, 0.002, jz, rng.uniform(0.146, 0.172) * big * stretch, rng.uniform(0.126, 0.148) * big,
                    rng.uniform(0, 1.0), col, rng.uniform(0.022, 0.036) * (1.0 - 0.5 * w) + 0.006, sides=5, rng=rng)
             # joints: thin grass and moss where nobody treads
             if w < 0.1 and rng.random() < 0.045 + 0.3 * edge:
-                flora.blades(p.f, rng, (jx + step_x * 0.5, 0.004, jz + 0.05), rng.randrange(2, 6), 0.055, 0.04,
+                flora.blades(q.f, rng, (jx + step_x * 0.5, 0.004, jz + 0.05), rng.randrange(2, 6), 0.055, 0.04,
                              width=0.012, sway=0.15)
         z += step_z
         row += 1
@@ -366,10 +389,10 @@ def rose_window(p, rng, lod):
         for i in range(n):
             a = i * math.tau / n + k * 0.2
             x, z = TREE[0] + math.cos(a) * r, TREE[1] + math.sin(a) * r
-            if inside_house(x, z, 0.0):
+            if inside_house(x, z, 0.0, GROUND_BOXES):
                 continue
             col = linear("#bd8474" if k in (2, 5) else rng.choice(["#e6d5b4", "#d2c2aa", "#eddcbc"]))
-            p.o.box((math.tau * r / n - 0.028, 0.05, 0.3 if k != 5 else 0.2), (x, 0.014, z), STONE,
+            laid(p, x, z, 0.0).o.box((math.tau * r / n - 0.028, 0.05, 0.3 if k != 5 else 0.2), (x, 0.014, z), STONE,
                     col * rng.uniform(0.9, 1.08), 0.016 if lod == 0 else 0, rot=-a + math.pi / 2, skip=("-y",))
 
 
@@ -395,22 +418,23 @@ BEDS = [(-5.2, -5.6, 0.62), (0.9, -5.9, 0.55), (-5.6, -0.9, 0.5), (3.6, 1.9, 0.5
 def beds(p, rng):
     """Planted beds: a ring of stones, earth, and three heights of flowers."""
     for x, z, r in BEDS:
-        if inside_house(x, z, r * 0.6):
+        if inside_house(x, z, r * 0.6, GROUND_BOXES):
             continue
+        q_ = laid(p, x, z, r * 0.6)
         n = int(math.tau * r / 0.2)
         for i in range(n):
             a = i * math.tau / n
-            p.o.box((math.tau * r / n - 0.015, 0.13, 0.12), (x + math.cos(a) * r, 0.05, z + math.sin(a) * r), STONE,
+            q_.o.box((math.tau * r / n - 0.015, 0.13, 0.12), (x + math.cos(a) * r, 0.05, z + math.sin(a) * r), STONE,
                     linear(rng.choice(["#d9ccb4", "#bcae9d", "#cdbfa6"])), 0.03, rot=-a + math.pi / 2, skip=("-y",))
-        flora.moss_cushion(p.o, rng, (x, 0.04, z), r * 0.95, r * 0.95, 0.08, 12, "#6a5a3a")
+        flora.moss_cushion(q_.o, rng, (x, 0.04, z), r * 0.95, r * 0.95, 0.08, 12, "#6a5a3a")
         colours = rng.sample(["#f29ab5", "#ffd45e", "#b9a2ec", "#fff0dc", "#ff7f66"], 3)
         for k in range(int(r * r * 75)):
             a, d = rng.uniform(0, math.tau), math.sqrt(rng.random()) * r * 0.82
             q = (x + math.cos(a) * d, 0.08, z + math.sin(a) * d)
             inner = 1 - d / r
-            flora.flower_patch(p.f, rng, q, 0.07, 3, 0.1 + 0.3 * inner, colours[int(d / r * 2.99)])
+            flora.flower_patch(q_.f, rng, q, 0.07, 3, 0.1 + 0.3 * inner, colours[int(d / r * 2.99)])
             if k % 3 == 0:
-                flora.broad_leaves(p.f, rng, q, 0.1, 5)
+                flora.broad_leaves(q_.f, rng, q, 0.1, 5)
 
 
 # ---- terrace, bridge, banks ---------------------------------------------------
@@ -428,12 +452,13 @@ def masonry(p, rng, lod):
     while z < z1 - 0.3:
         x = x0 + 0.4
         while x < x1 - 0.4:
-            if not inside_house(x, z, 0.0) and (lod == 0) and rng.random() < 0.95 - 0.5 * smooth(-z, 11.6, 12.7):
-                cobble(p.o, x + rng.uniform(-0.05, 0.05), TERRACE_H - 0.002, z + rng.uniform(-0.04, 0.04),
+            if not inside_house(x, z, 0.0, GROUND_BOXES) and (lod == 0) and rng.random() < 0.95 - 0.5 * smooth(-z, 11.6, 12.7):
+                q = laid(p, x, z, 0.0)
+                cobble(q.o, x + rng.uniform(-0.05, 0.05), TERRACE_H - 0.002, z + rng.uniform(-0.04, 0.04),
                        rng.uniform(0.17, 0.22), rng.uniform(0.14, 0.18), rng.uniform(0, 1),
                        linear(rng.choice(["#cbb797", "#d6c2a0", "#b9a58d"])), 0.022, rng=rng)
                 if rng.random() < 0.12:
-                    flora.blades(p.f, rng, (x + 0.19, TERRACE_H, z), 4, 0.07, 0.05, width=0.012)
+                    flora.blades(q.f, rng, (x + 0.19, TERRACE_H, z), 4, 0.07, 0.05, width=0.012)
             x += 0.4
         z += 0.34
     walls = [((x0, 0, z1), (STAIRS[0], 0, z1)), ((STAIRS[1], 0, z1), (x1, 0, z1)), ((x1, 0, z1), (x1, 0, z0 + 0.4)),
@@ -593,8 +618,8 @@ def ground(lod):
             for i in range(int(math.dist(a, b) / 0.42)):
                 t = i * 0.42 / math.dist(a, b)
                 x, z = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-                if stream_distance(x, z) > 0.3 and paved_distance(x, z) > 0.2 and not inside_house(x, z) and lod == 0:
-                    cobble(p.o, x + rng.uniform(-0.12, 0.12), float(height(x, z)) - 0.008, z + rng.uniform(-0.12, 0.12),
+                if stream_distance(x, z) > 0.3 and paved_distance(x, z) > 0.2 and not inside_house(x, z, 0.0, GROUND_BOXES) and lod == 0:
+                    cobble(laid(p, x, z, 0.0).o, x + rng.uniform(-0.12, 0.12), float(height(x, z)) - 0.008, z + rng.uniform(-0.12, 0.12),
                            rng.uniform(0.15, 0.23), rng.uniform(0.13, 0.19), rng.uniform(0, 1),
                            linear("#cfc3ae") * rng.uniform(0.85, 1.05), 0.045, 7, rng=rng)
     tiles = split(p)
