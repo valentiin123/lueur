@@ -163,7 +163,7 @@ impl Settings {
 
     /// The file written on first launch.
     pub fn template() -> &'static str {
-        "# Réglages de Noolum, lus au lancement. Effacer ce fichier les remet par défaut.\n\
+        "# Réglages de noolum, lus au lancement. Effacer ce fichier les remet par défaut.\n\
          triangles = 1        # palier : 0.5 sobre, 1 moyen, 1.5 riche (pas un compte réel)\n\
          mode = temporal      # temporal, msaa ou spatial\n\
          village = full       # full ou lean (sobre)\n\

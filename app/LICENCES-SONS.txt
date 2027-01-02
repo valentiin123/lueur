@@ -1,4 +1,4 @@
-Musiques de Noolum : jouées avec la banque d'instruments MuseScore_General (licence MIT).
+Musiques de noolum : jouées avec la banque d'instruments MuseScore_General (licence MIT).
 https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/
 
 FluidR3 (original version) by Frank Wen Copyright (c) 2000-02

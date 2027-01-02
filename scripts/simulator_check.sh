@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the simulator build on one iPhone and one iPad, keeps a screenshot and the log.
-# usage: simulator_check.sh <Noolume.app> <output directory>
+# usage: simulator_check.sh <noolum.app> <output directory>
 set -euo pipefail
 app=$1
 out=$2
@@ -39,7 +39,7 @@ sys.exit("no simulator")' "$family")
   # Fails if the app is not running any more.
   xcrun simctl terminate "$udid" com.valentiin.noolum
   cat "$out/sim-$family.log"
-  grep -q "^NOOLUME " "$out/sim-$family.log"
+  grep -q "^noolum " "$out/sim-$family.log"
   # Every launch of this device: the start-up steps and what the sound did.
   cp "$(xcrun simctl get_app_container "$udid" com.valentiin.noolum data)/Documents/journal.txt" "$out/sim-$family-journal.txt"
   xcrun simctl shutdown "$udid"
