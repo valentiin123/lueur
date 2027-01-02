@@ -77,15 +77,16 @@ final class Nature {
                                                           size: header.indices.size)
         vertices = vertexBuffer
         indices = indexBuffer
-        meshes = header.meshes.map {
+        var read = header.meshes.map {
             Mesh(vertexOffset: $0.vertex * Village.vertexStride, indexOffset: $0.index, indexCount: $0.count,
                  array: $0.array, type: $0.wide ? .uint32 : .uint16, closed: $0.closed ?? false,
                  box: [SIMD4($0.low[0], $0.low[1], $0.low[2], 0), SIMD4($0.size[0], $0.size[1], $0.size[2], 0)])
         }
         // Kits in bloom: `low.w` of their boxes asks the leaf shader for purer petals.
         for kit in header.kits where kit.name.hasPrefix("celandine") || kit.name.hasPrefix("dandelion") {
-            for lod in kit.lods where lod.foliage >= 0 { meshes[lod.foliage].box[0].w = 1 }
+            for lod in kit.lods where lod.foliage >= 0 { read[lod.foliage].box[0].w = 1 }
         }
+        meshes = read
         kits = header.kits.map { kit in
             Kit(lods: kit.lods.map { ($0.opaque, $0.foliage) },
                 impostor: kit.impostor.map {
