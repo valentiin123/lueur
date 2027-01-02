@@ -422,7 +422,16 @@ impl Game {
             [0.0, 0.0]
         };
 
-        let view = self.player.view(&self.world);
+        let mut view = self.player.view(&self.world);
+        if let Ok(s) = std::env::var("NOOLUME_EYE") {
+            let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect();
+            view.eye = [v[0], v[1], v[2]];
+            view.target = [v[3], v[4], v[5]];
+        }
+        if std::env::var("NOOLUME_VIEWLOG").is_ok() {
+            let (e, t) = (view.eye, view.target);
+            eprintln!("VIEW {},{},{},{},{},{}", e[0], e[1], e[2], t[0], t[1], t[2]);
+        }
         let aspect = input.width as f32 / input.height.max(1) as f32;
         // The lens opens a little with the sprint.
         let fov = (self.settings.fov_degrees + 4.0 * self.player.rush()).to_radians();

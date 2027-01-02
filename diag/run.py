@@ -12,12 +12,25 @@ def watervis(s):
 vis=watervis(src)
 main=subprocess.check_output(['git','show','origin/main:engine/Shaders/Scene.metal'],text=True)
 V={'lit':vis}
-def render(exe,name,text,mode,extra={}):
+def render(exe,name,text,extra):
     open('build/%s.metal'%name,'w').write(text)
     subprocess.check_call(['xcrun','-sdk','macosx','metal','-o','build/%s.metallib'%name,'build/%s.metal'%name])
-    d='build/out/'+name; os.makedirs(d,exist_ok=True)
+    o='build/out/'+name; os.makedirs(o,exist_ok=True)
     g=os.getcwd()+'/app/Generated/'
-    subprocess.call([exe,'build/%s.metallib'%name,d,g+'village.nvil',g+'nature.nnat'],env=dict(os.environ,NAGE_DIAG=mode,**extra))
+    p=subprocess.run([exe,'build/%s.metallib'%name,o,g+'village.nvil',g+'nature.nnat'],env=dict(os.environ,NAGE_DIAG='swim',**extra),capture_output=True,text=True)
+    views=[l for l in p.stderr.splitlines() if l.startswith('VIEW ')]
+    print(name,p.returncode,'\n'.join(l for l in p.stdout.splitlines() if l.startswith(('BIS','eye','nage'))))
+    print('\n'.join(l for l in p.stderr.splitlines() if not l.startswith('VIEW '))[-600:])
+    return views
 exe=sys.argv[1]
 if sys.argv[2]=='branch':
-    for off in ['none','ground','village','plants','scan']: render(exe,off,V['lit'],'swim',{'NOSH':off})
+    v=render(exe,'lit',vis,{'BISECT':'1','NOOLUME_VIEWLOG':'1'})
+    # last line logged by the swimming camera, before the stills of the trees
+    r2=render(exe,'normal',src,{'NOOLUME_VIEWLOG':'1'})
+    open('build/out/view.txt','w').write(r2[-1][5:] if r2 else '')
+    s=src.replace('slope += ripple_slope(p, fx);','',1); assert s!=src
+    render(exe,'sansrides',s,{})
+else:
+    eye=open('../build/out/view.txt').read()
+    render(exe,'main-lit',watervis(src),{'NOOLUME_EYE':eye})
+    render(exe,'main-normal',src,{'NOOLUME_EYE':eye})

@@ -66,6 +66,16 @@ private let bladeStateStride = 56
 /// Draws the world of `core/` into any colour texture: the screen in the app,
 /// an off-screen texture in tests. Not thread safe: one thread drives it.
 public final class Renderer {
+    public var casterKeep: ((Int, Int, Int, [Float]) -> Bool)?
+    public static func plantDump(_ species: Int, _ lod: Int) -> ([Float], [UInt32]) {
+        let d = noolume_plant(UInt32(species), UInt32(lod))
+        defer { noolume_plant_free(d.owner) }
+        var p: [Float] = []
+        for v in UnsafeBufferPointer(start: d.vertices, count: Int(d.vertex_count)) { p += [v.position.0, v.position.1, v.position.2] }
+        var ix: [UInt32] = []
+        for i in UnsafeBufferPointer(start: d.indices, count: Int(d.index_count)) { ix.append(UInt32(i)) }
+        return (p, ix)
+    }
     public static let targetFormat = MTLPixelFormat.bgra8Unorm_srgb
     static let sceneFormat = MTLPixelFormat.rgba16Float
     static let shadowSize = 2048
@@ -721,6 +731,19 @@ public final class Renderer {
                 let first = Int(d.first) * MemoryLayout<NoolumeProp>.stride
                 if bound { e.setVertexBufferOffset(first, index: 2) } else { e.setVertexBuffer(instances, offset: first, index: 2) }
                 bound = true
+                if scene == nil, let keep = self.casterKeep {
+                    let all = instances.contents().assumingMemoryBound(to: NoolumeProp.self)
+                    for k in 0..<Int(d.count) {
+                        var p = all[Int(d.first) + k]
+                        let v: [Float] = withUnsafeBytes(of: &p) { Array($0.bindMemory(to: Float.self)) }
+                        if keep(Int(d.species), Int(d.lod & 3), Int(d.first) + k, v) {
+                            e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: mesh.type,
+                                                    indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: 1,
+                                                    baseVertex: 0, baseInstance: k)
+                        }
+                    }
+                    continue
+                }
                 if inScene { load[3] += mesh.count / 3 * Int(d.count) }
                 e.drawIndexedPrimitives(type: .triangle, indexCount: mesh.count, indexType: mesh.type,
                                         indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: Int(d.count))

@@ -51,9 +51,81 @@ do {
     }
     try play(360, forward: 1, name: "1-bord")
     try play(420, forward: 1, name: "2-surface")
+    if ProcessInfo.processInfo.environment["BISECT"] != nil {
+        var seen: [Int: (Int, Int, [Float])] = [:]
+        var filter: (Int, Int) -> Bool = { _, _ in true }
+        r.casterKeep = { s, l, i, v in seen[i] = (s, l, v); return filter(s, i) }
+        func probe(_ f: @escaping (Int, Int) -> Bool, save: String? = nil) throws -> [Int] {
+            filter = f
+            var luma: [Int] = []
+            for k in 1...7 {
+                try autoreleasepool {
+                    var input = FrameInput()
+                    input.dt = 0
+                    let (image, _, _) = try r.render(width: 844, height: 390, input: input)
+                    if k == 7 {
+                        luma = (0..<844 * 390).map { (Int(image.bgra[$0 * 4]) + Int(image.bgra[$0 * 4 + 1]) + Int(image.bgra[$0 * 4 + 2])) / 3 }
+                        if let save { try image.writePNG(to: folder.appendingPathComponent("\(save).png")) }
+                    }
+                }
+            }
+            return luma
+        }
+        let all = try probe({ _, _ in true }, save: "tout")
+        let none = try probe({ _, _ in false }, save: "aucune")
+        var mask = (0..<844 * 390).map { none[$0] - all[$0] > 60 }
+        var parts: [[Int]] = []
+        for start in 0..<844 * 390 where mask[start] {
+            var stack: [Int] = [start], part: [Int] = []
+            mask[start] = false
+            while let p = stack.popLast() {
+                part.append(p)
+                for q in [p - 1, p + 1, p - 844, p + 844] where q >= 0 && q < 844 * 390 && mask[q] { mask[q] = false; stack.append(q) }
+            }
+            parts.append(part)
+        }
+        parts.sort { $0.count > $1.count }
+        let species = Set(seen.values.map { $0.0 }).sorted()
+        print("BIS casters \(seen.count) parts \(parts.prefix(4).map { $0.count })")
+        var carriers: Set<Int> = []
+        for (n, part) in parts.prefix(3).enumerated() where part.count > 500 {
+            let xs = part.map { $0 % 844 }, ys = part.map { $0 / 844 }
+            print("BIS part \(n) x \(xs.min()!)-\(xs.max()!) y \(ys.min()!)-\(ys.max()!)")
+            func score(_ l: [Int]) -> Double { Double(part.filter { l[$0] < (all[$0] + none[$0]) / 2 }.count) / Double(part.count) }
+            func search(_ items: [Int]) throws {
+                if items.count == 1 { carriers.insert(items[0]); let (s, l, v) = seen[items[0]]!; print("BIS carrier part \(n) instance \(items[0]) species \(s) lod \(l) alone \(score(try probe({ _, i in i == items[0] }))) rows \(v)"); return }
+                for half in [Array(items[..<(items.count / 2)]), Array(items[(items.count / 2)...])] {
+                    let set = Set(half)
+                    let sc = score(try probe({ _, i in set.contains(i) }))
+                    if sc > 0.08 { try search(half) }
+                }
+            }
+            for s in species {
+                let sc = score(try probe({ t, _ in t == s }))
+                print("BIS part \(n) species \(s) score \(sc)")
+                if sc > 0.08 { try search(seen.filter { $0.value.0 == s }.keys.sorted()) }
+            }
+        }
+        let found = carriers
+        _ = try probe({ _, i in found.contains(i) }, save: "porteurs-seuls")
+        _ = try probe({ _, i in !found.contains(i) }, save: "sans-porteurs")
+        var dump: [[String: Any]] = []
+        for i in found.sorted() {
+            let (s, l, v) = seen[i]!
+            let (p, ix) = Renderer.plantDump(s, l)
+            dump.append(["instance": i, "species": s, "lod": l, "rows": v, "positions": p, "indices": ix])
+        }
+        try JSONSerialization.data(withJSONObject: dump).write(to: folder.appendingPathComponent("porteurs.json"))
+        r.casterKeep = nil
+        for (n, i) in found.sorted().prefix(3).enumerated() {
+            let v = seen[i]!.2
+            let (image, _, _) = try r.still(width: 1688, height: 780, at: (v[3] - 11, v[11], Float.pi / 2, 0.15))
+            try image.writePNG(to: folder.appendingPathComponent("arbre-\(n).png"))
+        }
+    }
 }
 }
-do {
+if ProcessInfo.processInfo.environment["NAGE_DIAG"] == "still" {
     let r = try renderer("mode = msaa\nrender_scale = 1")
     for (i, pose) in [(Float(0), Float(-48), Float.pi / 2, Float(-0.2)), (6, -48, Float.pi / 2, -0.35)].enumerated() {
         let (image, _, _) = try r.still(width: 1688, height: 780, at: pose)
