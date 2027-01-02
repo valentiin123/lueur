@@ -323,3 +323,7 @@ Mesuré (12 vues, pièce seule, ligne seule, les deux ; somme des instances visi
 - **Listes gardées à l'arrêt.** La clé ignorait la découpe : une pièce qui s'ouvrait sans mouvement laissait des objets en pipeline plein. La géométrie de la découpe est dans la clé.
 - **Coût.** Le tri se fait au rangement, cellule d'abord : plus de sphère recalculée ni de seconde copie. `plan` complet, 12 vues, environ 8 000 instances, serveur ARM : surcoût de 0,09 à 0,14 ms avant, -0,01 à 0,02 ms après (dans le bruit). Ouvrir ou fermer la découpe refait les listes une fois.
 - Extrêmes réels : `python3 scripts/nature_extremes.py art/nature/out core/tests/data/nature_extremes.txt`, à relancer si l'art change.
+
+### Relecture (relecture/decoupe-029)
+
+Cuisson réelle (84 kits, `reach` présent, extrêmes identiques au fichier de test). Triangles scannés après 900 images, 8 vues, kits réels, avant (ec83a76) → après : de +0,05 à +2,7 % sauf `loin`, 422 288 → 462 599 avec `nature_k` déjà au plancher 0,6 (+9,6 %, au-dessus des 450 000 prévus pour le kit). Swift non compilé, image non comparée.
