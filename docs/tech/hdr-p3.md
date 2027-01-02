@@ -40,4 +40,4 @@ Blanc SDR identique avant/après (100 nits PQ = EDR 1.0 est dit par WWDC21, pas 
 
 ## État sur `code/hdr-029` (02/01/2027)
 - `testHDRPassShowsTheSDRColours` : le test envoyait des références de tableaux à la place des couleurs (`flatMap` inféré en `[[Float16]]`). Envoi corrigé, assertions inchangées.
-- `testHDRTargetKeepsThePicture` : encore en échec (369 pixels, limite 329). Caméra immobile, deux images SDR successives diffèrent de 300 à 600 pixels ; 0 sans l'herbe (GPU virtuel de CI). Mécanisme dans la passe d'herbe non établi. Non vérifié sur `main` seul ni sur iPhone.
+- `testHDRTargetKeepsThePicture` : cause = la part d'herbe (`planner.rs`). La première image compte pleine une cellule non semée, puis la part rejoint sa vraie valeur par pas de 0,004 par image, caméra immobile. Correction : si l'image suivante connaît toutes les cellules en vue, elle prend la part juste d'un coup. Coût : une recherche par cellule d'herbe en vue et par image, non mesuré sur iPhone.

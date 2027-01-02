@@ -672,10 +672,8 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
                           device BladeState *states [[buffer(4)]], constant float4 &area [[buffer(5)]],
                           texture2d<float> noise [[texture(2)]], texture2d<float> contacts [[texture(3)]],
                           texture3d<float> volume [[texture(9)]], device uint *visible [[buffer(6)]],
-                          device atomic_uint *drawn [[buffer(7)]], constant uint &ordered [[buffer(8)]],
-                          uint instance [[thread_position_in_grid]]) {
+                          device atomic_uint *drawn [[buffer(7)]], uint instance [[thread_position_in_grid]]) {
     if (instance >= uint(g.count)) { return; }   // whole threadgroups only (simulator)
-    if (ordered != 0) { visible[instance] = 0xffffffffu; }
     Blade blade = blades[instance];
     float3 root = float3(blade.position);
     float4 shape = float4(uchar4(blade.shape)) / 255.0;
@@ -721,8 +719,7 @@ kernel void grass_cull(const device Blade *blades [[buffer(0)]], constant Unifor
     float3 tip = root + float3(s.lean.x * height * 0.75, height * max(0.25, 1.0 - 0.34 * l * l), s.lean.y * height * 0.75);
     // Unlisted blades are never drawn: the rest of their state is not needed.
     if (blade_out(root, knee, tip, g.width, u.eye.xyz, u.viewProjection)) { return; }
-    if (ordered != 0) { visible[instance] = instance; atomic_fetch_max_explicit(drawn, instance + 1, memory_order_relaxed); }
-    else { visible[atomic_fetch_add_explicit(drawn, 1, memory_order_relaxed)] = instance; }
+    visible[atomic_fetch_add_explicit(drawn, 1, memory_order_relaxed)] = instance;
     // Drifts of darker clover green and of sunny straw.
     float4 patch = noise.sample(tiled, root.xz / 41.0 + 0.19, level(0));
     s.tint = half3(mix(float3(1), float3(0.55, 0.78, 0.85), smoothstep(0.52, 0.72, patch.r))
@@ -743,7 +740,6 @@ vertex GrassOut grass_vertex(uint id [[vertex_id]], uint instance [[instance_id]
                              const device BladeState *states [[buffer(4)]],
                              const device uint *visible [[buffer(5)]]) {
     uint index = visible[instance];
-    if (index == 0xffffffffu) { GrassOut none = {}; return none; }
     Blade blade = blades[index];
     BladeState s = states[index];
     float3 root = float3(blade.position);

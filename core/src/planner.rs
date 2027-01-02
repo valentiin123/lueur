@@ -473,6 +473,8 @@ pub struct Planner {
     share: f32,
     share_tier: usize,
     fresh_share: bool,
+    /// The fresh share was planned before every cell in view had been sown.
+    provisional_share: bool,
     /// Prop cells built by the last plan.
     pub built: u32,
     /// Makes the cells around the loaded ones on its own thread.
@@ -531,7 +533,7 @@ impl Planner {
             every_cell: false,
             #[cfg(test)]
             every_caster: false,
-            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, built: 0, lean: false, ahead: Default::default(), late: 0 }
+            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, provisional_share: false, built: 0, lean: false, ahead: Default::default(), late: 0 }
     }
 
     /// Registers the scanned kits and draws them from the next plan on.
@@ -1173,7 +1175,14 @@ impl Planner {
         // The share moves slowly: blades must not come and go as the view turns.
         self.fresh_share |= self.share_tier != tier;
         self.share_tier = tier;
-        self.share = if self.fresh_share { fits } else { self.share + (fits - self.share).clamp(-0.004, 0.004) };
+        // A fresh share counts an unsown cell as full. When the very next plan
+        // knows every cell in view, take its share at once: creeping there would
+        // keep changing the picture of a still camera for seconds.
+        let measured = wanted.iter().all(|&(_, i, j, level, ..)| self.sown.contains_key(&(i, j, level)));
+        let settle = std::mem::take(&mut self.provisional_share) && measured;
+        self.provisional_share = self.fresh_share && !measured;
+        let fresh = self.fresh_share || settle;
+        self.share = if fresh { fits } else { self.share + (fits - self.share).clamp(-0.004, 0.004) };
         self.fresh_share = false;
         let share = self.share;
         // Near cells first, so that the depth test rejects the far ones.

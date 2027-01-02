@@ -258,7 +258,7 @@ jobs:
           fi
           NOOLUME_METALLIB="$PWD/build/scene.metallib" NOOLUME_OUT="$PWD/build/out/tests" \
           NOOLUME_VILLAGE="$PWD/app/Generated/village.nvil" NOOLUME_NATURE="$PWD/app/Generated/nature.nnat" \
-            swift test --package-path engine --filter HDRDiag 2>&1 | tee build/out/test.log
+            swift test --package-path engine 2>&1 | tee build/out/test.log
           if [ "$NOOLUME_RECORD" = 1 ]; then cp -R engine/Tests/reference build/out/reference; fi
 
       - name: Icon, launch animation data and Xcode project

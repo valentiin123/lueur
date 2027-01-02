@@ -131,33 +131,6 @@ final class RenderTests: XCTestCase {
         XCTAssertLessThan((0..<pixels).map { shown(cooled, $0).max() }.max()!, 1.03)
     }
 
-    func testHDRDiagStable() throws {
-        func apart(_ a: Image, _ b: Image) -> Int {
-            var n: Int = 0
-            var p: Int = 0
-            while p < a.bgra.count {
-                var far = false
-                for c in 0..<3 where abs(Int(a.bgra[p + c]) - Int(b.bgra[p + c])) > 2 { far = true }
-                if far { n += 1 }
-                p += 4
-            }
-            return n
-        }
-        for off: [String] in [[], ["DIAG_ORDERED"]] {
-            for name in off { setenv(name, "1", 1) }
-            let r = try makeRenderer()
-            for _ in 0..<2 { _ = try r.render(width: 844, height: 390) }
-            var all: [Image] = []
-            for _ in 0..<4 { all.append(try r.render(width: 844, height: 390).0) }
-            let l1: Int = apart(all[0], all[1])
-            let l2: Int = apart(all[1], all[2])
-            let l3: Int = apart(all[2], all[3])
-            let label: String = off.joined(separator: "+")
-            print("DIAG off[\(label)] \(l1) \(l2) \(l3)")
-            for name in off { unsetenv(name) }
-        }
-    }
-
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("reference")
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
