@@ -361,9 +361,13 @@ fn the_village_fragments_cut_what_the_robot_forgives() {
     assert!(shader.contains("if (cut && (faded(in.fade, in.position.xy, fract(u.screen.x)) || cut_away("), "plants hide the walker");
     assert!(renderer.contains("let cutOpen = f.uniforms.cut.3 > 0 || f.uniforms.room.2.2 > 0\n"), "an open room is not an open view");
     assert!(renderer.contains("cutOpen ? set.natureFade : set.natureSolid"), "rocks are drawn solid over the walker or an open room");
-    assert!(renderer.contains("!mesh.holes && f.uniforms.cut.3 <= 0"), "plants are drawn solid over the walker");
-    // A room opens without the sight line being cut (`cut.3` stays at zero).
-    assert!(renderer.contains("!mesh.holes && f.uniforms.cut.3 <= 0 && f.uniforms.room.2.2 <= 0"), "plants are drawn solid over an open room");
+    // Only the instances the planner marks (bit 3) discard; that none it
+    // leaves solid is reached: `nothing_the_cut_reaches_is_drawn_solid`.
+    assert!(renderer.contains("!mesh.holes && d.lod & 8 == 0\n"), "plants are drawn solid over the walker or an open room");
+    // The volumes `may_cut` rounds outwards: change both together.
+    for limit in ["smoothstep(0.4, 0.6, length(from))", "smoothstep(0.45, 0.75,", "far - 0.6, far - 0.35", "room[2].xxyy - 0.3", "room[3].y - 0.3", "room[3].w - 1.0, room[3].w"] {
+        assert!(shader.contains(limit), "the cut moved: {limit}");
+    }
 }
 
 #[test]

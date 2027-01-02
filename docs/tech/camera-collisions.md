@@ -310,3 +310,9 @@ Remplace le retrait des deux plafonds décrit ci-dessus. Le robot compte de nouv
 | Découpe retirée (`room_cut` nul) | 11 652 : échec | 12 204 : échec |
 
 Caméra inchangée. Exploration complète : seul échec, la pièce non atteinte au hasard (32 sur 33). La trame du shader et le Metal ne sont pas vérifiés (non compilé).
+
+## Découpe limitée aux instances qui peuvent gêner (perf/decoupe-029)
+
+Algorithme (écrit avant le code) : découpe active (`cut.w > 0` ou `room[2].z > 0`), chaque instance visible non tramée reçoit un test de sa sphère (rayon de l'élimination hors champ, élargi de 10 % + 0,4 m : vent, pieds enfoncés) contre les deux volumes du shader, majorés : capsule œil → marcheur de rayon 0,75 m ; côtés et plafond ouverts de la pièce. Le bit 8 du niveau marque le lot à découper ; les autres gardent le pipeline plein. Coût : O(instances visibles), quelques dizaines d'opérations chacune, sans allocation après la première image, au plus un dessin de plus par lot ; découpe inactive : un test par lot. GPU : rien de plus par fragment. Écartés : test par fragment ou par sommet (c'est ce que l'on évite) ; test par cellule (trop large) ; test côté Swift (non testable ici). Gain GPU non mesuré (pas d'iPhone).
+
+Mesuré (12 vues, pièce seule, ligne seule, les deux ; somme des instances visibles non tramées, [plein, découpe] ; avant : tout en découpe) : plantes procédurales [5759, 158], niveaux « scannés » [57065, 406] (kits de test synthétiques), triangles [3 411 173, 245 942], dont plantes sans trous [1 208 208, 26 022]. Les totaux scannés comptent aussi feuillages et imposteurs, qui gardent leur discard : borne haute. CPU : environ 23 ns par instance sur le serveur ARM, soit 0,12 ms pour 5 300 instances, découpe active seulement. `nothing_the_cut_reaches_is_drawn_solid` échoue si une instance atteinte est classée pleine (vérifié en forçant `may_cut` à faux). Volumes scannés : fiés au rayon et à la hauteur du kit. Swift non compilé.
