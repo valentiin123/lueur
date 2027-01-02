@@ -1,4 +1,4 @@
-# Noolum
+# noolum
 
 Un jeu 3D à la troisième personne pour iPhone et iPad. On y incarne Pompli, un petit animal à fourrure blanche, dans un village au crépuscule et ses alentours.
 

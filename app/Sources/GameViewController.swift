@@ -151,7 +151,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         Journal.shared.log("erreur : \(error)")
         demarrage?.cancel()
         demarrage = nil
-        panel.showReport("Noolum ne peut pas démarrer :\n\(error)")
+        panel.showReport("noolum ne peut pas démarrer :\n\(error)")
     }
 
     private func arm() {
@@ -461,7 +461,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
     }
 
     private func reportText(_ renderer: Renderer) -> String {
-        "Noolum \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
+        "noolum \(version) · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)\n"
             + renderer.text(2)
             + renderer.text(4) + "\n"
             + probe.report + "\n"
@@ -495,7 +495,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         if panel.isOpen || force {
             let temporal = info.mode == .temporal ? "" : " (affiché : \(info.mode == .spatial ? "spatial" : "MSAA"))"
             panel.show("""
-            Noolum \(version) · \(renderer.text(6))\(temporal)
+            noolum \(version) · \(renderer.text(6))\(temporal)
             \(renderer.text(0))
             3D \(info.renderWidth)×\(info.renderHeight) · chaleur \(thermalName) · \(Journal.footprintMB) Mo, Metal \(renderer.device.currentAllocatedSize / 1_048_576) (pic \(Journal.peakMB), libre \(Journal.availableMB))
             \(renderer.memoryReport)
@@ -513,7 +513,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         }
         if !logged, frames >= 30, Journal.shared.phases.contains(where: { $0.0 == "image" }) {
             logged = true
-            print("NOOLUME \(renderer.text(0)) | \(Journal.shared.startupText)")
+            print("noolum \(renderer.text(0)) | \(Journal.shared.startupText)")
             fflush(stdout)
         }
     }

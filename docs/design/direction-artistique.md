@@ -1,6 +1,6 @@
 # Direction artistique
 
-> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné et « Noolume » est l'ancien nom : le jeu s'appelle Noolum. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné et l'ancien nom du projet est périmé : le jeu s'appelle noolum. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
 
 Statut : proposition v3 (24/12/2026), alignée sur les retours 0.6.0 : **monde réaliste et très détaillé, héros mignon**. Technique, coûts et étapes : `../tech/rendu-realiste.md`.
 
@@ -8,7 +8,7 @@ Statut : proposition v3 (24/12/2026), alignée sur les retours 0.6.0 : **monde r
 
 ## 1. Noms
 
-Jeu **Noolume**, héros **Pompli**, porteurs de savoir : les **Lumis** (`../01-decisions.md`, D1 et D13). Noms doux et inventés. **Aucune recherche d'antériorité des marques** : la faire avant toute diffusion publique.
+Jeu **noolum**, héros **Pompli**, porteurs de savoir : les **Lumis** (`../01-decisions.md`, D1 et D13). Noms doux et inventés. **Aucune recherche d'antériorité des marques** : la faire avant toute diffusion publique.
 
 ## 2. Monde : un pays à part
 

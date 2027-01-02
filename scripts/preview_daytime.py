@@ -205,7 +205,7 @@ def main(out):
     rows = (len(shown) + cols - 1) // cols
     board = Image.new("RGB", (cols * W, rows * (H + label) + label), (16, 16, 20))
     draw = ImageDraw.Draw(board)
-    draw.text((6, 5), "Noolum - moments de la journee - APERCU numpy (pas le rendu Metal : nuages simplifies, sans lampes)", fill="white")
+    draw.text((6, 5), "noolum - moments de la journee - APERCU numpy (pas le rendu Metal : nuages simplifies, sans lampes)", fill="white")
     for i, m in enumerate(shown):
         x, y = i % cols * W, label + i // cols * (H + label)
         h = m["hour"]

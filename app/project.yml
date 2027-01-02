@@ -1,5 +1,5 @@
 # Source of the Xcode project (XcodeGen). The .xcodeproj is never committed.
-name: Noolume
+name: noolum
 options:
   # The sounds are not in git: an empty folder keeps the build going without them.
   preGenCommand: mkdir -p Generated/audio
@@ -13,7 +13,7 @@ settings:
     SWIFT_VERSION: "5.0"
     ARCHS: arm64
 targets:
-  Noolume:
+  noolum:
     type: application
     platform: iOS
     sources:
@@ -44,8 +44,8 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleName: Noolum
-        CFBundleDisplayName: Noolum
+        CFBundleName: noolum
+        CFBundleDisplayName: noolum
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchStoryboardName: LaunchScreen
