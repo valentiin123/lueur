@@ -21,3 +21,10 @@ Non appliqués : feuillage, eau, ciel, Pompli. Pelages inchangés.
 - Les lanternes des habitants et les lueurs à ramasser de la table n'existent plus (`glow.rs` retiré) : rien à appliquer.
 - SDR : la passe d'écran coupe les composantes négatives ; seuls les éléments ci-dessus changent.
 - Non vérifié : MetalFX avec composantes négatives, rendu sur iPhone.
+
+## État CI (02/01, run 53333328758)
+
+Rust, compilation Swift/Metal, `testHDRPassShowsTheSDRColours` et `testVillagerGainKeepsHueAndHero` passent.
+Ouvert : `testHDRTargetKeepsThePicture` échoue (1175 pixels, plafond 329) alors qu'il passe sans les couleurs
+(run 53330723848). Cause probable, non prouvée : les couleurs hors sRGB, gardées en HDR et coupées en SDR.
+Seuil inchangé. Les autres échecs de rendu existent aussi sans les couleurs.
