@@ -162,23 +162,36 @@ final class RenderTests: XCTestCase {
     }
 
     func testHDRDiagStable() throws {
-        func apart(_ a: Image, _ b: Image) -> Int { (0..<(844 * 390)).filter { p in (0..<3).contains { abs(Int(a.bgra[p * 4 + $0]) - Int(b.bgra[p * 4 + $0])) > 2 } }.count }
-        func run(_ label: String, _ settings: String) throws -> Image {
+        func apart(_ a: [Float16], _ b: [Float16]) -> Int { (0..<a.count / 4).filter { p in (0..<3).contains { a[p * 4 + $0] != b[p * 4 + $0] } }.count }
+        func run(_ label: String, _ settings: String, _ change: (Renderer) -> Void = { _ in }) throws {
             let r = try makeRenderer(settings)
-            for _ in 0..<2 { _ = try r.render(width: 844, height: 390) }
-            var all: [Image] = []
-            for _ in 0..<4 { all.append(try r.render(width: 844, height: 390).0) }
-            print("DIAG stable", label, (1..<4).map { apart(all[$0 - 1], all[$0]) })
-            return all[3]
+            change(r)
+            for _ in 0..<3 { _ = try r.render(width: 844, height: 390) }
+            var scenes: [[Float16]] = [], uniforms: [[UInt8]] = []
+            for _ in 0..<7 {
+                _ = try r.render(width: 844, height: 390)
+                let t = try XCTUnwrap(r.diagScene)
+                let b = try XCTUnwrap(r.device.makeBuffer(length: t.width * t.height * 8, options: .storageModeShared))
+                let c = try XCTUnwrap(r.makeCommandBuffer())
+                let e = try XCTUnwrap(c.makeBlitCommandEncoder())
+                e.copy(from: t, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: t.width, height: t.height, depth: 1),
+                       to: b, destinationOffset: 0, destinationBytesPerRow: t.width * 8, destinationBytesPerImage: t.width * t.height * 8)
+                e.endEncoding()
+                c.commit()
+                c.waitUntilCompleted()
+                scenes.append(Array(UnsafeBufferPointer(start: b.contents().bindMemory(to: Float16.self, capacity: t.width * t.height * 4), count: t.width * t.height * 4)))
+                uniforms.append(r.diagUniforms)
+            }
+            let floats = (0..<uniforms[0].count / 4).filter { k in uniforms.contains { Array($0[k * 4..<k * 4 + 4]) != Array(uniforms[0][k * 4..<k * 4 + 4]) } }
+            print("DIAG \(label) lag1236", [1, 2, 3, 6].map { apart(scenes[0], scenes[$0]) }, "uniformFloats", floats.prefix(12), r.diagNote)
         }
         let base = "mode = msaa\nrender_scale = 1"
-        let a = try run("cull", base), b = try run("cull-fresh", base)
-        print("DIAG fresh cull", apart(a, b))
-        _ = try run("wind0", base + "\nwind = 0")
-        setenv("DIAG_NOCULL", "1", 1)
-        defer { unsetenv("DIAG_NOCULL") }
-        let c = try run("nocull", base), e = try run("nocull-fresh", base)
-        print("DIAG fresh nocull", apart(c, e), "cull-vs-nocull", apart(a, c))
+        try run("base", base)
+        try run("noLamps", base) { $0.lamps = false }
+        try run("noSolid", base) { $0.solidPlants = false }
+        try run("msaa2", base + "\nmsaa_samples = 2")
+        try run("noVillage", base + "\nvillage = 0")
+        try run("lean", base + "\nvillage = lean")
     }
 
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

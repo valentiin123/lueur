@@ -521,7 +521,7 @@ public final class Renderer {
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
         // Absent from the shaders of older builds, compared with in the tests:
         // they prepare every blade, or none, and draw them all.
-        let culls = ProcessInfo.processInfo.environment["DIAG_NOCULL"] != nil || getenv("DIAG_NOCULL") != nil ? nil : library.makeFunction(name: "grass_cull")
+        let culls = library.makeFunction(name: "grass_cull")
         let grassPrepare = try (culls ?? library.makeFunction(name: "grass_prepare"))
             .map { try device.makeComputePipelineState(function: $0) }
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
@@ -595,6 +595,8 @@ public final class Renderer {
 
         var mode = DisplayMode(rawValue: f.mode) ?? .msaa
         if mode != .temporal { f.uniforms.screen.0 = ditherPhase }
+        diagUniforms = withUnsafeBytes(of: f.uniforms) { Array($0) }
+        diagNote = "sky \(f.sky_slot) \(f.sky_phase) tier \(f.tier) nodes \(f.node_count)"
         var samples = Renderer.samples(mode, asked: Int(f.msaa), device)
         let (rw, rh) = (Int(f.render_width), Int(f.render_height))
         var remade = false
@@ -1207,6 +1209,9 @@ public final class Renderer {
 
     /// Motion target of the last frame (tests of the temporal path).
     var motionTexture: MTLTexture? { targets?.motion }
+    var diagUniforms: [UInt8] = []
+    var diagNote = ""
+    var diagScene: MTLTexture? { targets?.image }
 
     /// Made on the first HDR10 frame: an SDR screen never pays for it.
     private func hdrPipeline() throws -> MTLRenderPipelineState {
