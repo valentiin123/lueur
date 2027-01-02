@@ -32,13 +32,13 @@ final class RenderTests: XCTestCase {
     /// Largest difference with an SDR pixel, in 8-bit sRGB-encoded steps of
     /// the BT.2020 channels (back in sRGB primaries, a 10-bit step on a bright
     /// channel would count as many on a dark one).
-    private func steps(_ hdr: Image, _ sdr: Image, _ i: Int, toSRGB: Bool = false) -> Float {
+    private func steps(_ hdr: Image, _ sdr: Image, _ i: Int) -> Float {
         func encoded(_ c: Float) -> Float { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         func decoded(_ b: UInt8) -> Float {
             let e = Float(b) / 255
             return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4)
         }
-        let a = toSRGB ? RenderTests.to2020 * simd_max(shown(hdr, i), .zero) : light(hdr, i)
+        let a = light(hdr, i)
         let b = RenderTests.to2020 * SIMD3(decoded(sdr.bgra[i * 4 + 2]), decoded(sdr.bgra[i * 4 + 1]), decoded(sdr.bgra[i * 4]))
         return (0..<3).map { abs(encoded(a[$0]) - encoded(b[$0])) * 255 }.max()!
     }
@@ -122,21 +122,35 @@ final class RenderTests: XCTestCase {
         }
         let pixels = 844 * 390
         let still = try picture(FrameInput())
-        // P3 colours stay outside sRGB here and are clipped in SDR: brought back
-        // to sRGB, the HDR picture is the SDR one.
-        XCTAssertLessThan((0..<pixels).filter { steps(still, sdr, $0, toSRGB: true) > 2.5 }.count, pixels / 1000)
-        // And P3 is really kept: some pixels, a small part of the picture, and
-        // nothing else differs from SDR.
-        var outside = 0, unexplained = 0
+        // The scene colours the renderer just drew: negative in sRGB means P3,
+        // kept by the HDR pass and clipped by the SDR one.
+        let scene = try XCTUnwrap(renderer.targets?.image)
+        XCTAssertEqual(scene.pixelFormat, .rgba16Float)
+        XCTAssertEqual(scene.width * scene.height, pixels)
+        let buffer = try XCTUnwrap(renderer.device.makeBuffer(length: pixels * 8, options: .storageModeShared))
+        let commands = try XCTUnwrap(renderer.makeCommandBuffer())
+        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        blit.copy(from: scene, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: 844, height: 390, depth: 1), to: buffer, destinationOffset: 0,
+                  destinationBytesPerRow: 844 * 8, destinationBytesPerImage: pixels * 8)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let half = buffer.contents().bindMemory(to: Float16.self, capacity: pixels * 4)
+        var p3 = 0, kept = 0, changed = 0
         for i in 0..<pixels {
-            let low = shown(still, i).min()
-            if low < -0.005 { outside += 1 }
-            if low > -0.001 && steps(still, sdr, i) > 2.5 { unexplained += 1 }
+            let wide = min(half[i * 4], half[i * 4 + 1], half[i * 4 + 2]) < 0
+            let differs = steps(still, sdr, i) > 2.5
+            if wide { p3 += 1 }
+            if differs && wide { kept += 1 }
+            if differs && !wide { changed += 1 }
         }
-        print("HDR P3 outside=\(outside) unexplained=\(unexplained) raw=\((0..<pixels).filter { steps(still, sdr, $0) > 2.5 }.count)")
-        XCTAssertGreaterThan(outside, pixels / 1000, "P3 colours clipped to sRGB")
-        XCTAssertLessThan(outside, pixels / 50)
-        XCTAssertLessThan(unexplained, pixels / 1000)
+        print("HDR P3 p3=\(p3) kept=\(kept) changed=\(changed)")
+        // Colours inside sRGB: the SDR picture, same ceiling as before.
+        XCTAssertLessThan(changed, pixels / 1000)
+        // P3 colours: really kept beyond the SDR ones, on a small part of the picture.
+        XCTAssertGreaterThan(kept, pixels / 1000, "P3 colours clipped as in SDR")
+        XCTAssertLessThan(p3, pixels / 50)
         renderer.headroom = 3
         var hot = FrameInput()
         hot.thermal = 2
