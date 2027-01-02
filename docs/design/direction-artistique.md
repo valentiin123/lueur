@@ -1,5 +1,7 @@
 # Direction artistique
 
+> **Périmé en partie (01/01/2027).** L'objectif d'apprentissage est abandonné et « Noolume » est l'ancien nom : le jeu s'appelle Noolum. Voir la [feuille de route](../02-feuille-de-route.md). Texte conservé pour l'historique.
+
 Statut : proposition v3 (24/12/2026), alignée sur les retours 0.6.0 : **monde réaliste et très détaillé, héros mignon**. Technique, coûts et étapes : `../tech/rendu-realiste.md`.
 
 « Lueur » reste seulement le nom du dépôt et des dossiers. Ce n'est pas le titre.
