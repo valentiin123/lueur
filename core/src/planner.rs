@@ -48,6 +48,8 @@ pub struct Plan {
     pub hero: [f32; 2],
     pub nodes: Vec<Node>,
     pub grass: Vec<GrassDraw>,
+    /// Distance the engine fades the blades out towards.
+    pub grass_reach: f32,
     pub instances: Vec<Prop>,
     pub props: Vec<PropDraw>,
     /// Casters of the near shadow cascade.
@@ -111,6 +113,9 @@ pub const SMALL_END: f32 = 92.0;
 /// Grass triangles kept whatever the rest costs: the meadow must not thin out
 /// because trees and houses are no longer cut by distance.
 const GRASS_FLOOR: [u32; 3] = [60_000, 230_000, 340_000];
+
+/// Metres a frame the reach of the grass moves after a change of tier.
+const REACH_STEP: f32 = 0.2;
 
 /// Prop cells built per frame and per layer once the surroundings are loaded.
 const CELLS_PER_FRAME: usize = 2;
@@ -472,6 +477,8 @@ pub struct Planner {
     complete: bool,
     share: f32,
     share_tier: usize,
+    /// Where the blades have faded out, moving towards the tier's.
+    grass_reach: f32,
     fresh_share: bool,
     /// The fresh share was planned before every cell in view had been sown.
     provisional_share: bool,
@@ -533,7 +540,7 @@ impl Planner {
             every_cell: false,
             #[cfg(test)]
             every_caster: false,
-            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, fresh_share: true, provisional_share: false, built: 0, lean: false, ahead: Default::default(), late: 0 }
+            cells: Map::default(), sown: Map::default(), epoch: 0, around: Default::default(), rules: Vec::new(), memo: Memo::default(), heights: Map::default(), heights_seed: 0, wanted: Vec::new(), behind: Vec::new(), frame: 0, complete: true, share: 1.0, share_tier: 0, grass_reach: 0.0, fresh_share: true, provisional_share: false, built: 0, lean: false, ahead: Default::default(), late: 0 }
     }
 
     /// Registers the scanned kits and draws them from the next plan on.
@@ -580,6 +587,12 @@ impl Planner {
         self.complete = true;
         self.fresh_share = true;
         self.ahead.jump();
+    }
+
+    /// A comparison moves the camera as it changes tier: nothing of the old
+    /// picture is left, so the grass starts over at its new values.
+    pub fn cut_to(&mut self, tier: u32) {
+        self.fresh_share |= self.share_tier != tier.min(2) as usize;
     }
 
     pub fn record_sown(&mut self, cx: i32, cz: i32, level: u32, count: u32) {
@@ -1123,7 +1136,13 @@ impl Planner {
         }
 
         // Grass takes what is left of the budget.
-        let reach = GRASS_RADIUS * [0.75, 0.9, 1.0][tier];
+        // The blades shrink towards the reach: moved at once, it would change
+        // the height of every far blade.
+        let target = GRASS_RADIUS * [0.75, 0.9, 1.0][tier];
+        let step = if self.fresh_share { f32::MAX } else { REACH_STEP };
+        self.grass_reach += (target - self.grass_reach).clamp(-step, step);
+        let reach = self.grass_reach;
+        plan.grass_reach = reach;
         let n = (reach / CELL).ceil() as i32;
         let (cx, cz) = ((eye[0] / CELL).floor() as i32, (eye[2] / CELL).floor() as i32);
         let mut wanted = std::mem::take(&mut self.wanted);
@@ -1173,13 +1192,13 @@ impl Planner {
         let fits = (spare / cost.max(1.0)).clamp(0.035, 1.0);
         let fits = (fits - added_vertices.max(0.0) / cost_vertices.max(1.0)).max(0.035);
         // The share moves slowly: blades must not come and go as the view turns.
-        self.fresh_share |= self.share_tier != tier;
-        self.share_tier = tier;
+        // A change of tier is not a fresh start: the share creeps there too.
+        let changed = std::mem::replace(&mut self.share_tier, tier) != tier;
         // A fresh share counts an unsown cell as full. When the very next plan
         // knows every cell in view, take its share at once: creeping there would
         // keep changing the picture of a still camera for seconds.
         let measured = wanted.iter().all(|&(_, i, j, level, ..)| self.sown.contains_key(&(i, j, level)));
-        let settle = std::mem::take(&mut self.provisional_share) && measured;
+        let settle = std::mem::take(&mut self.provisional_share) && measured && !changed;
         self.provisional_share = self.fresh_share && !measured;
         let fresh = self.fresh_share || settle;
         self.share = if fresh { fits } else { self.share + (fits - self.share).clamp(-0.004, 0.004) };
@@ -1255,6 +1274,70 @@ pub(super) mod tests {
         };
         planner.plan(&W, &mut out, tier, eye, &vp, &light(30.0), &light(180.0), &light(30.0), true);
         out
+    }
+
+    /// The engine sows what it is handed; the next plan knows.
+    fn sow(p: &mut Planner, out: &Plan) {
+        for g in out.grass.iter().filter(|g| g.segments > 0) {
+            p.record_sown(g.cx, g.cz, g.level, meadow::capacity(g.level));
+        }
+    }
+
+    /// A change of tier moves the grass share a little each frame, standing or
+    /// walking, then leaves exactly the picture of a start at that tier.
+    #[test]
+    fn a_change_of_tier_never_steps_the_grass() {
+        let mut stepped = 0.0f32;
+        for (from, to) in [(0, 1), (1, 0), (1, 2), (2, 1), (0, 2), (2, 0)] {
+            for step in [0.0, 0.01] {
+                let mut p = Planner::new();
+                let mut yaw = 0.0;
+                for _ in 0..10 {
+                    let out = plan(&mut p, from, yaw);
+                    sow(&mut p, &out);
+                }
+                let (start, mut last, mut worst, mut frames) = (p.share, p.share, 0.0f32, 0);
+                let (mut high, mut low) = (0, u32::MAX);
+                let before = plan(&mut p, from, yaw);
+                let mut reach = before.grass_reach;
+                for n in 1..=280 {
+                    yaw += step;
+                    let out = plan(&mut p, to, yaw);
+                    sow(&mut p, &out);
+                    assert!((out.grass_reach - reach).abs() <= REACH_STEP + 1e-4, "{from}->{to}: reach {reach} -> {}", out.grass_reach);
+                    reach = out.grass_reach;
+                    if n == 1 && step == 0.0 {
+                        let count = |o: &Plan| (o.instances.len(), o.village.triangles, o.shadow_triangles);
+                        println!("{from}->{to} first frame (plants, village, shadow): {:?} -> {:?}", count(&before), count(&out));
+                    }
+                    if (p.share - last).abs() > 1e-6 {
+                        frames = n;
+                    }
+                    worst = worst.max((p.share - last).abs());
+                    last = p.share;
+                    if n <= 140 {
+                        (high, low) = (high.max(out.triangles), low.min(out.triangles));
+                    }
+                }
+                println!("{from}->{to} step {step}: share {start:.3} -> {last:.3}, worst {worst:.4}, last move {frames}, triangles {low}..{high}");
+                assert_eq!(reach, GRASS_RADIUS * [0.75, 0.9, 1.0][to as usize]);
+                stepped = stepped.max(worst);
+                if worst > 0.004 + 1e-6 {
+                    continue;
+                }
+                let settled = plan(&mut p, to, yaw);
+                let mut fresh = Planner::new();
+                for _ in 0..3 {
+                    let out = plan(&mut fresh, to, yaw);
+                    sow(&mut fresh, &out);
+                }
+                if step == 0.0 {
+                    assert_eq!(format!("{:?}", settled.grass), format!("{:?}", plan(&mut fresh, to, yaw).grass), "{from}->{to}");
+                    assert_eq!(format!("{:?}", settled.grass), format!("{:?}", plan(&mut p, to, yaw).grass), "{from}->{to}");
+                }
+            }
+        }
+        assert!(stepped <= 0.004 + 1e-6, "share stepped by {stepped}");
     }
 
     #[test]
@@ -1525,6 +1608,9 @@ pub(super) mod tests {
         }
         for tier in 0..3 {
             for yaw in [0.0f32, 1.6, 3.1, 4.7] {
+                // The budget of a tier once reached, not of the way there
+                // (`a_change_of_tier_never_steps_the_grass`).
+                p.cut_to(tier);
                 let out = plan(&mut p, tier, yaw);
                 let total = out.triangles + out.shadow_triangles;
                 let props: u32 = out.props.iter().map(|d| d.count).sum();
@@ -1568,6 +1654,7 @@ pub(super) mod tests {
                     let eye = [x - yaw.sin() * 5.0, ground + 2.2, z + yaw.cos() * 5.0];
                     let vp = mul(&perspective_reversed(0.9, 2.16, 0.2, 5000.0), &look_at(eye, [x, ground + 1.2, z]));
                     let mut out = Plan::default();
+                    p.cut_to(tier);
                     p.plan(&W, &mut out, tier, eye, &vp, &light(30.0), &light(180.0), &light(30.0), true);
                     let total = out.triangles + out.shadow_triangles;
                     println!("WOOD ({x},{z}) tier {tier} yaw {yaw}: {total}");

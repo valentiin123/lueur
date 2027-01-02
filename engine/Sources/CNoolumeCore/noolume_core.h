@@ -72,6 +72,7 @@ typedef struct {
     NoolumeWaterFx water;
     const NoolumePrint *prints; uint32_t print_count;
     const NoolumeDrop *drops; uint32_t drop_count;
+    float grass_reach; // the blades fade out towards it, metres
 } NoolumeFrame;
 
 typedef struct { float frame_ms, gpu_ms, cpu_ms; uint32_t thermal, triangles; } NoolumeSample;

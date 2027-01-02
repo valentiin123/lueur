@@ -895,7 +895,7 @@ public final class Renderer {
         var area = village?.area ?? SIMD4<Float>(repeating: 0)
         if !lamps { area.z = -area.z }
         var rect = contact.rect
-        let reach: Float = 88 * [0.75, 0.9, 1.0][Int(min(f.tier, 2))]
+        let reach = f.grass_reach
         grassList.removeAll(keepingCapacity: true)
         var blades = 0
         for draw in grassDraws where draw.segments > 0 {

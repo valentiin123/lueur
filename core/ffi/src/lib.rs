@@ -66,6 +66,8 @@ pub struct Frame {
     pub print_count: u32,
     pub drops: *const Drop,
     pub drop_count: u32,
+    /// Distance the blades fade out towards (`Plan::grass_reach`).
+    pub grass_reach: f32,
 }
 
 /// Decoded length of a packed cooked file, 0 when `data` is not one.
@@ -344,6 +346,7 @@ pub unsafe extern "C" fn noolume_frame(h: *mut Handle, input: *const Input) -> F
         print_count: h.game.water.prints().len() as u32,
         drops: h.game.water.drops().as_ptr(),
         drop_count: h.game.water.drops().len() as u32,
+        grass_reach: h.game.plan.grass_reach,
     }
 }
 

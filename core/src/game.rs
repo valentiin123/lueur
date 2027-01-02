@@ -390,7 +390,10 @@ impl Game {
             self.player.place(&self.world, p[0], p[1], yaw, pitch);
             match kind {
                 RunKind::Modes => mode = Mode::from_index(variant as u32),
-                RunKind::Tiers => tier = variant as u32,
+                RunKind::Tiers => {
+                    tier = variant as u32;
+                    self.planner.cut_to(tier);
+                }
                 RunKind::Trial => {}
             }
             if slice != self.last_slice && *kind != RunKind::Trial {
