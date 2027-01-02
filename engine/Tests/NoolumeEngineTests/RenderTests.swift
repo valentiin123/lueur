@@ -161,6 +161,26 @@ final class RenderTests: XCTestCase {
         XCTAssertLessThan((0..<pixels).map { shown(cooled, $0).max() }.max()!, 1.03)
     }
 
+    func testHDRDiagStable() throws {
+        func apart(_ a: Image, _ b: Image) -> Int { (0..<(844 * 390)).filter { p in (0..<3).contains { abs(Int(a.bgra[p * 4 + $0]) - Int(b.bgra[p * 4 + $0])) > 2 } }.count }
+        func run(_ label: String, _ settings: String) throws -> Image {
+            let r = try makeRenderer(settings)
+            for _ in 0..<2 { _ = try r.render(width: 844, height: 390) }
+            var all: [Image] = []
+            for _ in 0..<4 { all.append(try r.render(width: 844, height: 390).0) }
+            print("DIAG stable", label, (1..<4).map { apart(all[$0 - 1], all[$0]) })
+            return all[3]
+        }
+        let base = "mode = msaa\nrender_scale = 1"
+        let a = try run("cull", base), b = try run("cull-fresh", base)
+        print("DIAG fresh cull", apart(a, b))
+        _ = try run("wind0", base + "\nwind = 0")
+        setenv("DIAG_NOCULL", "1", 1)
+        defer { unsetenv("DIAG_NOCULL") }
+        let c = try run("nocull", base), e = try run("nocull-fresh", base)
+        print("DIAG fresh nocull", apart(c, e), "cull-vs-nocull", apart(a, c))
+    }
+
     private let references = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("reference")
     private var environment: [String: String] { ProcessInfo.processInfo.environment }

@@ -521,7 +521,7 @@ public final class Renderer {
         blit.colorAttachments[0].pixelFormat = Renderer.targetFormat
         // Absent from the shaders of older builds, compared with in the tests:
         // they prepare every blade, or none, and draw them all.
-        let culls = library.makeFunction(name: "grass_cull")
+        let culls = ProcessInfo.processInfo.environment["DIAG_NOCULL"] != nil || getenv("DIAG_NOCULL") != nil ? nil : library.makeFunction(name: "grass_cull")
         let grassPrepare = try (culls ?? library.makeFunction(name: "grass_prepare"))
             .map { try device.makeComputePipelineState(function: $0) }
         return Compiled(groundShadow: ground, plantShadow: plant, villageShadow: village, villageLeafShadow: leaf,
