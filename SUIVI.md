@@ -115,4 +115,4 @@
 | Intérieurs (code/interieurs 45410dd) : causes établies ; refreeze --prove échoue à cause du changement voulu de code/maisons (référence à changer par l intégrateur) ; le rouet de h_mill disparaît avec release/028-monde | à réunir après ou avec 028-monde, puis construction complète et robot | intégrateur |
 | Nage (release/028-jeu 626777f) : pièce 26 confirmée accessible ; pièces 25 et 32 à prouver par rejeu | rejeu et robot : deleg_27269f71 ; hors 0.28 | 1 agent |
 | Nom en minuscules partout : noolum (demande du 02/01) | fait dans main (6b5028b), Swift non compilé ; à vérifier à la prochaine compilation (noolum.app) | intégrateur |
-| Herbe : saut de densité au changement de niveau de qualité (jusqu à 0,268), à rendre progressif | lancé : deleg_b09ba042 (fix/herbe-palier) ; pour la 0.29 | 1 agent |
+| Herbe et décor : changements d un coup au niveau de qualité | herbe corrigée (fix/herbe-palier 0db2494), relecture deleg_8317a994 ; plantes et village : deleg_b2ecb8be (fix/paliers-decor) ; pour la 0.29 | 2 agents |
