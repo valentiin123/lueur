@@ -46,8 +46,8 @@ pub struct Uniforms {
     pub cut: [f32; 4],
     /// The room opened around the walker (`Player::room_cut`).
     pub room: [[f32; 4]; 4],
-    /// Level of the water over the eye, 1 when it is under, how much the walker
-    /// swims (for the buttons).
+    /// Level of the water over the eye, 1 when it is under, 1 while the walker
+    /// swims (shows the dive buttons).
     pub sea: [f32; 4],
 }
 
@@ -501,7 +501,7 @@ impl Game {
                 room: self.player.room_cut(),
                 sea: {
                     let sea = self.player.sea();
-                    [sea.unwrap_or(0.0), f32::from(u8::from(sea.is_some())), self.player.afloat(), 0.0]
+                    [sea.unwrap_or(0.0), f32::from(u8::from(sea.is_some())), f32::from(u8::from(self.player.swimming())), 0.0]
                 },
             },
             mode,
@@ -622,6 +622,20 @@ mod tests {
         assert!(near > 0 && near < 120, "{near}");
     }
     use crate::math::apply;
+
+    /// The app shows the dive buttons while `sea[2]` is over 0.5.
+    #[test]
+    fn the_dive_buttons_show_while_he_floats_at_rest() {
+        let mut g = Game::new("");
+        let input = Input { dt: 1.0 / 60.0, width: 844, height: 390, ..Default::default() };
+        let (x, z) = crate::world::terrain::LAKE;
+        g.place(x, z, 0.0, 0.0);
+        let sea = (0..120).map(|_| g.frame(&input).uniforms.sea).last().unwrap();
+        assert!(g.player.swimming() && sea[2] > 0.5, "afloat, at rest: {sea:?}");
+        g.place(0.0, 0.0, 0.0, 0.0);
+        let sea = g.frame(&input).uniforms.sea;
+        assert!(!g.player.swimming() && sea[2] <= 0.5, "on dry land: {sea:?}");
+    }
 
     fn input() -> Input {
         Input { dt: 1.0 / 60.0, width: 2532, height: 1170, temporal_supported: 1, spatial_supported: 1, ..Default::default() }

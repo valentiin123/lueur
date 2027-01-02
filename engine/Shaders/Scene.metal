@@ -6,7 +6,7 @@ struct Uniforms {
     float4x4 viewProjection, current, previous, inverse, shadowNear, shadowFar;
     float4 eye, previousEye, sun, screen, player, detail, cut;
     float4 room[4];
-    float4 sea;   // water level, 1 when the eye is under, share of swimming
+    float4 sea;   // water level, 1 when the eye is under, 1 while swimming
 };
 struct Ground { packed_float3 position; packed_char4 normal; packed_uchar4 cover;
                 float coarseHeight; packed_char4 coarseNormal; packed_uchar4 coarseCover; };
