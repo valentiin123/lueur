@@ -177,7 +177,7 @@ NoolumeCastFrame noolume_cast(NoolumeGame *game, float dt, const float *view_pro
 typedef struct { uint32_t kind, variant; float at[3]; float gain; } NoolumeSoundEvent;
 typedef struct {
     NoolumeSoundEvent events[6]; uint32_t event_count;
-    float music[4] /* village, forest, water, night */, ambience[4], stream_at[3], fire_at[3], listener[3], listener_yaw;
+    float music[4] /* village, forest, water, night */, ambience[5] /* wind, stream, fire, crickets, leaves */, stream_at[3], fire_at[3], listener[3], listener_yaw;
 } NoolumeSound;
 NoolumeSound noolume_sound(NoolumeGame *game, float dt);
 

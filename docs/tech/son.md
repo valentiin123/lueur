@@ -63,3 +63,11 @@ AAC (`.m4a`) 32 kHz : lu nativement par AVAudioFile, sans bibliothèque ajoutée
 
 ## Limites
 Une seule prise par thème et par ambiance ; les thèmes n'ont pas été écrits pour se superposer (même tonalité et tempo demandés, à juger à l'oreille) ; pas de saut ni d'atterrissage (le héros ne saute pas encore) ; pas d'haptique ; pas de réglage séparé musique / sons ; la réverbération intérieure n'existe pas.
+
+## 0.28 : sons v2
+
+- 144 fichiers dans le brouillon : 4 thèmes de 192 s (la « nuit » est `mus_soir`), 5 ambiances, bruitages v2 (sans `swim` ni `drips`, la nage étant absente).
+- Session `.ambient` inchangée. Gains : musique 0,9, ambiances 0,8 (x 0,8 par boucle), bruitages 1.
+- Niveaux calculés (ebur128, caméra à 4,5 m, limiteur non simulé) : village -17,4 LUFS ; pas -39 à -40 (22 dB dessous) ; réception -37, porte -37, voix -36, saut et oiseau -42 ; ruisseau -32, vent -41, feuilles -40, grillons -43.
+- Nouveaux : saut, réception, voix liées aux réactions, cinquième ambiance (feuilles), chouette et grillons la nuit, portes à moins de 15 m, éclaboussure au plus toutes les 3 s. Plus de son automatique à l'arrêt.
+- Crédits : `app/LICENCES-SONS.txt` (MIT, banque MuseScore_General).

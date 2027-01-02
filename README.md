@@ -62,6 +62,8 @@ L'application vise iOS et iPadOS 16 ou plus récent. La construction passe par G
 
 ## Licence
 
+Les musiques sont jouées avec la banque d'instruments MuseScore_General (licence MIT) ; notices dans [`app/LICENCES-SONS.txt`](app/LICENCES-SONS.txt), embarquées dans l'application.
+
 Copyright (c) 2026 valentiin123. Tous droits réservés.
 
 Aucune licence n'est accordée sur le contenu de ce dépôt : ni copie, ni modification, ni distribution, ni réutilisation, ni entraînement de modèles d'IA sans autorisation écrite préalable. La consultation et le fork prévus par les conditions de GitHub restent permis. Les éléments de tiers gardent leurs propres licences. Le texte complet est dans [`LICENSE`](LICENSE).

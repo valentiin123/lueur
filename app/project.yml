@@ -8,8 +8,8 @@ options:
     iOS: "16.0"
 settings:
   base:
-    MARKETING_VERSION: "0.27.0"
-    CURRENT_PROJECT_VERSION: "27"
+    MARKETING_VERSION: "0.28.0"
+    CURRENT_PROJECT_VERSION: "28"
     SWIFT_VERSION: "5.0"
     ARCHS: arm64
 targets:
@@ -37,6 +37,9 @@ targets:
         optional: true
         buildPhase: resources
       - path: ../game/assets/hero/pompli.npom
+        buildPhase: resources
+      # MIT notice of the instrument bank the music is played with.
+      - path: LICENCES-SONS.txt
         buildPhase: resources
     info:
       path: Generated/Info.plist

@@ -69,6 +69,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
         panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(panel)
         panel.act = { [weak self] in self?.act($0) }
+        panel.showSound(soundOn)
         Journal.shared.phase("vue")
 
         let settingsURL = Journal.shared.folder.appendingPathComponent("reglages.txt")
@@ -237,6 +238,7 @@ final class GameViewController: UIViewController, MTKViewDelegate {
             soundOn.toggle()
             audio?.setEnabled(soundOn)
             UserDefaults.standard.set(soundOn, forKey: "sound")
+            panel.showSound(soundOn)
         case .close: break
         }
         refresh(force: true)
