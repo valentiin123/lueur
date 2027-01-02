@@ -188,6 +188,52 @@ struct Tried {
     crossed: Vec<u32>,
 }
 
+/// Most places the finer search tries for one room.
+const SEARCH: usize = 20_000;
+
+/// Best first towards room `room` from `from`, a place per `fine` cell.
+/// Whether a move ends in the room, and how many places were tried.
+#[allow(clippy::too_many_arguments)]
+fn search(
+    site: &village::Site,
+    w: &World,
+    oracle: &Oracle,
+    start: Player,
+    speed: f32,
+    room: usize,
+    from: &[(f32, f32, f32)],
+    mut seen: std::collections::HashSet<(i32, i32, i32)>,
+    fine: impl Fn(&Player) -> (i32, i32, i32),
+) -> (bool, usize) {
+    let [rx, rz, floor] = site.volume_floor(room);
+    let far = |p: (f32, f32, f32)| (((p.0 - rx).hypot(p.1 - rz) + 2.0 * (p.2 - floor).abs()) * 1000.0) as u32;
+    let mut places = from.to_vec();
+    let mut queue: std::collections::BinaryHeap<_> = places.iter().enumerate().map(|(n, &p)| std::cmp::Reverse((far(p), n))).collect();
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut tried = 0;
+    while !queue.is_empty() && tried < SEARCH {
+        let wave: Vec<usize> = std::iter::from_fn(|| queue.pop().map(|q| q.0.1)).take(cores).collect();
+        tried += wave.len();
+        let found: Vec<Tried> = std::thread::scope(|s| {
+            let jobs: Vec<_> = wave.iter().map(|&n| (n, places[n])).map(|(n, p)| s.spawn(move || try_moves(site, w, oracle, start, speed, n, p))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        for p in found.iter().flat_map(|f| &f.ends) {
+            if site.outside(p.x, p.z) > 0.0 {
+                continue;
+            }
+            if site.in_volume(room, p.x, p.height, p.z) {
+                return (true, tried);
+            }
+            if seen.insert(fine(p)) {
+                queue.push(std::cmp::Reverse((far((p.x, p.z, p.height)), places.len())));
+                places.push((p.x, p.z, p.height));
+            }
+        }
+    }
+    (false, tried)
+}
+
 /// The eight moves tried from place `n`.
 fn try_moves(site: &village::Site, w: &World, oracle: &Oracle, start: Player, speed: f32, n: usize, (x, z, y): (f32, f32, f32)) -> Tried {
     let mut found = Tried::default();
@@ -372,7 +418,11 @@ fn robot_walks_the_cooked_village() {
     }
     let file = std::fs::read(path).unwrap();
     let data = crate::pack::load(&file).unwrap();
-    assert!(village::install(&data));
+    // `ROBOT_SEAL=n`: room `n` is really shut, and must be reported so.
+    match std::env::var("ROBOT_SEAL").ok().map(|v| v.parse().unwrap()) {
+        Some(n) => assert!(village::install_sealed(&data, n)),
+        None => assert!(village::install(&data)),
+    }
     let site = village::site().unwrap();
     let w = World { seed: 7 };
     let oracle = Oracle::new(site.solid_triangles(&data));
@@ -502,6 +552,11 @@ fn robot_walks_the_cooked_village() {
     let mut queue = VecDeque::from([0usize]);
     let mut p = start;
     let rooms = site.volume_count();
+    // Ends the grid drops because their cell is already taken, kept for the
+    // rooms it misses.
+    let fine = |p: &Player| ((p.x / (cell * 0.5)).round() as i32, (p.z / (cell * 0.5)).round() as i32, (p.height / 0.2).round() as i32);
+    let mut seen_fine = std::collections::HashSet::from([fine(&start)]);
+    let mut spare: Vec<(f32, f32, f32)> = Vec::new();
     let mut entered = vec![false; rooms];
     let mut crossed = HashMap::new();
     let clock = std::time::Instant::now();
@@ -536,6 +591,9 @@ fn robot_walks_the_cooked_village() {
                 for (i, e) in entered.iter_mut().enumerate() {
                     *e |= site.in_volume(i, p.x, p.height, p.z);
                 }
+                if seen_fine.insert(fine(&p)) && ids.contains_key(&key(&p)) {
+                    spare.push((p.x, p.z, p.height));
+                }
                 let next = *ids.entry(key(&p)).or_insert_with(|| {
                     at.push((p.x, p.z, p.height));
                     back.push(Vec::new());
@@ -552,6 +610,14 @@ fn robot_walks_the_cooked_village() {
         }
     }
     body_in_walls(site, &oracle, &at);
+    // One place per cell depends on the order of the walk: a room it missed is
+    // searched again, nearest first, from the dropped ends. Same moves, same
+    // test of being in the room; the faults counted above are left as they are.
+    for (i, e) in entered.iter_mut().enumerate().filter(|e| !*e.1) {
+        let (found, tried) = search(site, &w, &oracle, start, speed, i, &spare, seen_fine.clone(), fine);
+        *e = found;
+        println!("ROBOT finer search of room {}: {} after {tried} places", site.volume_name(i), if found { "entered" } else { "NOT entered" });
+    }
     t.cells = at.len();
     t.rooms = rooms;
     for (i, _) in entered.iter().enumerate().filter(|e| !e.1) {
