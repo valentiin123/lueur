@@ -18,3 +18,10 @@ quand un mur se découpe ou qu'une pièce s'ouvre. Ajouter le cas à
 
 ## Non prouvé
 Swift et Metal non compilés (relus à la main), rien d'essayé sur iPhone.
+
+## Vérification (02/01, village cuit avec le `build.py` de la branche)
+- `core` hors robot avec le village et `core/ffi` : réussis. Caméra intérieure : jambes masquées 133 / 2 470,
+  même mesure sur `origin/main` (133). Aucun plafond existant modifié.
+- Robot complet **en échec** : 1 héros immobile (-10,90 ; -5,39), 30 pièces sur 33, 1 saut de caméra
+  dehors en tournant. Le code d'`origin/main`, sur le même village, donne les mêmes trois échecs et les
+  mêmes nombres de caméra : défauts antérieurs à cette réunion. Commit d'origine non recherché.
